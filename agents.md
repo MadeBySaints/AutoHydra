@@ -122,6 +122,15 @@ be logged, echoed or defaulted to a shared key.
 - Chat is per agent and is talk only: `GET|POST|DELETE /api/agents/:id/chat` keeps one conversation
   per agent in `store.data.chats` (last 40 messages) and attaches **no tools**, so chat can never
   act on the machine. Do not route chat through `startRun()` or give it the run tool set.
+- A workspace chat is a room for one workspace: `GET|POST|PATCH|DELETE /api/workspaces/:id/chat`
+  keeps one entry per workspace in `store.data.workspaceChats` (last 80 messages) with an
+  `invitedAgentIds` list the user changes explicitly — never invite or remove agents on your own.
+  Every invited agent answers in turn with its own model (cap 8) through
+  `chatCompletion(agent, history, system)` and `workspaceChatSystemPrompt()`, which names the
+  workspace and the other participants; replies are stored with `agentName`, and later agents see
+  earlier replies prefixed with that name. It is talk only: no tools, no run, no `startRun()`.
+  An agent can only join the chat of the workspace it is assigned to (`agent.workspaceId`), which
+  `PATCH` enforces with a 400.
 - An agent has `memory` (≤8000 chars, injected into every run's system prompt, appended by the
   `remember` tool) and `dailyTokens` (0 = no cap, enforced in `startRun()` with HTTP 429). Both are
   agent state: never edit them from a connector or a chat reply.

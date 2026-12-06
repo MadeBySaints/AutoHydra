@@ -104,7 +104,9 @@ the run ends `capped` with `run.error = "Night Shift leash reached …"`. The cl
 `run.usage`, which the operator loops update after each model response.
 ### Agent profiles (`profiles.mjs`)
 
-`AGENT_PROFILES` is a static array of ready-made starting points (inbox organizer, game
+`AGENT_PROFILES` is a static array of 20 ready-made starting points (inbox organizer, game
+developer, sound engineer, data analyst, code reviewer, release manager, security auditor, API
+designer, UX writer, meeting scribe, …).`AGENT_PROFILES` is a static array of ready-made starting points (inbox organizer, game
 developer, sound engineer, data analyst, …). It is exposed as `profiles` in `GET /api/state` and
 at `GET /api/profiles`, and it is **never** written to the store. The dashboard's Agent profiles
 card renders it; **use** calls `openModal('agent', null, id)` and `renderAgentForm()` copies
@@ -169,6 +171,25 @@ only run through the Codex CLI. `POST` stores the user message, calls the model,
 and saves; on failure the user message is popped again so the send can be retried, and a second
 concurrent send for the same agent gets 409. `DELETE` empties the conversation, and deleting an
 agent drops its chat.
+
+### Workspace chat (`GET|POST|PATCH|DELETE /api/workspaces/:id/chat`)
+
+One room per workspace, kept in `store.data.workspaceChats` as `{workspaceId, invitedAgentIds,
+messages, updatedAt}` (last 80 messages, 8000 chars per message). The room is the workspace, so
+only agents whose `workspaceId` matches can join: `PATCH {invitedAgentIds}` rejects any other
+agent with 400 and caps the list at 8. Invites are the user's choice and survive a clear;
+`workspaceChatFor()` drops an agent that was reassigned elsewhere, and deleting a workspace or
+an agent removes the matching rows.
+
+`POST {message}` appends the user message and lets each invited agent answer in turn, in invite
+order, with its own model: `chatCompletion(agent, history, workspaceChatSystemPrompt(agent,
+workspace, participants))` — the same call per-agent chat uses, so no tools are attached and no
+run starts. The prompt names the workspace and the other agents, and history gives earlier agent
+replies the `Name: text` prefix so a later agent can build on them. Each reply is stored as
+`{role: "agent", agentId, agentName, content, usage}`; an agent that fails is recorded as a
+`failed` bubble instead of losing the other replies. The store is saved after every reply, a
+second concurrent send for the same room gets 409, and `GET` returns the room plus `agents`
+(every agent assigned to the workspace) so the invite list needs no extra call.
 
 ### Telegram channel (`telegram.mjs`)
 
@@ -297,7 +318,7 @@ and `PLATFORM_NO_VM` is not `1`; the platform suite disables it.
 
 ### Dashboard (`ui.html`)
 
-Single HTML file, no build step, four tabs (Dashboard, Profiles, Options, Connectors). Polls `/api/state`
+Single HTML file, no build step, five tabs (Dashboard, Models, Profiles, Options, Connectors).Single HTML file, no build step, four tabs (Dashboard, Profiles, Options, Connectors). Polls `/api/state`
 every 2 s, `/api/providers` every 15 s, the selected run every 1.5 s, and the VM thumbnail every
 4 s, and `/api/runtime` every 15 s (every 2.5 s while Docker or an install is busy). Writes go through `api()`; all interpolated text goes through `esc()`. The New agent modal is
 `renderAgentForm()`; save is `saveModal()`. Its Model field is a `<select>` filled by
@@ -310,7 +331,14 @@ single "Codex default" option, and it is the modal's only model control (the Opt
 `openModal('agent', null, id)`. Nothing is written until Save. Each agent card also has a **chat**
 button (`openChat()`) that opens `#chat-modal`, a dedicated window for that agent's persisted
 conversation: bubbles render through `renderChat()`, Enter sends (`sendChat()`), Shift+Enter adds a
-line, and **clear** calls `DELETE /api/agents/:id/chat`. The agent modal also carries the **Memory**
+line, and **clear** calls `DELETE /api/agents/:id/chat`.
+Every workspace card has the same **chat** button (`openWorkspaceChat()`), which opens
+`#ws-chat-modal`: the invite chips come from the room's `agents` list (a checkbox per agent,
+`saveWorkspaceInvites()` PATCHes the list on every toggle), the transcript renders through
+`renderWorkspaceChat()` with one bubble per agent named in `msg-role`, and Send
+(`sendWorkspaceChat()`) posts the message and waits for every invited agent to answer.
+**clear** calls `DELETE /api/workspaces/:id/chat` and keeps the invite list. An individual
+agent chat and a workspace chat are separate stores, so one never changes the other. The agent modal also carries the **Memory**
 textarea and **Daily tokens** cap; a card with a cap shows `today N / cap`. A run waiting on a brief
 renders `questionBlock()` — option buttons plus a free-text box — and both call `answerRun()`, which
 posts to `/api/runs/:id/answer`. A run with delivered files shows `outboxBlock()` — name, size,
