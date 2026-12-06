@@ -250,7 +250,7 @@ instructions, not as a second system prompt.
 | `local` | `PLATFORM_MODEL_URL` → `http://127.0.0.1:11434/v1` | `PLATFORM_MODEL` → `qwen3:4b` | none |
 | `anthropic` | `ANTHROPIC_BASE_URL` → `https://api.anthropic.com` | `PLATFORM_ANTHROPIC_MODEL` → `claude-sonnet-4-5` | API key |
 | `openrouter` | `OPENROUTER_BASE_URL` → `https://openrouter.ai/api/v1` | `PLATFORM_OPENROUTER_MODEL` → `openrouter/auto` | `OPENROUTER_API_KEY` or a saved key |
-| `compatible` | saved `settings.compatible.baseUrl`, else `COMPATIBLE_BASE_URL` → `http://127.0.0.1:3001/v1` | `PLATFORM_COMPATIBLE_MODEL` → `auto` | `COMPATIBLE_API_KEY` or a saved key (optional) |
+| `compatible` | saved `settings.compatible.baseUrl`, else `COMPATIBLE_BASE_URL`, else the first `COMPATIBLE_DETECT_URLS` candidate that answers (`http://127.0.0.1:31415/v1` desktop app, then `http://127.0.0.1:3001/v1`) | `PLATFORM_COMPATIBLE_MODEL` → `auto` | `COMPATIBLE_API_KEY` or a saved key (optional) |
 | `codex` | Codex CLI | Codex's own | `codex login` |
 
 `openrouter` is bring-your-own: the key comes from `OPENROUTER_API_KEY` or the Models card
@@ -266,6 +266,16 @@ optional key (local servers often need none). The URL lives in `settings.compati
 `compatibleKey`; `compatibleBase(store)` is the single place that decides which URL a run uses, so
 `listModels`, status, chat and runs never disagree. A missing key is not an error: the endpoint
 answers 401 and the run reports it.
+
+FreeLLMAPI ships two local ports and the desktop app is not the documented one: it binds
+**31415**, while the self-hosted server defaults to 3001. `detectCompatibleBase(store)` searches
+`COMPATIBLE_DETECT_URLS` (default `http://127.0.0.1:31415/v1`, then
+`http://127.0.0.1:3001/v1`) with the saved key when no URL is saved, and accepts any answer below
+500 — a 401 still proves a router is listening, only the key is missing. The winner is cached 20 s,
+`POST /api/providers/compatible {baseUrl}` resets the cache (clearing the URL searches again), and
+the boot path starts the search so the first `/api/providers` call already has an answer.
+`providerStatus` reports the detected URL as `compatible.baseUrl`, which is what the Models card
+shows; a saved URL or `COMPATIBLE_BASE_URL` always wins over detection.
 
 `ollama.mjs` lists models and hardware, recommends a model for the GPU/VRAM, pulls with progress,
 and can restart the Ollama server with a different `modelsDir` / `contextLength` (it kills the
@@ -414,7 +424,8 @@ them.
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | platform | unset / `https://api.anthropic.com` |
 | `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL` | platform | unset / `https://openrouter.ai/api/v1` |
 | `PLATFORM_OPENROUTER_MODEL` | platform | `openrouter/auto` |
-| `COMPATIBLE_BASE_URL` | platform | `http://127.0.0.1:3001/v1` (a saved base URL wins) |
+| `COMPATIBLE_BASE_URL` | platform | unset (overrides detection; a saved base URL still wins) |
+| `COMPATIBLE_DETECT_URLS` | platform | `http://127.0.0.1:31415/v1,http://127.0.0.1:3001/v1` (comma list, used when nothing is saved) |
 | `COMPATIBLE_API_KEY` | platform | unset (saved key in `secrets.json` otherwise) |
 | `PLATFORM_COMPATIBLE_MODEL` | platform | `auto` |
 | `TELEGRAM_BOT_TOKEN` | platform/telegram | unset (saved key in `secrets.json` otherwise) |

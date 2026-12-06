@@ -113,7 +113,11 @@ be logged, echoed or defaulted to a shared key.
 
 - `compatible` is any user-owned OpenAI-compatible gateway (FreeLLMAPI, LM Studio, vLLM). Its base
   URL lives in `settings.compatible.baseUrl` and is read through `compatibleBase(store)` — do not
-  hard-code a second source of truth, and do not require a key (local servers are keyless).
+  hard-code a second source of truth, and do not require a key (local servers are keyless). With no
+  URL saved, `detectCompatibleBase(store)` searches `COMPATIBLE_DETECT_URLS` and picks the first
+  that answers: the FreeLLMAPI **desktop app on 31415** before the self-hosted server on 3001, and a
+  401 counts as found. A saved URL or `COMPATIBLE_BASE_URL` always wins; clearing the URL resets the
+  cache so the search runs again.
 
 - An agent is `name + instructions + provider + model + scope (+ workspaceId)`. Workspace scope
   **requires** a workspace; both scopes require a model unless the provider is `codex`.
@@ -208,7 +212,8 @@ Bump all of them together, or the app and the MCP handshake disagree:
 ## R13 — Tests and the smoke run
 
 - `node --test autohydra-vm/platform/test.mjs` is hermetic: fake VM, fake OpenAI-compatible model,
-  fake Claude, fake OpenRouter, fake OpenAI-compatible endpoint, fake Telegram. Safe to run any time; last known result 17/17.
+  fake Claude, fake OpenRouter, fake OpenAI-compatible endpoint (including port discovery), fake
+  Telegram. Safe to run any time; last known result 19/19.
 - `node autohydra-vm/smoke.mjs` is **live**: it clicks, types, opens Chromium in the VM and writes
   screenshots to `%TEMP%`. Run it only against a VM you are allowed to disturb.
 - StarNet suites are separate: `integrations/starnet/starnet-mcp/test.mjs` and
