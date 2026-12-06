@@ -38,6 +38,7 @@ import * as WS from './workspaces.mjs';
 import { createVault } from './vault.mjs';
 import { createConnectorManager } from './connectors.mjs';
 import { createOllamaManager } from './ollama.mjs';
+import { createTelegramManager } from './telegram.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
 import { createDockerManager } from './runtime.mjs';
 
@@ -100,6 +101,12 @@ if (!String(store.data.settings.defaultModel || '').trim() && store.data.setting
 store.data.agents = Array.isArray(store.data.agents) ? store.data.agents : [];
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
 store.data.connections = Array.isArray(store.data.connections) ? store.data.connections : [];
+store.data.settings.telegram = {
+  enabled: Boolean(store.data.settings.telegram && store.data.settings.telegram.enabled),
+  chatIds: Array.isArray(store.data.settings.telegram?.chatIds)
+    ? store.data.settings.telegram.chatIds.map(String).slice(0, 10)
+    : [],
+};
 for (const task of store.data.tasks || []) task.agentId = task.agentId || '';
 
 // A restarted process cannot resume an in-flight tool loop, approval wait or question.
@@ -254,6 +261,26 @@ function trim(value, max = 4000) {
 }
 
 const connectors = createConnectorManager({ store, vault, log });
+
+// The phone channel is outbound only: it polls the Bot API, so the platform
+// opens no new port. Its commands reuse the same run/approval/question paths.
+const telegram = createTelegramManager({
+  store,
+  log,
+  actions: {
+    tasks: () => store.data.tasks,
+    runs: () => store.data.runs.slice(0, 5),
+    active: () => [...activeRuns.values()].map((entry) => entry.run)[0] || null,
+    start: (taskId) => {
+      const task = taskById(taskId);
+      if (!task) throw new Error('That task no longer exists.');
+      return startRun(task, 'telegram');
+    },
+    approve: telegramApproval,
+    answer: telegramAnswer,
+    cancel: telegramCancel,
+  },
+});
 
 let statusCache = { at: 0, value: null };
 const ollama = createOllamaManager({
@@ -474,6 +501,9 @@ function askApproval(run, request) {
     run.pendingApproval = { id, ...request, requestedAt: now() };
     run.status = 'waiting_approval';
     store.save();
+    void telegram.notify(
+      `Approval needed · ${run.taskName}\n${request.kind}: ${trim(request.command || request.path || request.tool || '', 300)}\nReply /approve, /approve all or /deny.`,
+    );
   });
 }
 
@@ -505,12 +535,50 @@ function askQuestion(run, { question, options = [], allowFreeText = true }) {
     run.pendingQuestion = { id, question, options, allowFreeText, askedAt: now() };
     run.status = 'awaiting_input';
     store.save();
+    void telegram.notify(`"${run.taskName}" needs an answer:\n${question}\nReply with the answer, or /answer <text>.`);
   }).then((answer) => {
     const text = String(answer || '').trim();
     return text
       ? { answered: true, answer: text }
       : { answered: false, reason: 'The user did not answer in time; continue without it.' };
   });
+}
+
+/* ------------------------------- telephone ------------------------------- */
+
+// Telegram has no run id in a reply, so these settle whichever run is waiting.
+function telegramApproval(approve, all = false) {
+  const run = [...activeRuns.values()].map((entry) => entry.run)
+    .find((candidate) => candidate.status === 'waiting_approval' && candidate.pendingApproval);
+  if (!run) return { ok: false, error: 'No run is waiting for approval. /status shows what is active.' };
+  if (all) run.autoApprove = true;
+  if (!settleApproval(run.id, approve, approve ? '' : 'The user denied this action from Telegram.')) {
+    return { ok: false, error: 'That approval was already settled.' };
+  }
+  return { ok: true, taskName: run.taskName };
+}
+
+function telegramAnswer(text) {
+  const run = [...activeRuns.values()].map((entry) => entry.run)
+    .find((candidate) => candidate.status === 'awaiting_input' && candidate.pendingQuestion);
+  if (!run) return { ok: false, error: 'No run is waiting for an answer.' };
+  const answer = String(text || '').trim().slice(0, 4000);
+  if (!answer) return { ok: false, error: 'The answer was empty.' };
+  if (!settleQuestion(run.id, answer)) return { ok: false, error: 'That question was already answered.' };
+  return { ok: true, taskName: run.taskName };
+}
+
+function telegramCancel() {
+  const entry = [...activeRuns.entries()][0];
+  if (!entry) return { ok: false, error: 'No run is active.' };
+  const [, handle] = entry;
+  const run = handle.run;
+  run.cancelRequested = true;
+  settleApproval(run.id, false, 'Run cancelled.');
+  settleQuestion(run.id, '');
+  if (handle.kill) handle.kill();
+  store.save();
+  return { ok: true, taskName: run.taskName };
 }
 
 /* ------------------------------- executor -------------------------------- */
@@ -952,6 +1020,11 @@ function finishRun(run) {
   run.endedAt = now();
   activeRuns.delete(run.id);
   store.save();
+  if (run.trigger === 'telegram') {
+    void telegram.notify(
+      `Run "${run.taskName}" ${run.status}${run.error ? ': ' + run.error : ''}${run.output ? '\n\n' + trim(run.output, 1200) : ''}`,
+    );
+  }
   pumpQueue();
 }
 
@@ -1200,6 +1273,7 @@ async function handle(req, res) {
       queueCount: queue.length,
       settings: store.data.settings,
       vm: vmHealth,
+      telegram: telegram.status(),
       profiles: AGENT_PROFILES,
       agents: store.data.agents.map((agent) => ({ ...agent, spendTokensToday: agentTokensToday(agent.id) })),
       workspaces: store.data.workspaces,
@@ -1329,6 +1403,34 @@ async function handle(req, res) {
     } catch (e) {
       return sendJson(res, 502, { ok: false, error: e.message });
     }
+  }
+
+  if (req.method === 'GET' && pathname === '/api/telegram') {
+    sendJson(res, 200, { ok: true, ...telegram.status() });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/telegram') {
+    const body = await readJson(req);
+    try {
+      if (body.token !== undefined) await telegram.saveToken(String(body.token || ''));
+      if (body.enabled !== undefined || body.chatIds !== undefined) {
+        telegram.configure({ enabled: body.enabled, chatIds: body.chatIds });
+      }
+      sendJson(res, 200, { ok: true, ...telegram.status() });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/telegram/test') {
+    try {
+      sendJson(res, 200, await telegram.sendTest());
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
   }
 
   if (req.method === 'POST' && pathname === '/api/providers/openrouter') {
@@ -1784,5 +1886,6 @@ http
     log(`data ${DATA}`);
     log(`workspaces ${DEFAULT_WORKSPACES}`);
     docker.autoStart();
+    telegram.autoStart();
     if (recovered) log(`marked ${recovered} interrupted run(s) as failed`);
   });

@@ -876,6 +876,218 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
   assert.equal(effortRequest.reasoning_effort, 'high');
 });
 
+test('telegram: pairs a chat, runs a task, settles an approval and answers a brief', async (t) => {
+  const vmServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/health') {
+      res.end(JSON.stringify({ ok: true, container_running: true }));
+      return;
+    }
+    await body(req);
+    res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: 'phone\n', stderr: '' }));
+  });
+
+  const toolCall = (res, name, args) => {
+    res.end(JSON.stringify({
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'call_tg', type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+        },
+      }],
+      usage: { prompt_tokens: 3, completion_tokens: 1 },
+    }));
+  };
+
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const json = JSON.parse(await body(req));
+    const messages = json.messages || [];
+    const user = messages.find((m) => m.role === 'user')?.content || '';
+    const toolResults = messages.filter((m) => m.role === 'tool');
+    if (user.includes('TELEGRAM SHELL')) {
+      if (!toolResults.length) return toolCall(res, 'shell', { command: 'echo phone' });
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'shell done' } }], usage: { prompt_tokens: 3, completion_tokens: 1 } }));
+      return;
+    }
+    if (user.includes('TELEGRAM ASK')) {
+      if (!toolResults.length) return toolCall(res, 'ask_user', { question: 'Which flavor?', options: ['vanilla', 'chocolate'] });
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'answer was ' + toolResults[0].content } }], usage: { prompt_tokens: 3, completion_tokens: 1 } }));
+      return;
+    }
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }], usage: { prompt_tokens: 2, completion_tokens: 1 } }));
+  });
+
+  const updates = [];
+  const sent = [];
+  let updateId = 1;
+  const telegramServer = await listen(async (req, res) => {
+    const raw = await body(req).catch(() => '');
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname.endsWith('/getMe')) {
+      res.end(JSON.stringify({ ok: true, result: { id: 42, username: 'autohydra_test_bot', first_name: 'AutoHydra' } }));
+      return;
+    }
+    if (url.pathname.endsWith('/getUpdates')) {
+      res.end(JSON.stringify({ ok: true, result: updates.splice(0, updates.length) }));
+      return;
+    }
+    if (url.pathname.endsWith('/sendMessage')) {
+      const payload = JSON.parse(raw || '{}');
+      sent.push({ chatId: String(payload.chat_id), text: String(payload.text || '') });
+      res.end(JSON.stringify({ ok: true, result: { message_id: sent.length } }));
+      return;
+    }
+    res.writeHead(404);
+    res.end(JSON.stringify({ ok: false, description: 'not found' }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-telegram-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'workspaces'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+      PLATFORM_APPROVAL_TIMEOUT_MS: '30000',
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      TELEGRAM_API_BASE: `http://127.0.0.1:${telegramServer.address().port}`,
+      TELEGRAM_POLL_TIMEOUT_SECONDS: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => vmServer.close(resolve));
+    await new Promise((resolve) => modelServer.close(resolve));
+    await new Promise((resolve) => telegramServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${platformPort}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  const push = (text) => updates.push({ update_id: updateId++, message: { chat: { id: 555001 }, text } });
+  const heard = (pattern) => waitFor(async () => sent.find((entry) => pattern.test(entry.text)), 12000, `telegram message ${pattern}`);
+
+  const before = await fetchJson(`${base}/api/telegram`);
+  assert.equal(before.json.configured, false, JSON.stringify(before.json));
+  assert.equal(before.json.running, false);
+
+  // A token is validated with getMe before it is saved; the API never returns it.
+  const saved = await fetchJson(`${base}/api/telegram`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: '123456:test-token' }),
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal(saved.json.bot.username, 'autohydra_test_bot');
+  assert.equal(JSON.stringify(saved.json).includes('test-token'), false, 'the token is never returned');
+
+  const enabled = await fetchJson(`${base}/api/telegram`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert.equal(enabled.json.running, true, JSON.stringify(enabled.json));
+
+  // First /start pairs the chat, and only that chat is heard.
+  push('/start');
+  await heard(/Paired with this chat/);
+  const paired = (await fetchJson(`${base}/api/telegram`)).json;
+  assert.deepEqual(paired.chatIds, ['555001']);
+
+  const agent = await fetchJson(`${base}/api/agents`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'phone agent',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      scope: 'machine',
+      maxSteps: 4,
+    }),
+  });
+  assert.equal(agent.status, 201, JSON.stringify(agent.json));
+  const shellTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'phone shell', goal: 'TELEGRAM SHELL check', agentId: agent.json.agent.id }),
+  });
+  const askTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'phone ask', goal: 'TELEGRAM ASK check', agentId: agent.json.agent.id }),
+  });
+  assert.equal(shellTask.status, 201, JSON.stringify(shellTask.json));
+  assert.equal(askTask.status, 201, JSON.stringify(askTask.json));
+
+  // Newest task first: /run 2 is the shell task, /run 1 the brief task.
+  push('/tasks');
+  const taskList = await heard(/Tasks:/);
+  assert.match(taskList.text, /1\. phone ask/);
+  assert.match(taskList.text, /2\. phone shell/);
+
+  push('/run 2');
+  await heard(/Started "phone shell"/);
+  const approvalMessage = await heard(/Approval needed/);
+  assert.match(approvalMessage.text, /\/approve/, 'the chat is told how to approve');
+  const pending = await waitFor(async () => {
+    const runs = (await fetchJson(`${base}/api/state`)).json.runs;
+    const run = runs.find((entry) => entry.taskName === 'phone shell');
+    return run && run.status === 'waiting_approval' ? run : null;
+  }, 12000, 'telegram approval');
+  assert.equal(pending.pendingApproval.kind, 'shell');
+
+  push('/approve');
+  await heard(/Approved/);
+  const shellDone = await waitFor(async () => {
+    const runs = (await fetchJson(`${base}/api/state`)).json.runs;
+    const run = runs.find((entry) => entry.taskName === 'phone shell');
+    return run && run.status === 'completed' ? run : null;
+  }, 12000, 'telegram shell run');
+  const shellRun = (await fetchJson(`${base}/api/runs/${shellDone.id}`)).json.run;
+  assert.equal(shellRun.trigger, 'telegram');
+  assert.equal(shellRun.output, 'shell done');
+  assert.ok(shellRun.steps.some((step) => step.type === 'tool' && step.result?.stdout?.includes('phone')));
+
+  // A brief is pushed to the chat; a plain text reply answers it.
+  push('/run 1');
+  await heard(/Started "phone ask"/);
+  const question = await heard(/Which flavor\?/);
+  assert.match(question.text, /Reply with the answer/, 'the chat is told how to answer');
+  push('chocolate');
+  await heard(/Answer sent to "phone ask"/);
+  const askDone = await waitFor(async () => {
+    const runs = (await fetchJson(`${base}/api/state`)).json.runs;
+    const run = runs.find((entry) => entry.taskName === 'phone ask');
+    return run && run.status === 'completed' ? run : null;
+  }, 12000, 'telegram brief run');
+  const askRun = (await fetchJson(`${base}/api/runs/${askDone.id}`)).json.run;
+  assert.match(askRun.output, /answer was .*chocolate/);
+  await heard(/Run "phone ask" completed/);
+
+  push('/status');
+  const idle = await heard(/No run is active/);
+  assert.match(idle.text, /No run is active/);
+
+  // Unpaired chats are ignored, so an unknown phone cannot drive this platform.
+  updates.push({ update_id: updateId++, message: { chat: { id: 999000 }, text: '/run 1' } });
+  await sleep(400);
+  assert.equal(sent.some((entry) => entry.chatId === '999000'), false, 'an unpaired chat is ignored');
+});
+
 test('connectors: vault encrypts secrets at rest and round-trips', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-vault-'));
   try {

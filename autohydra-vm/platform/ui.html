@@ -347,6 +347,23 @@
   </section>
 
   <section class="card" style="margin-top:14px">
+    <h2>Telegram <span class="spacer"></span><span class="tiny muted" id="tg-state"></span></h2>
+    <div class="body">
+      <div class="hint">Bring your own bot: create one with <strong>@BotFather</strong>, paste its token here, then send <code>/start</code> to the bot from your phone. AutoHydra polls Telegram from this computer, so no new port is opened. Approvals and briefs are pushed to the paired chat.</div>
+      <div class="field"><label for="tg-token">Bot token</label>
+        <div class="inline">
+          <input id="tg-token" type="password" autocomplete="off" placeholder="123456789:ABC…" />
+          <button id="tg-save">Save</button>
+          <button id="tg-enable">Enable</button>
+          <button id="tg-test">Send test</button>
+        </div>
+      </div>
+      <div class="field"><label for="tg-chats">Paired chat ids <span class="tiny muted">(comma separated; leave empty and the first /start pairs)</span></label><input id="tg-chats" spellcheck="false" placeholder="e.g. 123456789" /></div>
+      <div class="hint" id="tg-note"></div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
     <h2>How defaults apply</h2>
     <div class="body">
       <div class="provider"><div class="prow"><span class="pname">New agents</span></div><div class="pmeta">Start with this route, model and effort. You can still override them per agent.</div></div>
@@ -846,7 +863,7 @@ async function decideApproval(approved) {
 async function refreshState() {
   try {
     state = await api('/api/state');
-    renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderProfiles(); renderRuns(); renderOptions();
+    renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram();
   } catch (e) {
     $('vm-text').textContent = 'platform unreachable';
     $('vm-dot').className = 'dot off';
@@ -1059,6 +1076,38 @@ async function refreshOptionModels() {
     button.disabled = false;
   }
 }
+
+/* ------------------------------- telegram ------------------------------- */
+
+function renderTelegram() {
+  const label = $('tg-state');
+  if (!label) return;
+  const tg = state?.telegram || {};
+  const paired = (tg.chatIds || []).length;
+  label.textContent = tg.error
+    ? tg.error
+    : !tg.configured
+      ? 'no token yet'
+      : tg.running
+        ? `listening${paired ? ` · ${paired} chat${paired === 1 ? '' : 's'}` : ' · not paired'}`
+        : (tg.enabled ? 'starting…' : 'off');
+  const chats = $('tg-chats');
+  if (chats && document.activeElement !== chats) chats.value = (tg.chatIds || []).join(', ');
+  const enable = $('tg-enable');
+  if (enable) enable.textContent = tg.enabled ? 'Disable' : 'Enable';
+  $('tg-note').textContent = tg.configured
+    ? `${tg.bot?.username ? '@' + tg.bot.username + ' · ' : ''}${tg.tokenSource === 'env' ? 'token from TELEGRAM_BOT_TOKEN' : 'token saved — /tasks, /run 1, /status, /approve, /deny, /cancel'}`
+    : 'No token yet. The bot only talks to chats you pair.';
+}
+
+async function telegramAction(body, message) {
+  try {
+    await api('/api/telegram', { method: 'POST', body: JSON.stringify(body) });
+    if (message) toast(message);
+    await refreshState();
+  } catch (error) { toast(error.message); }
+}
+
 
 /* ------------------------------- runtime -------------------------------- */
 
@@ -2041,6 +2090,24 @@ $('c-type').addEventListener('change', renderConnectorFields);
 $('c-add').addEventListener('click', addConnection);
 $('connections').addEventListener('click', connectionAction);
 $('o-refresh').addEventListener('click', refreshOptionModels);
+$('tg-save').addEventListener('click', async () => {
+  const token = $('tg-token').value.trim();
+  if (!token) { toast('Paste a bot token first.'); return; }
+  await telegramAction({ token }, 'Telegram token saved.');
+  $('tg-token').value = '';
+});
+$('tg-enable').addEventListener('click', () => {
+  const enabled = !state?.telegram?.enabled;
+  telegramAction({ enabled }, enabled ? 'Telegram is starting.' : 'Telegram paused.');
+});
+$('tg-chats').addEventListener('change', () => telegramAction({ chatIds: $('tg-chats').value }, 'Chat ids saved.'));
+$('tg-chats').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); event.target.blur(); } });
+$('tg-test').addEventListener('click', async () => {
+  try {
+    const res = await api('/api/telegram/test', { method: 'POST' });
+    toast(`Test sent to ${res.sent} chat${res.sent === 1 ? '' : 's'}.`);
+  } catch (error) { toast(error.message); }
+});
 $('adv-refresh').addEventListener('click', refreshOllamaNow);
 $('adv-rec').addEventListener('click', advisorAction);
 $('adv-list').addEventListener('click', advisorAction);
