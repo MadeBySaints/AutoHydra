@@ -265,7 +265,16 @@ rather than trusting them.
 - **The old workspace** `C:\Users\hunsi\Desktop\Starnet Test Freebuff` is a fallback copy. Do not
   launch it; do not delete it without the user asking.
 
-## 9. Doc maintenance
+## 9. Version control
+
+The repository is `github.com/MadeBySaints/AutoHydra` (private). `main` holds the initial import
+of the 0.1.0 workspace; feature work goes on branches (`feature/agent-profiles` added the profile
+catalog). `.gitignore` excludes `platform/data/`, `workspaces/`, `desktop/dist/`, `desktop/logs/`,
+`backups/`, `node_modules/`, `.freebuff/`, `AutoHydra.lnk` and every `.env`; never `git add -f`
+one of those. `.gitattributes` keeps `*.sh` at LF so the Docker entrypoint survives a fresh
+clone on Windows.
+
+## 10. Doc maintenance
 
 This file, `index.md` and `agents.md` are the project's memory (rule **R1** in `agents.md`).
 When you change a mechanism, endpoint, schema, env var or workaround described above, update the

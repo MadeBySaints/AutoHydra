@@ -29,7 +29,10 @@ them accurate. Never describe work as done in these files before it is verified.
 3. `wiki.md` for the subsystem you are touching, especially "Known quirks".
 4. `handoff.md` only for historical state from the rename — it is not authoritative.
 
-This folder has no git repository. There is no diff or blame to fall back on: read the code.
+This folder is a git repository (`MadeBySaints/AutoHydra`, private). `main` holds the baseline
+import; feature work goes on branches. Runtime data, build output, `backups/` and every `.env`
+are gitignored — never force-add them. Still read the code: the history starts at the import, so
+`git log` explains changes made after it, not the design.
 
 ## R3 — Never expose secrets
 
