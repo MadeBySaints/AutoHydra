@@ -1,0 +1,340 @@
+# AutoHydra — a virtual computer you can watch and automate
+
+A real Linux desktop in a container: Debian + XFCE at 1440×900, with Chromium, a terminal,
+Thunar and the usual desktop apps. You watch it in the AutoHydra desktop window (a browser
+URL still works too); an agent (or a script) drives it with screenshots, mouse, keyboard and
+a shell.
+
+On top of it sits AutoHydra, a small automation platform: agents with their own model and scope,
+workspaces with read-only reference directories, durable runs with a step log, a scheduler,
+and a choice of model — local Ollama, Claude, or Codex. The desktop itself needs no account;
+the cloud providers are optional.
+
+> **Name:** AutoHydra is the product name. All application identifiers are now
+> `autohydra-vm` (folder, image, container, volume), the `autohydra_vm` MCP server and the
+> `vm_*` tools. The external StarNet integration lives separately under `integrations/starnet/`
+> and intentionally keeps its `STARNET_*` API names.
+
+```
+┌─ your Windows machine ─────────────────────────────┐
+│  app/browser ─► 127.0.0.1:8790  (viewer, starts VNC) │
+│  agent    ──► 127.0.0.1:8790  (HTTP control API)    │
+│                    │ docker exec                    │
+│  ┌─ container: autohydra-vm ───────────────────────┐  │
+│  │ Xvfb :1 → XFCE (x11vnc/noVNC on demand)        │  │
+│  │ xdotool · ImageMagick · bash · chromium       │  │
+│  └───────────────────────────────────────────────┘  │
+└────────────────────────────────────────────────────┘
+```
+
+## Desktop app
+
+Open the `AutoHydra` shortcut on your Desktop, or `AutoHydra.cmd` in the project root, to run the
+dashboard in a native window. The desktop shell starts the VM control API and the platform on
+loopback if they are not already running, and stops only the services it started when you close
+it. Links to the virtual desktop open in a second app window instead of a browser tab.
+
+If the window reports that a service is not answering, development logs are in
+`autohydra-vm/desktop/logs/`; a packaged build logs to `%APPDATA%\AutoHydra\logs`. The browser URLs
+below still work when `start.sh` is running.
+
+## Build for testing
+
+From the project root:
+
+```bat
+build-desktop.cmd
+```
+
+This builds the portable `autohydra-vm/desktop/dist/AutoHydra.exe` and the per-user installer
+`autohydra-vm/desktop/dist/AutoHydra-Setup-<version>.exe`, and refreshes the `AutoHydra` shortcut
+on the Desktop and in the project folder (pointing at the portable build). Install the setup
+exe for the versioned install; run it silently with `/S`. Rebuild after each finished section,
+then open the shortcut. The packaged app keeps its state in `%APPDATA%\AutoHydra\data` and its default
+workspaces in `Documents\AutoHydra\workspaces`; the development data and secrets under
+`autohydra-vm/platform/data` are not packaged.
+
+The equivalent commands are `npm run dist` (portable executable) and `npm run pack` (unpacked
+directory for faster inspection) inside `autohydra-vm/desktop`.
+
+## Start
+
+Docker Desktop must be running.
+
+```bash
+bash autohydra-vm/start.sh
+```
+
+Run the platform without the desktop (no Docker, maximum RAM/VRAM for a local model):
+
+```bash
+bash autohydra-vm/start.sh --no-vm
+```
+
+First run builds the image (a few minutes, ~2 GB). After that it starts the container and
+the control API on `127.0.0.1:8790`. The live viewer is lazy: `x11vnc` and `websockify`
+start when you first open the viewer page and then stay available until the container stops.
+The noVNC bell is muted.
+
+- Viewer: <http://127.0.0.1:8790> (starts noVNC on first open, shows the screen)
+- Direct noVNC: <http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale&bell=off>
+  (available after the viewer page has started it once)
+
+Stop the container with `docker stop autohydra-vm`; start it again with `docker start autohydra-vm`
+(the API process is separate). The desktop's home directory lives in the `autohydra-vm-home`
+volume, so files survive restarts. `docker rm -f autohydra-vm` replaces the container;
+`docker volume rm autohydra-vm-home` wipes the disk.
+
+## HTTP control API
+
+Everything is bound to loopback. There is no auth: it is a local sandbox, not a service.
+
+| Method | Path | Body | What it does |
+| --- | --- | --- | --- |
+| GET | `/health` | – | container + noVNC status, viewer URL |
+| GET | `/screenshot.png?width=1024` | – | PNG of the whole screen |
+| POST | `/click` | `{x, y, button?, click_count?}` | move pointer and click |
+| POST | `/type` | `{text, press_enter?}` | type real key events |
+| POST | `/key` | `{keys: "ctrl+l"}` | press a key or chord |
+| POST | `/scroll` | `{amount, x?, y?}` | mouse wheel; negative scrolls up |
+| POST | `/open` | `{url}` | open a URL in Chromium |
+| POST | `/shell` | `{command, timeout_seconds?}` | `bash -lc` inside the VM |
+
+Example — open a page and take a look:
+
+```bash
+curl -s -X POST 127.0.0.1:8790/open -H 'content-type: application/json' \
+  -d '{"url":"https://example.com"}'
+curl -s 127.0.0.1:8790/screenshot.png -o shot.png
+```
+
+`/shell` runs as user `autohydra`, who has passwordless sudo, so `sudo apt-get install …`
+works. The VM has no host mounts and no access to the workspace.
+
+## MCP tools (Freebuff drives it)
+
+`autohydra-vm` is registered in `.agents/mcp.json`. Tools:
+
+| Tool | Use |
+| --- | --- |
+| `vm_status` | is it up, where to watch it |
+| `vm_screenshot` | see the screen before acting |
+| `vm_click` / `vm_type` / `vm_key` / `vm_scroll` | real input |
+| `vm_shell` | files, packages, CLI tools |
+| `vm_open` | launch a URL in Chromium |
+
+The MCP server is a thin client of the control API, so the API must be running
+(`start.sh` runs it in the foreground). Set `VM_API_URL` if you move the API.
+
+Typical loop: `vm_status` → `vm_screenshot` → `vm_click` on what you saw → `vm_type` →
+`vm_screenshot` again to confirm.
+
+## Platform (agents, workspaces, tasks, runs)
+
+`start.sh` also launches the control plane at <http://127.0.0.1:8791>.
+
+An **agent** is a name + instructions + model + scope. A **task** is a goal that runs as an
+agent. A **workspace** is a real host directory; agents see it as `/workspace` (writable) plus
+any number of `/context/<name>` read-only directories.
+
+| Scope | Tools | Edits |
+| --- | --- | --- |
+| **Workspace** | file tools + shell | File tools are confined to `/workspace` with realpath checks. Shell runs in a reused Docker container whose only host mounts are the workspace (rw) and context dirs (ro). |
+| **Machine** | file tools + shell on the host | Reads are free. Every shell command and every write outside `/workspace` pauses the run for Approve/Deny in the UI. |
+| **Legacy VM** (tasks with no agent) | VM shell + GUI | Original behaviour, kept so existing tasks keep working. |
+
+GUI tools (`open_url`, `click`, `type_text`, `key`, `screenshot`) always target the desktop VM.
+
+### Default model (Options tab)
+
+The header’s **Options** tab sets the default **route**, **model** and **effort**. New agents and
+custom tasks inherit them; existing agents keep their pinned choice. You can still override the
+route, model and effort on any agent.
+
+- **Route** is the provider: Local LLM (Ollama), Claude, or Codex.
+- **Model** is the provider’s model id. Codex may be left blank to use its configured model.
+  The Local LLM card lists every model Ollama reports (native `/api/tags`, falling back to
+  `/v1/models`); click a model chip to use it as the default.
+- **Effort** is `auto` (send nothing), `low`, `medium`, or `high`. It maps to Ollama’s `think`
+  level, Claude’s `output_config.effort`, and Codex’s `model_reasoning_effort`. If a model
+  rejects the effort value, the run retries at the model default and records a note.
+
+#### Local model advisor
+
+The Options tab reads this computer’s CPU, RAM, GPU/VRAM and the free space on the models
+folder, then recommends an Ollama model that fits. Ranking prefers a model that fits entirely in
+VRAM, supports tool calling (agents cannot act without it), and is already installed; the
+alternatives list keeps at least one model available to download.
+
+- **Refresh models** asks the running Ollama server for its model list again, so a model pulled
+  from another terminal appears without restarting AutoHydra.
+- **Download** streams `ollama pull` for the chosen model. Set **Models folder** to choose where
+  it is stored. If the folder differs from the one Ollama is serving, AutoHydra restarts Ollama
+  with `OLLAMA_MODELS` pointing there after you confirm; models in the old folder are not listed
+  until you switch back.
+- **Restart Ollama** stops the `ollama serve` process (not `ollama run` clients) and starts a new
+  one with the chosen models folder and `OLLAMA_CONTEXT_LENGTH` (8k–128k). That is the server
+  default; agents still ask for their own per-run `num_ctx`. A restart is refused while a local
+  run is active. The Ollama tray app closes because AutoHydra starts and owns its own server.
+
+### Agents and workspaces
+
+- Create a workspace first. The folder can be anywhere on the host; leave the path blank to
+  use `autohydra-vm/workspaces/<name>` (gitignored, created on demand).
+- Add read-only context dirs with **+ add folder…**: the desktop app opens the native folder
+  dialog, and the dashboard in a browser shows a folder browser. They must be outside the
+  workspace; they are mounted read-only in the sandbox and are readable through
+  `/context/<name>/...`.
+- Create an agent, pick a route/model and effort, then choose a scope and workspace.
+- Tasks pick an agent. The agent's model and scope apply at run time, so editing an agent
+  changes its next run.
+
+### Connectors
+
+The **Connectors** tab adds bring-your-own connections. Credentials are stored in
+`platform/data/connections.enc` (AES-256-GCM); the desktop app wraps the key with the OS
+keychain through Electron `safeStorage`, and a directly-started platform uses `vault.key` with
+owner-only permissions. Secrets are never returned by the API and are redacted from run logs.
+
+| Connector | Auth | Tools |
+| --- | --- | --- |
+| GitHub | personal access token | list repos, list issues, read issue, list PRs, read file |
+| Linear | personal API key | list/search issues, read issue, list projects |
+| Jira + Confluence | site URL + email + API token | JQL search, read issue, list projects, Confluence search/read |
+| Notion | internal integration token | search, read page, query database |
+| Gmail | address + app password (IMAP) | list messages, read message |
+| Google Calendar | secret iCal address | list upcoming events, search events |
+| RSS / Atom | feed URL | list items, search items |
+| Postgres | connection string | read-only SQL, list tables (runs in a read-only transaction) |
+| Google Drive | your own Google OAuth client | search, list folder, read/export text |
+| OneDrive | your own Microsoft Entra app | search, list folder, read text |
+| MCP server | command + environment (token) | every tool the server advertises |
+
+Every built-in connector is read-only: there are no send, write or delete tools. MCP tools can
+act outside that boundary, so each MCP tool call pauses for Approve/Deny unless you approve all
+for the run. Connections apply to local and Claude runs (Codex has its own MCP support).
+
+**OAuth setup.** Google Drive needs a Google Cloud project with the Drive API enabled and an
+OAuth client of type *Desktop app*; paste its client ID and secret. OneDrive needs an Entra app
+registration with a *Mobile and desktop applications* redirect URI
+`http://localhost:53682/callback` and delegated `Files.Read` permission; paste the client ID
+(and a secret only if the app requires one). Press **authorize**; sign-in happens in your
+browser and the loopback callback stores the refresh token encrypted. AutoHydra ships no
+OAuth client of its own.
+
+**Gmail** uses IMAP with a 16-character app password (2-Step Verification required; IMAP must be
+enabled in Gmail). Advanced Protection and some Workspace tenants block app passwords.
+
+**MCP** connections run the command you provide over stdio inside the platform process (on
+Windows through `cmd.exe` for `npx`/`.cmd` shims). The environment field is where vendor tokens
+go; it is encrypted with the other secrets. Press **test** after adding or changing a server to
+rediscover its tools.
+
+### One at a time (VRAM guard)
+
+The header toggle **one at a time** (default on) queues runs instead of starting them
+concurrently. A queued run shows `queued`, starts automatically when the active run finishes,
+and can be cancelled while queued. Turn it off if you want overlapping runs; turn it on before
+loading two different models on a small GPU.
+
+Local runs use Ollama's native `/api/chat` (not the OpenAI-compatible `/v1` shim), with
+`options.num_ctx` from the agent (default 32768) and `keep_alive: 30m`. That is the mechanism
+AutoHydra uses: `/v1` pins Ollama to its server default (usually 4096) and silently truncates
+agent prompts, while the native wire asks for the larger window and keeps the model warm
+between queued runs. Lower an agent's context if a 20B model does not fit with its KV cache.
+
+### Why AutoHydra can run gpt-oss:20b
+
+AutoHydra is a host-native Tauri + Node sidecar: providers are adapters, each agent is pinned to
+a model in its dossier, and the app itself does not hold a Docker VM. Its Ollama adapter speaks
+`/api/chat` with a context ladder. Here the platform is also host-native; only the optional
+desktop VM and the workspace sandbox are containers. `bash autohydra-vm/start.sh --no-vm` runs the
+platform, file tools and machine-scope host shell without starting the desktop at all, leaving
+the RAM and VRAM to Ollama.
+
+Pick the model per agent:
+
+| Provider | Auth | Notes |
+| --- | --- | --- |
+| **Local LLM** | none | Ollama (default `qwen3:4b`). Native `/api/chat` with a real context window. Free. |
+| **Claude** | Anthropic API key | Paste it under Models → Claude. Saved locally in `platform/data/secrets.json` (gitignored) or set `ANTHROPIC_API_KEY`. A Claude subscription is not an API key. |
+| **Codex** | `codex login` | Runs the installed Codex CLI. Workspace-scope Codex uses Codex's own workspace-write sandbox; machine-scope Codex stays VM-only. No API key. |
+
+Keys are never returned by the API, API calls stay on loopback, and tool output is redacted
+for saved keys before it reaches the run log.
+
+### Platform API
+
+| Method | Path | |
+| --- | --- | --- |
+| GET | `/api/state` | tasks, runs, agents, workspaces, settings, VM status |
+| GET/PATCH | `/api/settings` | `{serializeRuns, defaultRoute, defaultModel, defaultEffort}` |
+| GET | `/api/providers` | provider health, key presence, models |
+| POST | `/api/providers/test` | list models / Codex status |
+| POST | `/api/providers/anthropic` | save or clear the Claude key |
+| GET | `/api/ollama` | hardware, Ollama models, recommendation, download progress |
+| POST | `/api/ollama/refresh` | re-read Ollama models and hardware |
+| POST | `/api/ollama/restart` | `{modelsDir, contextLength}` — restart the server |
+| POST | `/api/ollama/pull` | `{model, modelsDir, contextLength, restart}` — download |
+| GET | `/api/ollama/pull` | current download progress |
+| GET/POST | `/api/workspaces` | list / create |
+| PATCH/DELETE | `/api/workspaces/:id` | edit / remove (files are untouched) |
+| GET/POST | `/api/agents` | list / create |
+| PATCH/DELETE | `/api/agents/:id` | edit / remove |
+| GET/POST | `/api/tasks` | list / create |
+| PATCH/DELETE | `/api/tasks/:id` | edit / remove |
+| POST | `/api/tasks/:id/run` | queue or start a run |
+| GET | `/api/runs/:id` | full run with steps and any pending approval |
+| POST | `/api/runs/:id/cancel` | cancel queued/running |
+| POST | `/api/runs/:id/approval` | `{approve, all}` for a waiting run |
+| GET | `/api/connectors` | connector catalog and configured connections (no secrets) |
+| POST | `/api/connections` | `{type, name, fields}` — add a connection |
+| POST | `/api/connections/:id/test` | check credentials and list tools |
+| POST | `/api/connections/:id/oauth/start` | begin Drive/OneDrive authorization |
+| DELETE | `/api/connections/:id` | remove a connection and its credentials |
+
+Data lives in `platform/data/` (gitignored): `platform.json`, `secrets.json`,
+`connections.enc` (encrypted connector credentials), `ollama.log` (server output after a
+restart), and `runs/` for screenshots. Default workspaces live in `autohydra-vm/workspaces/` (also gitignored).
+
+Offline tests (fake VM, fake local model, fake Claude — no spend):
+
+```bash
+node --test autohydra-vm/platform/test.mjs
+```
+
+## Honest limits
+
+- **Not a security boundary.** Containers share the host kernel. This is isolation for
+  convenience, not for running hostile code. Do not point it at untrusted downloads.
+- One desktop, 1440×900, no GPU, no audio, no clipboard bridge.
+- The container has network access (that is how Chromium works); it does not see your files.
+- Chromium runs with `--no-sandbox` because the container lacks the privileges the setuid
+  sandbox needs. Fine for a local sandbox, not for browsing attacker-controlled pages.
+- Docker Desktop must be running for the desktop and for workspace-scope shell; `--no-vm`
+  skips the desktop, but a workspace shell still needs the image. File tools and machine-scope
+  host shell work without Docker.
+- One run at a time is the default VRAM guard, not a hard limit: turn it off to overlap.
+  Local text models cannot see screenshots; they verify through the shell instead. Images are
+  recorded for you in the run log.
+- Workspace confinement is enforced for file tools and the sandbox mount. The sandbox
+  container's root filesystem and `/tmp` are writable but ephemeral; only `/workspace` and the
+  context mounts touch the host.
+- Machine scope is real host access. Approvals are a guard, not a sandbox; read the command
+  before approving. Secrets are redacted from tool output, but do not ask an agent to print
+  credentials.
+- Read-only context is enforced by mount flags and file-tool checks; symlinks that escape a
+  root are rejected.
+- Codex workspace agents use Codex's own workspace-write sandbox; machine-scope Codex is
+  VM-only. Codex host file edits appear as `file_change` notes rather than file-tool steps.
+- Docker Desktop's WSL2 VM reserves host RAM. `--no-vm` plus a machine-scope agent is the
+  lowest-memory path; cap WSL memory in `.wslconfig` if a 20B model must fit alongside the VM.
+- Claude keys are stored in a local file (mode 0600 where the OS honours it). Prefer the
+  `ANTHROPIC_API_KEY` environment variable if you do not want a key on disk.
+- Connector credentials are encrypted at rest, but the platform process can decrypt them while
+  it runs. Treat the Windows account as the trust boundary. OAuth refresh tokens inherit the
+  provider's own limits: Google testing apps expire refresh tokens after 7 days and cap
+  unverified apps at 100 users, so publish/verify the OAuth app for long-lived use.
+- Gmail app passwords are account-wide and only as safe as the Windows account. Revoke them in
+  Google Account settings when a connection is no longer needed. Drive access is read-only but
+  covers everything the Google account can see in Drive, including shared files.
