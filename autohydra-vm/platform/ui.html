@@ -191,6 +191,14 @@
     </section>
 
     <section class="card">
+      <h2>Agent profiles <span class="spacer"></span><span class="tiny muted">prefills a new agent · nothing is saved</span></h2>
+      <div class="body" style="padding-bottom:0">
+        <input id="profile-filter" placeholder="Filter: email, game, audio, docs…" spellcheck="false" />
+      </div>
+      <div id="profiles"><div class="empty">loading…</div></div>
+    </section>
+
+    <section class="card">
       <h2>New task</h2>
       <div class="body">
         <form id="new-task">
@@ -393,6 +401,7 @@ let detail = null;
 let toastTimer = null;
 let modalKind = null;
 let modalId = null;
+let modalProfile = null;
 
 function toast(message) {
   const el = $('toast');
@@ -462,6 +471,31 @@ function renderWorkspaces() {
         <button class="ghost tiny danger" data-ws-act="delete">delete</button>
       </div>
     </div>`).join('');
+}
+
+function renderProfiles() {
+  const el = $('profiles');
+  if (!el) return;
+  const list = state?.profiles || [];
+  if (!list.length) { el.innerHTML = '<div class="empty">no profiles available</div>'; return; }
+  const query = String($('profile-filter')?.value || '').trim().toLowerCase();
+  const shown = query
+    ? list.filter((p) => [p.name, p.category, p.summary, (p.tags || []).join(' ')].join(' ').toLowerCase().includes(query))
+    : list;
+  el.innerHTML = shown.length ? shown.map((p) => `
+    <div class="item">
+      <div class="top">
+        <span class="name">${esc(p.icon || '•')} ${esc(p.name)}</span>
+        <span class="badge">${esc(p.category)}</span>
+      </div>
+      <div class="meta">${esc(p.summary)}</div>
+      <div class="actions">
+        <span class="tag">${esc(p.scope)}</span>
+        ${(p.tags || []).slice(0, 3).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
+        <span class="spacer" style="flex:1"></span>
+        <button class="ghost tiny" data-profile-use="${esc(p.id)}">use</button>
+      </div>
+    </div>`).join('') : '<div class="empty">no profile matches that filter</div>';
 }
 
 function renderAgents() {
@@ -678,7 +712,7 @@ async function decideApproval(approved) {
 async function refreshState() {
   try {
     state = await api('/api/state');
-    renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderRuns(); renderOptions();
+    renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderProfiles(); renderRuns(); renderOptions();
   } catch (e) {
     $('vm-text').textContent = 'platform unreachable';
     $('vm-dot').className = 'dot off';
@@ -1243,9 +1277,10 @@ async function connectionAction(event) {
 
 /* ------------------------------- modals --------------------------------- */
 
-function openModal(kind, id = null) {
+function openModal(kind, id = null, profileId = null) {
   modalKind = kind;
   modalId = id;
+  modalProfile = id ? null : profileId;
   const isAgent = kind === 'agent';
   $('modal-title').textContent = `${id ? 'Edit' : 'New'} ${isAgent ? 'agent' : 'workspace'}`;
   $('modal').hidden = false;
@@ -1256,18 +1291,25 @@ function closeModal() {
   $('modal').hidden = true;
   modalKind = null;
   modalId = null;
+  modalProfile = null;
 }
 
 function renderAgentForm(id) {
   const settings = state?.settings || {};
   const defaultRoute = settings.defaultRoute || 'local';
   const defaultModel = settings.defaultModel || providers?.defaults?.[defaultRoute]?.model || 'qwen3:4b';
+  const profile = id ? null : (state?.profiles || []).find((p) => p.id === modalProfile) || null;
   const a = (state?.agents || []).find((x) => x.id === id) || {
-    name: '', instructions: '', provider: defaultRoute, model: defaultModel, effort: settings.defaultEffort || 'auto',
-    scope: 'workspace', workspaceId: (state?.workspaces || [])[0]?.id || '', contextTokens: 32768, maxSteps: 12,
+    name: profile?.name || '', instructions: profile?.instructions || '', provider: defaultRoute, model: defaultModel,
+    effort: profile?.effort || settings.defaultEffort || 'auto',
+    scope: profile?.scope || 'workspace', workspaceId: (state?.workspaces || [])[0]?.id || '',
+    contextTokens: profile?.contextTokens || 32768, maxSteps: profile?.maxSteps || 12,
   };
+  const profileNote = profile
+    ? `<div class="hint" style="margin:0 0 10px">Prefilled from the <strong>${esc(profile.name)}</strong> profile. Nothing is created until you press Save.</div>`
+    : '';
   const wsOptions = (state?.workspaces || []).map((w) => `<option value="${esc(w.id)}" ${w.id === a.workspaceId ? 'selected' : ''}>${esc(w.name)}</option>`).join('');
-  $('modal-body').innerHTML = `
+  $('modal-body').innerHTML = `${profileNote}
     <div class="field"><label for="a-name">Name</label><input id="a-name" value="${esc(a.name)}" placeholder="e.g. Docs editor" /></div>
     <div class="field"><label for="a-instructions">Instructions</label><textarea id="a-instructions" rows="3" placeholder="Project rules, tone, what to avoid…">${esc(a.instructions || '')}</textarea></div>
     <div class="row">
@@ -1498,6 +1540,9 @@ document.addEventListener('click', (event) => {
   const run = event.target.closest('.run');
   if (run) { selected = run.dataset.id; refreshDetail(); }
 
+  const profileBtn = event.target.closest('[data-profile-use]');
+  if (profileBtn) { openModal('agent', null, profileBtn.dataset.profileUse); return; }
+
   const agentBtn = event.target.closest('[data-agent-act]');
   if (agentBtn) {
     const id = agentBtn.closest('.item').dataset.id;
@@ -1536,6 +1581,7 @@ $('new-task').addEventListener('submit', createTask);
 $('f-agent').addEventListener('change', syncTaskModelFields);
 $('f-provider').addEventListener('change', applyProviderDefaults);
 $('new-agent').addEventListener('click', () => openModal('agent'));
+$('profile-filter').addEventListener('input', renderProfiles);
 $('new-workspace').addEventListener('click', () => openModal('workspace'));
 $('modal-close').addEventListener('click', closeModal);
 $('modal-cancel').addEventListener('click', closeModal);
