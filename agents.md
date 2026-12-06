@@ -109,6 +109,9 @@ writing into the user's real store. The tests already do this; follow their lead
   **requires** a workspace; both scopes require a model unless the provider is `codex`.
 - Instructions are capped at 12,000 characters, `contextTokens` 4096–131072, `maxSteps` 1–40.
 - Tasks inherit the agent's provider/model/effort; agentless tasks are the legacy VM path.
+- Chat is per agent and is talk only: `GET|POST|DELETE /api/agents/:id/chat` keeps one conversation
+  per agent in `store.data.chats` (last 40 messages) and attaches **no tools**, so chat can never
+  act on the machine. Do not route chat through `startRun()` or give it the run tool set.
 - GUI tools (`open_url`, `click`, `type_text`, `key`, `screenshot`) always target the desktop
   VM, regardless of agent scope. Do not repurpose them for host work.
 - Never seed, auto-create or "activate" agents. The built-in catalog is
