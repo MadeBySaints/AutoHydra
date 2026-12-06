@@ -1357,3 +1357,213 @@ test('connectors: API stores a connection and its tool runs in a task', async (t
   assert.equal(deleted.status, 200);
   assert.equal((await fetchJson(`${base}/api/connectors`)).json.connections.length, 0);
 });
+test('night shift: a run caps itself when its token or time leash is spent', async (t) => {
+  const vmServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/health') {
+      res.end(JSON.stringify({ ok: true, container_running: true }));
+      return;
+    }
+    await body(req);
+    res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: 'leash\n', stderr: '' }));
+  });
+
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const json = JSON.parse(await body(req));
+    const user = (json.messages || []).find((m) => m.role === 'user')?.content || '';
+    if (user.includes('LEASH SLOW')) {
+      // Still "thinking" when the wall-clock leash fires.
+      await sleep(1200);
+      res.end(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: 'slow done' } }],
+        usage: { prompt_tokens: 2, completion_tokens: 1 },
+      }));
+      return;
+    }
+    // A model that would keep calling tools forever without a leash.
+    res.end(JSON.stringify({
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'call_leash', type: 'function', function: { name: 'shell', arguments: JSON.stringify({ command: 'echo step' }) } }],
+        },
+      }],
+      usage: { prompt_tokens: 5, completion_tokens: 1 },
+    }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-leash-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'workspaces'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+      PLATFORM_APPROVAL_TIMEOUT_MS: '30000',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => vmServer.close(resolve));
+    await new Promise((resolve) => modelServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${platformPort}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  const started = await fetchJson(`${base}/api/runs`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      goal: 'LEASH TOKENS check',
+      provider: 'local',
+      model: 'fake-local',
+      maxSteps: 20,
+      leash: { tokens: 12 },
+    }),
+  });
+  assert.equal(started.status, 202, JSON.stringify(started.json));
+  assert.equal(started.json.leash.tokens, 12);
+
+  const tokenDone = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${started.json.run_id}`);
+    return got.json.run && ['completed', 'failed', 'cancelled', 'capped'].includes(got.json.run.status) ? got.json.run : null;
+  }, 20000, 'token leash run');
+  assert.equal(tokenDone.status, 'capped', JSON.stringify(tokenDone));
+  assert.equal(tokenDone.leash.hit, 'tokens');
+  assert.match(tokenDone.error, /Night Shift leash reached \(12 tokens\)/);
+  assert.ok(
+    tokenDone.steps.some((step) => step.type === 'notice' && /leash reached/.test(step.text || '')),
+    JSON.stringify(tokenDone.steps),
+  );
+  // It stopped mid-loop instead of spending all 20 steps.
+  assert.ok(tokenDone.steps.filter((step) => step.type === 'tool').length < 20, 'leash stopped the loop');
+
+  // The ephemeral CLI task is removed when its run ends.
+  const afterState = await fetchJson(`${base}/api/state`);
+  assert.equal(afterState.json.tasks.some((task) => task.id === started.json.task_id), false, 'one-shot task removed');
+  assert.equal(afterState.json.runs.find((run) => run.id === tokenDone.id).leash.hit, 'tokens');
+
+  const slow = await fetchJson(`${base}/api/runs`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      goal: 'LEASH SLOW check',
+      provider: 'local',
+      model: 'fake-local',
+      leash: { minutes: 0.01 },
+    }),
+  });
+  assert.equal(slow.status, 202, JSON.stringify(slow.json));
+  const slowDone = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${slow.json.run_id}`);
+    return got.json.run && ['completed', 'failed', 'cancelled', 'capped'].includes(got.json.run.status) ? got.json.run : null;
+  }, 20000, 'time leash run');
+  assert.equal(slowDone.status, 'capped', JSON.stringify(slowDone));
+  assert.equal(slowDone.leash.hit, 'time');
+  assert.match(slowDone.error, /Night Shift leash reached \(0\.01 minutes\)/);
+});
+
+test('cli: hydra -p starts a one-shot run, reports it and maps exit codes', async (t) => {
+  const vmServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/health') {
+      res.end(JSON.stringify({ ok: true, container_running: true }));
+      return;
+    }
+    await body(req);
+    res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: 'cli\n', stderr: '' }));
+  });
+
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    await body(req);
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'CLI done' } }],
+      usage: { prompt_tokens: 2, completion_tokens: 1 },
+    }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-cli-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'workspaces'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => vmServer.close(resolve));
+    await new Promise((resolve) => modelServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${platformPort}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  const cli = (args) => new Promise((resolve) => {
+    const proc = spawn(process.execPath, [path.join(here, 'cli.mjs'), ...args], {
+      env: { ...process.env, PLATFORM_PORT: String(platformPort) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    let err = '';
+    proc.stdout.on('data', (data) => (out += data));
+    proc.stderr.on('data', (data) => (err += data));
+    proc.on('close', (code) => resolve({ code, out, err }));
+  });
+
+  const finished = await cli(['-p', 'CLI check', '--route', 'local', '--model', 'fake-local', '--url', base, '--json']);
+  assert.equal(finished.code, 0, finished.err || finished.out);
+  const payload = JSON.parse(finished.out);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.run.status, 'completed');
+  assert.equal(payload.run.output, 'CLI done');
+  assert.equal(payload.run.trigger, 'cli');
+  assert.ok(payload.run.taskId, 'the run reports its one-shot task');
+
+  const capped = await cli([
+    '-p', 'CLI leash', '--route', 'local', '--model', 'fake-local', '--url', base,
+    '--tokens', '2', '--json', '--quiet',
+  ]);
+  assert.equal(capped.code, 2, capped.err || capped.out);
+  assert.equal(JSON.parse(capped.out).run.status, 'capped');
+
+  const offline = await cli(['-p', 'nobody home', '--url', `http://127.0.0.1:${await freePort()}`, '--json']);
+  assert.equal(offline.code, 3, offline.err);
+  assert.match(offline.err, /Cannot reach AutoHydra/);
+
+  const noGoal = await cli(['--agent', 'x']);
+  assert.equal(noGoal.code, 4, noGoal.err || noGoal.out);
+
+  // Nothing leaked into the dashboard: the CLI left no task behind.
+  const state = await fetchJson(`${base}/api/state`);
+  assert.equal(state.json.tasks.length, 0, JSON.stringify(state.json.tasks));
+});

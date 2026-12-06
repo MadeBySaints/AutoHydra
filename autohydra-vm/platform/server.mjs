@@ -51,6 +51,8 @@ const DEFAULT_WORKSPACES = process.env.PLATFORM_WORKSPACES_ROOT || path.join(ROO
 const APPROVAL_TIMEOUT_MS = Math.max(30000, Number(process.env.PLATFORM_APPROVAL_TIMEOUT_MS) || 600000);
 const EFFORTS = ['auto', 'low', 'medium', 'high'];
 const DELIVER_MAX_BYTES = 25 * 1024 * 1024;
+const LEASH_MAX_MINUTES = 720;
+const LEASH_MAX_TOKENS = 500000000;
 
 const store = createStore(DATA);
 const runsDir = path.join(DATA, 'runs');
@@ -585,6 +587,8 @@ function telegramCancel() {
 
 function makeExecutor(run, runDir, cfg, handlers = new Map()) {
   return async (name, args = {}) => {
+    checkLeash(run);
+    if (run.cancelRequested) throw new Cancelled();
     const handler = handlers.get(name);
     if (handler) {
       try {
@@ -841,6 +845,7 @@ function summarize(run) {
     lastStep: run.steps.length ? run.steps[run.steps.length - 1] : null,
     pendingApproval: run.pendingApproval || null,
     pendingQuestion: run.pendingQuestion || null,
+    leash: run.leash || null,
     error: run.error || null,
   };
 }
@@ -857,7 +862,59 @@ function agentTokensToday(agentId) {
   return total;
 }
 
-function startRun(task, trigger = 'manual') {
+/* ------------------------------ night shift ------------------------------ */
+
+/**
+ * Night Shift leash: an optional budget on one run. minutes counts
+ * wall-clock from when the run starts (a queued run is not charged) and
+ * tokens is that run's own token total. 0 turns that limit off.
+ */
+function validLeash(source = {}) {
+  const raw = source && typeof source === 'object' ? source : {};
+  const minutes = Math.max(0, Math.min(LEASH_MAX_MINUTES, Number(raw.minutes) || 0));
+  const tokens = Math.max(0, Math.min(LEASH_MAX_TOKENS, Number(raw.tokens) || 0));
+  return { minutes: Math.round(minutes * 1000) / 1000, tokens: Math.round(tokens) };
+}
+
+function leashMessage(run) {
+  const bound = run.leash && run.leash.hit === 'tokens'
+    ? `${Number(run.leash.tokens).toLocaleString('en-US')} tokens`
+    : `${run.leash ? run.leash.minutes : 0} minutes`;
+  return `Night Shift leash reached (${bound}). The run stopped itself.`;
+}
+
+function checkLeash(run) {
+  if (!run.leash || run.leash.hit) return;
+  if (run.leash.minutes > 0 && run.startedAt
+    && Date.now() - Date.parse(run.startedAt) >= run.leash.minutes * 60000) {
+    leashStop(run, 'time');
+    return;
+  }
+  if (run.leash.tokens > 0 && (Number(run.usage && run.usage.total_tokens) || 0) >= run.leash.tokens) {
+    leashStop(run, 'tokens');
+  }
+}
+
+function leashStop(run, hit) {
+  if (!run.leash || run.leash.hit) return;
+  run.leash.hit = hit;
+  run.leash.at = now();
+  run.cancelRequested = true;
+  const handle = activeRuns.get(run.id);
+  if (handle && handle.leashTimer) {
+    clearTimeout(handle.leashTimer);
+    handle.leashTimer = null;
+  }
+  run.steps.push({ type: 'notice', at: now(), text: leashMessage(run) });
+  settleApproval(run.id, false, 'Night Shift leash reached.');
+  settleQuestion(run.id, '');
+  if (handle && handle.kill) handle.kill();
+  store.save();
+  log(`leash (${hit}) stopped ${run.id}`);
+  void telegram.notify(`Run "${run.taskName}" hit its Night Shift leash and stopped.`);
+}
+
+function startRun(task, trigger = 'manual', leash = null) {
   const cfg = resolveConfig(task);
   if (cfg.dailyTokens > 0) {
     const used = agentTokensToday(cfg.agentId);
@@ -898,6 +955,9 @@ function startRun(task, trigger = 'manual') {
     error: null,
     pendingApproval: null,
     pendingQuestion: null,
+    leash: leash && (leash.minutes > 0 || leash.tokens > 0)
+      ? { ...leash, startedAt: null, hit: null, at: null }
+      : null,
   };
 
   store.data.runs.unshift(run);
@@ -919,7 +979,16 @@ function launchRun(run, task, cfg) {
   if (!run || run.status !== 'queued') return;
   run.status = 'running';
   run.startedAt = run.startedAt || now();
-  activeRuns.set(run.id, { run, kill: null });
+  const handle = { run, kill: null, leashTimer: null };
+  activeRuns.set(run.id, handle);
+  // The wall-clock leash starts when the run actually starts, so queue time is
+  // not charged against it.
+  if (run.leash) {
+    run.leash.startedAt = run.startedAt;
+    if (run.leash.minutes > 0) {
+      handle.leashTimer = setTimeout(() => leashStop(run, 'time'), Math.max(200, run.leash.minutes * 60000));
+    }
+  }
   store.save();
 
   const record = (step) => {
@@ -928,6 +997,7 @@ function launchRun(run, task, cfg) {
     if (safe.result) safe.result = redactDeep(safe.result);
     run.steps.push(safe);
     store.save();
+    checkLeash(run);
   };
 
   const runDir = path.join(runsDir, run.id);
@@ -997,9 +1067,14 @@ function launchRun(run, task, cfg) {
         run.output = redact(result.output);
         run.usage = result.usage;
       }
-      run.status = 'completed';
+      checkLeash(run);
+      run.status = run.leash && run.leash.hit ? 'capped' : 'completed';
+      if (run.status === 'capped') run.error = leashMessage(run);
     } catch (e) {
-      if (run.cancelRequested || e instanceof Cancelled) {
+      if (run.leash && run.leash.hit) {
+        run.status = 'capped';
+        run.error = leashMessage(run);
+      } else if (run.cancelRequested || e instanceof Cancelled) {
         run.status = 'cancelled';
       } else {
         run.status = 'failed';
@@ -1013,12 +1088,20 @@ function launchRun(run, task, cfg) {
 }
 
 function finishRun(run) {
+  const handle = activeRuns.get(run.id);
+  if (handle && handle.leashTimer) clearTimeout(handle.leashTimer);
   settleApproval(run.id, false, 'Run finished.');
   settleQuestion(run.id, '');
   run.pendingApproval = null;
   run.pendingQuestion = null;
   run.endedAt = now();
   activeRuns.delete(run.id);
+  // A one-shot task exists only for the run `hydra -p` started; drop it so the
+  // dashboard does not fill with CLI leftovers.
+  const oneShot = taskById(run.taskId);
+  if (oneShot && oneShot.oneshot) {
+    store.data.tasks = store.data.tasks.filter((item) => item.id !== oneShot.id);
+  }
   store.save();
   if (run.trigger === 'telegram') {
     void telegram.notify(
@@ -1765,6 +1848,29 @@ async function handle(req, res) {
     try {
       const run = startRun(task, 'manual');
       return sendJson(res, 202, { ok: true, run_id: run.id, status: run.status });
+    } catch (e) {
+      return sendJson(res, e.status || 500, { ok: false, error: e.message });
+    }
+  }
+
+  // One-shot run (`hydra -p`): an ephemeral task, so it needs no dashboard
+  // work and leaves nothing behind. `leash` caps it by wall clock and tokens.
+  if (req.method === 'POST' && pathname === '/api/runs') {
+    const body = await readJson(req);
+    try {
+      const fields = validTask(body);
+      const task = { id: newId('task'), ...fields, oneshot: true, createdAt: now(), lastRunAt: null };
+      store.data.tasks.push(task);
+      store.save();
+      let run;
+      try {
+        run = startRun(task, 'cli', validLeash(body.leash || body));
+      } catch (error) {
+        store.data.tasks = store.data.tasks.filter((item) => item.id !== task.id);
+        store.save();
+        throw error;
+      }
+      return sendJson(res, 202, { ok: true, run_id: run.id, status: run.status, task_id: task.id, leash: run.leash });
     } catch (e) {
       return sendJson(res, e.status || 500, { ok: false, error: e.message });
     }
