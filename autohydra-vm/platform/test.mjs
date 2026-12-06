@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { listModels } from './providers.mjs';
+import { listModels, PROVIDERS } from './providers.mjs';
 import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
@@ -90,6 +90,29 @@ test('platform: Ollama model discovery uses tags and falls back to /v1/models', 
     assert.deepEqual(await listModels('local', { baseUrl }), ['gemma4:12b', 'qwen3:4b']);
     tagsAvailable = false;
     assert.deepEqual(await listModels('local', { baseUrl }), ['fallback:latest']);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('platform: OpenRouter is a route and sends the saved key as a bearer token', async () => {
+  assert.ok(PROVIDERS.openrouter, 'openrouter is a provider');
+  assert.equal(PROVIDERS.openrouter.defaultModel, 'openrouter/auto');
+  const seen = [];
+  const server = await listen((req, res) => {
+    seen.push({ url: req.url, authorization: req.headers.authorization || '' });
+    res.end(JSON.stringify({ data: [{ id: 'openai/gpt-4o-mini' }, { id: 'openrouter/auto' }] }));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const models = await listModels('openrouter', { store: { secrets: { openrouterKey: 'or-test' } }, baseUrl });
+    assert.deepEqual(models, ['openai/gpt-4o-mini', 'openrouter/auto']);
+    assert.equal(seen[0].url, '/models');
+    assert.equal(seen[0].authorization, 'Bearer or-test');
+    await assert.rejects(
+      () => listModels('openrouter', { store: { secrets: {} }, baseUrl }),
+      /OpenRouter key/,
+    );
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -424,6 +447,7 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
   };
 
   const modelBodies = [];
+  const modelAuths = [];
   const modelServer = await listen(async (req, res) => {
     if (req.method !== 'POST') {
       res.end(JSON.stringify({ data: [] }));
@@ -431,6 +455,7 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
     }
     const json = JSON.parse(await body(req));
     modelBodies.push(json);
+    modelAuths.push(req.headers.authorization || '');
     const messages = json.messages || [];
     const user = messages.find((m) => m.role === 'user')?.content || '';
     const toolResults = messages.filter((m) => m.role === 'tool');
@@ -439,6 +464,7 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
       if (toolResults.length === 0) return toolCall(res, 'write_file', { path: '/workspace/agent-out.txt', content: 'agent-ok' });
       if (toolResults.length === 1) return toolCall(res, 'write_file', { path: '/workspace/../escape.txt', content: 'nope' });
       if (toolResults.length === 2) return toolCall(res, 'write_file', { path: '/context/ctx/ro.txt', content: 'nope' });
+      if (toolResults.length === 3) return toolCall(res, 'deliver', { path: '/workspace/agent-out.txt', note: 'agent output' });
       res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'workspace done' } }], usage: { prompt_tokens: 4, completion_tokens: 2 } }));
       return;
     }
@@ -490,6 +516,8 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
       PLATFORM_AUTOSTART_DOCKER: '0',
       PLATFORM_APPROVAL_TIMEOUT_MS: '60000',
       PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      OPENROUTER_API_KEY: 'or-test-key',
+      OPENROUTER_BASE_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -574,6 +602,54 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
   assert.equal(fs.existsSync(path.join(workspaceRoot, 'escape.txt')), false, 'traversal write was blocked');
   assert.equal(fs.existsSync(path.join(contextDir, 'ro.txt')), false, 'context write was blocked');
   assert.ok(done.steps.some((s) => s.type === 'tool' && s.tool === 'write_file' && s.result?.ok === false));
+
+  // OUTBOX: deliver copies a finished file into the run, downloadable from the view.
+  assert.equal(Array.isArray(done.outbox) && done.outbox.length, 1, JSON.stringify(done.outbox));
+  assert.equal(done.outbox[0].file, 'agent-out.txt');
+  assert.equal(done.outbox[0].note, 'agent output');
+  const delivered = await fetch(`${base}/api/files/${done.id}/outbox/${done.outbox[0].file}`);
+  assert.equal(delivered.status, 200);
+  assert.equal(delivered.headers.get('content-type'), 'text/plain; charset=utf-8');
+  assert.match(delivered.headers.get('content-disposition') || '', /agent-out.txt/);
+  assert.equal(await delivered.text(), 'agent-ok');
+  assert.equal((await fetchJson(`${base}/api/files/${done.id}/outbox/not-delivered.txt`)).status, 404);
+  assert.equal((await fetchJson(`${base}/api/files/${done.id}/outbox/..%2F..%2Fplatform.json`)).status, 404);
+
+  // OpenRouter: a bring-your-own key runs the same OpenAI-compatible loop.
+  const orKey = await fetchJson(`${base}/api/providers/openrouter`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: 'or-saved-key' }),
+  });
+  assert.equal(orKey.status, 200, JSON.stringify(orKey.json));
+  assert.equal(orKey.json.hasKey, true);
+  const orAgent = await fetchJson(`${base}/api/agents`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'openrouter agent',
+      provider: 'openrouter',
+      model: 'openai/gpt-4o-mini',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      scope: 'machine',
+      maxSteps: 2,
+    }),
+  });
+  assert.equal(orAgent.status, 201, JSON.stringify(orAgent.json));
+  const orTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'openrouter task', goal: 'OPENROUTER CHECK', agentId: orAgent.json.agent.id }),
+  });
+  const orRun = await fetchJson(`${base}/api/tasks/${orTask.json.task.id}/run`, { method: 'POST' });
+  assert.equal(orRun.status, 202, JSON.stringify(orRun.json));
+  const orDone = await waitFor(async () => {
+    const got = (await fetchJson(`${base}/api/runs/${orRun.json.run_id}`)).json.run;
+    return got && !['queued', 'running', 'waiting_approval'].includes(got.status) ? got : null;
+  }, 15000, 'openrouter run');
+  assert.equal(orDone.status, 'completed', JSON.stringify(orDone));
+  assert.equal(orDone.output, 'ok');
+  assert.ok(modelAuths.includes('Bearer or-test-key'), 'OpenRouter key was sent as a bearer token');
 
   // Serialized runs: the second is queued behind the first, never overlapping.
   const slowOne = await fetchJson(`${base}/api/tasks`, {

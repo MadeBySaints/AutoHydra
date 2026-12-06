@@ -3,6 +3,7 @@
  *
  *   local     OpenAI-compatible endpoint (Ollama by default), no key.
  *   anthropic Claude via the Anthropic Messages API, key from env or secrets.json.
+ *   openrouter Any OpenRouter model, with the user's own OpenRouter key.
  *   codex     Delegates the whole run to the installed Codex CLI (ChatGPT login),
  *             with the VM MCP server attached as its tool surface.
  */
@@ -15,6 +16,8 @@ export const LOCAL_BASE = (process.env.PLATFORM_MODEL_URL || 'http://127.0.0.1:1
 export const ANTHROPIC_BASE = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '');
 export const LOCAL_DEFAULT_MODEL = process.env.PLATFORM_MODEL || 'qwen3:4b';
 export const ANTHROPIC_DEFAULT_MODEL = process.env.PLATFORM_ANTHROPIC_MODEL || 'claude-sonnet-4-5';
+export const OPENROUTER_BASE = (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, '');
+export const OPENROUTER_DEFAULT_MODEL = process.env.PLATFORM_OPENROUTER_MODEL || 'openrouter/auto';
 
 export const PROVIDERS = {
   local: {
@@ -33,6 +36,14 @@ export const PROVIDERS = {
     defaultModel: ANTHROPIC_DEFAULT_MODEL,
     defaultBaseUrl: ANTHROPIC_BASE,
   },
+  openrouter: {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    hint: 'Your own OpenRouter key · any model behind it',
+    kind: 'tool-loop',
+    defaultModel: OPENROUTER_DEFAULT_MODEL,
+    defaultBaseUrl: OPENROUTER_BASE,
+  },
   codex: {
     id: 'codex',
     label: 'Codex',
@@ -46,6 +57,14 @@ export function anthropicKey(store) {
   const fromEnv = (process.env.ANTHROPIC_API_KEY || '').trim();
   if (fromEnv) return { key: fromEnv, source: 'env' };
   const saved = (store.secrets.anthropicKey || '').trim();
+  if (saved) return { key: saved, source: 'saved' };
+  return { key: '', source: null };
+}
+
+export function openRouterKey(store) {
+  const fromEnv = (process.env.OPENROUTER_API_KEY || '').trim();
+  if (fromEnv) return { key: fromEnv, source: 'env' };
+  const saved = (store.secrets.openrouterKey || '').trim();
   if (saved) return { key: saved, source: 'saved' };
   return { key: '', source: null };
 }
@@ -90,6 +109,21 @@ export async function listModels(provider, { store, baseUrl } = {}) {
     return (got.json?.data || []).map((m) => m.id).filter(Boolean);
   }
 
+  if (provider === 'openrouter') {
+    const { key } = openRouterKey(store);
+    if (!key) throw new Error('No OpenRouter key saved. Paste one below or set OPENROUTER_API_KEY.');
+    const base = (baseUrl || OPENROUTER_BASE).replace(/\/$/, '');
+    const got = await fetchJson(`${base}/models`, {
+      headers: { authorization: `Bearer ${key}` },
+      timeout: 8000,
+    });
+    if (!got.ok) {
+      const detail = got.json?.error?.message || got.text.slice(0, 200);
+      throw new Error(`OpenRouter rejected the request (${got.status}): ${detail}`);
+    }
+    return [...new Set((got.json?.data || []).map((m) => m.id).filter(Boolean))];
+  }
+
   if (provider === 'codex') {
     return []; // Codex uses the model from its own config.
   }
@@ -108,6 +142,14 @@ export async function providerStatus(store) {
       hasKey: false,
       keySource: null,
     },
+    openrouter: {
+      ok: false,
+      baseUrl: OPENROUTER_BASE,
+      defaultModel: OPENROUTER_DEFAULT_MODEL,
+      hasKey: false,
+      keySource: null,
+      models: [],
+    },
     codex: { installed: false, version: '', loggedIn: false, loginLabel: '' },
   };
 
@@ -121,6 +163,18 @@ export async function providerStatus(store) {
   const key = anthropicKey(store);
   status.anthropic.hasKey = !!key.key;
   status.anthropic.keySource = key.source;
+
+  const orKey = openRouterKey(store);
+  status.openrouter.hasKey = !!orKey.key;
+  status.openrouter.keySource = orKey.source;
+  if (orKey.key) {
+    try {
+      status.openrouter.models = await listModels('openrouter', { store });
+      status.openrouter.ok = status.openrouter.models.length > 0;
+    } catch (e) {
+      status.openrouter.error = e.message;
+    }
+  }
 
   try {
     const { stdout } = await run('codex', ['--version'], { timeout: 8000, windowsHide: true });
