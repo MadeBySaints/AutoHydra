@@ -145,6 +145,13 @@
   .fit.too-large{color:#ffb3b3;border-color:#4a2a31;background:#2a1418}
   .progress{height:7px;border-radius:99px;background:#0b0e15;border:1px solid var(--line);overflow:hidden;margin-top:6px}
   .progress>i{display:block;height:100%;background:var(--accent);transition:width .3s}
+  .profile-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+  .profile-card{display:flex;flex-direction:column;gap:8px;text-align:left;background:#0d1017;border:1px solid var(--line);border-radius:10px;padding:11px;cursor:pointer;color:var(--text);font:inherit}
+  .profile-card:hover{border-color:#3a4a6b;background:#10151f}
+  .profile-icon{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:#141c2b;border:1px solid #253046;font-size:14px}
+  .profile-summary{color:var(--muted);font-size:12px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .profile-tags{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+  main.profiles{max-width:1180px}
   @media (max-width:980px){ main{grid-template-columns:1fr} }
 </style>
 </head>
@@ -153,6 +160,7 @@
   <span class="brand">AutoHydra<span>agent platform</span></span>
   <nav class="tabbar" aria-label="Main views">
     <button class="tab active" type="button" data-view="dashboard">Dashboard</button>
+    <button class="tab" type="button" data-view="profiles">Profiles</button>
     <button class="tab" type="button" data-view="options">Options</button>
     <button class="tab" type="button" data-view="connectors">Connectors</button>
   </nav>
@@ -195,14 +203,7 @@
       <h2>Agents <span class="spacer"></span><button class="ghost tiny" id="new-agent">+ new</button></h2>
       <div id="agents"><div class="empty">no agents yet</div></div>
     </section>
-
-    <section class="card">
-      <h2>Agent profiles <span class="spacer"></span><span class="tiny muted">prefills a new agent · nothing is saved</span></h2>
-      <div class="body" style="padding-bottom:0">
-        <input id="profile-filter" placeholder="Filter: email, game, audio, docs…" spellcheck="false" />
-      </div>
-      <div id="profiles"><div class="empty">loading…</div></div>
-    </section>
+
 
     <section class="card">
       <h2>New task</h2>
@@ -247,6 +248,16 @@
       <div class="detail" id="detail"></div>
     </section>
   </div>
+</main>
+
+<main id="view-profiles" class="options profiles" hidden>
+  <section class="card">
+    <h2>Agent profiles <span class="spacer"></span><span class="tiny muted">click one for details · nothing is saved until you press Save</span></h2>
+    <div class="body" style="padding-bottom:0">
+      <input id="profile-filter" placeholder="Filter: email, game, audio, docs…" spellcheck="false" />
+    </div>
+    <div class="profile-grid" id="profiles"><div class="empty">loading…</div></div>
+  </section>
 </main>
 
 <main id="view-options" class="options" hidden>
@@ -387,6 +398,17 @@
   </div>
 </div>
 
+<div class="modal" id="profile-modal" hidden>
+  <div class="modal-card" style="width:min(560px,100%)">
+    <div class="head"><h3 id="profile-modal-title">Profile</h3><span class="spacer"></span><button class="ghost" id="profile-modal-close" title="Close">✕</button></div>
+    <div class="body" id="profile-modal-body"></div>
+    <div class="modal-actions">
+      <button id="profile-modal-cancel">Cancel</button>
+      <button class="primary" id="profile-modal-use">Use this profile</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -408,6 +430,7 @@ let toastTimer = null;
 let modalKind = null;
 let modalId = null;
 let modalProfile = null;
+let profileModalId = null;
 
 function toast(message) {
   const el = $('toast');
@@ -489,19 +512,11 @@ function renderProfiles() {
     ? list.filter((p) => [p.name, p.category, p.summary, (p.tags || []).join(' ')].join(' ').toLowerCase().includes(query))
     : list;
   el.innerHTML = shown.length ? shown.map((p) => `
-    <div class="item">
-      <div class="top">
-        <span class="name">${esc(p.icon || '•')} ${esc(p.name)}</span>
-        <span class="badge">${esc(p.category)}</span>
-      </div>
-      <div class="meta">${esc(p.summary)}</div>
-      <div class="actions">
-        <span class="tag">${esc(p.scope)}</span>
-        ${(p.tags || []).slice(0, 3).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
-        <span class="spacer" style="flex:1"></span>
-        <button class="ghost tiny" data-profile-use="${esc(p.id)}">use</button>
-      </div>
-    </div>`).join('') : '<div class="empty">no profile matches that filter</div>';
+    <button type="button" class="profile-card" data-profile-open="${esc(p.id)}">
+      <div class="prow"><span class="profile-icon">${esc(p.icon || '•')}</span><span class="pname">${esc(p.name)}</span><span class="spacer" style="flex:1"></span><span class="badge">${esc(p.category)}</span></div>
+      <div class="profile-summary">${esc(p.summary)}</div>
+      <div class="profile-tags">${(p.tags || []).slice(0, 3).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}<span class="spacer" style="flex:1"></span><span class="tiny muted">${esc(p.scope)}</span></div>
+    </button>`).join('') : '<div class="empty">no profile matches that filter</div>';
 }
 
 function renderAgents() {
@@ -1237,7 +1252,9 @@ function setView(view) {
   document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === view));
   $('view-dashboard').hidden = view !== 'dashboard';
   $('view-options').hidden = view !== 'options';
+  $('view-profiles').hidden = view !== 'profiles';
   $('view-connectors').hidden = view !== 'connectors';
+  if (view === 'profiles') renderProfiles();
   if (view === 'dashboard') refreshRuntime();
   if (view === 'options') { syncOptionsModels(); refreshOllama(); }
   if (view === 'connectors') refreshConnectors();
@@ -1417,6 +1434,38 @@ function closeModal() {
   modalKind = null;
   modalId = null;
   modalProfile = null;
+}
+
+function openProfileModal(id) {
+  const profile = (state?.profiles || []).find((p) => p.id === id);
+  if (!profile) return;
+  profileModalId = id;
+  $('profile-modal-title').textContent = `${profile.icon ? `${profile.icon} ` : ''}${profile.name}`;
+  const starters = (profile.starters || []).length
+    ? `<div class="field" style="margin-top:12px"><label>Starter goals</label>${profile.starters.map((goal) => `<div class="pmeta">• ${esc(goal)}</div>`).join('')}</div>`
+    : '';
+  $('profile-modal-body').innerHTML = `
+    <div class="hint" style="margin:0 0 10px">${esc(profile.summary)}</div>
+    <div class="actions-line" style="margin-bottom:10px">
+      <span class="badge">${esc(profile.category)}</span>
+      <span class="badge ${esc(profile.scope)}">${esc(profile.scope)}</span>
+      ${(profile.tags || []).map((tag) => `<span class="tag">${esc(tag)}</span>`).join('')}
+    </div>
+    <div class="pmeta">Effort ${esc(profile.effort || 'auto')} · ${Number(profile.contextTokens) || 32768} context tokens · up to ${Number(profile.maxSteps) || 12} tool steps</div>
+    ${starters}
+    <div class="hint" style="margin-top:12px">Using it opens the New agent form with these details prefilled. Nothing is created until you press Save.</div>`;
+  $('profile-modal').hidden = false;
+}
+
+function closeProfileModal() {
+  $('profile-modal').hidden = true;
+  profileModalId = null;
+}
+
+function useProfileFromModal() {
+  const id = profileModalId;
+  closeProfileModal();
+  if (id) openModal('agent', null, id);
 }
 
 function renderAgentForm(id) {
@@ -1668,6 +1717,9 @@ document.addEventListener('click', (event) => {
   const profileBtn = event.target.closest('[data-profile-use]');
   if (profileBtn) { openModal('agent', null, profileBtn.dataset.profileUse); return; }
 
+  const profileCard = event.target.closest('[data-profile-open]');
+  if (profileCard) { openProfileModal(profileCard.dataset.profileOpen); return; }
+
   const agentBtn = event.target.closest('[data-agent-act]');
   if (agentBtn) {
     const id = agentBtn.closest('.item').dataset.id;
@@ -1712,6 +1764,10 @@ $('modal-close').addEventListener('click', closeModal);
 $('modal-cancel').addEventListener('click', closeModal);
 $('modal-save').addEventListener('click', saveModal);
 $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
+$('profile-modal-close').addEventListener('click', closeProfileModal);
+$('profile-modal-cancel').addEventListener('click', closeProfileModal);
+$('profile-modal-use').addEventListener('click', useProfileFromModal);
+$('profile-modal').addEventListener('click', (e) => { if (e.target === $('profile-modal')) closeProfileModal(); });
 $('dir-close').addEventListener('click', () => closeDirPicker(''));
 $('dir-cancel').addEventListener('click', () => closeDirPicker(''));
 $('dir-use').addEventListener('click', () => closeDirPicker(dirCurrent));
@@ -1725,6 +1781,7 @@ $('dir-modal').addEventListener('click', (e) => { if (e.target === $('dir-modal'
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!$('dir-modal').hidden) { closeDirPicker(''); return; }
+  if (!$('profile-modal').hidden) { closeProfileModal(); return; }
   if (!$('modal').hidden) closeModal();
 });
 document.addEventListener('input', (e) => {

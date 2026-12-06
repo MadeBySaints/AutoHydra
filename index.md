@@ -6,7 +6,7 @@ Entry point for anyone (human or agent) working in this folder.
 - **`agents.md`** — the rulebook: hard boundaries, conventions, verification duties.
 - **`wiki.md`** — how the system works: architecture, APIs, data files, quirks.
 
-App version **0.1.0**. Docs last reviewed **2026-12-06**.
+App version **0.2.0**. Docs last reviewed **2026-12-06**.
 
 ## What this is
 
@@ -23,7 +23,7 @@ services bind to loopback only and have no authentication.
 | `autohydra-vm/platform/` | Control plane on 8791 — agents, workspaces, tasks, runs, connectors, host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
 | `autohydra-vm/server/` | VM control API on 8790 — `docker exec` wrappers, screenshots, viewer page | yes |
 | `autohydra-vm/mcp/` | MCP server exposing `vm_*` tools; thin client of the 8790 API | yes |
-| `autohydra-vm/desktop/` | Electron shell, packaging config, shortcuts; `dist/` holds the built exe + installer | yes |
+| `autohydra-vm/desktop/` | Electron shell, packaging config, shortcuts, `build/icon.ico` + `icon.png`; `dist/` holds the built exe + installer | yes |
 | `integrations/starnet/` | External StarNet MCP server, Freebuff bridge, legacy scripts — **not part of AutoHydra** | separate contract |
 | `scripts/` | One-time rename/migration helpers | archive |
 | `backups/pre-rename-20261205-152509/` | ~62 MB pre-rename rollback archive | archive |
