@@ -85,6 +85,11 @@
   .item .meta{color:var(--muted);font-size:12px;margin-top:3px;overflow-wrap:anywhere}
   .item .actions{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap}
   .badge{font-size:10px;text-transform:uppercase;letter-spacing:.06em;border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:var(--muted)}
+  .ws-invites{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px;align-items:center}
+  .invite{display:inline-flex;align-items:center;gap:6px;font-size:11px;padding:4px 8px;border-radius:999px;border:1px solid #24313d;background:#131a21;color:#b9c6d1;cursor:pointer}
+  .invite.on{border-color:#2f6f4f;background:#10251a;color:#9ff0c0}
+  .invite input{margin:0;accent-color:#3fa56f}
+  .msg.failed .msg-text{opacity:.7;font-style:italic}
   .badge.workspace{color:#9ff0c0;border-color:#1e4533;background:#10251a}
   .badge.machine{color:#ffe0a3;border-color:#4a3d1c;background:#2a2210}
   .run{display:flex;align-items:center;gap:10px;padding:11px 14px;border-top:1px solid var(--line);cursor:pointer}
@@ -432,6 +437,18 @@
   </div>
 </div>
 
+<div class="modal" id="ws-chat-modal" hidden>
+  <div class="modal-card chat-card" style="width:min(720px,100%)">
+    <div class="head"><h3 id="ws-chat-title">Workspace chat</h3><span class="tiny muted" id="ws-chat-meta"></span><span class="spacer"></span><button class="ghost tiny" id="ws-chat-clear" title="Clear this conversation">clear</button><button class="ghost" id="ws-chat-close" title="Close">✕</button></div>
+    <div class="ws-invites" id="ws-chat-invites"></div>
+    <div class="chat-log" id="ws-chat-log"></div>
+    <div class="chat-compose">
+      <textarea id="ws-chat-input" rows="2" placeholder="Message the invited agents… (Enter sends, Shift+Enter adds a line)" spellcheck="true"></textarea>
+      <button class="primary" id="ws-chat-send">Send</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="modal" hidden>
   <div class="modal-card">
     <div class="head"><h3 id="modal-title">Edit</h3><span class="spacer"></span><button class="ghost" id="modal-close">✕</button></div>
@@ -561,6 +578,8 @@ function renderWorkspaces() {
     <div class="item" data-id="${esc(w.id)}">
       <div class="top"><span class="name">${esc(w.name)}</span><span class="badge workspace">${(w.readOnlyDirs || []).length} ro</span></div>
       <div class="meta" title="${esc(w.hostPath)}">${esc(w.hostPath)}</div>
+      <div class="actions">
+        <button class="ghost tiny" data-ws-act="chat">chat</button>
       <div class="actions">
         <button class="ghost tiny" data-ws-act="edit">edit</button>
         <button class="ghost tiny danger" data-ws-act="delete">delete</button>
@@ -921,6 +940,8 @@ async function openChat(agentId) {
   if (!agent) return;
   chatAgentId = agentId;
   $('chat-title').textContent = 'Chat · ' + agent.name;
+  $('chat-meta').textContent = agent.provider + (agent.model ? ' · ' + agent.model : '')
+    + (agent.workspaceId ? ' · ' + workspaceName(agent.workspaceId) : '');
   $('chat-meta').textContent = agent.provider + (agent.model ? ' · ' + agent.model : '');
   $('chat-modal').hidden = false;
   $('chat-log').innerHTML = '<div class="tiny muted">loading…</div>';
@@ -984,6 +1005,124 @@ $('chat-clear').addEventListener('click', clearChat);
 $('chat-send').addEventListener('click', sendChat);
 $('chat-input').addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendChat(); }
+});
+$('chat-modal').addEventListener('click', (event) => { if (event.target === $('chat-modal')) closeChat(); });
+
+/* --------------------------- workspace group chat -------------------------- */
+
+let wsChatId = null;
+let wsChatSending = false;
+
+function wsChatMeta(chat) {
+  return (chat.invitedAgentIds || []).length + ' of ' + (chat.agents || []).length + ' invited';
+}
+
+function renderWorkspaceInvites(chat) {
+  const agents = chat.agents || [];
+  const invited = new Set(chat.invitedAgentIds || []);
+  const el = $('ws-chat-invites');
+  if (!agents.length) {
+    el.innerHTML = '<span class="tiny muted">No agents are assigned to this workspace yet. Create one with this workspace selected, then invite it here.</span>';
+    return;
+  }
+  el.innerHTML = '<span class="tiny muted">invite:</span>' + agents.map((a) =>
+    '<label class="invite' + (invited.has(a.id) ? ' on' : '') + '" title="' + esc(a.provider) + (a.model ? ' · ' + esc(a.model) : '') + '">' +
+      '<input type="checkbox" data-invite="' + esc(a.id) + '"' + (invited.has(a.id) ? ' checked' : '') + ' />' +
+      esc(a.name) + '</label>').join('');
+}
+
+function renderWorkspaceChat(chat) {
+  renderWorkspaceInvites(chat);
+  $('ws-chat-meta').textContent = wsChatMeta(chat);
+  const messages = chat.messages || [];
+  const log = $('ws-chat-log');
+  log.innerHTML = messages.length ? messages.map((m) => {
+    const role = m.role === 'user' ? 'user' : 'agent';
+    const who = role === 'user' ? 'you' : (m.agentName || 'agent');
+    return '<div class="msg ' + role + (m.failed ? ' failed' : '') + '"><div class="msg-role">' + esc(who) + '</div><div class="msg-text">' + esc(m.content) + '</div></div>';
+  }).join('') : '<div class="tiny muted">Nobody has said anything yet. Invite the agents you want, then ask a question — each one answers in turn with its own model.</div>';
+  log.scrollTop = log.scrollHeight;
+}
+
+async function openWorkspaceChat(workspaceId) {
+  const workspace = (state?.workspaces || []).find((w) => w.id === workspaceId);
+  if (!workspace) return;
+  wsChatId = workspaceId;
+  $('ws-chat-title').textContent = 'Chat · ' + workspace.name;
+  $('ws-chat-modal').hidden = false;
+  $('ws-chat-log').innerHTML = '<div class="tiny muted">loading…</div>';
+  try {
+    const res = await api('/api/workspaces/' + workspaceId + '/chat');
+    renderWorkspaceChat(res.chat || {});
+  } catch (e) {
+    $('ws-chat-log').innerHTML = '<div class="tiny muted">' + esc(e.message) + '</div>';
+  }
+  $('ws-chat-input').focus();
+}
+
+async function saveWorkspaceInvites() {
+  if (!wsChatId) return;
+  const ids = Array.from(document.querySelectorAll('#ws-chat-invites [data-invite]'))
+    .filter((el) => el.checked).map((el) => el.dataset.invite);
+  const workspaceId = wsChatId;
+  try {
+    const res = await api('/api/workspaces/' + workspaceId + '/chat', { method: 'PATCH', body: JSON.stringify({ invitedAgentIds: ids }) });
+    renderWorkspaceInvites(res.chat || {});
+    $('ws-chat-meta').textContent = wsChatMeta(res.chat || {});
+  } catch (e) {
+    toast(e.message);
+    if (wsChatId === workspaceId) openWorkspaceChat(workspaceId); // put the checkboxes back
+  }
+}
+
+async function sendWorkspaceChat() {
+  if (wsChatSending || !wsChatId) return;
+  const input = $('ws-chat-input');
+  const message = input.value.trim();
+  if (!message) return;
+  wsChatSending = true;
+  input.value = '';
+  const button = $('ws-chat-send');
+  button.disabled = true;
+  button.textContent = 'Asking…';
+  try {
+    const res = await api('/api/workspaces/' + wsChatId + '/chat', { method: 'POST', body: JSON.stringify({ message }) });
+    renderWorkspaceChat(res.chat || {});
+  } catch (e) {
+    input.value = message; // give the text back so nothing is lost
+    toast(e.message);
+  } finally {
+    wsChatSending = false;
+    button.disabled = false;
+    button.textContent = 'Send';
+  }
+}
+
+async function clearWorkspaceChat() {
+  if (!wsChatId || !confirm('Clear this chat? The agents start fresh; nothing else is deleted.')) return;
+  try {
+    const res = await api('/api/workspaces/' + wsChatId + '/chat', { method: 'DELETE' });
+    renderWorkspaceChat(res.chat || {});
+    toast('Chat cleared.');
+  } catch (e) { toast(e.message); }
+}
+
+function closeWorkspaceChat() {
+  $('ws-chat-modal').hidden = true;
+  wsChatId = null;
+}
+
+$('ws-chat-close').addEventListener('click', closeWorkspaceChat);
+$('ws-chat-clear').addEventListener('click', clearWorkspaceChat);
+$('ws-chat-send').addEventListener('click', sendWorkspaceChat);
+$('ws-chat-invites').addEventListener('change', (event) => {
+  if (event.target.matches('[data-invite]')) saveWorkspaceInvites();
+});
+$('ws-chat-input').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendWorkspaceChat(); }
+});
+$('ws-chat-modal').addEventListener('click', (event) => {
+  if (event.target === $('ws-chat-modal')) closeWorkspaceChat();
 });
 $('chat-modal').addEventListener('click', (event) => { if (event.target === $('chat-modal')) closeChat(); });
 
@@ -2092,6 +2231,8 @@ document.addEventListener('click', (event) => {
   const wsBtn = event.target.closest('[data-ws-act]');
   if (wsBtn) {
     const id = wsBtn.closest('.item').dataset.id;
+    if (wsBtn.dataset.wsAct === 'chat') openWorkspaceChat(id);
+    else if (wsBtn.dataset.wsAct === 'edit') openModal('workspace', id);
     if (wsBtn.dataset.wsAct === 'edit') openModal('workspace', id);
     else if (wsBtn.dataset.wsAct === 'delete') {
       if (!confirm('Delete this workspace? Files on disk are not touched.')) return;
