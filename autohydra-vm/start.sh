@@ -16,6 +16,11 @@ for arg in "$@"; do
   esac
 done
 
+if [ "$NO_VM" -eq 1 ]; then
+  # The platform auto-launches Docker on boot unless this is set.
+  export PLATFORM_NO_VM=1
+fi
+
 API_PID=""
 
 if [ "$NO_VM" -eq 0 ]; then

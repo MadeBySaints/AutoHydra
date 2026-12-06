@@ -18,6 +18,7 @@ import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
+import { dockerRunArgs, wingetInstallArgs } from './runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GB = 1024 ** 3;
@@ -134,6 +135,21 @@ test('platform: hardware probe reports this machine', async () => {
   assert.ok(hardware.disk?.freeBytes > 0);
 });
 
+test('platform: docker plan matches start.sh and winget installs are explicit', () => {
+  const args = dockerRunArgs();
+  assert.deepEqual(args.slice(0, 2), ['run', '-d'], 'detached run');
+  assert.equal(args[args.indexOf('--name') + 1], 'autohydra-vm');
+  assert.ok(args.includes('127.0.0.1:6080:6080'), 'loopback-only viewer port');
+  assert.ok(args.includes('autohydra-vm-home:/home/autohydra'), 'persistent home volume');
+  assert.equal(args[args.length - 1], 'autohydra-vm:latest', 'image last');
+
+  const winget = wingetInstallArgs('Ollama.Ollama');
+  assert.deepEqual(winget.slice(0, 4), ['install', '--id', 'Ollama.Ollama', '--exact']);
+  assert.ok(winget.includes('--accept-package-agreements'));
+  assert.ok(winget.includes('--accept-source-agreements'));
+  assert.ok(!winget.includes('--force'), 'never reinstall over the user');
+});
+
 test('platform: local and Claude loops complete and record steps', async (t) => {
   const vmCalls = { shell: [], clicks: [] };
   const vmServer = await listen(async (req, res) => {
@@ -225,6 +241,7 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
       VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
       PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
       PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
       ANTHROPIC_API_KEY: 'test-key',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -394,6 +411,7 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
       PLATFORM_WORKSPACES_ROOT: path.join(workspaceRoot, 'default-workspaces'),
       VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
       PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
       PLATFORM_APPROVAL_TIMEOUT_MS: '60000',
       PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
     },
@@ -423,6 +441,16 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
   assert.equal(profileList.status, 200, JSON.stringify(profileList.json));
   assert.equal(profileList.json.profiles.length, bootState.profiles.length);
   assert.equal((await fetchJson(`${base}/api/agents`)).json.agents.length, 0, 'profiles create no agents on boot');
+
+  // Runtime status is read-only: tests never install or launch anything.
+  const runtime = await fetchJson(`${base}/api/runtime`);
+  assert.equal(runtime.status, 200, JSON.stringify(runtime.json));
+  assert.equal(typeof runtime.json.docker.installed, 'boolean');
+  assert.equal(runtime.json.docker.containerName, 'autohydra-vm');
+  assert.ok(['idle', 'needs-install', 'ready', 'error'].includes(runtime.json.docker.phase),
+    `docker phase ${runtime.json.docker.phase}`);
+  assert.equal(typeof runtime.json.ollama.installed, 'boolean');
+  assert.equal(typeof runtime.json.ollama.running, 'boolean');
 
   const workspace = await fetchJson(`${base}/api/workspaces`, {
     method: 'POST',
@@ -787,6 +815,7 @@ test('connectors: API stores a connection and its tool runs in a task', async (t
       PLATFORM_DATA: dataDir,
       PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'workspaces'),
       PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
       PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
