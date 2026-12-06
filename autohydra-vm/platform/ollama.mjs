@@ -481,16 +481,42 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
 
   function spawnServer(exe, dir, ctx) {
     fs.mkdirSync(dataDir, { recursive: true });
-    const out = fs.openSync(path.join(dataDir, 'ollama.log'), 'a');
+    const logFile = path.join(dataDir, 'ollama.log');
+    const env = {
+      ...process.env,
+      OLLAMA_HOST: '127.0.0.1:11434',
+      OLLAMA_MODELS: dir,
+      OLLAMA_CONTEXT_LENGTH: String(ctx),
+    };
+    const quote = (value) => `'${String(value).replace(/'/g, "''")}'`;
+
+    // ollama.exe is a console program. Started with `detached: true` it gets
+    // DETACHED_PROCESS, so Windows allocates a *new* console for it and Windows
+    // Terminal flashes a window — plus one for each of ollama's GPU/device probe
+    // children. Start-Process in a short-lived hidden PowerShell gives it a hidden
+    // console instead, and the server still outlives this process.
+    if (process.platform === 'win32') {
+      const script = [
+        `$env:OLLAMA_HOST=${quote(env.OLLAMA_HOST)}`,
+        `$env:OLLAMA_MODELS=${quote(dir)}`,
+        `$env:OLLAMA_CONTEXT_LENGTH=${quote(ctx)}`,
+        `Start-Process -FilePath ${quote(exe)} -ArgumentList 'serve' -WorkingDirectory ${quote(path.dirname(exe))} -WindowStyle Hidden -RedirectStandardOutput ${quote(path.join(dataDir, 'ollama.out.log'))} -RedirectStandardError ${quote(logFile)}`,
+      ].join('; ');
+      const launcher = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+        { windowsHide: true, stdio: 'ignore' },
+      );
+      launcher.on('error', (error) => log(`could not start ollama: ${error.message}`));
+      launcher.unref();
+      return;
+    }
+
+    const out = fs.openSync(logFile, 'a');
     try {
       const child = spawn(exe, ['serve'], {
         cwd: path.dirname(exe),
-        env: {
-          ...process.env,
-          OLLAMA_HOST: '127.0.0.1:11434',
-          OLLAMA_MODELS: dir,
-          OLLAMA_CONTEXT_LENGTH: String(ctx),
-        },
+        env,
         detached: true,
         windowsHide: true,
         stdio: ['ignore', out, out],
