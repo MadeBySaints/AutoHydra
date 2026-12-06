@@ -135,6 +135,12 @@ Bump all of them together, or the app and the MCP handshake disagree:
   `/S` and installs under `%LOCALAPPDATA%\Programs\<package name>`.
 - `deleteAppDataOnUninstall` stays `false`; uninstalling must not destroy user data.
 - The build is unsigned on purpose. Do not claim "signed" or add a certificate.
+- Keep the local install current. After any change that affects the UI (`platform/ui.html`,
+  the routes it calls, `runtime.mjs`, `connectors.mjs` or the desktop shell), rebuild and reinstall
+  in the same run: `npm run dist`, then run `dist/AutoHydra-Setup-<version>.exe /S` once AutoHydra
+  is closed (never kill it yourself). Verify the installed `resources/platform` payload contains
+  the change before saying it is installed; if the app is open, say the install is pending rather
+  than force-closing it.
 - The app icon is `autohydra-vm/desktop/build/icon.ico` (plus `build/icon.png`), declared as
   `build.win.icon`; electron-builder uses it for the exe, installer and shortcuts. Keep the ICO a
   multi-size file (16–256) so Explorer and the taskbar both look right.
