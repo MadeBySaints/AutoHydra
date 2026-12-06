@@ -900,10 +900,10 @@ function renderRuntime() {
   } else if (d.daemon && d.container?.running) {
     rows.push(runtimeRow('Docker', 'on', 'running', `container ${d.containerName || 'autohydra-vm'} · Docker Desktop ready`, ''));
   } else if (d.daemon) {
-    rows.push(runtimeRow('Docker', 'warn', 'container stopped', d.error || 'Docker is ready, but the desktop container is not running.', '<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>'));
+    rows.push(runtimeRow('Docker', 'warn', 'container stopped', d.message || d.error || 'Docker is ready, but the desktop container is not running.', '<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>'));
   } else {
-    rows.push(runtimeRow('Docker', d.error ? 'warn' : 'off', d.error ? 'not ready' : 'not running',
-      d.error || 'Docker Desktop is installed but not running. Launch starts it and the container.',
+    rows.push(runtimeRow('Docker', d.error ? 'warn' : 'off', d.error ? 'not ready' : (d.phase === 'installed' ? 'installed' : 'not running'),
+      d.message || d.error || 'Docker Desktop is installed but not running. Launch starts it and the container.',
       '<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>'));
   }
 
@@ -940,7 +940,7 @@ async function runtimeAction(button) {
     } else if (kind === 'docker-install') {
       const result = await api('/api/runtime/docker/install', { method: 'POST' });
       runtimeData = { ...(runtimeData || {}), docker: result.docker };
-      toast('Installing Docker Desktop with winget…');
+      toast('Installing Docker Desktop with winget. Approve the Windows permission prompt if it appears.');
     } else if (kind === 'ollama-launch') {
       await api('/api/runtime/ollama/launch', { method: 'POST' });
       toast('Ollama is running.');
