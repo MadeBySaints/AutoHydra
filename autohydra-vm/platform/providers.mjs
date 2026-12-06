@@ -19,9 +19,14 @@ export const ANTHROPIC_DEFAULT_MODEL = process.env.PLATFORM_ANTHROPIC_MODEL || '
 export const OPENROUTER_BASE = (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, '');
 export const OPENROUTER_DEFAULT_MODEL = process.env.PLATFORM_OPENROUTER_MODEL || 'openrouter/auto';
 // Any OpenAI-compatible gateway (FreeLLMAPI, LM Studio, vLLM, Groq, llama.cpp).
-// The saved base URL wins over this default; the FreeLLMAPI self-hosted port is
-// 3001, and its hosted endpoint is https://api.freellmapi.ai/v1.
-export const COMPATIBLE_BASE = (process.env.COMPATIBLE_BASE_URL || 'http://127.0.0.1:3001/v1').replace(/\/$/, '');
+// The saved base URL wins. Without one the route looks for a local FreeLLMAPI:
+// its desktop app listens on 31415, its self-hosted server on 3001. Its hosted
+// endpoint is https://api.freellmapi.ai/v1.
+const COMPATIBLE_ENV_BASE = String(process.env.COMPATIBLE_BASE_URL || '').trim().replace(/\/$/, '');
+export const COMPATIBLE_DETECT_URLS = (process.env.COMPATIBLE_DETECT_URLS
+  || 'http://127.0.0.1:31415/v1,http://127.0.0.1:3001/v1')
+  .split(',').map((value) => value.trim().replace(/\/$/, '')).filter(Boolean);
+export const COMPATIBLE_BASE = COMPATIBLE_ENV_BASE || COMPATIBLE_DETECT_URLS[0] || 'http://127.0.0.1:31415/v1';
 export const COMPATIBLE_DEFAULT_MODEL = process.env.PLATFORM_COMPATIBLE_MODEL || 'auto';
 
 export const PROVIDERS = {
@@ -90,10 +95,48 @@ export function compatibleKey(store) {
   return { key: '', source: null };
 }
 
-/** Base URL for the OpenAI-compatible route: the saved one, else the default. */
+// Port search for the FreeLLMAPI desktop app: without a saved URL, the first
+// candidate whose /models answers becomes the route's base. A 401 still counts —
+// it proves a router is listening, only the key is missing. A saved URL or
+// COMPATIBLE_BASE_URL skips the search entirely.
+const COMPATIBLE_DETECT_TTL = 20000;
+let detectedBase = '';
+let detectedAt = 0;
+
+/** Base URL for the OpenAI-compatible route: saved, env, detected, then default. */
 export function compatibleBase(store) {
   const saved = String(store?.data?.settings?.compatible?.baseUrl || '').trim();
-  return (saved || COMPATIBLE_BASE).replace(/\/$/, '');
+  return (saved || COMPATIBLE_ENV_BASE || detectedBase || COMPATIBLE_BASE).replace(/\/$/, '');
+}
+
+export function resetCompatibleDetection() {
+  detectedBase = '';
+  detectedAt = 0;
+}
+
+export async function detectCompatibleBase(store, { force = false } = {}) {
+  const saved = String(store?.data?.settings?.compatible?.baseUrl || '').trim();
+  if (saved || COMPATIBLE_ENV_BASE) return compatibleBase(store);
+  if (!force && detectedBase && Date.now() - detectedAt < COMPATIBLE_DETECT_TTL) return detectedBase;
+  const { key } = compatibleKey(store);
+  for (const base of COMPATIBLE_DETECT_URLS) {
+    try {
+      const res = await fetch(`${base}/models`, {
+        headers: key ? { authorization: `Bearer ${key}` } : {},
+        signal: AbortSignal.timeout(1200),
+      });
+      if (res.status < 500) {
+        detectedBase = base;
+        detectedAt = Date.now();
+        return base;
+      }
+    } catch {
+      // nothing on this port; try the next candidate
+    }
+  }
+  detectedBase = '';
+  detectedAt = Date.now();
+  return compatibleBase(store);
 }
 
 async function fetchJson(url, { headers = {}, timeout = 4000 } = {}) {
@@ -152,7 +195,7 @@ export async function listModels(provider, { store, baseUrl } = {}) {
   }
 
   if (provider === 'compatible') {
-    const base = (baseUrl || compatibleBase(store)).replace(/\/$/, '');
+    const base = (baseUrl || (await detectCompatibleBase(store))).replace(/\/$/, '');
     const { key } = compatibleKey(store);
     let got;
     try {
@@ -231,11 +274,12 @@ export async function providerStatus(store) {
   }
 
   const compatKey = compatibleKey(store);
-  status.compatible.baseUrl = compatibleBase(store);
+  // Lands on the port that is actually up: the desktop app on 31415 first.
+  status.compatible.baseUrl = await detectCompatibleBase(store);
   status.compatible.hasKey = !!compatKey.key;
   status.compatible.keySource = compatKey.source;
   try {
-    status.compatible.models = await listModels('compatible', { store });
+    status.compatible.models = await listModels('compatible', { store, baseUrl: status.compatible.baseUrl });
     status.compatible.ok = status.compatible.models.length > 0;
   } catch (e) {
     status.compatible.error = e.message;

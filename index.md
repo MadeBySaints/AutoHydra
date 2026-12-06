@@ -40,6 +40,7 @@ services bind to loopback only and have no authentication.
 | 8790 | `autohydra-vm/server/server.mjs` | VM control API + viewer. Health check is `GET /health`. |
 | 6080 | noVNC inside the container | Only after the viewer page has started `x11vnc`/`websockify` once. |
 | 11434 | Ollama (external) | Started separately; the app manages a child `ollama serve` only via restart. |
+| 31415 | FreeLLMAPI desktop app (external) | Its OpenAI-compatible router. The platform finds it automatically when no base URL is saved (`COMPATIBLE_DETECT_URLS`). |
 | 53682 | OAuth loopback callback | Drive/OneDrive authorization only. |
 
 Docker objects: container `autohydra-vm`, image `autohydra-vm:latest`, volume `autohydra-vm-home`.
