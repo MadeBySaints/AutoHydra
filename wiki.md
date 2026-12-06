@@ -159,6 +159,10 @@ instructions, not as a second system prompt.
 `ollama.mjs` lists models and hardware, recommends a model for the GPU/VRAM, pulls with progress,
 and can restart the Ollama server with a different `modelsDir` / `contextLength` (it kills the
 tray app's server, which the UI warns about). Restart is refused while a local-model run is active.
+`GET /api/ollama` returns `recommendation`, `alternatives` and the full `candidates` ranking; the
+advisor renders every installed candidate under **Installed** and the top five uninstalled ones
+under **Download suggestions**, and its note counts installed models separately from the total tags
+(embeddings and image models are not chat models and are counted as "not chat-capable").
 
 ### Connectors (`connectors.mjs`, `vault.mjs`)
 
