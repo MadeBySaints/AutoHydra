@@ -183,8 +183,14 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
 
   let modelCalls = 0;
   const modelServer = await listen(async (req, res) => {
+    const pathName = new URL(req.url, 'http://127.0.0.1').pathname;
     if (req.method !== 'POST') {
       res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    if (pathName === '/api/chat') {
+      await body(req);
+      res.end(JSON.stringify({ message: { role: 'assistant', content: 'Chat reply from the model.' }, prompt_eval_count: 7, eval_count: 4 }));
       return;
     }
     const raw = await body(req);
@@ -324,6 +330,57 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
   assert.equal(claudeDone.status, 'completed', JSON.stringify(claudeDone));
   assert.match(claudeDone.output, /Done with Claude/);
   assert.ok(anthropicCalls >= 2);
+
+  // Per-agent chat: one conversation per agent, persisted, native /api/chat.
+  const chatAgent = await fetchJson(base + '/api/agents', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'chat agent',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: 'http://127.0.0.1:' + modelServer.address().port + '/v1',
+      scope: 'machine',
+    }),
+  });
+  assert.equal(chatAgent.status, 201, JSON.stringify(chatAgent.json));
+  const chatAgentId = chatAgent.json.agent.id;
+
+  const emptyChat = await fetchJson(base + '/api/agents/' + chatAgentId + '/chat');
+  assert.equal(emptyChat.status, 200);
+  assert.deepEqual(emptyChat.json.chat.messages, [], 'a new agent starts with an empty chat');
+
+  const said = await fetchJson(base + '/api/agents/' + chatAgentId + '/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ message: 'hello there' }),
+  });
+  assert.equal(said.status, 200, JSON.stringify(said.json));
+  assert.equal(said.json.chat.messages.length, 2, 'message and reply are stored');
+  assert.equal(said.json.chat.messages[0].role, 'user');
+  assert.equal(said.json.chat.messages[0].content, 'hello there');
+  assert.equal(said.json.chat.messages[1].role, 'assistant');
+  assert.match(said.json.chat.messages[1].content, /Chat reply/);
+
+  const keptChat = await fetchJson(base + '/api/agents/' + chatAgentId + '/chat');
+  assert.equal(keptChat.json.chat.messages.length, 2, 'the conversation is persisted');
+
+  const blank = await fetchJson(base + '/api/agents/' + chatAgentId + '/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ message: '   ' }),
+  });
+  assert.equal(blank.status, 400, 'empty messages are rejected');
+
+  const clearedChat = await fetchJson(base + '/api/agents/' + chatAgentId + '/chat', { method: 'DELETE' });
+  assert.deepEqual(clearedChat.json.chat.messages, [], 'clear empties the conversation');
+
+  const missingChat = await fetchJson(base + '/api/agents/nope/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ message: 'hi' }),
+  });
+  assert.equal(missingChat.status, 404, 'chat for an unknown agent is a 404');
 
   // Codex detection (the CLI is installed on this machine).
   const providers = await fetchJson(`${base}/api/providers`);
