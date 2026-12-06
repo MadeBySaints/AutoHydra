@@ -136,10 +136,20 @@ function lastLine(text, max = 400) {
   return lines.slice(-4).join(' ').slice(0, max);
 }
 
+const psQuote = (value) => `'${String(value).replace(/'/g, "''")}'`;
+
+/** The PowerShell that reruns winget behind a UAC prompt. Exported for tests. */
+export function elevatedWingetScript(winget, id) {
+  const args = wingetInstallArgs(id).map(psQuote).join(', ');
+  return [
+    `$p = Start-Process -FilePath ${psQuote(winget)} -ArgumentList @(${args}) -Verb RunAs -Wait -PassThru -ErrorAction Stop`,
+    'exit $p.ExitCode',
+  ].join('; ');
+}
+
 /**
- * Install a package through winget. Docker Desktop needs an administrator
- * prompt; Windows shows it, this process cannot. A non-zero exit is reported
- * with winget's own message so the dashboard can explain the next step.
+ * winget without elevation. Never throws on a failed install: callers verify
+ * the real post-install state, because winget's exit code is not that state.
  */
 export async function wingetInstall(id, { timeout = 30 * 60 * 1000, log = () => {} } = {}) {
   const winget = await findWinget();
@@ -151,15 +161,47 @@ export async function wingetInstall(id, { timeout = 30 * 60 * 1000, log = () => 
   }
   log(`winget install ${id}`);
   const got = await runCommand(winget, wingetInstallArgs(id), timeout);
-  if (got.code !== 0) {
-    const detail = lastLine(got.stderr || got.stdout);
-    throw Object.assign(
-      new Error(`winget could not install ${id}${detail ? `: ${detail}` : ` (exit ${got.code})`}. Approve the Windows permission prompt and try again, or install it by hand.`),
-      { status: 502 },
-    );
-  }
-  log(`winget installed ${id}`);
-  return true;
+  return { code: got.code, detail: lastLine(got.stderr || got.stdout), elevated: false };
+}
+
+/** Same install as an elevated child process: Windows shows the UAC prompt. */
+export async function wingetInstallElevated(id, { timeout = 30 * 60 * 1000, log = () => {} } = {}) {
+  const winget = await findWinget();
+  if (!winget) return { code: -1, detail: 'winget is not available', elevated: true };
+  log(`winget install ${id} (elevated)`);
+  const got = await runCommand(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', elevatedWingetScript(winget, id)],
+    timeout,
+  );
+  return { code: got.code, detail: lastLine(got.stderr || got.stdout), elevated: true };
+}
+
+function describeAttempt(result) {
+  if (!result) return '';
+  if (/cancel(?:l)?ed by the user/i.test(result.detail || '')) return 'You dismissed the Windows permission prompt.';
+  if (result.detail) return result.detail;
+  return result.elevated ? 'the elevated install did not complete.' : `winget exited with ${result.code}.`;
+}
+
+/**
+ * Install, then ask `verify()` whether it actually landed; retry once elevated
+ * if it did not. Docker Desktop needs an administrator install, and winget can
+ * report failure after installing (or success without it), so the answer is the
+ * probe, never the exit code.
+ */
+export async function wingetInstallWithRetry(id, { verify, timeout = 30 * 60 * 1000, log = () => {} } = {}) {
+  const attempts = [];
+  const first = await wingetInstall(id, { timeout, log });
+  attempts.push(first);
+  if (await verify()) return { installed: true, attempts, detail: '' };
+
+  log(`winget ${id} left nothing installed (exit ${first.code}); retrying elevated`);
+  const second = await wingetInstallElevated(id, { timeout, log });
+  attempts.push(second);
+  if (await verify()) return { installed: true, attempts, detail: '' };
+
+  return { installed: false, attempts, detail: describeAttempt(second) || describeAttempt(first) };
 }
 
 export function createDockerManager({ root, dataDir, log = () => {}, autostart = true } = {}) {
@@ -332,8 +374,17 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
     setPhase('installing', 'Installing Docker Desktop with winget…');
     job = (async () => {
       try {
-        await wingetInstall(WINGET_IDS.docker, { log });
-        setPhase('installed', 'Docker Desktop is installed. Press Launch Docker to start it.');
+        const result = await wingetInstallWithRetry(WINGET_IDS.docker, {
+          log,
+          verify: async () => Boolean(findDockerDesktop()) || Boolean(await findDockerCli()),
+        });
+        cached.at = 0;
+        if (result.installed) {
+          setPhase('installed', 'Docker Desktop is installed. Press Launch Docker; its first start can ask to finish WSL 2 setup.');
+        } else {
+          const message = `Docker Desktop is still not installed: ${result.detail}`;
+          setPhase('error', message, message);
+        }
       } catch (error) {
         setPhase('error', error.message, error.message);
       }
