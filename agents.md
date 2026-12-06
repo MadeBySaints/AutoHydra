@@ -149,8 +149,10 @@ Bump all of them together, or the app and the MCP handshake disagree:
 - The platform launches Docker Desktop and the `autohydra-vm` container when it boots, unless
   `PLATFORM_AUTOSTART_DOCKER=0` or `PLATFORM_NO_VM=1`. It never installs Docker or Ollama on its
   own: only the dashboard's **Set up** buttons run `winget install Docker.DockerDesktop` /
-  `Ollama.Ollama` (through `runtime.mjs`). A failed install is reported with winget's message, not
-  retried silently, and the packaged app must stay unsigned.
+  `Ollama.Ollama` (through `runtime.mjs`), and only after the user confirms. A failed install is
+  retried once elevated (`Start-Process -Verb RunAs`, so Windows asks for permission), then
+  reported from a real filesystem probe — never from winget's exit code. The packaged app must
+  stay unsigned.
 - The desktop is not a security boundary (shared kernel, `--no-sandbox` Chromium, network
   access). Say so rather than implying isolation.
 

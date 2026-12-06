@@ -188,9 +188,13 @@ Launch and install run as one background job; the response is the current status
 while `phase` is `checking`, `launching`, `building-image`, `starting-container` or `installing`.
 `GET /api/runtime` caches the docker probe for 3 s so a polling dashboard does not spawn a docker
 CLI process every second. Docker Desktop is found at `C:\Program Files\Docker\Docker\Docker Desktop.exe`
-(or `DOCKER_EXE`); winget at `%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe`. Both installs need
-an administrator prompt from Windows, so a non-zero winget exit is reported with winget's last
-lines and the user is told to approve it or install by hand. Job output goes to
+(or `DOCKER_EXE`); winget at `%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe`. `wingetInstallWithRetry()`
+runs winget once, then asks the caller's `verify()` whether the program is actually there; if not it
+retries through `powershell.exe -Command "Start-Process ... -Verb RunAs -Wait -PassThru"`, which
+raises the Windows UAC prompt (Docker Desktop needs an administrator install). Success and the card's
+message come from that probe (`findDockerDesktop()` / `findDockerCli()`, `findOllamaExe()`), never
+from winget's exit code, which is only used as failure detail; a dismissed UAC prompt is reported as
+such. Job output goes to
 `platform/data/docker.log`. `autoStart()` only runs when `PLATFORM_AUTOSTART_DOCKER` is not `0`
 and `PLATFORM_NO_VM` is not `1`; the platform suite disables it.
 
