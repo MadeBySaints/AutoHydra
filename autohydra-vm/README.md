@@ -163,16 +163,17 @@ keeps a separate one-to-one chat of its own (**chat** on the agent card), and th
 
 GUI tools (`open_url`, `click`, `type_text`, `key`, `screenshot`) always target the desktop VM.
 
-### Default model (Options tab)
+### Default model (Models tab)
 
 The header’s **Options** tab sets the default **route**, **model** and **effort**. New agents and
 custom tasks inherit them; existing agents keep their pinned choice. You can still override the
 route, model and effort on any agent.
 
 - **Route** is the provider: Local LLM (Ollama), Claude, or Codex.
-- **Model** is the provider’s model id. Codex may be left blank to use its configured model.
-  The Local LLM card lists every model Ollama reports (native `/api/tags`, falling back to
-  `/v1/models`); click a model chip to use it as the default.
+- **Model** is a dropdown of the route’s models, built from what the provider currently reports.
+  Codex shows a single “Codex default (CLI)” entry. A saved model that the route no longer lists
+  stays as an “— not listed” option, so it is never silently replaced. The Local LLM card lists
+  every model Ollama reports (native `/api/tags`, falling back to `/v1/models`).
 - **Effort** is `auto` (send nothing), `low`, `medium`, or `high`. It maps to Ollama’s `think`
   level, Claude’s `output_config.effort`, and Codex’s `model_reasoning_effort`. If a model
   rejects the effort value, the run retries at the model default and records a note.
@@ -297,7 +298,8 @@ Everything about models lives in one place:
   and a searchable **library** of downloadable Ollama models with fit badges and sizes. The filter
   box narrows it; the tag box pulls any model by name (`llama3.1:8b`, a fine-tune, a quant).
 - **Ollama runtime** — the models folder, the server context, restart, and pull progress.
-- **Default model** — the route, model and effort new agents and tasks inherit.
+- **Default model** — the route, model and effort new agents and tasks inherit; the model field is
+  a dropdown of the route’s models, matching an agent’s model field.
 
 Downloads stream through `POST /api/ollama/pull` and land in the configured models folder; an
 installed model appears under Installed immediately and can be picked as a default or per agent.
