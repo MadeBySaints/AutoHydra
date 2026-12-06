@@ -1336,7 +1336,6 @@ function pickModel(model) {
   }
   if (!$('modal').hidden && modalKind === 'agent') {
     $('a-model').value = model;
-    markModelChips($('agent-model-list'), model);
     toast(`Model set to ${model}.`);
     return;
   }
@@ -1613,7 +1612,6 @@ function renderAgentForm(id) {
       </div>
       <div class="field"><label for="a-model">Model</label><select id="a-model" aria-label="Detected models"></select></div>
     </div>
-    <div class="model-list" id="agent-model-list" aria-label="Available models"></div>
     <div class="row">
       <div class="field"><label for="a-scope">Scope</label>
         <select id="a-scope"><option value="workspace">Workspace (confined)</option><option value="machine">Machine (approval prompts)</option></select>
@@ -1656,8 +1654,7 @@ function syncAgentForm(preferred) {
 function syncAgentModelList(preferred) {
   const provider = $('a-provider')?.value;
   const select = $('a-model');
-  const list = $('agent-model-list');
-  if (!provider || !select || !list) return;
+  if (!provider || !select) return;
   const models = providers?.providers?.[provider]?.models || [];
   const detected = new Set(models);
   const current = String(preferred !== undefined ? preferred : select.value || '').trim() || models[0] || '';
@@ -1674,9 +1671,7 @@ function syncAgentModelList(preferred) {
     if (current) select.value = current;
   }
 
-  list.innerHTML = models.length
-    ? modelChips(models, select.value || '')
-    : `<span class="tiny muted">${noModelsText(provider)}</span>`;
+  if (!models.length) select.title = noModelsText(provider);
 }
 
 let workspaceDirs = [];
@@ -1915,9 +1910,6 @@ document.addEventListener('keydown', (e) => {
   if (!$('dir-modal').hidden) { closeDirPicker(''); return; }
   if (!$('profile-modal').hidden) { closeProfileModal(); return; }
   if (!$('modal').hidden) closeModal();
-});
-document.addEventListener('input', (e) => {
-  if (e.target.id === 'a-model') markModelChips($('agent-model-list'), e.target.value);
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'a-provider') {
