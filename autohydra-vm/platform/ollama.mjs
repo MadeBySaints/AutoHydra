@@ -296,7 +296,9 @@ export function planRecommendations({ hardware = {}, models = [], contextLength 
   return {
     recommendation: scored[0] || null,
     alternatives,
-    candidates: scored.slice(0, 12),
+    // Every candidate, so the dashboard can list all installed models and still
+    // show a few download options; truncating here made installed models vanish.
+    candidates: scored,
     fit: {
       vramGB: Math.round(vramGB * 10) / 10,
       ramGB: Math.round(ramGB * 10) / 10,
@@ -473,6 +475,7 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
       hardware,
       recommendation: plan.recommendation,
       alternatives: plan.alternatives,
+      candidates: plan.candidates,
       fit: plan.fit,
       pull: pullState,
       error: ver.ok ? null : `Ollama is not answering on ${OLLAMA_BASE}. Start it or press Restart Ollama.`,
