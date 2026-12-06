@@ -15,13 +15,20 @@ export class Cancelled extends Error {
 
 export const SYSTEM_PROMPT = `You are the operator of a real Linux desktop: Debian 12 with XFCE at 1440x900, running in a local Docker container. You act only through the tools you are given.`;
 
-export function buildSystemPrompt({ scope = 'vm', workspace = null, instructions = '', connectorSummary = '' } = {}) {
+export function buildSystemPrompt({
+  scope = 'vm',
+  workspace = null,
+  instructions = '',
+  connectorSummary = '',
+  memory = '',
+} = {}) {
   const lines = [
     'You are an autonomous agent working on the user\'s local computer. You act only through the tools you are given.',
     '',
     'Working rules:',
     '- One tool call at a time. Read each result before deciding the next step. If a command fails, use the error to adapt.',
-    '- Do not ask questions. Work until the goal is done, then reply with a short plain-text summary and call no more tools.',
+    '- Do not ask questions in prose. If a decision is genuinely the user\'s to make, call ask_user once with 2-5 concrete options and use the answer; otherwise work until the goal is done, then reply with a short plain-text summary and call no more tools.',
+    '- Call remember with a short note when you learn something durable about the user, this project or this agent\'s job; it is kept for your next run.',
   ];
 
   if (scope === 'workspace' && workspace) {
@@ -63,6 +70,10 @@ export function buildSystemPrompt({ scope = 'vm', workspace = null, instructions
       String(connectorSummary).trim(),
       '- Use these tools for live data instead of guessing. They are read-only; never attempt to write, send or delete through them.',
     );
+  }
+
+  if (memory && String(memory).trim()) {
+    lines.push('', 'Your memory from earlier runs (keep it current with remember):', String(memory).trim());
   }
 
   if (instructions && String(instructions).trim()) {
@@ -226,11 +237,45 @@ const GUI_TOOLS = [
   },
 ];
 
-export const TOOLS = [SHELL_TOOL, ...FILE_TOOLS, ...GUI_TOOLS];
+const ASK_USER_TOOL = {
+  type: 'function',
+  function: {
+    name: 'ask_user',
+    description:
+      'Ask the user one concrete question when you are genuinely blocked on a decision only they can make. Give 2-5 short options. The run pauses until they answer; if they do not answer in time you get a failure and must continue without it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: 'One sentence, plain language.' },
+        options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 5 },
+        allow_free_text: { type: 'boolean', description: 'Default true; false shows only the options.' },
+      },
+      required: ['question'],
+    },
+  },
+};
+
+const REMEMBER_TOOL = {
+  type: 'function',
+  function: {
+    name: 'remember',
+    description:
+      "Append one short note to this agent's memory, which it sees at the start of every run. Use it for durable facts about the user, the project or how the agent should work, not for task logs.",
+    parameters: {
+      type: 'object',
+      properties: { note: { type: 'string', description: 'One line, under 500 characters.' } },
+      required: ['note'],
+    },
+  },
+};
+
+const AGENT_TOOLS = [ASK_USER_TOOL, REMEMBER_TOOL];
+
+export const TOOLS = [SHELL_TOOL, ...FILE_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS];
 
 function toolsFor(scope) {
-  if (scope === 'vm') return [SHELL_TOOL, ...GUI_TOOLS];
-  return [SHELL_TOOL, ...FILE_TOOLS, ...GUI_TOOLS];
+  if (scope === 'vm') return [SHELL_TOOL, ...GUI_TOOLS, ...AGENT_TOOLS];
+  return [SHELL_TOOL, ...FILE_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS];
 }
 
 function addUsage(total, usage) {
@@ -551,11 +596,12 @@ export async function runAgent({
   effort = 'auto',
   extraTools = [],
   connectorSummary = '',
+  memory = '',
 }) {
   const base = String(baseUrl || '').replace(/\/$/, '');
   if (!base) throw new Error('No model endpoint configured.');
   if (!model) throw new Error('No model selected for this agent.');
-  const systemPrompt = buildSystemPrompt({ scope, workspace, instructions, connectorSummary });
+  const systemPrompt = buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory });
   const tools = [...toolsFor(scope), ...extraTools];
   const shared = { baseUrl: base, model, goal, execute, record, run, maxSteps, systemPrompt, tools, effort };
 
