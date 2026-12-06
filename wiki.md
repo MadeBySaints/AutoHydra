@@ -200,10 +200,13 @@ and `PLATFORM_NO_VM` is not `1`; the platform suite disables it.
 
 ### Dashboard (`ui.html`)
 
-Single HTML file, no build step, three tabs (Dashboard, Options, Connectors). Polls `/api/state`
+Single HTML file, no build step, four tabs (Dashboard, Profiles, Options, Connectors). Polls `/api/state`
 every 2 s, `/api/providers` every 15 s, the selected run every 1.5 s, and the VM thumbnail every
 4 s, and `/api/runtime` every 15 s (every 2.5 s while Docker or an install is busy). Writes go through `api()`; all interpolated text goes through `esc()`. The New agent modal is
-`renderAgentForm()`; save is `saveModal()`. Native additions belong in this file, using its
+`renderAgentForm()`; save is `saveModal()`. The Profiles tab is a card grid over the same read-only
+`state.profiles` (filter `#profile-filter`, cards carry `data-profile-open`); clicking a card opens
+`#profile-modal` with the summary, tags, starter goals and defaults, and **Use this profile** calls
+`openModal('agent', null, id)`. Nothing is written until Save. Native additions belong in this file, using its
 existing helpers.
 
 ## 4. Desktop shell — `autohydra-vm/desktop/`
@@ -220,6 +223,8 @@ existing helpers.
 - `preload.cjs` exposes `window.autohydra.pickFolder()`; the dashboard uses it for read-only
   context folders, otherwise it falls back to an in-page directory browser.
 - `make-shortcut.ps1` writes a Desktop shortcut to the **portable** `dist\AutoHydra.exe`.
+- `build/icon.ico` (16–256 px) and `build/icon.png` (1024) are the app icon; `build.win.icon` points
+  at the ICO, so the exe, installer and shortcuts all carry the hydra mark.
 
 Packaging (`package.json` `build`): `asar` with `main.mjs`, `preload.cjs`, `package.json`;
 `extraResources` copies `../platform` (excluding `data/`), `../server`, and `../platform/node_modules`;

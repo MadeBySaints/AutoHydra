@@ -135,6 +135,9 @@ Bump all of them together, or the app and the MCP handshake disagree:
   `/S` and installs under `%LOCALAPPDATA%\Programs\<package name>`.
 - `deleteAppDataOnUninstall` stays `false`; uninstalling must not destroy user data.
 - The build is unsigned on purpose. Do not claim "signed" or add a certificate.
+- The app icon is `autohydra-vm/desktop/build/icon.ico` (plus `build/icon.png`), declared as
+  `build.win.icon`; electron-builder uses it for the exe, installer and shortcuts. Keep the ICO a
+  multi-size file (16–256) so Explorer and the taskbar both look right.
 - `extraResources` copies the whole `../platform` tree (minus `data/`) — a new platform module is
   packaged automatically, but `platform/node_modules` is copied separately and must stay in sync.
 
