@@ -81,7 +81,7 @@ already active, and `pumpQueue()` starts it when the previous one settles. This 
 | `workspace` | `id`, `name`, `hostPath`, `readOnlyDirs[]` (`{name, slug, hostPath}`) |
 | `task` | `id`, `name`, `goal` (≤12k, required), `agentId`, `provider`, `model`, `baseUrl`, `everyMinutes` (0–1440), `enabled`, `maxSteps`, `effort`, `lastRunAt` |
 | `chat` | `agentId`, `messages[]` (`{role, content, at}`, last 40 kept), `updatedAt` |
-| `run` | `id`, `taskId`, `taskName`, `goal`, `provider`, `model`, `effort`, `agentId`, `agentName`, `scope`, `workspaceId`, `status`, `startedAt`, `endedAt`, `steps[]`, `pendingApproval`, `cancelRequested`, `autoApprove` |
+| `run` | `id`, `taskId`, `taskName`, `goal`, `provider`, `model`, `effort`, `agentId`, `agentName`, `scope`, `workspaceId`, `status`, `startedAt`, `endedAt`, `steps[]`, `outbox[]`, `pendingApproval`, `cancelRequested`, `autoApprove` |
 
 Run statuses: `queued`, `running`, `waiting_approval`, `completed`, `failed`, `cancelled`.
 `GET /api/state` returns `summarize(run)` entries (no full step payload); the full run comes from
@@ -122,7 +122,16 @@ so they describe method and must not restate scope rules.
   question, options, allowFreeText}`; `POST /api/runs/:id/answer {answer}` settles it and the text
   comes back as the tool result. Same timeout as approvals; an unanswered brief resolves as
   `{ok:false, answered:false}` so the loop adapts instead of stalling. Deleting the agent or
-  cancelling/finishing the run settles it with an empty answer.
+  cancelling/finishing the run settles it with an empty answer. The dashboard re-renders the run
+  every 1.5 s, so the answer box keeps its text and caret in module state (`answerDraft`, keyed by
+  question id) instead of relying on the DOM.
+- OUTBOX: `deliver {path, note}` copies one finished file (25 MB cap) into
+  `platform/data/runs/<runId>/outbox/` and appends `{file, name, source, note, bytes, at}` to
+  `run.outbox`. `/workspace/...` resolves through `resolveToolPath`; absolute host paths need
+  machine scope and are checked against the secrets file. The run view renders `outboxBlock()` with
+  a download link; `GET /api/files/:runId/outbox/:file` serves it as an attachment and only when
+  the run lists that exact file, so no arbitrary path is reachable. The tool is offered in every
+  scope, but a legacy VM run has no host-reachable path and gets a clear error.
 - Memory: an agent carries `memory` (max 8000 chars), returned by `resolveConfig()` and injected
   into the system prompt as "Your memory from earlier runs". The `remember` tool appends one dated
   line, capped, and saves; it fails on an agentless (legacy VM) run.
@@ -149,9 +158,10 @@ agent drops its chat.
 ### Executor tools (`server.mjs`)
 
 `shell`, `list_files`, `read_file`, `write_file`, `replace_in_file`, `open_url`, `click`,
-`type_text`, `key`, `wait`, `screenshot`, `ask_user`, `remember` — plus connector tools injected
-per run. `ask_user` and `remember` are defined in `operator.mjs` (`AGENT_TOOLS`) and handled in
-`makeExecutor()`; the first pauses the run, the second writes the agent's memory.
+`type_text`, `key`, `wait`, `screenshot`, `ask_user`, `remember`, `deliver` — plus connector tools
+injected per run. `ask_user`, `remember` and `deliver` are defined in `operator.mjs`
+(`AGENT_TOOLS`) and handled in `makeExecutor()`: the first pauses the run, the second writes the
+agent's memory, the third fills the run's OUTBOX.
 
 | Scope | `shell` runs | Paths | Approval |
 | --- | --- | --- | --- |
@@ -182,7 +192,14 @@ instructions, not as a second system prompt.
 | --- | --- | --- | --- |
 | `local` | `PLATFORM_MODEL_URL` → `http://127.0.0.1:11434/v1` | `PLATFORM_MODEL` → `qwen3:4b` | none |
 | `anthropic` | `ANTHROPIC_BASE_URL` → `https://api.anthropic.com` | `PLATFORM_ANTHROPIC_MODEL` → `claude-sonnet-4-5` | API key |
+| `openrouter` | `OPENROUTER_BASE_URL` → `https://openrouter.ai/api/v1` | `PLATFORM_OPENROUTER_MODEL` → `openrouter/auto` | `OPENROUTER_API_KEY` or a saved key |
 | `codex` | Codex CLI | Codex's own | `codex login` |
+
+`openrouter` is bring-your-own: the key comes from `OPENROUTER_API_KEY` or the Models card
+(`POST /api/providers/openrouter`, saved in `secrets.json`), is sent only as a bearer token to the
+configured base URL, and is redacted from run logs. Runs use the OpenAI-compatible tool loop and
+chat uses `/chat/completions`; `GET /models` on that base fills the model list, so any model
+id the account can reach works.
 
 `ollama.mjs` lists models and hardware, recommends a model for the GPU/VRAM, pulls with progress,
 and can restart the Ollama server with a different `modelsDir` / `contextLength` (it kills the
@@ -248,7 +265,9 @@ conversation: bubbles render through `renderChat()`, Enter sends (`sendChat()`),
 line, and **clear** calls `DELETE /api/agents/:id/chat`. The agent modal also carries the **Memory**
 textarea and **Daily tokens** cap; a card with a cap shows `today N / cap`. A run waiting on a brief
 renders `questionBlock()` — option buttons plus a free-text box — and both call `answerRun()`, which
-posts to `/api/runs/:id/answer`. Native additions belong in this file, using its existing helpers.
+posts to `/api/runs/:id/answer`. A run with delivered files shows `outboxBlock()` — name, size,
+note and a download link to `/api/files/:runId/outbox/:file`. The Models card carries key fields for
+Claude and OpenRouter. Native additions belong in this file, using its existing helpers.
 
 ## 4. Desktop shell — `autohydra-vm/desktop/`
 
@@ -283,15 +302,17 @@ started by `start.sh` and shares no state with the platform.
 
 | Suite | Command | Kind | Last known |
 | --- | --- | --- | --- |
-| Platform | `node --test autohydra-vm/platform/test.mjs` | hermetic (fake VM, fake model, fake Claude) | 10/10 |
+| Platform | `node --test autohydra-vm/platform/test.mjs` | hermetic (fake VM, fake model, fake Claude) | 13/13 |
 | Live smoke | `node autohydra-vm/smoke.mjs` | **live**, drives the VM and Chromium, writes `%TEMP%\autohydra-vm-smoke*.png` | 8/8 |
 | StarNet MCP | `node --test integrations/starnet/starnet-mcp/test.mjs` | hermetic | 10/10 |
 | Freebuff bridge | `node --test integrations/starnet/freebuff-bridge/test.mjs` | hermetic | 8/8 |
 
 The platform suite covers the profile catalog (listed, complete, creates no agents), workspace
 confinement (including traversal and read-only context), approval gating for machine scope, run
-serialization and settings/default inheritance. Counts above are from the 2026-12-06 run; re-run
-rather than trusting them.
+serialization and settings/default inheritance. It also covers agent memory and `remember`, the
+brief pause/answer round trip, the daily token refusal, OUTBOX delivery and its download route
+(including an unlisted name and a traversal attempt), and the OpenRouter bearer token. Counts
+above are from the 2026-12-06 run; re-run rather than trusting them.
 
 ## 7. Environment variables
 
@@ -308,6 +329,8 @@ rather than trusting them.
 | `PLATFORM_DISABLE_SCHEDULER` | platform | unset (scheduler on) |
 | `PLATFORM_SANDBOX_IMAGE` | workspace sandbox | `autohydra-vm:latest` |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | platform | unset / `https://api.anthropic.com` |
+| `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL` | platform | unset / `https://openrouter.ai/api/v1` |
+| `PLATFORM_OPENROUTER_MODEL` | platform | `openrouter/auto` |
 | `VM_API_URL` | platform, MCP | `http://127.0.0.1:8790` |
 | `VM_CONTAINER`, `VM_API_PORT`, `VM_NOVNC_URL` | VM control API | `autohydra-vm`, `8790`, `http://127.0.0.1:6080` |
 | `AUTOHYDRA_ROOT` | desktop shell (dev) | `../..` from `desktop/` |
@@ -342,6 +365,8 @@ rather than trusting them.
 - **Approval timeout kills the run.** After 10 minutes an approval request is denied and the run
   continues/finishes with a denial, rather than hanging forever.
 - **Restart recovery.** In-flight runs always become `failed` on restart; there is no resume.
+- **The run card is re-rendered every 1.5 s.** Anything a person types into it (the brief answer
+  box) has to live in module state and be restored after the rebuild, or the poll wipes it.
 - **Desktop is not a security boundary.** Shared kernel, `--no-sandbox` Chromium, network access.
 - **The old workspace** `C:\Users\hunsi\Desktop\Starnet Test Freebuff` is a fallback copy. Do not
   launch it; do not delete it without the user asking.
