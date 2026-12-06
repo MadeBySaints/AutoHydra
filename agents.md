@@ -126,6 +126,12 @@ logged, echoed or defaulted to a shared key.
 - `deliver` is the only way a file leaves a run. It copies one host-reachable file into
   `runs/<runId>/outbox/` (25 MB cap) and lists it on `run.outbox`; `/api/files/:runId/outbox/:file`
   serves only names the run lists. Never widen that route to arbitrary paths or directories.
+- A run may carry a Night Shift **leash** (`leash {minutes, tokens}`, 0 = off). Enforce it in
+  `checkLeash()`, before every tool in `makeExecutor()` and with the wall-clock timer; a spent
+  leash ends the run as `capped` with `run.leash.hit` set. Never turn it into a soft warning.
+- `platform/cli.mjs` (`hydra`, `hydra.cmd`) is a thin HTTP client of the loopback API plus one
+  `POST /api/runs`. Keep run logic in `server.mjs`, and keep one-shot tasks `oneshot: true` so
+  `finishRun()` deletes them.
 - `ask_user` is the only way an agent may ask a question. It pauses the run as `awaiting_input` and
   is settled by `POST /api/runs/:id/answer`; never add a second question mechanism, and never let a
   run block without a timeout (the approval timeout is reused).
@@ -188,7 +194,7 @@ Bump all of them together, or the app and the MCP handshake disagree:
 ## R13 — Tests and the smoke run
 
 - `node --test autohydra-vm/platform/test.mjs` is hermetic: fake VM, fake OpenAI-compatible model,
-  fake Claude, fake OpenRouter, fake Telegram. Safe to run any time; last known result 14/14.
+  fake Claude, fake OpenRouter, fake Telegram. Safe to run any time; last known result 16/16.
 - `node autohydra-vm/smoke.mjs` is **live**: it clicks, types, opens Chromium in the VM and writes
   screenshots to `%TEMP%`. Run it only against a VM you are allowed to disturb.
 - StarNet suites are separate: `integrations/starnet/starnet-mcp/test.mjs` and

@@ -81,12 +81,27 @@ already active, and `pumpQueue()` starts it when the previous one settles. This 
 | `workspace` | `id`, `name`, `hostPath`, `readOnlyDirs[]` (`{name, slug, hostPath}`) |
 | `task` | `id`, `name`, `goal` (≤12k, required), `agentId`, `provider`, `model`, `baseUrl`, `everyMinutes` (0–1440), `enabled`, `maxSteps`, `effort`, `lastRunAt` |
 | `chat` | `agentId`, `messages[]` (`{role, content, at}`, last 40 kept), `updatedAt` |
-| `run` | `id`, `taskId`, `taskName`, `goal`, `provider`, `model`, `effort`, `agentId`, `agentName`, `scope`, `workspaceId`, `status`, `startedAt`, `endedAt`, `steps[]`, `outbox[]`, `pendingApproval`, `cancelRequested`, `autoApprove` |
+| `run` | `id`, `taskId`, `taskName`, `goal`, `provider`, `model`, `effort`, `agentId`, `agentName`, `scope`, `workspaceId`, `status`, `startedAt`, `endedAt`, `steps[]`, `outbox[]`, `pendingApproval`, `leash {minutes, tokens, startedAt, hit, at}`, `cancelRequested`, `autoApprove` |
 
-Run statuses: `queued`, `running`, `waiting_approval`, `completed`, `failed`, `cancelled`.
+Run statuses: `queued`, `running`, `waiting_approval`, `completed`, `failed`, `cancelled`,
+`capped` (a Night Shift leash stopped it).
 `GET /api/state` returns `summarize(run)` entries (no full step payload); the full run comes from
 `GET /api/runs/:id`.
 
+### Night Shift leash and `hydra -p` (`cli.mjs`)
+
+`POST /api/runs` starts a one-shot run from `autohydra-vm/platform/cli.mjs`, wrapped by `hydra`
+(bash) and `hydra.cmd` (cmd). It builds the task with `validTask()`, marks it `oneshot`, and
+`finishRun()` deletes it, so CLI runs leave no task behind in the dashboard. The CLI only speaks
+HTTP to the loopback API; every piece of run logic stays in `server.mjs`.
+
+`leash {minutes, tokens}` (0 = off, ≤720 minutes) is enforced in three places: a `setTimeout` for
+the wall-clock limit, `checkLeash()` after every recorded step, and before every tool call in
+`makeExecutor()`. A spent leash sets `run.leash.hit` (`time` or `tokens`), cancels like a user
+cancel (settling approvals and questions, killing a Codex child), records a `notice` step, and
+the run ends `capped` with `run.error = "Night Shift leash reached …"`. The clock starts in
+`launchRun()`, so a queued run is not charged for waiting. Live token counts come from
+`run.usage`, which the operator loops update after each model response.
 ### Agent profiles (`profiles.mjs`)
 
 `AGENT_PROFILES` is a static array of ready-made starting points (inbox organizer, game

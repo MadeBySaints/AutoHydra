@@ -20,7 +20,7 @@ services bind to loopback only and have no authentication.
 | Path | What it is | Active? |
 | --- | --- | --- |
 | `autohydra-vm/` | Everything that ships: container, control API, MCP server, platform, tests, Electron shell | yes |
-| `autohydra-vm/platform/` | Control plane on 8791 — agents (persisted chat, memory, daily token budget), workspaces, tasks, runs with briefs/approvals/OUTBOX, connectors, provider routes (local, Claude, OpenRouter BYO key, Codex), Telegram phone channel (BYO bot, outbound poller), host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
+| `autohydra-vm/platform/` | Control plane on 8791 — agents (persisted chat, memory, daily token budget), workspaces, tasks, runs with briefs/approvals/OUTBOX, connectors, provider routes (local, Claude, OpenRouter BYO key, Codex), Telegram phone channel (BYO bot, outbound poller), one-shot CLI `cli.mjs` (`hydra -p`) with the Night Shift leash, host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
 | `autohydra-vm/server/` | VM control API on 8790 — `docker exec` wrappers, screenshots, viewer page | yes |
 | `autohydra-vm/mcp/` | MCP server exposing `vm_*` tools; thin client of the 8790 API | yes |
 | `autohydra-vm/desktop/` | Electron shell, packaging config, shortcuts, `build/icon.ico` + `icon.png`; `dist/` holds the built exe + installer | yes |
@@ -29,6 +29,7 @@ services bind to loopback only and have no authentication.
 | `backups/pre-rename-20261205-152509/` | ~62 MB pre-rename rollback archive | archive |
 | `.agents/mcp.json` | Registers `autohydra-vm` and `starnet` MCP servers (absolute paths) | yes |
 | `AutoHydra.cmd`, `build-desktop.cmd` | Launcher and build/installer script | yes |
+| `hydra`, `hydra.cmd` | One-shot CLI: `hydra -p "<goal>"` runs one task without the dashboard (wraps `platform/cli.mjs`) | yes |
 | `handoff.md` | State note from the rename; useful history, not a rulebook | reference |
 
 ## Ports and services
@@ -48,6 +49,7 @@ Docker objects: container `autohydra-vm`, image `autohydra-vm:latest`, volume `a
 ```bash
 bash autohydra-vm/start.sh              # desktop VM + control API + platform
 bash autohydra-vm/start.sh --no-vm      # platform only (no Docker desktop)
+./hydra -p "<goal>" --minutes 240          # one capped run, no dashboard (needs 8791 running)
 
 node --test autohydra-vm/platform/test.mjs   # offline platform suite (fake VM/model/Claude)
 node autohydra-vm/smoke.mjs                  # live MCP + GUI smoke (drives the VM, not read-only)
@@ -75,6 +77,7 @@ Produces `autohydra-vm/desktop/dist/AutoHydra.exe` (portable) and
 | Provider routes, keys, model lists (including OpenRouter) | `autohydra-vm/platform/providers.mjs` + `/api/providers*` in `server.mjs` |
 | OUTBOX delivery and run file downloads | `server.mjs` `case 'deliver'` + `/api/files/:runId/outbox`, `ui.html` `outboxBlock()` |
 | Telegram commands, pairing, notifications | `autohydra-vm/platform/telegram.mjs` + `/api/telegram` routes in `server.mjs` |
+| One-shot CLI runs and the Night Shift leash | `autohydra-vm/platform/cli.mjs`, `POST /api/runs` and the leash helpers in `server.mjs` |
 | Add or fix a connector | `autohydra-vm/platform/connectors.mjs` |
 | Workspace sandbox, path checks, host shell | `autohydra-vm/platform/workspaces.mjs` |
 | Ollama models, context, VRAM advice, Ollama launch/stop/install | `autohydra-vm/platform/ollama.mjs` |

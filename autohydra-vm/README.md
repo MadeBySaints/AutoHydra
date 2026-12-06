@@ -254,6 +254,26 @@ AutoHydra uses: `/v1` pins Ollama to its server default (usually 4096) and silen
 agent prompts, while the native wire asks for the larger window and keeps the model warm
 between queued runs. Lower an agent's context if a 20B model does not fit with its KV cache.
 
+### One-shot runs and the Night Shift leash
+
+`hydra -p` starts a single run from a terminal, without the dashboard:
+
+```bash
+./hydra -p "Summarise yesterday's errors in the app log" --agent "DevOps" --minutes 240
+./hydra -p "check the build" --route local --model qwen3:4b --tokens 200000 --yes --json
+```
+
+It is a thin client of the loopback control plane (8791, started by `start.sh` or the app), so
+agents, approvals, briefs and the OUTBOX are the same. It creates one ephemeral task for the run
+and deletes it when the run ends. `--agent` defaults to the only agent; with no agents, pass
+`--route`/`--model` for a legacy VM run. On Windows use `hydra.cmd`, or put the project folder on
+`PATH` and call `hydra`. Exit codes: `0` completed, `1` failed, `2` capped or cancelled, `3` no
+control plane, `4` bad usage.
+
+A run can carry a **Night Shift leash**: a wall-clock limit (`--minutes`), a token limit
+(`--tokens`) or both. The clock starts when the run starts, so queue time is free; it is checked
+before every tool and after every step, and a spent leash stops the run as `capped` with a note
+in the log and on the dashboard.
 ### Why AutoHydra can run gpt-oss:20b
 
 AutoHydra is a host-native Tauri + Node sidecar: providers are adapters, each agent is pinned to
@@ -296,6 +316,7 @@ for saved keys before it reaches the run log.
 | GET/POST | `/api/tasks` | list / create |
 | PATCH/DELETE | `/api/tasks/:id` | edit / remove |
 | POST | `/api/tasks/:id/run` | queue or start a run |
+| POST | `/api/runs` | `{goal, agentId?, provider?, model?, maxSteps?, leash?: {minutes, tokens}}` — one-shot run; its task is deleted when the run ends |
 | GET | `/api/runs/:id` | full run with steps and any pending approval |
 | POST | `/api/runs/:id/cancel` | cancel queued/running |
 | POST | `/api/runs/:id/approval` | `{approve, all}` for a waiting run |
@@ -326,6 +347,8 @@ node --test autohydra-vm/platform/test.mjs
 - Docker Desktop must be running for the desktop and for workspace-scope shell; `--no-vm`
   skips the desktop, but a workspace shell still needs the image. File tools and machine-scope
   host shell work without Docker.
+- A Night Shift leash is a stop condition, not a cost guarantee: it stops between steps, so a
+  model request already in flight still finishes.
 - One run at a time is the default VRAM guard, not a hard limit: turn it off to overlap.
   Local text models cannot see screenshots; they verify through the shell instead. Images are
   recorded for you in the run log.
