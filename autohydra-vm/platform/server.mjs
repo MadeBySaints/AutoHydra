@@ -35,6 +35,7 @@ import * as WS from './workspaces.mjs';
 import { createVault } from './vault.mjs';
 import { createConnectorManager } from './connectors.mjs';
 import { createOllamaManager } from './ollama.mjs';
+import { AGENT_PROFILES } from './profiles.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -919,6 +920,7 @@ async function handle(req, res) {
       queueCount: queue.length,
       settings: store.data.settings,
       vm: vmHealth,
+      profiles: AGENT_PROFILES,
       agents: store.data.agents,
       workspaces: store.data.workspaces,
       tasks: store.data.tasks,
@@ -1171,6 +1173,13 @@ async function handle(req, res) {
   }
 
   /* -------------------------------- agents ------------------------------- */
+
+  // Profiles are a read-only catalog. They are never turned into agents here:
+  // creating an agent stays an explicit POST /api/agents from the dashboard.
+  if (req.method === 'GET' && pathname === '/api/profiles') {
+    sendJson(res, 200, { ok: true, profiles: AGENT_PROFILES });
+    return;
+  }
 
   if (req.method === 'GET' && pathname === '/api/agents') {
     sendJson(res, 200, { ok: true, agents: store.data.agents });
