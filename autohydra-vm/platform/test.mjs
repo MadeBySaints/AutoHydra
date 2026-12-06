@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { listModels } from './providers.mjs';
 import { createVault } from './vault.mjs';
-import { authorizeUrl, parseIcsEvents, parseFeedXml } from './connectors.mjs';
+import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
 
@@ -662,6 +662,35 @@ test('connectors: OAuth authorize URLs carry PKCE, state and read-only scopes', 
   assert.equal(microsoft.searchParams.get('redirect_uri'), 'http://localhost:53682/callback');
   assert.match(microsoft.searchParams.get('scope'), /Files\.Read/);
   assert.equal(microsoft.searchParams.get('response_mode'), 'query');
+
+  const gmail = new URL(authorizeUrl('gmail', { clientId: 'client-3' }, { state: 'state-3', challenge: 'challenge-3' }));
+  assert.equal(gmail.searchParams.get('redirect_uri'), 'http://localhost:53682/callback');
+  assert.equal(gmail.searchParams.get('client_id'), 'client-3');
+  assert.equal(gmail.searchParams.get('access_type'), 'offline');
+  assert.equal(gmail.searchParams.get('code_challenge'), 'challenge-3');
+  assert.equal(gmail.searchParams.get('code_challenge_method'), 'S256');
+  assert.equal(gmail.searchParams.get('state'), 'state-3');
+  assert.match(gmail.searchParams.get('scope'), /gmail\.readonly/);
+});
+
+test('connectors: Gmail payload decodes base64url bodies and prefers plain text', () => {
+  const plain = Buffer.from('Hello from Gmail, ünicode intact.').toString('base64url');
+  const html = Buffer.from('<p>HTML only</p>').toString('base64url');
+  assert.equal(gmailPayloadText({ mimeType: 'text/plain', body: { data: plain } }), 'Hello from Gmail, ünicode intact.');
+  assert.equal(
+    gmailPayloadText({
+      mimeType: 'multipart/alternative',
+      parts: [
+        { mimeType: 'text/plain', body: { data: plain } },
+        { mimeType: 'text/html', body: { data: html } },
+      ],
+    }),
+    'Hello from Gmail, ünicode intact.',
+  );
+  assert.match(
+    gmailPayloadText({ mimeType: 'multipart/alternative', parts: [{ mimeType: 'text/html', body: { data: html } }] }),
+    /HTML only/,
+  );
 });
 
 test('connectors: MCP client initializes, lists and calls tools', async () => {
@@ -778,6 +807,7 @@ test('connectors: API stores a connection and its tool runs in a task', async (t
   assert.equal(catalog.status, 200);
   assert.ok(catalog.json.catalog.some((entry) => entry.type === 'github'));
   assert.ok(catalog.json.catalog.some((entry) => entry.type === 'gmail'));
+  assert.equal(catalog.json.catalog.find((entry) => entry.type === 'gmail').oauth, 'google');
   assert.ok(catalog.json.catalog.some((entry) => entry.type === 'drive'));
   assert.ok(catalog.json.catalog.some((entry) => entry.type === 'mcp'));
 
