@@ -1,0 +1,304 @@
+#!/usr/bin/env node
+/**
+ * stdio MCP server exposing the autohydra-vm desktop as tools.
+ *
+ * The desktop lives in Docker; this process only speaks to the host control API
+ * (autohydra-vm/server/server.mjs) over 127.0.0.1. Nothing here needs a model
+ * provider, an account, or the network.
+ */
+import readline from 'node:readline';
+
+const API = (process.env.VM_API_URL || 'http://127.0.0.1:8790').replace(/\/$/, '');
+const SERVER_INFO = { name: 'autohydra-vm', version: '0.1.0' };
+const LATEST_PROTOCOL = '2025-06-18';
+const SUPPORTED = new Set(['2024-11-05', '2025-03-26', '2025-06-18']);
+const PROTO_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function log(line) {
+  try {
+    process.stderr.write(`[autohydra-vm] ${line}\n`);
+  } catch {
+    /* stderr closed */
+  }
+}
+
+function send(msg) {
+  if (!msg) return;
+  try {
+    process.stdout.write(JSON.stringify(msg) + '\n');
+  } catch {
+    /* client closed the pipe */
+  }
+}
+
+const ok = (id, result) => ({ jsonrpc: '2.0', id, result });
+const fail = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
+
+const TOOLS = [
+  {
+    name: 'vm_status',
+    description:
+      'Check whether the local virtual computer is running, plus its viewer URL. Call this first; every other tool ' +
+      'returns a setup hint when the container is down.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'vm_screenshot',
+    description:
+      'Capture the current desktop as a PNG image (downscaled to `width`, default 1024). Returns the image itself, ' +
+      'so you can see the screen before clicking. This is a real X11 desktop, not a mock.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        width: { type: 'integer', minimum: 320, maximum: 1920, description: 'Output width in pixels (default 1024).' },
+      },
+    },
+  },
+  {
+    name: 'vm_click',
+    description: 'Move the real mouse pointer to (x, y) and click. Coordinates are desktop pixels at 1440x900.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        x: { type: 'integer', minimum: 0, maximum: 4000 },
+        y: { type: 'integer', minimum: 0, maximum: 4000 },
+        button: { type: 'integer', enum: [1, 2, 3], description: '1 left, 2 middle, 3 right (default 1).' },
+        click_count: { type: 'integer', minimum: 1, maximum: 3, description: '1 single, 2 double (default 1).' },
+      },
+      required: ['x', 'y'],
+    },
+  },
+  {
+    name: 'vm_type',
+    description: 'Type text into the focused window with real key events. Use vm_click first to focus a field.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Literal text to type (up to 20000 chars).' },
+        press_enter: { type: 'boolean', description: 'Press Enter after typing (default false).' },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'vm_key',
+    description: 'Press a key or chord, e.g. "Return", "Escape", "ctrl+l", "alt+F4", "super".',
+    inputSchema: {
+      type: 'object',
+      properties: { keys: { type: 'string', description: 'xdotool key combo.' } },
+      required: ['keys'],
+    },
+  },
+  {
+    name: 'vm_scroll',
+    description: 'Scroll the focused window with the mouse wheel. Positive scrolls down, negative up.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        amount: { type: 'integer', minimum: -30, maximum: 30, description: 'Wheel steps (default 3).' },
+        x: { type: 'integer', description: 'Optional pointer x before scrolling.' },
+        y: { type: 'integer', description: 'Optional pointer y before scrolling.' },
+      },
+    },
+  },
+  {
+    name: 'vm_shell',
+    description:
+      'Run a shell command inside the virtual computer (as user autohydra, working dir /home/autohydra). Use it to ' +
+      'install packages, move files, read logs or drive CLI tools; use vm_screenshot + vm_click for GUI work.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        command: { type: 'string', description: 'Bash command line, run with `bash -lc`.' },
+        timeout_seconds: { type: 'integer', minimum: 1, maximum: 120, description: 'Default 30.' },
+      },
+      required: ['command'],
+    },
+  },
+  {
+    name: 'vm_open',
+    description: 'Open a URL in the virtual computer\u2019s browser (chromium), e.g. a local file or a website.',
+    inputSchema: {
+      type: 'object',
+      properties: { url: { type: 'string', description: 'http://, https:// or file:// URL.' } },
+      required: ['url'],
+    },
+  },
+];
+
+const INSTRUCTIONS =
+  'Tools for driving a real Linux desktop running in a local container: a 1440x900 XFCE session with Chromium, a ' +
+  'terminal and normal desktop apps. Take vm_screenshot before acting so you click the right place, then vm_click / ' +
+  'vm_type / vm_key. Use vm_shell for files and CLI work. The viewer URL from vm_status opens the same screen in a ' +
+  'browser. Everything is local: the container has no model key, no accounts and no access to the host filesystem.';
+
+async function api(path, init) {
+  try {
+    const res = await fetch(`${API}${path}`, {
+      ...init,
+      signal: AbortSignal.timeout(130000),
+    });
+    const type = res.headers.get('content-type') || '';
+    if (type.startsWith('image/')) {
+      const buf = Buffer.from(await res.arrayBuffer());
+      return { ok: res.ok, status: res.status, image: buf };
+    }
+    const json = await res.json().catch(() => ({}));
+    return { ok: res.ok && json.ok !== false, status: res.status, json };
+  } catch (e) {
+    return {
+      ok: false,
+      error: `Cannot reach the VM control API at ${API}. Start it with \`bash autohydra-vm/start.sh\`.`,
+      detail: (e && e.message) || String(e),
+    };
+  }
+}
+
+const IMPLS = {
+  async vm_status() {
+    const got = await api('/health');
+    if (got.json) return got.json;
+    return { ok: false, error: got.error, detail: got.detail };
+  },
+
+  async vm_screenshot(args) {
+    const width = Math.max(320, Math.min(1920, Number(args.width) || 1024));
+    const got = await api(`/screenshot.png?width=${width}`);
+    if (!got.ok || !got.image) return { ok: false, ...(got.json || {}), error: got.json?.error || got.error };
+    return { ok: true, image: got.image, mimeType: 'image/png', width };
+  },
+
+  async vm_click(args) {
+    const got = await api('/click', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(args),
+    });
+    return got.json || { ok: false, error: got.error };
+  },
+
+  async vm_type(args) {
+    const got = await api('/type', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(args),
+    });
+    return got.json || { ok: false, error: got.error };
+  },
+
+  async vm_key(args) {
+    const got = await api('/key', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(args),
+    });
+    return got.json || { ok: false, error: got.error };
+  },
+
+  async vm_scroll(args) {
+    const got = await api('/scroll', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(args),
+    });
+    return got.json || { ok: false, error: got.error };
+  },
+
+  async vm_shell(args) {
+    const got = await api('/shell', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(args),
+    });
+    return got.json || { ok: false, error: got.error };
+  },
+
+  async vm_open(args) {
+    const got = await api('/open', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(args),
+    });
+    return got.json || { ok: false, error: got.error };
+  },
+};
+
+function toolResult(id, value) {
+  const content = [];
+  if (value && value.image) {
+    content.push({ type: 'image', data: value.image.toString('base64'), mimeType: value.mimeType || 'image/png' });
+    content.push({ type: 'text', text: JSON.stringify({ ok: value.ok !== false, width: value.width }, null, 2) });
+  } else {
+    content.push({ type: 'text', text: JSON.stringify(value, null, 2) });
+  }
+  return ok(id, { content, isError: value && value.ok === false });
+}
+
+async function dispatch(msg) {
+  if (!msg || typeof msg !== 'object' || typeof msg.method !== 'string') return null;
+  const method = msg.method;
+  const id = msg.id;
+  const isNotification = id == null;
+
+  try {
+    if (method === 'initialize') {
+      const want = String((msg.params && msg.params.protocolVersion) || '');
+      const protocolVersion = SUPPORTED.has(want) || PROTO_RE.test(want) ? want : LATEST_PROTOCOL;
+      return ok(id, {
+        protocolVersion,
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: SERVER_INFO,
+        instructions: INSTRUCTIONS,
+      });
+    }
+    if (method === 'notifications/initialized' || method === 'notifications/cancelled') return null;
+    if (method === 'ping') return isNotification ? null : ok(id, {});
+    if (method === 'tools/list') return ok(id, { tools: TOOLS });
+    if (method === 'tools/call') {
+      const name = String((msg.params && msg.params.name) || '');
+      const args = (msg.params && msg.params.arguments) || {};
+      const impl = IMPLS[name];
+      if (!impl) return toolResult(id, { ok: false, error: `Unknown tool: ${name}` });
+      const value = await impl(args);
+      return toolResult(id, value);
+    }
+    if (isNotification) return null;
+    return fail(id, -32601, `Method not found: ${method}`);
+  } catch (e) {
+    const message = (e && e.message) || String(e);
+    log(`dispatch error: ${message}`);
+    return isNotification ? null : fail(id, -32603, message);
+  }
+}
+
+const rl = readline.createInterface({ input: process.stdin });
+let chain = Promise.resolve();
+rl.on('line', (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  chain = chain
+    .then(async () => {
+      let msg;
+      try {
+        msg = JSON.parse(trimmed);
+      } catch {
+        log('ignored a non-JSON line on stdin');
+        return;
+      }
+      send(await dispatch(msg));
+    })
+    .catch((e) => log(`line failed: ${(e && e.message) || e}`));
+});
+
+rl.on('close', () => {
+  chain.finally(() => {
+    log('stdin closed, exiting');
+    process.exit(0);
+  });
+});
+
+process.stdout.on('error', (e) => {
+  if (e && e.code === 'EPIPE') process.exit(0);
+});
+
+log(`ready (api ${API})`);

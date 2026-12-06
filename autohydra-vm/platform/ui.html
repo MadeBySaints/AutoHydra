@@ -1,0 +1,1613 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AutoHydra</title>
+<style>
+  :root{
+    color-scheme: dark;
+    --bg:#0a0c11; --panel:#11141c; --panel2:#161a24; --line:#232936;
+    --text:#e8ebf2; --muted:#8b93a5; --dim:#5f687a;
+    --accent:#7aa2ff; --green:#3ddc84; --amber:#f2b23e; --red:#ff6b6b; --violet:#b99cff;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+  button,input,select,textarea{font:inherit;color:inherit}
+  button{background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:6px 11px;cursor:pointer}
+  button:hover{border-color:#39415a}
+  button.primary{background:#22304f;border-color:#33456f;color:#dbe6ff}
+  button.primary:hover{background:#273861}
+  button.ghost{background:transparent}
+  button.danger{color:#ffb3b3;border-color:#4a2a31}
+  button:disabled{opacity:.45;cursor:default}
+  input,select,textarea{background:#0d1017;border:1px solid var(--line);border-radius:7px;padding:7px 9px;width:100%}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:#3a4b73}
+  textarea{resize:vertical}
+  header{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(10,12,17,.94);backdrop-filter:blur(6px);z-index:10;flex-wrap:wrap}
+  .brand{font-weight:650;letter-spacing:.3px}
+  .brand span{color:var(--dim);font-weight:450;margin-left:6px}
+  .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);font-size:12px;background:var(--panel)}
+  .chip label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+  .chip input{width:auto;margin:0}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}
+  .dot.on{background:var(--green)} .dot.warn{background:var(--amber)} .dot.off{background:#5b6274}
+  .spacer{flex:1}
+  .tabbar{display:inline-flex;gap:2px;padding:2px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+  .tab{border:0;background:transparent;color:var(--muted);padding:4px 11px;border-radius:6px}
+  .tab:hover{color:var(--text);border-color:transparent}
+  .tab.active{background:var(--panel2);color:var(--text)}
+  main{display:grid;grid-template-columns:410px minmax(0,1fr);gap:16px;padding:16px;align-items:start;max-width:1560px;margin:0 auto}
+  main.options{display:block;max-width:860px}
+  .actions-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px}
+  .col{display:flex;flex-direction:column;gap:14px;min-width:0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .card h2{margin:0;padding:11px 14px;font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+  .card .body{padding:12px 14px}
+  .screen{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;background:#05070a}
+  .screenwrap{position:relative}
+  .screenwrap .open{position:absolute;right:8px;bottom:8px;background:rgba(10,12,17,.82)}
+  .provider{display:flex;flex-direction:column;gap:7px;padding:10px 0;border-top:1px solid var(--line)}
+  .provider:first-child{border-top:0;padding-top:0}
+  .prow{display:flex;align-items:center;gap:8px}
+  .pname{font-weight:600}
+  .pmeta{color:var(--muted);font-size:12px}
+  .prow .spacer{flex:1}
+  .inline{display:flex;gap:6px}
+  .inline input{flex:1}
+  .tag{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+  .model-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px;max-height:112px;overflow:auto}
+  .model-chip{font:11px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;padding:2px 7px;border-radius:999px;background:#10151f;border:1px solid var(--line);color:#b9c1d1}
+  .model-chip:hover{border-color:#3a4a6b;color:#fff}
+  .model-chip.active{background:#182338;border-color:#3d5a8c;color:#cfe0ff}
+  .field{display:flex;flex-direction:column;gap:5px;margin-bottom:9px}
+  .field label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+  .row{display:flex;gap:9px}
+  .row>*{flex:1}
+  .ro-list{display:flex;flex-direction:column;gap:6px}
+  .ro-row{display:flex;gap:6px;align-items:center}
+  .ro-row input{flex:1;min-width:0}
+  .dir-list{display:flex;flex-direction:column;max-height:300px;overflow:auto;background:#0d1017;border:1px solid var(--line);border-radius:8px;margin-top:8px}
+  .dir-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border:0;border-radius:0;background:transparent;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .dir-item:hover{background:#141925;border-color:transparent}
+  .hint{color:var(--muted);font-size:11px;line-height:1.4;margin:-2px 0 9px}
+  .task{border-top:1px solid var(--line);padding:11px 14px}
+  .task:first-child{border-top:0}
+  .task .top{display:flex;align-items:center;gap:8px}
+  .task .name{font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .task .goal{color:var(--muted);margin:4px 0 7px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .task .actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .item{border-top:1px solid var(--line);padding:10px 14px}
+  .item:first-child{border-top:0}
+  .item .top{display:flex;align-items:center;gap:8px}
+  .item .name{font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .item .meta{color:var(--muted);font-size:12px;margin-top:3px;overflow-wrap:anywhere}
+  .item .actions{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap}
+  .badge{font-size:10px;text-transform:uppercase;letter-spacing:.06em;border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:var(--muted)}
+  .badge.workspace{color:#9ff0c0;border-color:#1e4533;background:#10251a}
+  .badge.machine{color:#ffe0a3;border-color:#4a3d1c;background:#2a2210}
+  .run{display:flex;align-items:center;gap:10px;padding:11px 14px;border-top:1px solid var(--line);cursor:pointer}
+  .run:first-child{border-top:0}
+  .run:hover{background:#141925}
+  .run .title{flex:1;min-width:0}
+  .run .sub{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);text-transform:capitalize;white-space:nowrap}
+  .pill.completed{color:#9ff0c0;background:#10251a;border-color:#1e4533}
+  .pill.failed{color:#ffb3b3;background:#2a1418;border-color:#4a2a31}
+  .pill.running{color:#ffe0a3;background:#2a2210;border-color:#4a3d1c}
+  .pill.waiting_approval{color:#ffd08a;background:#2a2210;border-color:#6b5520}
+  .pill.queued{color:#b9c6ff;background:#151a2b;border-color:#2d3858}
+  .pill.cancelled{color:#c3c8d4;background:#1a1e27}
+  .empty{padding:22px 14px;color:var(--dim);text-align:center}
+  .detail{padding:16px}
+  .detail .head{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+  .detail h3{margin:0;font-size:15px}
+  .goal{background:#0d1017;border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:#c9cfdc;white-space:pre-wrap;margin-bottom:14px}
+  .step{display:grid;grid-template-columns:26px minmax(0,1fr);gap:8px;padding:9px 0;border-top:1px solid var(--line)}
+  .step:first-of-type{border-top:0}
+  .ico{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-size:11px;background:var(--panel2);color:var(--muted)}
+  .step.tool .ico{color:#9db8ff;background:#182338}
+  .step.error .ico{color:#ffb3b3;background:#2a1418}
+  .step.thought .ico{color:var(--violet);background:#211a33}
+  .step .stitle{font-weight:600;margin-bottom:3px}
+  .step pre{margin:0;background:#0b0e15;border:1px solid var(--line);border-radius:7px;padding:8px 10px;white-space:pre-wrap;word-break:break-word;color:#b9c1d1;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:260px;overflow:auto}
+  .step img{max-width:100%;border:1px solid var(--line);border-radius:8px;margin-top:6px;display:block}
+  .approval{border:1px solid #6b5520;background:#211a0e;border-radius:10px;padding:12px;margin:12px 0}
+  .approval .head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .approval pre{margin:6px 0;background:#120f08;border:1px solid #4a3d1c;border-radius:7px;padding:8px 10px;white-space:pre-wrap;word-break:break-word;color:#ffe0a3;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:180px;overflow:auto}
+  .approval .actions{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+  .muted{color:var(--muted)} .tiny{font-size:11px}
+  .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#241418;border:1px solid #4a2a31;color:#ffc9c9;padding:9px 14px;border-radius:9px;max-width:70vw;opacity:0;pointer-events:none;transition:opacity .18s;z-index:80}
+  .toast.show{opacity:1}
+  .usage{display:flex;gap:14px;color:var(--muted);font-size:12px;margin:0 0 12px;flex-wrap:wrap}
+  .modal{position:fixed;inset:0;background:rgba(3,5,9,.72);display:grid;place-items:center;padding:20px;z-index:60}
+  .modal[hidden]{display:none}
+  .modal-card{width:min(660px,100%);max-height:90vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.5)}
+  .modal-card .head{display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--line)}
+  .modal-card .head h3{margin:0;font-size:14px}
+  .modal-card .body{padding:14px 16px}
+  .modal-actions{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line);position:sticky;bottom:0;background:var(--panel)}
+  .hw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:0 0 10px}
+  .hw{background:#0d1017;border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-width:0}
+  .hw .k{font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--dim)}
+  .hw .v{font-weight:600;font-size:12px;margin-top:2px;overflow-wrap:anywhere}
+  .hw .tiny{overflow-wrap:anywhere}
+  .rec{border:1px solid #2d3f63;background:linear-gradient(180deg,#121b2c,#0f1420);border-radius:10px;padding:11px 12px;margin:9px 0}
+  .rec .rec-name{font-size:16px;font-weight:650;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+  .rec .why{color:#b9c6dd;font-size:12px;margin-top:4px;line-height:1.45}
+  .cand{display:flex;align-items:center;gap:7px;padding:7px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+  .cand .m{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;min-width:140px;overflow-wrap:anywhere}
+  .fit{font-size:10px;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:var(--muted);white-space:nowrap}
+  .fit.gpu{color:#9ff0c0;border-color:#1e4533;background:#10251a}
+  .fit.shared{color:#ffe0a3;border-color:#4a3d1c;background:#2a2210}
+  .fit.ram{color:#c3c8d4;background:#1a1e27}
+  .fit.too-large{color:#ffb3b3;border-color:#4a2a31;background:#2a1418}
+  .progress{height:7px;border-radius:99px;background:#0b0e15;border:1px solid var(--line);overflow:hidden;margin-top:6px}
+  .progress>i{display:block;height:100%;background:var(--accent);transition:width .3s}
+  @media (max-width:980px){ main{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">AutoHydra<span>agent platform</span></span>
+  <nav class="tabbar" aria-label="Main views">
+    <button class="tab active" type="button" data-view="dashboard">Dashboard</button>
+    <button class="tab" type="button" data-view="options">Options</button>
+    <button class="tab" type="button" data-view="connectors">Connectors</button>
+  </nav>
+  <span class="chip"><span class="dot" id="vm-dot"></span><span id="vm-text">VM…</span></span>
+  <span class="chip"><span class="dot" id="run-dot"></span><span id="run-text">idle</span></span>
+  <span class="chip" title="Protect VRAM: queue runs so only one model is loaded at a time.">
+    <label><input type="checkbox" id="serialize" /> one at a time</label>
+  </span>
+  <span class="spacer"></span>
+  <a class="muted tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">open desktop ↗</a>
+</header>
+
+<main id="view-dashboard">
+  <div class="col">
+    <section class="card">
+      <h2>Machine <span class="spacer"></span><a class="tiny muted" id="machine-link" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">full screen</a></h2>
+      <div class="screenwrap">
+        <img class="screen" id="screen" alt="desktop preview" />
+        <a class="open tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">view</a>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Models</h2>
+      <div class="body" id="providers"><div class="empty">checking…</div></div>
+    </section>
+
+    <section class="card">
+      <h2>Workspaces <span class="spacer"></span><button class="ghost tiny" id="new-workspace">+ new</button></h2>
+      <div id="workspaces"><div class="empty">no workspaces yet</div></div>
+    </section>
+
+    <section class="card">
+      <h2>Agents <span class="spacer"></span><button class="ghost tiny" id="new-agent">+ new</button></h2>
+      <div id="agents"><div class="empty">no agents yet</div></div>
+    </section>
+
+    <section class="card">
+      <h2>New task</h2>
+      <div class="body">
+        <form id="new-task">
+          <div class="field"><label for="f-agent">Agent</label><select id="f-agent"></select></div>
+          <div class="row" id="legacy-model" hidden>
+            <div class="field"><label for="f-provider">Route</label>
+              <select id="f-provider">
+                <option value="local">Local LLM</option>
+                <option value="anthropic">Claude</option>
+                <option value="codex">Codex</option>
+              </select>
+            </div>
+            <div class="field"><label for="f-model">Model id</label><input id="f-model" list="model-options" placeholder="qwen3:4b" /><datalist id="model-options"></datalist></div>
+          </div>
+          <div class="field"><label for="f-name">Name</label><input id="f-name" placeholder="Optional — defaults to the goal" /></div>
+          <div class="field"><label for="f-goal">Goal</label><textarea id="f-goal" rows="3" placeholder="e.g. Read the project docs and add a short summary to README.md"></textarea></div>
+          <div class="row">
+            <div class="field"><label for="f-every">Repeat every (min, 0 = manual)</label><input id="f-every" type="number" min="0" max="1440" value="0" /></div>
+            <div class="field"><label for="f-enabled">Scheduled</label>
+              <select id="f-enabled"><option value="0">off</option><option value="1">on</option></select>
+            </div>
+          </div>
+          <button class="primary" type="submit" style="width:100%">Create task</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Tasks</h2>
+      <div id="tasks"><div class="empty">no tasks yet</div></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="card">
+      <h2>Runs <span class="spacer"></span><span class="tiny muted" id="queue-label"></span></h2>
+      <div id="runs"><div class="empty">no runs yet</div></div>
+    </section>
+    <section class="card" id="detail-card" hidden>
+      <div class="detail" id="detail"></div>
+    </section>
+  </div>
+</main>
+
+<main id="view-options" class="options" hidden>
+  <section class="card" style="margin-bottom:14px">
+    <h2>Local model advisor <span class="spacer"></span><span class="tiny muted" id="adv-updated"></span><button class="ghost tiny" id="adv-refresh">Refresh models</button></h2>
+    <div class="body">
+      <div class="hw-grid" id="adv-hw"><div class="tiny muted">reading this machine…</div></div>
+      <div id="adv-rec"></div>
+      <div id="adv-list"></div>
+      <div class="hint" id="adv-note" style="margin:8px 0 0"></div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-bottom:14px">
+    <h2>Ollama runtime</h2>
+    <div class="body">
+      <div class="row">
+        <div class="field" style="flex:2"><label for="adv-dir">Models folder</label>
+          <div class="inline"><input id="adv-dir" spellcheck="false" autocomplete="off" placeholder="default: ~/.ollama/models" /><button id="adv-browse" title="Choose a folder">Browse</button></div>
+        </div>
+        <div class="field"><label for="adv-ctx">Server context</label>
+          <select id="adv-ctx">
+            <option value="8192">8k</option>
+            <option value="16384">16k</option>
+            <option value="32768" selected>32k</option>
+            <option value="65536">64k</option>
+            <option value="131072">128k</option>
+          </select>
+        </div>
+      </div>
+      <div class="actions-line">
+        <button id="adv-restart">Restart Ollama</button>
+        <span class="tiny muted" id="adv-runtime"></span>
+      </div>
+      <div id="adv-pull"></div>
+      <div class="hint" style="margin:8px 0 0">A restart stops the Ollama server for a few seconds and starts it with this folder and context. Models downloaded there stay in that folder; switching folders changes the model list. AutoHydra starts its own <code>ollama serve</code>, so the Ollama tray app may close. Agents still request their own context per run.</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Default model</h2>
+    <div class="body">
+      <div class="hint">New agents and custom tasks inherit this route, model and effort. Existing agents keep their pinned choice.</div>
+      <div class="row">
+        <div class="field"><label for="o-route">Route</label>
+          <select id="o-route">
+            <option value="local">Local LLM</option>
+            <option value="anthropic">Claude</option>
+            <option value="codex">Codex</option>
+          </select>
+        </div>
+        <div class="field"><label for="o-model">Model</label><input id="o-model" list="o-models" autocomplete="off" placeholder="model id" /><datalist id="o-models"></datalist></div>
+        <div class="field"><label for="o-effort">Effort</label>
+          <select id="o-effort">
+            <option value="auto">Auto (model default)</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+        </div>
+      </div>
+      <div class="hint" id="o-note"></div>
+      <div class="model-list" id="o-model-list" aria-label="Available models"></div>
+      <div class="actions-line">
+        <button class="primary" id="o-save">Save defaults</button>
+        <button id="o-refresh">Refresh models</button>
+        <span class="tiny muted" id="o-status"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>How defaults apply</h2>
+    <div class="body">
+      <div class="provider"><div class="prow"><span class="pname">New agents</span></div><div class="pmeta">Start with this route, model and effort. You can still override them per agent.</div></div>
+      <div class="provider"><div class="prow"><span class="pname">Custom tasks</span></div><div class="pmeta">Tasks without an agent use these defaults. Tasks assigned to an agent use that agent’s model.</div></div>
+      <div class="provider"><div class="prow"><span class="pname">Effort</span></div><div class="pmeta">Auto sends no effort field. Low, medium and high map to Ollama think levels, Claude output effort and Codex model_reasoning_effort. If a model rejects effort, the run retries at its default and records a note.</div></div>
+    </div>
+  </section>
+</main>
+
+<main id="view-connectors" class="options" hidden>
+  <section class="card">
+    <h2>Add a connection</h2>
+    <div class="body">
+      <div class="hint">Bring your own key, token, app password or OAuth app. Credentials are encrypted on this computer and offered to agents as read-only tools. Nothing is sent anywhere except the service you connect.</div>
+      <div class="row">
+        <div class="field"><label for="c-type">Connector</label><select id="c-type"></select></div>
+        <div class="field"><label for="c-name">Name</label><input id="c-name" placeholder="e.g. Work GitHub" autocomplete="off" /></div>
+      </div>
+      <div id="c-fields"></div>
+      <div class="actions-line">
+        <button class="primary" id="c-add">Add connection</button>
+        <span class="tiny muted" id="c-status"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Connections</h2>
+    <div id="connections"><div class="empty">no connections yet</div></div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>How agents use these</h2>
+    <div class="body">
+      <div class="provider"><div class="prow"><span class="pname">Read-only tools</span></div><div class="pmeta">Each connection adds a small tool set to workspace and machine agents. Tools only read: list, search and read. There are no send, write or delete tools.</div></div>
+      <div class="provider"><div class="prow"><span class="pname">MCP servers</span></div><div class="pmeta">An MCP connection discovers tools from the server you configure. MCP tools can act outside read-only bounds, so every MCP call pauses for approval.</div></div>
+      <div class="provider"><div class="prow"><span class="pname">OAuth apps</span></div><div class="pmeta">Drive and OneDrive use your own OAuth client and a loopback callback (port 53682). Tokens stay in the encrypted vault; AutoHydra ships no shared client secret.</div></div>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card">
+    <div class="head"><h3 id="modal-title">Edit</h3><span class="spacer"></span><button class="ghost" id="modal-close">✕</button></div>
+    <div class="body" id="modal-body"></div>
+    <div class="modal-actions">
+      <button id="modal-cancel">Cancel</button>
+      <button class="primary" id="modal-save">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="dir-modal" hidden>
+  <div class="modal-card" style="width:min(560px,100%)">
+    <div class="head"><h3>Choose a folder</h3><span class="spacer"></span><button class="ghost" id="dir-close" title="Close">✕</button></div>
+    <div class="body">
+      <div class="inline"><input id="dir-path" spellcheck="false" placeholder="Folder path" /><button class="tiny" id="dir-up" title="Parent folder">↑</button><button class="tiny" id="dir-go">Go</button></div>
+      <div class="inline" id="dir-roots" style="flex-wrap:wrap;gap:5px;margin-top:8px"></div>
+      <div class="dir-list" id="dir-list"></div>
+      <div class="hint" id="dir-note" style="margin:8px 0 0"></div>
+    </div>
+    <div class="modal-actions">
+      <button id="dir-cancel">Cancel</button>
+      <button class="primary" id="dir-use">Use this folder</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const vmBase = 'http://127.0.0.1:8790';
+
+let state = null;
+let providers = null;
+let connectorData = null;
+let ollamaData = null;
+let pullPollTimer = null;
+let advisorDirTouched = false;
+let advisorCtxTouched = false;
+let optionsDirty = false;
+let selected = null;
+let detail = null;
+let toastTimer = null;
+let modalKind = null;
+let modalId = null;
+
+function toast(message) {
+  const el = $('toast');
+  el.textContent = message;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 4200);
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, { headers: { 'content-type': 'application/json' }, ...options });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.ok === false) throw new Error(json.error || `HTTP ${res.status}`);
+  return json;
+}
+
+const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
+const fmtDuration = (a, b) => {
+  if (!a) return '';
+  const ms = (b ? new Date(b) : new Date()) - new Date(a);
+  return ms < 60000 ? `${Math.max(0, Math.round(ms / 1000))}s` : `${Math.round(ms / 60000)}m`;
+};
+const agentName = (id) => (state?.agents || []).find((a) => a.id === id)?.name || '';
+const workspaceName = (id) => (state?.workspaces || []).find((w) => w.id === id)?.name || '';
+const EFFORT_LABELS = { auto: 'Auto (model default)', low: 'Low', medium: 'Medium', high: 'High' };
+const effortOptions = () => (state?.efforts?.length ? state.efforts : ['auto', 'low', 'medium', 'high']);
+const effortTag = (effort) => (effort && effort !== 'auto' ? ` · ${effort}` : '');
+const noModelsText = (route) => route === 'codex'
+  ? 'Codex uses its own configured model.'
+  : route === 'anthropic'
+    ? 'No Claude models loaded yet. Add a key or press Refresh models.'
+    : 'No models detected. Is Ollama running? Press Refresh models.';
+
+function modelChips(models, selected = '') {
+  return models.map((m) => `<button type="button" class="model-chip${m === selected ? ' active' : ''}" data-pick-model="${esc(m)}" title="Use ${esc(m)}">${esc(m)}</button>`).join('');
+}
+
+function markModelChips(el, value) {
+  if (!el) return;
+  el.querySelectorAll('[data-pick-model]').forEach((chip) => chip.classList.toggle('active', chip.dataset.pickModel === value));
+}
+
+function renderHeader() {
+  const vm = state?.vm || {};
+  $('vm-dot').className = 'dot ' + (vm.container_running ? 'on' : (vm.ok ? 'warn' : 'off'));
+  $('vm-text').textContent = vm.container_running ? 'VM running' : (vm.ok ? 'VM starting' : 'VM stopped');
+  const running = state?.activeRunIds?.length || 0;
+  const queued = state?.queueCount || 0;
+  $('run-dot').className = 'dot ' + (running ? 'on' : (queued ? 'warn' : 'off'));
+  $('run-text').textContent = running
+    ? `${running} running${queued ? ` · ${queued} queued` : ''}`
+    : (queued ? `${queued} queued` : 'idle');
+  $('queue-label').textContent = queued ? `${queued} queued` : '';
+  const serialize = $('serialize');
+  if (state?.settings && document.activeElement !== serialize) serialize.checked = !!state.settings.serializeRuns;
+}
+
+function renderWorkspaces() {
+  const list = state?.workspaces || [];
+  if (!list.length) { $('workspaces').innerHTML = '<div class="empty">no workspaces yet</div>'; return; }
+  $('workspaces').innerHTML = list.map((w) => `
+    <div class="item" data-id="${esc(w.id)}">
+      <div class="top"><span class="name">${esc(w.name)}</span><span class="badge workspace">${(w.readOnlyDirs || []).length} ro</span></div>
+      <div class="meta" title="${esc(w.hostPath)}">${esc(w.hostPath)}</div>
+      <div class="actions">
+        <button class="ghost tiny" data-ws-act="edit">edit</button>
+        <button class="ghost tiny danger" data-ws-act="delete">delete</button>
+      </div>
+    </div>`).join('');
+}
+
+function renderAgents() {
+  const list = state?.agents || [];
+  if (!list.length) { $('agents').innerHTML = '<div class="empty">no agents yet — create a workspace, then an agent</div>'; return; }
+  $('agents').innerHTML = list.map((a) => `
+    <div class="item" data-id="${esc(a.id)}">
+      <div class="top">
+        <span class="name">${esc(a.name)}</span>
+        <span class="badge ${esc(a.scope)}">${esc(a.scope)}</span>
+      </div>
+      <div class="meta">${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''}${effortTag(a.effort)}${a.workspaceId ? ' · ' + esc(workspaceName(a.workspaceId)) : ''}</div>
+      <div class="actions">
+        <button class="ghost tiny" data-agent-act="edit">edit</button>
+        <button class="ghost tiny danger" data-agent-act="delete">delete</button>
+      </div>
+    </div>`).join('');
+}
+
+function populateAgents() {
+  const sel = $('f-agent');
+  const list = state?.agents || [];
+  const key = list.map((a) => `${a.id}:${a.name}:${a.provider}:${a.model}:${a.scope}:${a.workspaceId}`).join('|');
+  if (sel.dataset.key === key) return;
+  const previous = sel.value;
+  sel.innerHTML = (list.length
+    ? list.map((a) => `<option value="${esc(a.id)}">${esc(a.name)} · ${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''} · ${esc(a.scope)}</option>`).join('')
+    : '<option value="">No agents yet — custom model (VM)</option>')
+    + (list.length ? '<option value="">Custom model (legacy, VM)</option>' : '');
+  sel.dataset.key = key;
+  if (previous && [...sel.options].some((o) => o.value === previous)) sel.value = previous;
+  syncTaskModelFields();
+}
+
+function syncTaskModelFields() {
+  const legacy = !$('f-agent').value;
+  $('legacy-model').hidden = !legacy;
+  if (legacy) applyProviderDefaults();
+}
+
+function renderTasks() {
+  const tasks = state?.tasks || [];
+  if (!tasks.length) { $('tasks').innerHTML = '<div class="empty">no tasks yet</div>'; return; }
+  $('tasks').innerHTML = tasks.map((t) => {
+    const agent = t.agentId ? (state.agents || []).find((a) => a.id === t.agentId) : null;
+    const effort = agent?.effort || t.effort;
+    const modelLabel = (agent ? `${agent.name} · ${agent.provider}${agent.model ? ' · ' + agent.model : ''}` : `${t.provider}${t.model ? ' · ' + t.model : ''} · legacy VM`) + effortTag(effort);
+    return `
+    <div class="task" data-id="${esc(t.id)}">
+      <div class="top">
+        <span class="name">${esc(t.name)}</span>
+        <label class="tiny muted"><input type="checkbox" data-act="toggle" ${t.enabled ? 'checked' : ''} style="width:auto;margin-right:4px" />auto</label>
+      </div>
+      <div class="goal">${esc(t.goal)}</div>
+      <div class="actions">
+        <span class="tag">${esc(modelLabel)}</span>
+        <span class="tag">${t.everyMinutes ? `every ${t.everyMinutes}m` : 'manual'}</span>
+        <span class="spacer" style="flex:1"></span>
+        <button class="primary" data-act="run">Run</button>
+        <button class="ghost danger" data-act="delete">Delete</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderRuns() {
+  const runs = state?.runs || [];
+  if (!runs.length) { $('runs').innerHTML = '<div class="empty">no runs yet</div>'; return; }
+  $('runs').innerHTML = runs.map((r) => `
+    <div class="run" data-id="${esc(r.id)}">
+      <span class="pill ${esc(r.status)}">${esc(r.status)}</span>
+      <div class="title">
+        <div>${esc(r.taskName)}</div>
+        <div class="sub">${esc(r.agentName || r.provider)}${r.model ? ' · ' + esc(r.model) : ''}${effortTag(r.effort)}${r.scope ? ' · ' + esc(r.scope) : ''} · ${fmtTime(r.startedAt)} ${r.endedAt ? '· ' + fmtDuration(r.startedAt, r.endedAt) : ''}</div>
+      </div>
+      <span class="tiny muted">${r.stepCount} step${r.stepCount === 1 ? '' : 's'}</span>
+    </div>`).join('');
+}
+
+function renderProviders() {
+  const el = $('providers');
+  if (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+  if (!providers) { el.innerHTML = '<div class="empty">checking…</div>'; return; }
+  const p = providers.providers || {};
+  const d = providers.defaults || {};
+  const local = p.local || {};
+  const anthropic = p.anthropic || {};
+  const codex = p.codex || {};
+
+  el.innerHTML = `
+    <div class="provider">
+      <div class="prow"><span class="dot ${local.ok ? 'on' : 'warn'}"></span><span class="pname">Local LLM</span><span class="pmeta">Ollama</span><span class="spacer"></span><button class="ghost tiny" data-test="local">test</button></div>
+      <div class="pmeta">${local.ok ? `${(local.models || []).length} models · default ${esc(d.local?.model || '')}` : esc(local.error || 'not reachable')}</div>
+      ${local.ok ? `<div class="model-list" aria-label="Ollama models">${modelChips(local.models || [], d.local?.model || '')}</div>` : ''}
+      <div class="pmeta">Native /api/chat · 32k context by default</div>
+    </div>
+    <div class="provider">
+      <div class="prow"><span class="dot ${anthropic.hasKey ? 'on' : 'off'}"></span><span class="pname">Claude</span><span class="pmeta">Anthropic API</span><span class="spacer"></span><button class="ghost tiny" data-test="anthropic">test</button></div>
+      <div class="pmeta">${anthropic.hasKey ? `key saved${anthropic.keySource === 'env' ? ' (env)' : ''} · default ${esc(d.anthropic?.model || '')}` : 'no API key yet — paste one below'}</div>
+      <div class="inline">
+        <input id="claude-key" type="password" placeholder="${anthropic.hasKey ? 'replace API key…' : 'sk-ant-…'}" autocomplete="off" />
+        <button data-act="save-claude-key">Save</button>
+      </div>
+    </div>
+    <div class="provider">
+      <div class="prow"><span class="dot ${codex.installed && codex.loggedIn ? 'on' : (codex.installed ? 'warn' : 'off')}"></span><span class="pname">Codex</span><span class="pmeta">${codex.installed ? esc(codex.version || 'CLI') : 'CLI not found'}</span><span class="spacer"></span><button class="ghost tiny" data-test="codex">test</button></div>
+      <div class="pmeta">${codex.installed ? (codex.loggedIn ? `signed in${codex.loginLabel ? ' · ' + esc(codex.loginLabel) : ''}` : 'not signed in — run `codex login`') : 'install the Codex CLI to use it'}</div>
+    </div>`;
+}
+
+function stepTitle(step) {
+  if (step.type === 'tool') return esc(step.tool || 'tool');
+  if (step.type === 'message') return 'final answer';
+  if (step.type === 'thought') return 'thought';
+  if (step.type === 'error') return 'error';
+  if (step.type === 'notice') return 'note';
+  return step.type || 'step';
+}
+
+function renderStep(step, runId) {
+  const kind = step.type === 'tool' ? 'tool' : step.type === 'error' ? 'error' : step.type === 'thought' ? 'thought' : '';
+  let body = '';
+  if (step.type === 'tool') {
+    const args = step.args || {};
+    const argLine = args.command ? `$ ${args.command}` : JSON.stringify(args);
+    body += `<pre>${esc(argLine)}</pre>`;
+    const r = step.result || {};
+    const lines = [];
+    if (r.stdout) lines.push(r.stdout);
+    if (r.stderr) lines.push(r.stderr);
+    if (r.content) lines.push(r.content);
+    if (r.entries) lines.push(r.entries.map((e) => `${e.type === 'dir' ? 'd' : '-'} ${e.name}${e.bytes !== undefined ? ` (${e.bytes}b)` : ''}`).join('\n'));
+    if (r.error) lines.push(String(r.error));
+    if (!lines.length) lines.push(JSON.stringify(r));
+    body += `<pre>${esc(lines.join('\n').slice(0, 4000))}</pre>`;
+    if (step.screenshot) body += `<img src="/api/files/${esc(runId)}/${esc(step.screenshot)}" alt="screenshot" />`;
+  } else if (step.type === 'notice') {
+    body = `<pre>${esc(step.text || '')}</pre>`;
+  } else {
+    body = `<div class="muted" style="white-space:pre-wrap">${esc(step.text || '')}</div>`;
+  }
+  return `<div class="step ${kind}"><div class="ico">${kind === 'tool' ? '⚙' : kind === 'error' ? '!' : kind === 'thought' ? '…' : '✓'}</div><div><div class="stitle">${stepTitle(step)}</div>${body}</div></div>`;
+}
+
+function approvalBlock(run) {
+  const p = run.pendingApproval;
+  if (!p) return '';
+  let what = '';
+  if (p.kind === 'shell') what = `<pre>$ ${esc(p.command)}\n\n(cwd: ${esc(p.cwd || '~')})</pre>`;
+  else if (p.kind === 'write_file') what = `<pre>${esc(p.path)} · ${p.bytes || 0} bytes\n\n${esc(p.preview || '')}</pre>`;
+  else if (p.kind === 'replace_in_file') what = `<pre>${esc(p.path)}\n\nfind:\n${esc(p.find)}\n\nreplace:\n${esc(p.replace)}</pre>`;
+  else if (p.kind === 'connector_tool') what = `<pre>${esc(p.connection || 'MCP server')} · ${esc(p.tool)}\n\n${esc(p.args || '')}</pre>`;
+  else what = `<pre>${esc(JSON.stringify(p, null, 2))}</pre>`;
+  return `<div class="approval">
+    <div class="head"><strong>Approval required</strong><span class="spacer"></span><span class="tiny muted">${esc(p.kind)}</span></div>
+    ${what}
+    <div class="actions">
+      <button class="primary" id="approve">Approve</button>
+      <button class="danger" id="deny">Deny</button>
+      <label class="tiny muted"><input type="checkbox" id="approve-all" style="width:auto;margin-right:4px" /> approve all for this run</label>
+    </div>
+  </div>`;
+}
+
+function renderDetail() {
+  const card = $('detail-card');
+  if (!selected || !detail) { card.hidden = true; return; }
+  const run = detail.run || {};
+  card.hidden = false;
+  const steps = (run.steps || []).map((s) => renderStep(s, run.id)).join('');
+  const usage = run.usage ? `<div class="usage"><span>${run.usage.prompt_tokens || 0} in</span><span>${run.usage.completion_tokens || 0} out</span></div>` : '';
+  const scope = run.scope ? `<span class="badge ${esc(run.scope)}">${esc(run.scope)}</span>` : '';
+  $('detail').innerHTML = `
+    <div class="head">
+      <button class="ghost" id="back">←</button>
+      <h3>${esc(run.taskName || 'run')}</h3>
+      <span class="pill ${esc(run.status)}">${esc(run.status)}</span>
+      ${scope}
+      <span class="spacer"></span>
+      <span class="tiny muted">${esc(run.agentName || run.provider)}${run.model ? ' · ' + esc(run.model) : ''}${effortTag(run.effort)}${run.workspaceName ? ' · ' + esc(run.workspaceName) : ''} · ${fmtTime(run.startedAt)}</span>
+      ${['running', 'waiting_approval', 'queued'].includes(run.status) ? '<button class="danger" id="cancel">Cancel</button>' : ''}
+    </div>
+    <div class="goal">${esc(run.goal || '')}</div>
+    ${run.status === 'queued' ? '<div class="hint">Queued — it will start when the VRAM guard is free.</div>' : ''}
+    ${approvalBlock(run)}
+    ${usage}
+    ${run.error ? `<div class="step error"><div class="ico">!</div><div><div class="stitle">failed</div><pre>${esc(run.error)}</pre></div></div>` : ''}
+    ${steps || '<div class="empty">waiting for the first step…</div>'}
+    ${run.output ? `<div class="step"><div class="ico">✓</div><div><div class="stitle">result</div><div class="muted" style="white-space:pre-wrap">${esc(run.output)}</div></div></div>` : ''}`;
+
+  $('back').onclick = () => { selected = null; detail = null; renderDetail(); };
+  const cancel = $('cancel');
+  if (cancel) cancel.onclick = async () => {
+    try { await api(`/api/runs/${run.id}/cancel`, { method: 'POST' }); toast('Cancelling…'); } catch (e) { toast(e.message); }
+  };
+  const approve = $('approve');
+  if (approve) approve.onclick = () => decideApproval(true);
+  const deny = $('deny');
+  if (deny) deny.onclick = () => decideApproval(false);
+}
+
+async function decideApproval(approved) {
+  if (!selected) return;
+  try {
+    await api(`/api/runs/${selected}/approval`, {
+      method: 'POST',
+      body: JSON.stringify({ approve: approved, all: !!$('approve-all')?.checked }),
+    });
+    toast(approved ? 'Approved.' : 'Denied.');
+    await refreshDetail();
+  } catch (e) { toast(e.message); }
+}
+
+async function refreshState() {
+  try {
+    state = await api('/api/state');
+    renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderRuns(); renderOptions();
+  } catch (e) {
+    $('vm-text').textContent = 'platform unreachable';
+    $('vm-dot').className = 'dot off';
+  }
+}
+
+async function refreshProviders() {
+  try {
+    providers = await api('/api/providers');
+    renderProviders();
+    if ($('o-route')) syncOptionsModels();
+    if (!$('modal').hidden && modalKind === 'agent') syncAgentModelList();
+  } catch (e) { /* keep old */ }
+}
+
+async function refreshDetail() {
+  if (!selected) { renderDetail(); return; }
+  try { detail = await api(`/api/runs/${selected}`); renderDetail(); } catch { /* pruned */ }
+}
+
+async function createTask(event) {
+  event.preventDefault();
+  const goal = $('f-goal').value.trim();
+  if (!goal) return toast('A goal is required.');
+  const agentId = $('f-agent').value;
+  const body = {
+    name: $('f-name').value.trim(),
+    goal,
+    agentId,
+    everyMinutes: Number($('f-every').value) || 0,
+    enabled: $('f-enabled').value === '1',
+  };
+  if (!agentId) {
+    body.provider = $('f-provider').value;
+    body.model = $('f-model').value.trim();
+  }
+  try {
+    await api('/api/tasks', { method: 'POST', body: JSON.stringify(body) });
+    $('new-task').reset();
+    $('f-agent').dataset.key = '';
+    populateAgents();
+    applyProviderDefaults();
+    toast('Task created.');
+    await refreshState();
+  } catch (e) { toast(e.message); }
+}
+
+async function taskAction(event) {
+  const btn = event.target.closest('button');
+  if (!btn) return;
+  const card = btn.closest('.task');
+  if (!card) return;
+  const id = card.dataset.id;
+  try {
+    if (btn.dataset.act === 'run') {
+      const res = await api(`/api/tasks/${id}/run`, { method: 'POST' });
+      selected = res.run_id;
+      await refreshState(); await refreshDetail();
+    } else if (btn.dataset.act === 'delete') {
+      if (!confirm('Delete this task?')) return;
+      await api(`/api/tasks/${id}`, { method: 'DELETE' });
+      await refreshState();
+    }
+  } catch (e) { toast(e.message); }
+}
+
+function applyProviderDefaults() {
+  const provider = $('f-provider').value;
+  const d = providers?.defaults?.[provider] || {};
+  $('f-model').placeholder = d.model || (provider === 'codex' ? 'Codex default' : 'model id');
+  const models = providers?.providers?.[provider]?.models || [];
+  $('model-options').innerHTML = models.map((m) => `<option value="${esc(m)}"></option>`).join('');
+  $('f-model').value = provider === 'codex' ? '' : (d.model || '');
+}
+
+/* ------------------------------- options -------------------------------- */
+
+function routeLabel(route) {
+  return { local: 'Local LLM', anthropic: 'Claude', codex: 'Codex' }[route] || route;
+}
+
+function syncOptionsModels(fillDefault = false) {
+  const route = $('o-route')?.value || 'local';
+  const d = providers?.defaults?.[route] || {};
+  const models = providers?.providers?.[route]?.models || [];
+  const fallback = d.model || state?.defaults?.[route] || '';
+  $('o-models').innerHTML = models.map((m) => `<option value="${esc(m)}"></option>`).join('');
+  $('o-model').placeholder = route === 'codex' ? 'Codex default (optional)' : (fallback || 'model id');
+  if (fillDefault) $('o-model').value = route === 'codex' ? '' : fallback;
+  if ($('o-model-list')) {
+    $('o-model-list').innerHTML = models.length
+      ? modelChips(models, $('o-model').value)
+      : `<span class="tiny muted">${noModelsText(route)}</span>`;
+  }
+  const notes = {
+    local: 'Ollama on this machine. Effort is sent as an Ollama thinking level; model suggestions come from the running Ollama server.',
+    anthropic: 'Claude through the Anthropic API. Effort is sent as output_config.effort; the API key is under Models below.',
+    codex: 'The installed Codex CLI. Model is optional; leave it blank to use the CLI’s configured model. Effort becomes model_reasoning_effort.',
+  };
+  $('o-note').textContent = notes[route] || '';
+}
+
+function renderOptions(force = false) {
+  const settings = state?.settings;
+  if (!settings || !$('o-route')) return;
+  const active = document.activeElement?.id;
+  if (!force && (optionsDirty || ['o-route', 'o-model', 'o-effort'].includes(active))) return;
+  $('o-route').value = settings.defaultRoute || 'local';
+  $('o-effort').innerHTML = effortOptions()
+    .map((effort) => `<option value="${esc(effort)}">${esc(EFFORT_LABELS[effort] || effort)}</option>`)
+    .join('');
+  $('o-effort').value = settings.defaultEffort || 'auto';
+  $('o-model').value = settings.defaultModel || '';
+  syncOptionsModels();
+  const model = settings.defaultModel || (settings.defaultRoute === 'codex' ? 'Codex default' : '');
+  $('o-status').textContent = `Saved: ${routeLabel(settings.defaultRoute)} · ${model} · ${settings.defaultEffort || 'auto'}`;
+  optionsDirty = false;
+}
+
+async function refreshOptionModels() {
+  const button = $('o-refresh');
+  button.disabled = true;
+  try {
+    const route = $('o-route').value;
+    const result = await api('/api/providers/test', { method: 'POST', body: JSON.stringify({ provider: route }) });
+    await refreshProviders();
+    toast(route === 'codex'
+      ? (result.codex?.installed ? `Codex ${result.codex.version || ''} ${result.codex.loggedIn ? '· signed in' : '· not signed in'}` : 'Codex CLI not found')
+      : `${result.count} model${result.count === 1 ? '' : 's'} found`);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* --------------------------- local model advisor ------------------------ */
+
+const FIT_LABELS = { gpu: 'fits GPU', shared: 'GPU + RAM', ram: 'RAM only', 'too-large': 'too large' };
+const fmtGB = (bytes) => {
+  const value = Number(bytes) / 1024 ** 3;
+  if (!Number.isFinite(value) || value <= 0) return '0 GB';
+  return value >= 10 ? `${value.toFixed(0)} GB` : `${value.toFixed(1)} GB`;
+};
+
+async function refreshOllama() {
+  try {
+    ollamaData = await api('/api/ollama');
+    renderAdvisor();
+    if (ollamaData.pull?.active) schedulePullPoll();
+  } catch (error) {
+    ollamaData = { error: error.message };
+    renderAdvisor();
+  }
+}
+
+function renderAdvisor() {
+  if (!ollamaData || !$('adv-hw')) return;
+  if (ollamaData.error) {
+    $('adv-hw').innerHTML = `<div class="tiny muted">${esc(ollamaData.error)}</div>`;
+    $('adv-rec').innerHTML = '';
+    $('adv-list').innerHTML = '';
+    $('adv-note').textContent = 'The platform could not read Ollama.';
+    return;
+  }
+  const hw = ollamaData.hardware || {};
+  const gpu = (hw.gpus || [])[0];
+  $('adv-hw').innerHTML = `
+    <div class="hw"><div class="k">CPU</div><div class="v">${esc(hw.cpu?.model || 'unknown')}</div><div class="tiny muted">${Number(hw.cpu?.threads) || 0} threads</div></div>
+    <div class="hw"><div class="k">Memory</div><div class="v">${fmtGB(hw.memory?.totalBytes)}</div><div class="tiny muted">${fmtGB(hw.memory?.freeBytes)} free</div></div>
+    <div class="hw"><div class="k">GPU</div><div class="v">${esc(gpu?.name || 'none detected')}</div><div class="tiny muted">${gpu ? `${fmtGB(gpu.vramBytes)} VRAM` : 'CPU inference only'}</div></div>
+    <div class="hw"><div class="k">Models disk</div><div class="v">${fmtGB(hw.disk?.freeBytes)} free</div><div class="tiny muted">${esc(ollamaData.modelsDir || '')}</div></div>`;
+
+  const rec = ollamaData.recommendation;
+  $('adv-rec').innerHTML = rec ? `
+    <div class="rec">
+      <div class="prow"><span class="rec-name">${esc(rec.model)}</span>${rec.installed ? '<span class="tag">installed</span>' : '<span class="tag">download</span>'}<span class="spacer"></span><span class="fit ${esc(rec.fit)}">${esc(FIT_LABELS[rec.fit] || rec.fit)}</span></div>
+      <div class="why">${esc(rec.why)}</div>
+      <div class="actions-line">
+        <button class="${rec.installed ? 'primary' : ''} tiny" data-adv-use="${esc(rec.model)}" ${rec.installed ? '' : 'disabled title="Download it first"'}>Use as default</button>
+        ${rec.installed
+          ? '<button class="tiny" disabled>already installed</button>'
+          : `<button class="primary tiny" data-adv-download="${esc(rec.model)}">download ${fmtGB(rec.sizeBytes)}</button>`}
+      </div>
+    </div>` : '<div class="tiny muted">No recommendation yet.</div>';
+
+  const alternatives = ollamaData.alternatives || [];
+  $('adv-list').innerHTML = alternatives.length ? alternatives.map((item) => `
+    <div class="cand">
+      <span class="m">${esc(item.model)}</span>
+      <span class="tiny muted">${fmtGB(item.sizeBytes)}</span>
+      <span class="fit ${esc(item.fit)}">${esc(FIT_LABELS[item.fit] || item.fit)}</span>
+      ${item.tools ? '' : '<span class="tag" title="This model cannot call tools.">no tools</span>'}
+      <span class="spacer"></span>
+      <button class="ghost tiny" data-adv-use="${esc(item.model)}" ${item.installed ? '' : 'disabled title="Download it first"'}>use</button>
+      <button class="ghost tiny" data-adv-download="${esc(item.model)}" ${item.installed ? 'disabled' : ''}>${item.installed ? 'installed' : 'download'}</button>
+    </div>`).join('') : '';
+
+  $('adv-note').textContent = ollamaData.running
+    ? `${(ollamaData.models || []).length} models available · Ollama ${ollamaData.version || ''} · ${Math.round((ollamaData.contextLength || 32768) / 1024)}k server context · ${ollamaData.modelsDirSource === 'configured' ? 'custom folder' : 'default folder'}`
+    : (ollamaData.error || 'Ollama is not answering on 127.0.0.1:11434.');
+
+  const dir = $('adv-dir');
+  if (document.activeElement !== dir && (!advisorDirTouched || !dir.value)) dir.value = ollamaData.modelsDir || '';
+  const ctx = $('adv-ctx');
+  if (document.activeElement !== ctx && !advisorCtxTouched && ollamaData.contextLength) ctx.value = String(ollamaData.contextLength);
+  $('adv-runtime').textContent = ollamaData.running
+    ? `running · ${(ollamaData.models || []).length} models`
+    : 'not reachable';
+  renderPull();
+}
+
+function renderPull() {
+  const box = $('adv-pull');
+  if (!box) return;
+  const pull = ollamaData?.pull;
+  if (!pull) { box.innerHTML = ''; return; }
+  if (pull.active) {
+    const done = pull.total ? `${fmtGB(pull.completed)} / ${fmtGB(pull.total)}` : '';
+    box.innerHTML = `<div class="pmeta" style="margin-top:8px">Downloading <b>${esc(pull.model)}</b> · ${esc(pull.status || 'starting')} ${pull.percent ? `${pull.percent}%` : ''} ${done}</div><div class="progress"><i style="width:${Math.max(0, Math.min(100, pull.percent || 0))}%"></i></div>`;
+    return;
+  }
+  if (pull.error) {
+    box.innerHTML = `<div class="pmeta" style="margin-top:8px;color:#ffb3b3">Download failed: ${esc(pull.error)}</div>`;
+    return;
+  }
+  if (pull.done) {
+    box.innerHTML = `<div class="pmeta" style="margin-top:8px">${esc(pull.model)} is ready in ${esc(pull.modelsDir || 'the models folder')}.</div>`;
+    return;
+  }
+  box.innerHTML = '';
+}
+
+function schedulePullPoll() {
+  clearTimeout(pullPollTimer);
+  pullPollTimer = setTimeout(pollPull, 1200);
+}
+
+async function pollPull() {
+  try {
+    const result = await api('/api/ollama/pull');
+    if (ollamaData) ollamaData.pull = result.pull;
+    renderPull();
+    if (result.pull?.active) return schedulePullPoll();
+    if (result.pull?.done) {
+      toast(`${result.pull.model} is ready.`);
+      await refreshOllama();
+      await refreshProviders();
+    }
+  } catch {
+    /* platform restarting: stop polling */
+  }
+}
+
+async function applyModelDefault(model) {
+  $('o-route').value = 'local';
+  $('o-model').value = model;
+  optionsDirty = true;
+  await saveOptions();
+  toast(`${model} is now the default model.`);
+}
+
+async function downloadModel(model) {
+  const dir = $('adv-dir').value.trim();
+  const contextLength = Number($('adv-ctx').value) || 32768;
+  const current = String(ollamaData?.modelsDir || '').replace(/[\\/]+$/, '').toLowerCase();
+  const target = String(dir || ollamaData?.defaultModelsDir || '').replace(/[\\/]+$/, '').toLowerCase();
+  const folderChanged = Boolean(current && target && current !== target);
+  if (folderChanged) {
+    const ok = confirm(
+      `Ollama is currently using:\n${ollamaData.modelsDir}\n\n` +
+      `Downloading to this folder restarts Ollama there:\n${dir || ollamaData.defaultModelsDir}\n\n` +
+      'Models in the old folder are not shown until you switch back. Continue?',
+    );
+    if (!ok) return;
+  }
+  if ((state?.activeRunIds || []).length) {
+    toast('Wait for the active run to finish before restarting Ollama.');
+    return;
+  }
+  try {
+    const result = await api('/api/ollama/pull', {
+      method: 'POST',
+      body: JSON.stringify({ model, modelsDir: dir, contextLength, restart: folderChanged }),
+    });
+    if (ollamaData) ollamaData.pull = result.pull;
+    renderPull();
+    schedulePullPoll();
+    toast(`Downloading ${model}…`);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function browseModelsDir() {
+  const dir = window.autohydra?.pickFolder
+    ? await window.autohydra.pickFolder({ title: 'Choose where Ollama stores models', buttonLabel: 'Use folder' }).catch((error) => {
+        toast(error?.message || 'The folder picker could not open.');
+        return '';
+      })
+    : await chooseDirectory();
+  if (dir) {
+    $('adv-dir').value = dir;
+    advisorDirTouched = true;
+  }
+}
+
+async function restartOllama() {
+  if ((state?.activeRunIds || []).length) {
+    toast('Wait for the active run to finish before restarting Ollama.');
+    return;
+  }
+  const dir = $('adv-dir').value.trim();
+  const contextLength = Number($('adv-ctx').value) || 32768;
+  const ok = confirm(`Restart Ollama with:\n${dir || ollamaData?.modelsDir || 'current folder'}\n${Math.round(contextLength / 1024)}k context\n\nLoaded models unload and reload on the next run.`);
+  if (!ok) return;
+  const button = $('adv-restart');
+  button.disabled = true;
+  button.textContent = 'Restarting…';
+  try {
+    await api('/api/ollama/restart', { method: 'POST', body: JSON.stringify({ modelsDir: dir, contextLength }) });
+    advisorDirTouched = false;
+    advisorCtxTouched = false;
+    toast(`Ollama restarted with ${Math.round(contextLength / 1024)}k context.`);
+    await refreshOllama();
+    await refreshProviders();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Restart Ollama';
+  }
+}
+
+async function refreshOllamaNow() {
+  const button = $('adv-refresh');
+  button.disabled = true;
+  try {
+    ollamaData = await api('/api/ollama/refresh', { method: 'POST' });
+    renderAdvisor();
+    await refreshProviders();
+    toast(`${(ollamaData.models || []).length} model${(ollamaData.models || []).length === 1 ? '' : 's'} found.`);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function advisorAction(event) {
+  const use = event.target.closest('[data-adv-use]');
+  if (use) { applyModelDefault(use.dataset.advUse); return; }
+  const download = event.target.closest('[data-adv-download]');
+  if (download && !download.disabled) downloadModel(download.dataset.advDownload);
+}
+
+function pickModel(model) {
+  if (!model) return;
+  if (!$('view-options').hidden) {
+    $('o-model').value = model;
+    optionsDirty = true;
+    markModelChips($('o-model-list'), model);
+    toast(`Model set to ${model}. Save defaults to keep it.`);
+    return;
+  }
+  if (!$('modal').hidden && modalKind === 'agent') {
+    $('a-model').value = model;
+    markModelChips($('agent-model-list'), model);
+    toast(`Model set to ${model}.`);
+    return;
+  }
+  setView('options');
+  $('o-model').value = model;
+  optionsDirty = true;
+  markModelChips($('o-model-list'), model);
+  toast(`Model set to ${model}. Save defaults to keep it.`);
+}
+
+async function saveOptions() {
+  const body = {
+    defaultRoute: $('o-route').value,
+    defaultModel: $('o-model').value.trim(),
+    defaultEffort: $('o-effort').value,
+  };
+  try {
+    const result = await api('/api/settings', { method: 'PATCH', body: JSON.stringify(body) });
+    state.settings = result.settings;
+    optionsDirty = false;
+    toast('Default model saved.');
+    await refreshState();
+    renderOptions(true);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function setView(view) {
+  document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === view));
+  $('view-dashboard').hidden = view !== 'dashboard';
+  $('view-options').hidden = view !== 'options';
+  $('view-connectors').hidden = view !== 'connectors';
+  if (view === 'options') { syncOptionsModels(); refreshOllama(); }
+  if (view === 'connectors') refreshConnectors();
+}
+
+/* ----------------------------- connectors ------------------------------- */
+
+const connectorType = (type) => (connectorData?.catalog || []).find((item) => item.type === type);
+
+function renderConnectorCatalog() {
+  const select = $('c-type');
+  const catalog = connectorData?.catalog || [];
+  if (!catalog.length) return;
+  // Only rebuild the form when the catalog itself changes; refreshing the
+  // connection list must not wipe fields the user is filling in.
+  if (select.dataset.key === catalog.map((item) => item.type).join('|')) return;
+  const previous = select.value;
+  select.innerHTML = catalog
+    .map((item) => `<option value="${esc(item.type)}">${esc(item.name)}</option>`)
+    .join('');
+  select.dataset.key = catalog.map((item) => item.type).join('|');
+  if (previous && catalog.some((item) => item.type === previous)) select.value = previous;
+  renderConnectorFields();
+}
+
+function renderConnectorFields() {
+  const type = $('c-type').value;
+  const item = connectorType(type);
+  const box = $('c-fields');
+  if (!item) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="hint">${esc(item.description)}</div>` + item.fields.map((field) => {
+    const id = `cf-${field.key}`;
+    const optional = !field.required && !/optional/i.test(field.label) ? ' <span class="tiny muted">(optional)</span>' : '';
+    const label = esc(field.label) + optional;
+    const help = field.help ? `<div class="hint" style="margin:0">${esc(field.help)}</div>` : '';
+    if (field.type === 'textarea') {
+      return `<div class="field"><label for="${id}">${label}</label><textarea id="${id}" rows="3" spellcheck="false" placeholder="${esc(field.placeholder)}" autocomplete="off"></textarea>${help}</div>`;
+    }
+    if (field.type === 'select') {
+      return `<div class="field"><label for="${id}">${label}</label><select id="${id}">${(field.options || []).map((option) => `<option value="${esc(option.value)}" ${option.value === field.default ? 'selected' : ''}>${esc(option.label)}</option>`).join('')}</select></div>`;
+    }
+    return `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${field.secret ? 'password' : 'text'}" spellcheck="false" autocomplete="off" placeholder="${esc(field.placeholder)}" />${help}</div>`;
+  }).join('');
+}
+
+function connectorStatusPill(connection) {
+  const map = { connected: 'completed', needs_auth: 'queued', error: 'failed', checking: 'running', unverified: 'cancelled' };
+  const label = connection.status === 'needs_auth' ? 'authorize' : connection.status;
+  return `<span class="pill ${map[connection.status] || 'cancelled'}">${esc(label)}</span>`;
+}
+
+function renderConnections() {
+  const list = connectorData?.connections || [];
+  const box = $('connections');
+  if (!list.length) { box.innerHTML = '<div class="empty">no connections yet</div>'; return; }
+  box.innerHTML = list.map((connection) => `
+    <div class="item" data-conn="${esc(connection.id)}">
+      <div class="top">
+        <span class="name">${esc(connection.name)}</span>
+        ${connectorStatusPill(connection)}
+        <span class="tag">${esc(connection.label)}</span>
+      </div>
+      <div class="meta">${esc(connection.account || '—')}${connection.tools?.length ? ` · ${connection.tools.length} tool${connection.tools.length === 1 ? '' : 's'}` : ' · no tools yet'}</div>
+      ${connection.lastError ? `<div class="meta" style="color:#ffb3b3">${esc(connection.lastError)}</div>` : ''}
+      ${connection.lastTest?.ok && connection.lastTest.message ? `<div class="meta">${esc(connection.lastTest.message)}</div>` : ''}
+      <div class="actions">
+        ${connection.oauth ? `<button class="ghost tiny" data-conn-act="auth">${connection.status === 'needs_auth' ? 'authorize' : 'reconnect'}</button>` : ''}
+        <button class="ghost tiny" data-conn-act="test">test</button>
+        <button class="ghost tiny" data-conn-act="delete">delete</button>
+      </div>
+    </div>`).join('');
+}
+
+async function refreshConnectors() {
+  try {
+    connectorData = await api('/api/connectors');
+    renderConnectorCatalog();
+    renderConnections();
+  } catch (error) {
+    $('connections').innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+  }
+}
+
+async function addConnection() {
+  const type = $('c-type').value;
+  const item = connectorType(type);
+  if (!item) return toast('Choose a connector first.');
+  const fields = {};
+  for (const field of item.fields) {
+    const input = $(`cf-${field.key}`);
+    fields[field.key] = input ? input.value : '';
+  }
+  const button = $('c-add');
+  button.disabled = true;
+  $('c-status').textContent = 'saving…';
+  try {
+    const result = await api('/api/connections', {
+      method: 'POST',
+      body: JSON.stringify({ type, name: $('c-name').value.trim(), fields }),
+    });
+    $('c-name').value = '';
+    item.fields.forEach((field) => { const input = $(`cf-${field.key}`); if (input && field.type !== 'select') input.value = ''; });
+    $('c-status').textContent = '';
+    toast(result.needsOAuth ? 'Connection saved. Press authorize to sign in.' : 'Connection saved. Testing…');
+    await refreshConnectors();
+    if (!result.needsOAuth) {
+      try {
+        const test = await api(`/api/connections/${result.connection.id}/test`, { method: 'POST' });
+        toast(test.message || 'Connected.');
+      } catch (error) {
+        toast(error.message);
+      }
+      await refreshConnectors();
+    }
+  } catch (error) {
+    $('c-status').textContent = '';
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function connectionAction(event) {
+  const button = event.target.closest('button[data-conn-act]');
+  if (!button) return;
+  const id = button.closest('.item')?.dataset.conn;
+  if (!id) return;
+  const action = button.dataset.connAct;
+  if (action === 'delete') {
+    if (!confirm('Delete this connection and its stored credentials?')) return;
+    try {
+      await api(`/api/connections/${id}`, { method: 'DELETE' });
+      toast('Connection deleted.');
+      await refreshConnectors();
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (action === 'test') {
+    button.disabled = true;
+    try {
+      const result = await api(`/api/connections/${id}/test`, { method: 'POST' });
+      toast(result.message || 'Connected.');
+    } catch (error) { toast(error.message); }
+    finally {
+      button.disabled = false;
+      await refreshConnectors();
+    }
+    return;
+  }
+  if (action === 'auth') {
+    button.disabled = true;
+    try {
+      const result = await api(`/api/connections/${id}/oauth/start`, { method: 'POST' });
+      window.open(result.url, '_blank', 'noopener');
+      toast('Finish signing in in the browser tab that opened.');
+      setTimeout(refreshConnectors, 4000);
+      setTimeout(refreshConnectors, 15000);
+    } catch (error) { toast(error.message); }
+    finally { button.disabled = false; }
+  }
+}
+
+/* ------------------------------- modals --------------------------------- */
+
+function openModal(kind, id = null) {
+  modalKind = kind;
+  modalId = id;
+  const isAgent = kind === 'agent';
+  $('modal-title').textContent = `${id ? 'Edit' : 'New'} ${isAgent ? 'agent' : 'workspace'}`;
+  $('modal').hidden = false;
+  if (isAgent) renderAgentForm(id); else renderWorkspaceForm(id);
+}
+
+function closeModal() {
+  $('modal').hidden = true;
+  modalKind = null;
+  modalId = null;
+}
+
+function renderAgentForm(id) {
+  const settings = state?.settings || {};
+  const defaultRoute = settings.defaultRoute || 'local';
+  const defaultModel = settings.defaultModel || providers?.defaults?.[defaultRoute]?.model || 'qwen3:4b';
+  const a = (state?.agents || []).find((x) => x.id === id) || {
+    name: '', instructions: '', provider: defaultRoute, model: defaultModel, effort: settings.defaultEffort || 'auto',
+    scope: 'workspace', workspaceId: (state?.workspaces || [])[0]?.id || '', contextTokens: 32768, maxSteps: 12,
+  };
+  const wsOptions = (state?.workspaces || []).map((w) => `<option value="${esc(w.id)}" ${w.id === a.workspaceId ? 'selected' : ''}>${esc(w.name)}</option>`).join('');
+  $('modal-body').innerHTML = `
+    <div class="field"><label for="a-name">Name</label><input id="a-name" value="${esc(a.name)}" placeholder="e.g. Docs editor" /></div>
+    <div class="field"><label for="a-instructions">Instructions</label><textarea id="a-instructions" rows="3" placeholder="Project rules, tone, what to avoid…">${esc(a.instructions || '')}</textarea></div>
+    <div class="row">
+      <div class="field"><label for="a-provider">Route</label>
+        <select id="a-provider">
+          <option value="local">Local LLM</option>
+          <option value="anthropic">Claude</option>
+          <option value="codex">Codex</option>
+        </select>
+      </div>
+      <div class="field"><label for="a-model">Model</label><input id="a-model" list="agent-models" value="${esc(a.model || '')}" /><datalist id="agent-models"></datalist></div>
+    </div>
+    <div class="model-list" id="agent-model-list" aria-label="Available models"></div>
+    <div class="row">
+      <div class="field"><label for="a-scope">Scope</label>
+        <select id="a-scope"><option value="workspace">Workspace (confined)</option><option value="machine">Machine (approval prompts)</option></select>
+      </div>
+      <div class="field"><label for="a-workspace">Workspace <span id="a-ws-optional"></span></label><select id="a-workspace"><option value="">— none —</option>${wsOptions}</select></div>
+    </div>
+    <div class="row">
+      <div class="field"><label for="a-effort">Effort</label>
+        <select id="a-effort">${effortOptions().map((effort) => `<option value="${esc(effort)}">${esc(EFFORT_LABELS[effort] || effort)}</option>`).join('')}</select>
+      </div>
+      <div class="field"><label for="a-context">Context tokens (local)</label><input id="a-context" type="number" min="4096" max="131072" step="4096" value="${Number(a.contextTokens) || 32768}" /></div>
+      <div class="field"><label for="a-steps">Max tool steps</label><input id="a-steps" type="number" min="1" max="40" value="${Number(a.maxSteps) || 12}" /></div>
+    </div>
+    <div class="hint" id="a-note"></div>
+    <div class="hint">Workspace agents edit only /workspace and read their read-only context dirs. Machine agents see the whole host, but every shell command and write outside /workspace pauses for approval.</div>`;
+  $('a-provider').value = a.provider;
+  $('a-scope').value = a.scope;
+  $('a-workspace').value = a.workspaceId || '';
+  $('a-effort').value = a.effort || settings.defaultEffort || 'auto';
+  syncAgentForm();
+}
+
+function syncAgentForm() {
+  const provider = $('a-provider')?.value;
+  const scope = $('a-scope')?.value;
+  const ws = $('a-workspace');
+  if (!provider || !scope || !ws) return;
+  syncAgentModelList();
+  const d = providers?.defaults?.[provider] || {};
+  $('a-model').placeholder = d.model || (provider === 'codex' ? 'Codex default' : 'model id');
+  if (provider === 'codex' && !modalId) $('a-model').value = '';
+  ws.disabled = false;
+  $('a-ws-optional').textContent = scope === 'machine' ? '(optional)' : '';
+  $('a-context').disabled = provider !== 'local';
+  const note = $('a-note');
+  if (provider === 'codex' && scope === 'workspace') note.textContent = 'Codex workspace agents run with Codex’s own workspace-write sandbox. The VM tools stay available for GUI work.';
+  else if (provider === 'codex') note.textContent = 'Codex machine agents run only the VM desktop; the host sandbox stays read-only.';
+  else if (scope === 'workspace') note.textContent = 'Shell commands run in a Docker sandbox with only the workspace mounted writable.';
+  else note.textContent = 'Host shell runs in Git Bash. Writes and commands pause for approval; reads do not.';
+}
+
+function syncAgentModelList() {
+  const provider = $('a-provider')?.value;
+  const list = $('agent-model-list');
+  if (!provider || !list) return;
+  const models = providers?.providers?.[provider]?.models || [];
+  list.innerHTML = models.length
+    ? modelChips(models, $('a-model')?.value || '')
+    : `<span class="tiny muted">${noModelsText(provider)}</span>`;
+}
+
+let workspaceDirs = [];
+let dirPickResolve = null;
+let dirCurrent = '';
+
+/** Native folder dialog in the desktop app; built-in browser picker otherwise. */
+function chooseDirectory() {
+  if (window.autohydra?.pickFolder) {
+    return window.autohydra.pickFolder().catch((error) => {
+      toast(error?.message || 'The folder picker could not open.');
+      return '';
+    });
+  }
+  return new Promise((resolve) => {
+    dirPickResolve = resolve;
+    $('dir-modal').hidden = false;
+    $('dir-list').innerHTML = '<div class="empty">loading…</div>';
+    loadDirListing('');
+    setTimeout(() => $('dir-path')?.focus(), 30);
+  });
+}
+
+function closeDirPicker(value) {
+  $('dir-modal').hidden = true;
+  const resolve = dirPickResolve;
+  dirPickResolve = null;
+  if (resolve) resolve(value || '');
+}
+
+async function loadDirListing(target) {
+  const list = $('dir-list');
+  try {
+    const res = await api(`/api/host/dirs?path=${encodeURIComponent(target || '')}`);
+    dirCurrent = res.path;
+    $('dir-path').value = res.path;
+    $('dir-up').dataset.parent = res.parent || '';
+    $('dir-up').disabled = !res.parent;
+    $('dir-roots').innerHTML = (res.roots || [])
+      .map((root) => `<button type="button" class="ghost tiny" data-dir-root="${esc(root.path)}">${esc(root.name)}</button>`)
+      .join('');
+    const dirs = res.dirs || [];
+    list.innerHTML = dirs.length
+      ? dirs.map((dir) => `<button type="button" class="dir-item" data-dir-open="${esc(dir.path)}" title="${esc(dir.path)}"><span>📁</span><span>${esc(dir.name)}</span></button>`).join('')
+      : '<div class="empty">No subfolders here — you can still use this folder.</div>';
+    $('dir-note').textContent = res.truncated
+      ? 'Showing the first 500 folders — type a path to go deeper.'
+      : 'Click a folder to open it, or use the folder shown above.';
+  } catch (error) {
+    list.innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+    $('dir-note').textContent = 'Use a shortcut above, or type a path and press Enter.';
+  }
+}
+
+function renderWorkspaceForm(id) {
+  const w = (state?.workspaces || []).find((x) => x.id === id) || { name: '', hostPath: '', readOnlyDirs: [] };
+  workspaceDirs = (w.readOnlyDirs || []).map((d) => ({ name: d.name || '', hostPath: d.hostPath || '' }));
+  $('modal-body').innerHTML = `
+    <div class="field"><label for="w-name">Name</label><input id="w-name" value="${esc(w.name)}" placeholder="e.g. My project" /></div>
+    <div class="field"><label for="w-path">Workspace folder (absolute host path)</label><input id="w-path" value="${esc(w.hostPath)}" placeholder="Leave blank for autohydra-vm/workspaces/&lt;name&gt;" /></div>
+    <div class="field">
+      <label>Read-only context directories</label>
+      <div class="ro-list" id="w-ro-list"></div>
+      <button type="button" class="ghost tiny" id="w-ro-add" style="align-self:flex-start">+ add folder…</button>
+    </div>
+    <div class="hint">Folders added here are read-only: agents can read them but never edit them. Each folder must be outside the workspace.</div>`;
+  renderRoRows();
+  $('w-ro-add').addEventListener('click', async () => {
+    const dir = await chooseDirectory();
+    if (!dir) return;
+    if (workspaceDirs.some((d) => d.hostPath && d.hostPath.toLowerCase() === dir.toLowerCase())) {
+      toast('That folder is already in the list.');
+      return;
+    }
+    workspaceDirs.push({ name: '', hostPath: dir });
+    renderRoRows();
+  });
+  $('w-ro-list').addEventListener('click', (event) => {
+    const remove = event.target.closest('[data-ro-remove]');
+    if (!remove) return;
+    workspaceDirs.splice(Number(remove.dataset.roRemove), 1);
+    renderRoRows();
+  });
+  $('w-ro-list').addEventListener('input', (event) => {
+    if (!event.target.classList.contains('ro-path')) return;
+    const index = Number(event.target.closest('.ro-row')?.dataset.index);
+    if (workspaceDirs[index]) workspaceDirs[index].hostPath = event.target.value;
+  });
+}
+
+function renderRoRows() {
+  const list = $('w-ro-list');
+  if (!list) return;
+  list.innerHTML = workspaceDirs.length
+    ? workspaceDirs.map((d, i) => `
+      <div class="ro-row" data-index="${i}">
+        <input class="ro-path" value="${esc(d.hostPath)}" placeholder="No folder selected" spellcheck="false" />
+        <button type="button" class="ghost tiny" data-ro-remove="${i}" title="Remove this folder">✕</button>
+      </div>`).join('')
+    : '<div class="tiny muted">No read-only folders yet.</div>';
+}
+
+async function saveModal() {
+  try {
+    if (modalKind === 'agent') {
+      const body = {
+        name: $('a-name').value.trim(),
+        instructions: $('a-instructions').value,
+        provider: $('a-provider').value,
+        model: $('a-model').value.trim(),
+        effort: $('a-effort').value,
+        scope: $('a-scope').value,
+        workspaceId: $('a-workspace').value,
+        contextTokens: Number($('a-context').value) || 32768,
+        maxSteps: Number($('a-steps').value) || 12,
+      };
+      if (modalId) await api(`/api/agents/${modalId}`, { method: 'PATCH', body: JSON.stringify(body) });
+      else await api('/api/agents', { method: 'POST', body: JSON.stringify(body) });
+      toast(modalId ? 'Agent saved.' : 'Agent created.');
+    } else {
+      const readOnlyDirs = workspaceDirs
+        .map((d) => ({ name: d.name || '', hostPath: String(d.hostPath || '').trim() }))
+        .filter((d) => d.hostPath);
+      const body = { name: $('w-name').value.trim(), hostPath: $('w-path').value.trim(), readOnlyDirs };
+      if (modalId) await api(`/api/workspaces/${modalId}`, { method: 'PATCH', body: JSON.stringify(body) });
+      else await api('/api/workspaces', { method: 'POST', body: JSON.stringify(body) });
+      toast(modalId ? 'Workspace saved.' : 'Workspace created.');
+    }
+    closeModal();
+    await refreshState();
+  } catch (e) { toast(e.message); }
+}
+
+/* ------------------------------- actions -------------------------------- */
+
+async function providerAction(event) {
+  const test = event.target.closest('button[data-test]');
+  if (test) {
+    const provider = test.dataset.test;
+    test.disabled = true;
+    try {
+      const res = await api('/api/providers/test', { method: 'POST', body: JSON.stringify({ provider }) });
+      toast(provider === 'codex'
+        ? (res.codex?.installed ? `Codex ${res.codex.version || ''} ${res.codex.loggedIn ? '· signed in' : '· not signed in'}` : 'Codex CLI not found')
+        : `${res.count} model${res.count === 1 ? '' : 's'} found`);
+      await refreshProviders();
+    } catch (e) { toast(e.message); } finally { test.disabled = false; }
+    return;
+  }
+  const save = event.target.closest('button[data-act="save-claude-key"]');
+  if (save) {
+    const input = $('claude-key');
+    try {
+      await api('/api/providers/anthropic', { method: 'POST', body: JSON.stringify({ key: input.value.trim() }) });
+      input.value = '';
+      toast('Claude key saved.');
+      await refreshProviders();
+    } catch (e) { toast(e.message); }
+  }
+}
+
+document.addEventListener('click', (event) => {
+  const modelPick = event.target.closest('[data-pick-model]');
+  if (modelPick) { pickModel(modelPick.dataset.pickModel); return; }
+
+  const run = event.target.closest('.run');
+  if (run) { selected = run.dataset.id; refreshDetail(); }
+
+  const agentBtn = event.target.closest('[data-agent-act]');
+  if (agentBtn) {
+    const id = agentBtn.closest('.item').dataset.id;
+    if (agentBtn.dataset.agentAct === 'edit') openModal('agent', id);
+    else if (agentBtn.dataset.agentAct === 'delete') {
+      if (!confirm('Delete this agent? Its tasks must be deleted or reassigned first.')) return;
+      api(`/api/agents/${id}`, { method: 'DELETE' }).then(refreshState).catch((e) => toast(e.message));
+    }
+  }
+
+  const wsBtn = event.target.closest('[data-ws-act]');
+  if (wsBtn) {
+    const id = wsBtn.closest('.item').dataset.id;
+    if (wsBtn.dataset.wsAct === 'edit') openModal('workspace', id);
+    else if (wsBtn.dataset.wsAct === 'delete') {
+      if (!confirm('Delete this workspace? Files on disk are not touched.')) return;
+      api(`/api/workspaces/${id}`, { method: 'DELETE' }).then(refreshState).catch((e) => toast(e.message));
+    }
+  }
+});
+
+$('tasks').addEventListener('click', taskAction);
+$('tasks').addEventListener('change', async (e) => {
+  if (!e.target.matches('[data-act="toggle"]')) return;
+  const card = e.target.closest('.task');
+  try {
+    await api(`/api/tasks/${card.dataset.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: e.target.checked }) });
+    await refreshState();
+  } catch (err) {
+    e.target.checked = !e.target.checked;
+    toast(err.message);
+  }
+});
+$('providers').addEventListener('click', providerAction);
+$('new-task').addEventListener('submit', createTask);
+$('f-agent').addEventListener('change', syncTaskModelFields);
+$('f-provider').addEventListener('change', applyProviderDefaults);
+$('new-agent').addEventListener('click', () => openModal('agent'));
+$('new-workspace').addEventListener('click', () => openModal('workspace'));
+$('modal-close').addEventListener('click', closeModal);
+$('modal-cancel').addEventListener('click', closeModal);
+$('modal-save').addEventListener('click', saveModal);
+$('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
+$('dir-close').addEventListener('click', () => closeDirPicker(''));
+$('dir-cancel').addEventListener('click', () => closeDirPicker(''));
+$('dir-use').addEventListener('click', () => closeDirPicker(dirCurrent));
+$('dir-up').addEventListener('click', () => { const parent = $('dir-up').dataset.parent; if (parent) loadDirListing(parent); });
+$('dir-go').addEventListener('click', () => loadDirListing($('dir-path').value.trim()));
+$('dir-path').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadDirListing($('dir-path').value.trim()); } });
+$('dir-roots').addEventListener('click', (e) => { const btn = e.target.closest('[data-dir-root]'); if (btn) loadDirListing(btn.dataset.dirRoot); });
+$('dir-list').addEventListener('click', (e) => { const btn = e.target.closest('[data-dir-open]'); if (btn) loadDirListing(btn.dataset.dirOpen); });
+$('dir-list').addEventListener('dblclick', (e) => { const btn = e.target.closest('[data-dir-open]'); if (btn) closeDirPicker(btn.dataset.dirOpen); });
+$('dir-modal').addEventListener('click', (e) => { if (e.target === $('dir-modal')) closeDirPicker(''); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!$('dir-modal').hidden) { closeDirPicker(''); return; }
+  if (!$('modal').hidden) closeModal();
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'a-model') markModelChips($('agent-model-list'), e.target.value);
+});
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'a-provider') {
+    const d = providers?.defaults?.[e.target.value] || {};
+    $('a-model').value = d.model || '';
+  }
+  if (e.target.id === 'a-provider' || e.target.id === 'a-scope') syncAgentForm();
+});
+document.querySelectorAll('.tab').forEach((tab) => {
+  tab.addEventListener('click', () => setView(tab.dataset.view));
+});
+$('o-route').addEventListener('change', () => { optionsDirty = true; syncOptionsModels(true); });
+$('o-route').addEventListener('input', () => { optionsDirty = true; });
+$('o-model').addEventListener('input', () => { optionsDirty = true; markModelChips($('o-model-list'), $('o-model').value); });
+$('o-effort').addEventListener('change', () => { optionsDirty = true; });
+$('o-save').addEventListener('click', saveOptions);
+$('c-type').addEventListener('change', renderConnectorFields);
+$('c-add').addEventListener('click', addConnection);
+$('connections').addEventListener('click', connectionAction);
+$('o-refresh').addEventListener('click', refreshOptionModels);
+$('adv-refresh').addEventListener('click', refreshOllamaNow);
+$('adv-rec').addEventListener('click', advisorAction);
+$('adv-list').addEventListener('click', advisorAction);
+$('adv-browse').addEventListener('click', browseModelsDir);
+$('adv-restart').addEventListener('click', restartOllama);
+$('adv-dir').addEventListener('input', () => { advisorDirTouched = true; });
+$('adv-ctx').addEventListener('change', () => { advisorCtxTouched = true; });
+$('serialize').addEventListener('change', async (e) => {
+  try {
+    await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ serializeRuns: e.target.checked }) });
+    toast(e.target.checked ? 'Runs will queue one at a time.' : 'Runs may overlap.');
+    await refreshState();
+  } catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+});
+
+// Desktop thumbnail (the VM control API is a separate process).
+setInterval(() => {
+  if (document.hidden) return;
+  const img = $('screen');
+  if (!img) return;
+  img.src = `${vmBase}/screenshot.png?width=560&t=${Date.now()}`;
+}, 4000);
+
+refreshState(); refreshProviders(); refreshOllama();
+refreshConnectors();
+window.addEventListener('focus', () => { if (!$('view-connectors').hidden) refreshConnectors(); });
+$('screen').src = `${vmBase}/screenshot.png?width=560&t=${Date.now()}`;
+setInterval(refreshState, 2000);
+setInterval(refreshProviders, 15000);
+setInterval(refreshDetail, 1500);
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "starnet": {
+      "command": "node",
+      "args": [
+        "C:/Users/hunsi/Desktop/AutoHydra/integrations/starnet/starnet-mcp/server.mjs"
+      ]
+    },
+    "autohydra-vm": {
+      "command": "node",
+      "args": [
+        "C:/Users/hunsi/Desktop/AutoHydra/autohydra-vm/mcp/server.mjs"
+      ]
+    }
+  }
+}

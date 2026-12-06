@@ -1,0 +1,255 @@
+# AutoHydra wiki — how it works
+
+Technical reference for this codebase. For the map see `index.md`; for the rules see
+`agents.md`; for user-facing docs see `README.md` and `autohydra-vm/README.md`.
+Last reviewed **2026-12-06** (app 0.1.0).
+
+## 1. Shape of the system
+
+```
+Windows host                                   Docker container "autohydra-vm"
+┌──────────────────────────────────────────┐   ┌───────────────────────────────────────┐
+│ AutoHydra.exe (Electron)                 │   │ Xvfb :1 → XFCE 1440x900               │
+│   ├─ platform/server.mjs  :8791 ─────────┼───┼─► agent executes here                 │
+│   ├─ server/server.mjs    :8790 ─────────┼───┼─► docker exec (xdotool, ImageMagick)  │
+│   └─ viewer window ──────────────────────┼───┼─► x11vnc + websockify :6080 (on demand)│
+│ Ollama :11434 (host process, optional)   │   └───────────────────────────────────────┘
+└──────────────────────────────────────────┘
+          ▲
+   .agents/mcp.json → autohydra-vm/mcp/server.mjs (vm_* tools → :8790)
+                    → integrations/starnet/starnet-mcp/server.mjs (separate product)
+```
+
+Three host processes matter: the **VM control API** (8790), the **platform** (8791) and, when
+used, **Ollama** (11434). The Electron shell starts the first two if they are not already up and
+stops only what it started. `start.sh` runs the control API in the background and the platform in
+the foreground.
+
+## 2. VM layer — `autohydra-vm/`
+
+- `Dockerfile` — Debian + XFCE + Chromium + xdotool + ImageMagick; user `autohydra` (passwordless
+  sudo); Xvfb display `:1`.
+- `entrypoint.sh` — clears stale `/tmp/.X1-lock`, starts Xvfb and `xfce4-session`. VNC is started
+  on demand by the control API, not at boot.
+- `start.sh` — validates Docker, builds `autohydra-vm:latest` if missing, creates/starts container
+  `autohydra-vm` (port `127.0.0.1:6080`, volume `autohydra-vm-home:/home/autohydra`), starts
+  `server/server.mjs` if `/health` is not answering, warns if Ollama is down, then runs the
+  platform in the foreground. `--no-vm` skips Docker and the control API.
+- `server/server.mjs` — only host-side process of the VM layer. Routes (all loopback):
+  `GET /` viewer page, `GET /health`, `GET /screenshot.png?width=`, `POST /click`, `/type`, `/key`,
+  `/scroll`, `/open`, `/shell` (`bash -lc` inside the container, 2 MB body cap, timeout).
+- `mcp/server.mjs` — MCP stdio server, `SERVER_INFO { name: 'autohydra-vm', version }`. Tools:
+  `vm_status`, `vm_screenshot`, `vm_click`, `vm_type`, `vm_key`, `vm_scroll`, `vm_shell`,
+  `vm_open`. It is a thin HTTP client; `VM_API_URL` moves the target.
+- `smoke.mjs` — live end-to-end check through the MCP server against a running stack.
+
+The VM has **no host mounts**, so it cannot read workspaces or the host disk. That is deliberate.
+
+## 3. Platform — `autohydra-vm/platform/`
+
+### Processes and lifecycle
+
+`server.mjs` is the control plane. On boot it:
+
+1. opens the store (`store.mjs`) at `PLATFORM_DATA` (default `platform/data/`);
+2. runs the migration block — `version = 2`, fills `settings`, coerces arrays, drops unknown
+   routes/models, normalizes `ollama.modelsDir` / `contextLength`;
+3. marks any `running` / `queued` / `waiting_approval` run as `failed` ("Platform restarted
+   before this run finished") because a tool loop cannot be resumed;
+4. binds `127.0.0.1:PLATFORM_PORT` (8791).
+
+The scheduler is a 15 s `setInterval` that starts at most one due task per tick
+(`enabled && everyMinutes > 0`, not already active). Disable with `PLATFORM_DISABLE_SCHEDULER`.
+
+Runs are serialized when `settings.serializeRuns` is true: a new run is `queued` if anything is
+already active, and `pumpQueue()` starts it when the previous one settles. This protects VRAM
+(the dashboard's "one at a time" checkbox).
+
+### Store (`store.mjs` + migration)
+
+`platform/data/platform.json`, written atomically (`tmp` + rename):
+
+```
+{ version, settings, agents[], workspaces[], tasks[], runs[], connections[] }
+```
+
+| Entity | Fields that matter |
+| --- | --- |
+| `settings` | `serializeRuns`, `defaultRoute`, `defaultModel`, `defaultEffort`, `ollama { modelsDir, contextLength }` |
+| `agent` | `id`, `name`, `provider`, `model`, `baseUrl`, `scope` (`workspace`\|`machine`), `workspaceId`, `instructions` (≤12k), `contextTokens` (4096–131072), `maxSteps` (1–40), `effort`, timestamps |
+| `workspace` | `id`, `name`, `hostPath`, `readOnlyDirs[]` (`{name, slug, hostPath}`) |
+| `task` | `id`, `name`, `goal` (≤12k, required), `agentId`, `provider`, `model`, `baseUrl`, `everyMinutes` (0–1440), `enabled`, `maxSteps`, `effort`, `lastRunAt` |
+| `run` | `id`, `taskId`, `taskName`, `goal`, `provider`, `model`, `effort`, `agentId`, `agentName`, `scope`, `workspaceId`, `status`, `startedAt`, `endedAt`, `steps[]`, `pendingApproval`, `cancelRequested`, `autoApprove` |
+
+Run statuses: `queued`, `running`, `waiting_approval`, `completed`, `failed`, `cancelled`.
+`GET /api/state` returns `summarize(run)` entries (no full step payload); the full run comes from
+`GET /api/runs/:id`.
+
+### Agents, tasks, runs
+
+- `validAgent()` enforces name, provider, model (not for `codex`), http(s) `baseUrl`, scope,
+  workspace existence, limits, effort.
+- `validTask()` derives provider/model from the agent when one is set, otherwise from the task or
+  the default settings; `name` falls back to the first 60 chars of `goal`.
+- `resolveConfig(task)` is the single place that decides provider/model/baseUrl/scope/workspace/
+  instructions/effort/context/maxSteps for a run. If a task points at a deleted agent it throws
+  with status 400 instead of silently degrading.
+- `startRun()` creates the run, enqueues or launches it, and records progress in `steps[]`
+  (`tool` calls with results, assistant text, errors). Tool output is truncated (60 KB) and
+  redacted against saved keys before it reaches the log.
+- Approvals: machine-scope shell, writes outside `/workspace`, `replace_in_file` and every MCP
+  tool call pause the run with `pendingApproval`; `POST /api/runs/:id/approval {approve, all}`
+  settles it. Default timeout 600 s (`PLATFORM_APPROVAL_TIMEOUT_MS`, floor 30 s).
+- Deleting an entity is refused with 409 while another entity or an active run references it
+  (agent ← task, workspace ← agent/run).
+
+### Executor tools (`server.mjs`)
+
+`shell`, `list_files`, `read_file`, `write_file`, `replace_in_file`, `open_url`, `click`,
+`type_text`, `key`, `wait`, `screenshot` — plus connector tools injected per run.
+
+| Scope | `shell` runs | Paths | Approval |
+| --- | --- | --- | --- |
+| `workspace` | Docker sandbox `autohydra-ws-<id>` (image `autohydra-vm:latest`) | `/workspace` rw, `/context/<slug>` ro, realpath-checked | none |
+| `machine` | host Git Bash | absolute host paths allowed | shell + writes outside `/workspace` |
+| legacy (no agent) | inside the desktop VM | VM filesystem | none |
+
+`open_url` / `click` / `type_text` / `key` / `screenshot` always act on the desktop VM (`wait` is just a sleep).
+
+### Operator (`operator.mjs`) and Codex (`codex.mjs`)
+
+`buildSystemPrompt({scope, workspace, instructions, connectorSummary})` composes the system
+prompt: working rules ("one tool call at a time", "do not ask questions, finish and summarize"),
+scope paragraph (workspace virtual paths / machine approvals / VM GUI), connector summary, then
+`Agent instructions:` — the agent's own text. This is why profile/persona text must be written as
+instructions, not as a second system prompt.
+
+- `openAiLoop` — local and OpenAI-compatible endpoints, native `/api/chat` for Ollama with a real
+  `num_ctx` (starts at 8k rather than Ollama's 4k default).
+- `anthropicLoop` — Messages API, key from `ANTHROPIC_API_KEY` or `secrets.json`.
+- `runCodex` — delegates the whole run to the Codex CLI with the VM MCP server attached; Codex is
+  the agent, so no chat-completion loop and no API key. Workspace-scope Codex uses Codex's own
+  sandbox; machine-scope Codex stays VM-only.
+
+### Providers (`providers.mjs`) and Ollama (`ollama.mjs`)
+
+| Route | Base | Default model | Auth |
+| --- | --- | --- | --- |
+| `local` | `PLATFORM_MODEL_URL` → `http://127.0.0.1:11434/v1` | `PLATFORM_MODEL` → `qwen3:4b` | none |
+| `anthropic` | `ANTHROPIC_BASE_URL` → `https://api.anthropic.com` | `PLATFORM_ANTHROPIC_MODEL` → `claude-sonnet-4-5` | API key |
+| `codex` | Codex CLI | Codex's own | `codex login` |
+
+`ollama.mjs` lists models and hardware, recommends a model for the GPU/VRAM, pulls with progress,
+and can restart the Ollama server with a different `modelsDir` / `contextLength` (it kills the
+tray app's server, which the UI warns about). Restart is refused while a local-model run is active.
+
+### Connectors (`connectors.mjs`, `vault.mjs`)
+
+Types: `github`, `linear`, `jira`, `notion`, `gmail`, `gcal`, `rss`, `postgres`, `drive`,
+`onedrive`, `mcp`. Credentials are AES-encrypted in `platform/data/connections.enc` with a key
+from `PLATFORM_VAULT_KEY`, or — in the packaged app — a random key wrapped by Electron
+`safeStorage` in `vault.key.safe`.
+
+Built-in connector tools are strictly read-only (list/search/read). MCP connections can act, so
+every MCP tool call requires approval. Drive/OneDrive use the user's own OAuth client with a
+loopback callback on port 53682; no shared client secret ships with the app.
+
+### Dashboard (`ui.html`)
+
+Single HTML file, no build step, three tabs (Dashboard, Options, Connectors). Polls `/api/state`
+every 2 s, `/api/providers` every 15 s, the selected run every 1.5 s, and the VM thumbnail every
+4 s. Writes go through `api()`; all interpolated text goes through `esc()`. The New agent modal is
+`renderAgentForm()`; save is `saveModal()`. Native additions belong in this file, using its
+existing helpers.
+
+## 4. Desktop shell — `autohydra-vm/desktop/`
+
+`main.mjs`:
+
+- `app.setName('AutoHydra')`, `appId com.autohydra.desktop`, dark theme.
+- Packaged: `SERVICE_ROOT = process.resourcesPath`, data `%APPDATA%\AutoHydra\data`, workspaces
+  `Documents\AutoHydra\workspaces`, logs `%APPDATA%\AutoHydra\logs`. Dev: `autohydra-vm/platform/data`,
+  `autohydra-vm/workspaces`, `desktop/logs`.
+- Starts `platform/server.mjs` and `server/server.mjs` with `ELECTRON_RUN_AS_NODE=1`, passing
+  `PLATFORM_DATA`, `PLATFORM_WORKSPACES_ROOT` and the wrapped vault key. Reuses already-running
+  services on 8790/8791.
+- `preload.cjs` exposes `window.autohydra.pickFolder()`; the dashboard uses it for read-only
+  context folders, otherwise it falls back to an in-page directory browser.
+- `make-shortcut.ps1` writes a Desktop shortcut to the **portable** `dist\AutoHydra.exe`.
+
+Packaging (`package.json` `build`): `asar` with `main.mjs`, `preload.cjs`, `package.json`;
+`extraResources` copies `../platform` (excluding `data/`), `../server`, and `../platform/node_modules`;
+targets `portable` + `nsis`; NSIS is per-user, one-click, creates Desktop + Start Menu shortcuts
+named "AutoHydra", `runAfterFinish: false`, `deleteAppDataOnUninstall: false`.
+
+## 5. StarNet integration — `integrations/starnet/`
+
+Separate product: `starnet-mcp/` (MCP server, `starnet_*` tools), `freebuff-bridge/` (CUSTOM
+provider bridge), `agent-scripts/` (legacy operator scripts), `ZERO-COST-VERDICT.md`. Its
+`STARNET_*` env vars, tool names and URLs are an external contract — see `agents.md` R4. It is not
+started by `start.sh` and shares no state with the platform.
+
+## 6. Tests
+
+| Suite | Command | Kind | Last known |
+| --- | --- | --- | --- |
+| Platform | `node --test autohydra-vm/platform/test.mjs` | hermetic (fake VM, fake model, fake Claude) | 10/10 |
+| Live smoke | `node autohydra-vm/smoke.mjs` | **live**, drives the VM and Chromium, writes `%TEMP%\autohydra-vm-smoke*.png` | 8/8 |
+| StarNet MCP | `node --test integrations/starnet/starnet-mcp/test.mjs` | hermetic | 10/10 |
+| Freebuff bridge | `node --test integrations/starnet/freebuff-bridge/test.mjs` | hermetic | 8/8 |
+
+The platform suite covers workspace confinement (including traversal and read-only context),
+approval gating for machine scope, run serialization and settings/default inheritance. Counts
+above are from the 2026-12-05 run; re-run rather than trusting them.
+
+## 7. Environment variables
+
+| Variable | Used by | Default |
+| --- | --- | --- |
+| `PLATFORM_PORT` | platform | `8791` |
+| `PLATFORM_DATA` | platform | `autohydra-vm/platform/data` |
+| `PLATFORM_WORKSPACES_ROOT` | platform | `autohydra-vm/workspaces` |
+| `PLATFORM_APPROVAL_TIMEOUT_MS` | platform | `600000` (min 30000) |
+| `PLATFORM_VAULT_KEY` | platform/vault | empty → key file / safeStorage |
+| `PLATFORM_MODEL_URL` | platform | `http://127.0.0.1:11434/v1` |
+| `PLATFORM_MODEL` | platform | `qwen3:4b` |
+| `PLATFORM_ANTHROPIC_MODEL` | platform | `claude-sonnet-4-5` |
+| `PLATFORM_DISABLE_SCHEDULER` | platform | unset (scheduler on) |
+| `PLATFORM_SANDBOX_IMAGE` | workspace sandbox | `autohydra-vm:latest` |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | platform | unset / `https://api.anthropic.com` |
+| `VM_API_URL` | platform, MCP | `http://127.0.0.1:8790` |
+| `VM_CONTAINER`, `VM_API_PORT`, `VM_NOVNC_URL` | VM control API | `autohydra-vm`, `8790`, `http://127.0.0.1:6080` |
+| `AUTOHYDRA_ROOT` | desktop shell (dev) | `../..` from `desktop/` |
+
+`STARNET_*` belongs to `integrations/starnet/` and is documented there.
+
+## 8. Known quirks and traps
+
+- **Health endpoints differ.** Platform: `GET /api/state` (no `/api/health`). VM API:
+  `GET /health`. A 404 on the other one is expected.
+- **Install folder is not the product name.** The NSIS install lands in
+  `%LOCALAPPDATA%\Programs\autohydra-desktop` (from package `name`), while shortcuts and the Apps
+  entry say "AutoHydra 0.1.0".
+- **Two shortcuts, two targets.** The Desktop shortcut from `make-shortcut.ps1` (and
+  `build-desktop.cmd`) points at the portable `dist\AutoHydra.exe`, not the installed copy. Running
+  the build repoints it. Prefer the Start Menu shortcut when testing the installed build.
+- **`| tail` hides failures.** In Git Bash `$?` after a pipeline is `tail`'s. Redirect output and
+  check the status directly.
+- **Stale X lock.** Docker restarts can leave `/tmp/.X1-lock`; `entrypoint.sh` clears it. Rebuild
+  only if the desktop still fails to start.
+- **`platform/data/` is not packaged** but `platform/node_modules/` is copied separately — a new
+  runtime dependency needs both `npm install` locally and a rebuild.
+- **Codex agent scope.** `codex` workspace agents run under Codex's own sandbox; machine-scope
+  Codex is VM-only by design, not a bug.
+- **Approval timeout kills the run.** After 10 minutes an approval request is denied and the run
+  continues/finishes with a denial, rather than hanging forever.
+- **Restart recovery.** In-flight runs always become `failed` on restart; there is no resume.
+- **Desktop is not a security boundary.** Shared kernel, `--no-sandbox` Chromium, network access.
+- **The old workspace** `C:\Users\hunsi\Desktop\Starnet Test Freebuff` is a fallback copy. Do not
+  launch it; do not delete it without the user asking.
+
+## 9. Doc maintenance
+
+This file, `index.md` and `agents.md` are the project's memory (rule **R1** in `agents.md`).
+When you change a mechanism, endpoint, schema, env var or workaround described above, update the
+matching section here in the same run, then check that `index.md` still points at the right place.

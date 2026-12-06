@@ -1,0 +1,109 @@
+# AutoHydra — project index
+
+Entry point for anyone (human or agent) working in this folder.
+
+- **`index.md`** (this file) — where everything is and which commands to run.
+- **`agents.md`** — the rulebook: hard boundaries, conventions, verification duties.
+- **`wiki.md`** — how the system works: architecture, APIs, data files, quirks.
+
+App version **0.1.0**. Docs last reviewed **2026-12-06**.
+
+## What this is
+
+AutoHydra is a local Linux desktop in Docker (Debian + XFCE, 1440×900, Chromium) plus a small
+automation platform on top: agents with their own model and scope, workspaces, durable runs,
+a scheduler, and read-only connectors. It is a Windows-first project run from Git Bash; the
+services bind to loopback only and have no authentication.
+
+## Top level
+
+| Path | What it is | Active? |
+| --- | --- | --- |
+| `autohydra-vm/` | Everything that ships: container, control API, MCP server, platform, tests, Electron shell | yes |
+| `autohydra-vm/platform/` | Control plane on 8791 — agents, workspaces, tasks, runs, connectors, Ollama manager, dashboard `ui.html` | yes |
+| `autohydra-vm/server/` | VM control API on 8790 — `docker exec` wrappers, screenshots, viewer page | yes |
+| `autohydra-vm/mcp/` | MCP server exposing `vm_*` tools; thin client of the 8790 API | yes |
+| `autohydra-vm/desktop/` | Electron shell, packaging config, shortcuts; `dist/` holds the built exe + installer | yes |
+| `integrations/starnet/` | External StarNet MCP server, Freebuff bridge, legacy scripts — **not part of AutoHydra** | separate contract |
+| `scripts/` | One-time rename/migration helpers | archive |
+| `backups/pre-rename-20261205-152509/` | ~62 MB pre-rename rollback archive | archive |
+| `.agents/mcp.json` | Registers `autohydra-vm` and `starnet` MCP servers (absolute paths) | yes |
+| `AutoHydra.cmd`, `build-desktop.cmd` | Launcher and build/installer script | yes |
+| `handoff.md` | State note from the rename; useful history, not a rulebook | reference |
+
+## Ports and services
+
+| Port | Process | Notes |
+| --- | --- | --- |
+| 8791 | `autohydra-vm/platform/server.mjs` | Dashboard + platform API. Health check is `GET /api/state` — there is no `/api/health`. |
+| 8790 | `autohydra-vm/server/server.mjs` | VM control API + viewer. Health check is `GET /health`. |
+| 6080 | noVNC inside the container | Only after the viewer page has started `x11vnc`/`websockify` once. |
+| 11434 | Ollama (external) | Started separately; the app manages a child `ollama serve` only via restart. |
+| 53682 | OAuth loopback callback | Drive/OneDrive authorization only. |
+
+Docker objects: container `autohydra-vm`, image `autohydra-vm:latest`, volume `autohydra-vm-home`.
+
+## Commands
+
+```bash
+bash autohydra-vm/start.sh              # desktop VM + control API + platform
+bash autohydra-vm/start.sh --no-vm      # platform only (no Docker desktop)
+
+node --test autohydra-vm/platform/test.mjs   # offline platform suite (fake VM/model/Claude)
+node autohydra-vm/smoke.mjs                  # live MCP + GUI smoke (drives the VM, not read-only)
+node --test integrations/starnet/starnet-mcp/test.mjs
+node --test integrations/starnet/freebuff-bridge/test.mjs
+```
+
+Build and install (from the project root):
+
+```bat
+build-desktop.cmd
+```
+
+Produces `autohydra-vm/desktop/dist/AutoHydra.exe` (portable) and
+`AutoHydra-Setup-<version>.exe` (per-user NSIS installer; `/S` for silent).
+
+## Where to go for a change
+
+| Task | Open |
+| --- | --- |
+| Add/change an API route or validation | `autohydra-vm/platform/server.mjs` |
+| Change agent prompts, tool loops, provider calls | `autohydra-vm/platform/operator.mjs`, `codex.mjs` |
+| Add or fix a connector | `autohydra-vm/platform/connectors.mjs` |
+| Workspace sandbox, path checks, host shell | `autohydra-vm/platform/workspaces.mjs` |
+| Ollama models, context, VRAM advice | `autohydra-vm/platform/ollama.mjs` |
+| Store shape or migration | `autohydra-vm/platform/store.mjs` + the migration block at the top of `server.mjs` |
+| Dashboard markup, styles, client JS | `autohydra-vm/platform/ui.html` (single file, no framework) |
+| VM endpoints, screenshots, viewer page | `autohydra-vm/server/server.mjs` |
+| `vm_*` MCP tool names/schemas | `autohydra-vm/mcp/server.mjs` |
+| Packaged paths, service supervision, installer | `autohydra-vm/desktop/main.mjs`, `desktop/package.json` |
+| Tests | `autohydra-vm/platform/test.mjs`, `autohydra-vm/smoke.mjs` |
+| Container image, X/desktop startup | `autohydra-vm/Dockerfile`, `autohydra-vm/entrypoint.sh` |
+
+## Rules that always apply
+
+The canonical, numbered set is in **`agents.md`**. The ones worth repeating here:
+
+- **Keep these three docs current.** At the end of a run, if paths, APIs, commands, ports,
+  architecture, or rules changed, update `index.md`, `agents.md` and `wiki.md` before replying.
+  A stale map is worse than no map.
+- Never print, commit or copy `.env` files, `platform/data/`, `vault.key.safe`,
+  `secrets.json`, `connections.enc`, or any API key.
+- Never rename `integrations/starnet/` `STARNET_*` variables, `starnet_*` tools or StarNet URLs.
+- Keep every new service on `127.0.0.1`; the platform and VM APIs are unauthenticated.
+- Verify with a real exit status and report what was not checked.
+- Do not launch the packaged GUI or drive the user's mouse/keyboard unless asked.
+- Keep runtime data out of the repo: `autohydra-vm/platform/data/`,
+  `autohydra-vm/workspaces/`, `autohydra-vm/desktop/dist/`, `backups/` are gitignored.
+
+## Doc maintenance
+
+When you change something a future session would have to rediscover, record it in exactly one
+place and link to it from the others:
+
+- a new file, port, command or entry point → `index.md`
+- a new hard rule, boundary or convention → `agents.md`
+- a mechanism, schema, endpoint or workaround → `wiki.md`
+
+Keep the "Last reviewed" date in this file current when you touch all three.

@@ -1,0 +1,149 @@
+/**
+ * Model providers.
+ *
+ *   local     OpenAI-compatible endpoint (Ollama by default), no key.
+ *   anthropic Claude via the Anthropic Messages API, key from env or secrets.json.
+ *   codex     Delegates the whole run to the installed Codex CLI (ChatGPT login),
+ *             with the VM MCP server attached as its tool surface.
+ */
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+
+export const LOCAL_BASE = (process.env.PLATFORM_MODEL_URL || 'http://127.0.0.1:11434/v1').replace(/\/$/, '');
+export const ANTHROPIC_BASE = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '');
+export const LOCAL_DEFAULT_MODEL = process.env.PLATFORM_MODEL || 'qwen3:4b';
+export const ANTHROPIC_DEFAULT_MODEL = process.env.PLATFORM_ANTHROPIC_MODEL || 'claude-sonnet-4-5';
+
+export const PROVIDERS = {
+  local: {
+    id: 'local',
+    label: 'Local LLM',
+    hint: 'Ollama on this machine · free',
+    kind: 'tool-loop',
+    defaultModel: LOCAL_DEFAULT_MODEL,
+    defaultBaseUrl: LOCAL_BASE,
+  },
+  anthropic: {
+    id: 'anthropic',
+    label: 'Claude',
+    hint: 'Anthropic API key',
+    kind: 'tool-loop',
+    defaultModel: ANTHROPIC_DEFAULT_MODEL,
+    defaultBaseUrl: ANTHROPIC_BASE,
+  },
+  codex: {
+    id: 'codex',
+    label: 'Codex',
+    hint: 'Codex CLI sign-in · no API key',
+    kind: 'delegate',
+    defaultModel: '',
+  },
+};
+
+export function anthropicKey(store) {
+  const fromEnv = (process.env.ANTHROPIC_API_KEY || '').trim();
+  if (fromEnv) return { key: fromEnv, source: 'env' };
+  const saved = (store.secrets.anthropicKey || '').trim();
+  if (saved) return { key: saved, source: 'saved' };
+  return { key: '', source: null };
+}
+
+async function fetchJson(url, { headers = {}, timeout = 4000 } = {}) {
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeout) });
+  const text = await res.text();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = null;
+  }
+  return { ok: res.ok, status: res.status, json, text };
+}
+
+/** Models offered by a provider, for the UI datalist. */
+export async function listModels(provider, { store, baseUrl } = {}) {
+  if (provider === 'local') {
+    const base = (baseUrl || LOCAL_BASE).replace(/\/$/, '');
+    // Prefer Ollama's native tags endpoint; fall back to the OpenAI-compatible list.
+    const root = base.replace(/\/v1$/, '');
+    const tags = await fetchJson(`${root}/api/tags`);
+    if (tags.ok && Array.isArray(tags.json?.models) && tags.json.models.length) {
+      return [...new Set(tags.json.models.map((m) => m.name || m.model).filter(Boolean))].sort();
+    }
+    const got = await fetchJson(`${base}/models`);
+    if (!got.ok) throw new Error(`Ollama did not answer at ${base} (${got.status}). Is it running?`);
+    return (got.json?.data || []).map((m) => m.id).filter(Boolean).sort();
+  }
+
+  if (provider === 'anthropic') {
+    const { key } = anthropicKey(store);
+    if (!key) throw new Error('No Claude API key saved. Paste one below or set ANTHROPIC_API_KEY.');
+    const got = await fetchJson(`${baseUrl || ANTHROPIC_BASE}/v1/models?limit=50`, {
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+    });
+    if (!got.ok) {
+      const detail = got.json?.error?.message || got.text.slice(0, 200);
+      throw new Error(`Claude rejected the request (${got.status}): ${detail}`);
+    }
+    return (got.json?.data || []).map((m) => m.id).filter(Boolean);
+  }
+
+  if (provider === 'codex') {
+    return []; // Codex uses the model from its own config.
+  }
+
+  throw new Error(`Unknown provider: ${provider}`);
+}
+
+/** Lightweight status for the dashboard; never returns key values. */
+export async function providerStatus(store) {
+  const status = {
+    local: { ok: false, baseUrl: LOCAL_BASE, defaultModel: LOCAL_DEFAULT_MODEL, models: [] },
+    anthropic: {
+      ok: false,
+      baseUrl: ANTHROPIC_BASE,
+      defaultModel: ANTHROPIC_DEFAULT_MODEL,
+      hasKey: false,
+      keySource: null,
+    },
+    codex: { installed: false, version: '', loggedIn: false, loginLabel: '' },
+  };
+
+  try {
+    status.local.models = await listModels('local', { store });
+    status.local.ok = status.local.models.length > 0;
+  } catch (e) {
+    status.local.error = e.message;
+  }
+
+  const key = anthropicKey(store);
+  status.anthropic.hasKey = !!key.key;
+  status.anthropic.keySource = key.source;
+
+  try {
+    const { stdout } = await run('codex', ['--version'], { timeout: 8000, windowsHide: true });
+    status.codex.installed = true;
+    status.codex.version = stdout.trim();
+  } catch {
+    return status;
+  }
+
+  try {
+    // `codex login status` writes its answer to stderr, so read both streams.
+    const result = await run('codex', ['login', 'status'], { timeout: 8000, windowsHide: true });
+    const line = `${result.stdout || ''}${result.stderr || ''}`.trim().split('\n')[0] || '';
+    status.codex.loggedIn = /logged in/i.test(line);
+    status.codex.loginLabel = line.replace(/^Logged in using\s*/i, '');
+  } catch {
+    status.codex.loggedIn = false;
+  }
+
+  return status;
+}
+
+export function maskKey(key) {
+  if (!key) return '';
+  return key.slice(0, 4) + '…' + key.slice(-4);
+}

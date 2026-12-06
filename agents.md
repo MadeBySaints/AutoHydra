@@ -1,0 +1,171 @@
+# agents.md — rules for working in AutoHydra
+
+This is the rulebook for coding agents in this folder. It is not product documentation; the
+product docs are `README.md`, `autohydra-vm/README.md`, `index.md` (map) and `wiki.md`
+(mechanics). Where this file and the code disagree, the code wins — then fix this file.
+
+## R1 — Update the three knowledge files at the end of every run
+
+`index.md`, `agents.md` and `wiki.md` are the project's memory. **Before you end a turn, if the
+run changed anything they describe, update them.**
+
+Update when you:
+
+- add, move, rename or delete a file, folder, script, entry point or port;
+- add or change an API route, request/response shape, env var, data file or store schema;
+- change a build, test, install or launch command, or the version;
+- learn a constraint, footgun or workaround a future session would otherwise rediscover;
+- change a rule in this file.
+
+Do not update them for cosmetic edits, typo fixes elsewhere, or a change that genuinely leaves
+them accurate. Never describe work as done in these files before it is verified. Keep the
+"Last reviewed" date in `index.md` current.
+
+## R2 — Read before writing
+
+1. `index.md` for the map, then this file.
+2. The specific module you are about to change; for platform work also skim the migration block
+   at the top of `autohydra-vm/platform/server.mjs` (it defines the live store shape).
+3. `wiki.md` for the subsystem you are touching, especially "Known quirks".
+4. `handoff.md` only for historical state from the rename — it is not authoritative.
+
+This folder has no git repository. There is no diff or blame to fall back on: read the code.
+
+## R3 — Never expose secrets
+
+Never print, echo, cat, log, commit or copy:
+
+- any `.env` file (they are gitignored; templates only if one exists),
+- `autohydra-vm/platform/data/secrets.json`, `connections.enc`, `vault.key.safe`,
+  `%APPDATA%\AutoHydra\data\*`,
+- API keys, OAuth tokens, passwords, session cookies.
+
+Ask the user to paste a key only into the UI or a local file, never into chat. When a test needs
+credentials and none are present, report the check as skipped, not passed.
+
+## R4 — The StarNet contract is frozen
+
+`integrations/starnet/` is a separate, external product that happens to live here.
+
+- Do not rename `STARNET_*` environment variables, `starnet_*` tool names or StarNet URLs.
+- Do not "modernize" its scripts, formatting or paths as part of AutoHydra work.
+- Do not start it from `autohydra-vm/start.sh` or wire it into the platform.
+- `.agents/mcp.json` keeps two entries: `starnet` and `autohydra-vm`. Both paths are absolute;
+  if the folder moves, update both and rerun `autohydra-vm/desktop/make-shortcut.ps1`.
+
+## R5 — Loopback only, no auth
+
+Every service binds `127.0.0.1`. Do not add a `0.0.0.0` bind, a public tunnel, CORS `*`, or a
+"temporary" open port. The APIs are unauthenticated by design and must stay local. Dev servers
+you start for inspection also go on `127.0.0.1`.
+
+## R6 — Keep runtime data out of source
+
+| Path | Owner | Notes |
+| --- | --- | --- |
+| `autohydra-vm/platform/data/` | dev platform store | gitignored; `platform.json`, `secrets.json`, `connections.enc`, `runs/`, Ollama logs |
+| `autohydra-vm/workspaces/` | default dev workspaces | gitignored |
+| `autohydra-vm/desktop/dist/`, `desktop/logs/` | build output | gitignored |
+| `%APPDATA%\AutoHydra\data`, `logs` | packaged app | never copy into the repo |
+| `Documents\AutoHydra\workspaces` | packaged default workspaces | user data |
+
+When testing, use a temp directory (or `PLATFORM_DATA` / `PLATFORM_WORKSPACES_ROOT`) instead of
+writing into the user's real store. The tests already do this; follow their lead.
+
+## R7 — Verify, then report honestly
+
+- Use the narrowest check that covers the change: `node --test autohydra-vm/platform/test.mjs`
+  for platform logic; a syntax check or one endpoint call for small server edits; a build only
+  when packaging changed.
+- Capture the real exit status. In Git Bash, `cmd | tail` returns `tail`'s status — redirect to a
+  file or use `set -o pipefail`; `$?` after a pipe is not the command's result.
+- Do not weaken or skip a failing assertion to get green. Fix the cause.
+- Never launch the packaged app, the Electron window, or synthetic mouse/keyboard input, and
+  never click through the user's desktop, unless the user explicitly asks. Verify shortcuts,
+  versions, payloads and HTTP endpoints instead.
+- End the run saying what you ran, what passed, and what you did not check.
+
+## R8 — Preserve the shape of what exists
+
+- ESM `.mjs` everywhere in `autohydra-vm/`; no TypeScript, no bundler, no new framework.
+- The dashboard is one file, `autohydra-vm/platform/ui.html`, with inline CSS/JS and no build
+  step. Match its helpers (`$`, `esc`, `api`, `toast`) and escape all interpolated user data.
+- Server handlers validate input in a `valid*()` helper and throw
+  `Object.assign(new Error('message'), { status: 400 })`; routes return
+  `{ ok: true, ... }` / `{ ok: false, error }` via `sendJson`.
+- Any mutation to `store.data` is followed by `store.save()`.
+- New platform state goes through the migration block at the top of `server.mjs` with a safe
+  default, so an existing `platform.json` keeps working.
+- Keep dependencies to what the folder already uses (`pg` for Postgres). Prefer Node built-ins.
+- The API names, tool names and copy are user-facing: match the existing tone, lowercase labels,
+  short `hint` strings.
+
+## R9 — Respect the agent/task model
+
+- An agent is `name + instructions + provider + model + scope (+ workspaceId)`. Workspace scope
+  **requires** a workspace; both scopes require a model unless the provider is `codex`.
+- Instructions are capped at 12,000 characters, `contextTokens` 4096–131072, `maxSteps` 1–40.
+- Tasks inherit the agent's provider/model/effort; agentless tasks are the legacy VM path.
+- GUI tools (`open_url`, `click`, `type_text`, `key`, `screenshot`) always target the desktop
+  VM, regardless of agent scope. Do not repurpose them for host work.
+- Never seed, auto-create or "activate" agents. The built-in profiles (when present) are a
+  catalog the user picks from; nothing is written to the store until they save an agent.
+
+## R10 — Versions live in four places
+
+Bump all of them together, or the app and the MCP handshake disagree:
+
+1. `autohydra-vm/desktop/package.json` → `version`
+2. `autohydra-vm/desktop/package-lock.json` (root `version` + `packages[""].version`)
+3. `autohydra-vm/platform/package.json` **and** `platform/package-lock.json`
+4. `autohydra-vm/mcp/server.mjs` → `SERVER_INFO.version`
+
+## R11 — Packaging rules
+
+- `npm run dist` inside `autohydra-vm/desktop` builds both targets: `portable`
+  (`dist/AutoHydra.exe`) and `nsis` (`dist/AutoHydra-Setup-<version>.exe`). `npm run pack` builds
+  `win-unpacked/` for inspection.
+- Do not remove the `portable` target: `AutoHydra.cmd`, `build-desktop.cmd` and
+  `make-shortcut.ps1` all point at `dist/AutoHydra.exe`.
+- Do not enable `runAfterFinish` or per-machine install without being asked; silent install is
+  `/S` and installs under `%LOCALAPPDATA%\Programs\<package name>`.
+- `deleteAppDataOnUninstall` stays `false`; uninstalling must not destroy user data.
+- The build is unsigned on purpose. Do not claim "signed" or add a certificate.
+- `extraResources` copies the whole `../platform` tree (minus `data/`) — a new platform module is
+  packaged automatically, but `platform/node_modules` is copied separately and must stay in sync.
+
+## R12 — Docker and the VM
+
+- Never `docker rm -f`, `docker volume rm`, `docker image prune` or `docker system prune` without
+  an explicit request; they destroy the desktop home and image.
+- `docker stop autohydra-vm` / `docker start autohydra-vm` are the normal cycle. The control API is
+  a separate host process and is not restarted by Docker.
+- A container restart leaves `/tmp/.X1-lock`; `entrypoint.sh` removes stale locks. If the desktop
+  stops appearing, check that before rebuilding.
+- The desktop is not a security boundary (shared kernel, `--no-sandbox` Chromium, network
+  access). Say so rather than implying isolation.
+
+## R13 — Tests and the smoke run
+
+- `node --test autohydra-vm/platform/test.mjs` is hermetic: fake VM, fake OpenAI-compatible model,
+  fake Claude. Safe to run any time; last known result 10/10.
+- `node autohydra-vm/smoke.mjs` is **live**: it clicks, types, opens Chromium in the VM and writes
+  screenshots to `%TEMP%`. Run it only against a VM you are allowed to disturb.
+- StarNet suites are separate: `integrations/starnet/starnet-mcp/test.mjs` and
+  `integrations/starnet/freebuff-bridge/test.mjs`.
+- A test that only compiles something is not evidence of behavior. Report the distinction.
+
+## R14 — Smallest sufficient change
+
+Do the asked work completely, and nothing around it: no unrequested refactors, reformatting,
+renames, new dependencies, extra endpoints or "while I was here" cleanups. If a change would
+alter an external contract (API shape, tool names, file layout, packaged paths, `STARNET_*`),
+stop and surface it instead of doing it quietly.
+
+## Checklist before replying
+
+- [ ] Did I read `index.md`, this file and the module I changed?
+- [ ] Did I keep secrets, loopback-only and the StarNet contract intact?
+- [ ] Did I verify with a real exit status, and note what I could not check?
+- [ ] Did I bump all four version locations if the version changed?
+- [ ] **Did I update `index.md`, `agents.md` and `wiki.md` where this run made them stale?**
