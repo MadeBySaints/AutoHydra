@@ -71,7 +71,7 @@ already active, and `pumpQueue()` starts it when the previous one settles. This 
 `platform/data/platform.json`, written atomically (`tmp` + rename):
 
 ```
-{ version, settings, agents[], workspaces[], tasks[], runs[], connections[] }
+{ version, settings, agents[], workspaces[], tasks[], runs[], chats[], connections[] }
 ```
 
 | Entity | Fields that matter |
@@ -80,6 +80,7 @@ already active, and `pumpQueue()` starts it when the previous one settles. This 
 | `agent` | `id`, `name`, `provider`, `model`, `baseUrl`, `scope` (`workspace`\|`machine`), `workspaceId`, `instructions` (≤12k), `contextTokens` (4096–131072), `maxSteps` (1–40), `effort`, timestamps |
 | `workspace` | `id`, `name`, `hostPath`, `readOnlyDirs[]` (`{name, slug, hostPath}`) |
 | `task` | `id`, `name`, `goal` (≤12k, required), `agentId`, `provider`, `model`, `baseUrl`, `everyMinutes` (0–1440), `enabled`, `maxSteps`, `effort`, `lastRunAt` |
+| `chat` | `agentId`, `messages[]` (`{role, content, at}`, last 40 kept), `updatedAt` |
 | `run` | `id`, `taskId`, `taskName`, `goal`, `provider`, `model`, `effort`, `agentId`, `agentName`, `scope`, `workspaceId`, `status`, `startedAt`, `endedAt`, `steps[]`, `pendingApproval`, `cancelRequested`, `autoApprove` |
 
 Run statuses: `queued`, `running`, `waiting_approval`, `completed`, `failed`, `cancelled`.
@@ -119,6 +120,19 @@ so they describe method and must not restate scope rules.
   settles it. Default timeout 600 s (`PLATFORM_APPROVAL_TIMEOUT_MS`, floor 30 s).
 - Deleting an entity is refused with 409 while another entity or an active run references it
   (agent ← task, workspace ← agent/run).
+
+### Per-agent chat (`GET|POST|DELETE /api/agents/:id/chat`)
+
+Every agent has one conversation of its own, stored in `store.data.chats` (last 40 messages kept,
+8000 chars per message). It is a conversation, not a run: `chatSystemPrompt()` names the agent and
+its scope, appends the agent's `instructions`, and says no tools are attached, so nothing on the
+machine changes. Local agents call Ollama's native `/api/chat` with the agent's model, its
+`contextTokens` as the `num_ctx` ceiling and the usual `keep_alive`; Claude agents post to
+`/v1/messages` with `max_tokens: 2000` and the saved key; Codex agents answer 400 because they
+only run through the Codex CLI. `POST` stores the user message, calls the model, stores the reply
+and saves; on failure the user message is popped again so the send can be retried, and a second
+concurrent send for the same agent gets 409. `DELETE` empties the conversation, and deleting an
+agent drops its chat.
 
 ### Executor tools (`server.mjs`)
 
@@ -213,8 +227,11 @@ every 2 s, `/api/providers` every 15 s, the selected run every 1.5 s, and the VM
 single "Codex default" option. The Profiles tab is a card grid over the same read-only
 `state.profiles` (filter `#profile-filter`, cards carry `data-profile-open`); clicking a card opens
 `#profile-modal` with the summary, tags, starter goals and defaults, and **Use this profile** calls
-`openModal('agent', null, id)`. Nothing is written until Save. Native additions belong in this file, using its
-existing helpers.
+`openModal('agent', null, id)`. Nothing is written until Save. Each agent card also has a **chat**
+button (`openChat()`) that opens `#chat-modal`, a dedicated window for that agent's persisted
+conversation: bubbles render through `renderChat()`, Enter sends (`sendChat()`), Shift+Enter adds a
+line, and **clear** calls `DELETE /api/agents/:id/chat`. Native additions belong in this file, using
+its existing helpers.
 
 ## 4. Desktop shell — `autohydra-vm/desktop/`
 
