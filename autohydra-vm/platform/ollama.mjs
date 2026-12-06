@@ -41,6 +41,11 @@ export const MODEL_CATALOG = [
   { model: 'qwen2.5-coder:14b', label: 'Qwen2.5 Coder 14B', params: 14, sizeGB: 9, context: 32768, tools: true, tier: 2, note: 'Older coding model' },
   { model: 'llama3.2:3b', label: 'Llama 3.2 3B', params: 3, sizeGB: 2, context: 131072, tools: true, tier: 1, note: 'Smallest useful tool caller' },
   { model: 'phi4:14b', label: 'Phi 4 14B', params: 14, sizeGB: 9.1, context: 16384, tools: false, tier: 1, note: 'Chat only, no tool calling' },
+  { model: 'llama3.1:8b', label: 'Llama 3.1 8B', params: 8, sizeGB: 4.9, context: 131072, tools: true, tier: 2, note: 'Steady general tool caller' },
+  { model: 'mistral-nemo:12b', label: 'Mistral Nemo 12B', params: 12, sizeGB: 7.1, context: 131072, tools: true, tier: 2, note: 'Long context in a small download' },
+  { model: 'deepseek-r1:8b', label: 'DeepSeek R1 8B', params: 8, sizeGB: 4.9, context: 131072, tools: false, tier: 1, note: 'Reasoning chat, no tool calling' },
+  { model: 'qwen3:32b', label: 'Qwen3 32B', params: 32, sizeGB: 20, context: 40960, tools: true, tier: 4, note: 'Dense 32B: wants 24 GB VRAM' },
+  { model: 'gpt-oss:120b', label: 'GPT-OSS 120B', params: 120, active: 5.1, sizeGB: 65, context: 131072, tools: true, tier: 4, note: 'MoE: server-class memory' },
 ];
 
 export function defaultModelsDir() {

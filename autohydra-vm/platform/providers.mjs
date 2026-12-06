@@ -18,6 +18,11 @@ export const LOCAL_DEFAULT_MODEL = process.env.PLATFORM_MODEL || 'qwen3:4b';
 export const ANTHROPIC_DEFAULT_MODEL = process.env.PLATFORM_ANTHROPIC_MODEL || 'claude-sonnet-4-5';
 export const OPENROUTER_BASE = (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, '');
 export const OPENROUTER_DEFAULT_MODEL = process.env.PLATFORM_OPENROUTER_MODEL || 'openrouter/auto';
+// Any OpenAI-compatible gateway (FreeLLMAPI, LM Studio, vLLM, Groq, llama.cpp).
+// The saved base URL wins over this default; the FreeLLMAPI self-hosted port is
+// 3001, and its hosted endpoint is https://api.freellmapi.ai/v1.
+export const COMPATIBLE_BASE = (process.env.COMPATIBLE_BASE_URL || 'http://127.0.0.1:3001/v1').replace(/\/$/, '');
+export const COMPATIBLE_DEFAULT_MODEL = process.env.PLATFORM_COMPATIBLE_MODEL || 'auto';
 
 export const PROVIDERS = {
   local: {
@@ -44,6 +49,14 @@ export const PROVIDERS = {
     defaultModel: OPENROUTER_DEFAULT_MODEL,
     defaultBaseUrl: OPENROUTER_BASE,
   },
+  compatible: {
+    id: 'compatible',
+    label: 'OpenAI-compatible',
+    hint: 'FreeLLMAPI, LM Studio, vLLM · your own base URL and key',
+    kind: 'tool-loop',
+    defaultModel: COMPATIBLE_DEFAULT_MODEL,
+    defaultBaseUrl: COMPATIBLE_BASE,
+  },
   codex: {
     id: 'codex',
     label: 'Codex',
@@ -67,6 +80,20 @@ export function openRouterKey(store) {
   const saved = (store.secrets.openrouterKey || '').trim();
   if (saved) return { key: saved, source: 'saved' };
   return { key: '', source: null };
+}
+
+export function compatibleKey(store) {
+  const fromEnv = (process.env.COMPATIBLE_API_KEY || '').trim();
+  if (fromEnv) return { key: fromEnv, source: 'env' };
+  const saved = (store.secrets.compatibleKey || '').trim();
+  if (saved) return { key: saved, source: 'saved' };
+  return { key: '', source: null };
+}
+
+/** Base URL for the OpenAI-compatible route: the saved one, else the default. */
+export function compatibleBase(store) {
+  const saved = String(store?.data?.settings?.compatible?.baseUrl || '').trim();
+  return (saved || COMPATIBLE_BASE).replace(/\/$/, '');
 }
 
 async function fetchJson(url, { headers = {}, timeout = 4000 } = {}) {
@@ -124,6 +151,25 @@ export async function listModels(provider, { store, baseUrl } = {}) {
     return [...new Set((got.json?.data || []).map((m) => m.id).filter(Boolean))];
   }
 
+  if (provider === 'compatible') {
+    const base = (baseUrl || compatibleBase(store)).replace(/\/$/, '');
+    const { key } = compatibleKey(store);
+    let got;
+    try {
+      got = await fetchJson(`${base}/models`, {
+        headers: key ? { authorization: `Bearer ${key}` } : {},
+        timeout: 6000,
+      });
+    } catch {
+      throw new Error(`Nothing answered at ${base}. Is that endpoint running?`);
+    }
+    if (!got.ok) {
+      const detail = got.json?.error?.message || got.text.slice(0, 200);
+      throw new Error(`The endpoint at ${base} did not list models (${got.status}). ${detail}`.trim());
+    }
+    return [...new Set((got.json?.data || []).map((m) => m.id).filter(Boolean))];
+  }
+
   if (provider === 'codex') {
     return []; // Codex uses the model from its own config.
   }
@@ -146,6 +192,14 @@ export async function providerStatus(store) {
       ok: false,
       baseUrl: OPENROUTER_BASE,
       defaultModel: OPENROUTER_DEFAULT_MODEL,
+      hasKey: false,
+      keySource: null,
+      models: [],
+    },
+    compatible: {
+      ok: false,
+      baseUrl: COMPATIBLE_BASE,
+      defaultModel: COMPATIBLE_DEFAULT_MODEL,
       hasKey: false,
       keySource: null,
       models: [],
@@ -174,6 +228,17 @@ export async function providerStatus(store) {
     } catch (e) {
       status.openrouter.error = e.message;
     }
+  }
+
+  const compatKey = compatibleKey(store);
+  status.compatible.baseUrl = compatibleBase(store);
+  status.compatible.hasKey = !!compatKey.key;
+  status.compatible.keySource = compatKey.source;
+  try {
+    status.compatible.models = await listModels('compatible', { store });
+    status.compatible.ok = status.compatible.models.length > 0;
+  } catch (e) {
+    status.compatible.error = e.message;
   }
 
   try {

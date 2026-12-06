@@ -274,6 +274,23 @@ A run can carry a **Night Shift leash**: a wall-clock limit (`--minutes`), a tok
 (`--tokens`) or both. The clock starts when the run starts, so queue time is free; it is checked
 before every tool and after every step, and a spent leash stops the run as `capped` with a note
 in the log and on the dashboard.
+### The Models tab
+
+Everything about models lives in one place:
+
+- **Endpoints** — one card per route. Local LLM, Claude and OpenRouter keep their key fields;
+  **OpenAI-compatible** adds a base URL and a key, so a FreeLLMAPI router
+  (`http://127.0.0.1:3001/v1` self-hosted, `https://api.freellmapi.ai/v1` hosted), LM Studio or a
+  vLLM box becomes a normal route that agents and tasks can pick.
+- **Local model advisor** — this machine’s CPU/RAM/GPU, a recommendation, every installed model,
+  and a searchable **library** of downloadable Ollama models with fit badges and sizes. The filter
+  box narrows it; the tag box pulls any model by name (`llama3.1:8b`, a fine-tune, a quant).
+- **Ollama runtime** — the models folder, the server context, restart, and pull progress.
+- **Default model** — the route, model and effort new agents and tasks inherit.
+
+Downloads stream through `POST /api/ollama/pull` and land in the configured models folder; an
+installed model appears under Installed immediately and can be picked as a default or per agent.
+
 ### Why AutoHydra can run gpt-oss:20b
 
 AutoHydra is a host-native Tauri + Node sidecar: providers are adapters, each agent is pinned to
@@ -289,6 +306,8 @@ Pick the model per agent:
 | --- | --- | --- |
 | **Local LLM** | none | Ollama (default `qwen3:4b`). Native `/api/chat` with a real context window. Free. |
 | **Claude** | Anthropic API key | Paste it under Models → Claude. Saved locally in `platform/data/secrets.json` (gitignored) or set `ANTHROPIC_API_KEY`. A Claude subscription is not an API key. |
+| **OpenRouter** | OpenRouter key | Any model behind your own key; saved under Models → OpenRouter or set `OPENROUTER_API_KEY`. |
+| **OpenAI-compatible** | base URL + optional key | FreeLLMAPI, LM Studio, vLLM, llama.cpp, Groq — anything that speaks `/v1/chat/completions` and `/v1/models`. Set the URL and key under Models → Endpoints. |
 | **Codex** | `codex login` | Runs the installed Codex CLI. Workspace-scope Codex uses Codex's own workspace-write sandbox; machine-scope Codex stays VM-only. No API key. |
 
 Keys are never returned by the API, API calls stay on loopback, and tool output is redacted
@@ -303,6 +322,8 @@ for saved keys before it reaches the run log.
 | GET | `/api/providers` | provider health, key presence, models |
 | POST | `/api/providers/test` | list models / Codex status |
 | POST | `/api/providers/anthropic` | save or clear the Claude key |
+| POST | `/api/providers/openrouter` | save or clear the OpenRouter key |
+| POST | `/api/providers/compatible` | `{baseUrl?, key?}` — save the OpenAI-compatible endpoint and its key |
 | GET | `/api/ollama` | hardware, Ollama models, recommendation, download progress |
 | POST | `/api/ollama/refresh` | re-read Ollama models and hardware |
 | POST | `/api/ollama/restart` | `{modelsDir, contextLength}` — restart the server |

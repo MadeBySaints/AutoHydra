@@ -1567,3 +1567,120 @@ test('cli: hydra -p starts a one-shot run, reports it and maps exit codes', asyn
   const state = await fetchJson(`${base}/api/state`);
   assert.equal(state.json.tasks.length, 0, JSON.stringify(state.json.tasks));
 });
+test('compatible: a BYOK OpenAI-compatible endpoint lists models and runs with its key', async (t) => {
+  const seen = [];
+  const endpoint = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const authorization = req.headers.authorization || '';
+    if (url.pathname === '/v1/models') {
+      seen.push({ path: url.pathname, authorization });
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'glm-5.2' }, { id: 'auto' }] }));
+      return;
+    }
+    if (url.pathname.endsWith('/chat/completions')) {
+      const json = JSON.parse(await body(req));
+      seen.push({ path: url.pathname, authorization, model: json.model });
+      const toolResults = (json.messages || []).filter((m) => m.role === 'tool');
+      if (!toolResults.length) {
+        res.end(JSON.stringify({
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: '',
+              tool_calls: [{ id: 'c1', type: 'function', function: { name: 'shell', arguments: JSON.stringify({ command: 'echo compat' }) } }],
+            },
+          }],
+          usage: { prompt_tokens: 5, completion_tokens: 2 },
+        }));
+        return;
+      }
+      res.end(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: 'compatible done' } }],
+        usage: { prompt_tokens: 7, completion_tokens: 3 },
+      }));
+      return;
+    }
+    res.writeHead(404);
+    res.end('{}');
+  });
+
+  const vmServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/health') {
+      res.end(JSON.stringify({ ok: true, container_running: true }));
+      return;
+    }
+    await body(req);
+    res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: 'compat\n', stderr: '' }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-compatible-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'workspaces'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${vmServer.address().port}/v1`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => endpoint.close(resolve));
+    await new Promise((resolve) => vmServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${platformPort}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  // The route is bring-your-own: a bad base URL is refused, a good one is saved.
+  const bad = await fetchJson(`${base}/api/providers/compatible`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ baseUrl: 'ftp://nope' }),
+  });
+  assert.equal(bad.status, 400, JSON.stringify(bad.json));
+
+  const saved = await fetchJson(`${base}/api/providers/compatible`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ baseUrl: `http://127.0.0.1:${endpoint.address().port}/v1`, key: 'sk_test_compat' }),
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal(saved.json.compatible.hasKey, true);
+  assert.deepEqual(saved.json.compatible.models, ['glm-5.2', 'auto']);
+  assert.ok(seen.some((hit) => hit.path === '/v1/models' && hit.authorization === 'Bearer sk_test_compat'),
+    'the endpoint answered with the saved key');
+
+  const providers = await fetchJson(`${base}/api/providers`);
+  assert.equal(providers.json.providers.compatible.ok, true, JSON.stringify(providers.json.providers.compatible));
+  assert.ok(providers.json.defaults.compatible.model, 'the route has a default model');
+  assert.equal(JSON.stringify(providers.json).includes('sk_test_compat'), false, 'the key is never returned');
+
+  const task = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'compatible task', goal: 'COMPATIBLE check', provider: 'compatible', model: 'glm-5.2' }),
+  });
+  assert.equal(task.status, 201, JSON.stringify(task.json));
+  const run = await fetchJson(`${base}/api/tasks/${task.json.task.id}/run`, { method: 'POST' });
+  assert.equal(run.status, 202, JSON.stringify(run.json));
+
+  const done = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${run.json.run_id}`);
+    return got.json.run && !['queued', 'running', 'waiting_approval'].includes(got.json.run.status) ? got.json.run : null;
+  }, 20000, 'compatible run');
+  assert.equal(done.status, 'completed', JSON.stringify(done));
+  assert.match(done.output, /compatible done/);
+  assert.equal(done.provider, 'compatible');
+  assert.ok(seen.some((hit) => hit.path === '/v1/chat/completions' && hit.model === 'glm-5.2'
+    && hit.authorization === 'Bearer sk_test_compat'), JSON.stringify(seen));
+});
