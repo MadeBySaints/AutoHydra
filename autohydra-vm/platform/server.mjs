@@ -32,6 +32,8 @@ import {
   openRouterKey,
   compatibleBase,
   compatibleKey,
+  detectCompatibleBase,
+  resetCompatibleDetection,
   listModels,
   providerStatus,
 } from './providers.mjs';
@@ -118,6 +120,8 @@ store.data.settings.telegram = {
 store.data.settings.compatible = {
   baseUrl: String(store.data.settings.compatible?.baseUrl || '').trim(),
 };
+// Start the local-port search at boot so the first status call already has an answer.
+detectCompatibleBase(store).catch(() => {});
 for (const task of store.data.tasks || []) task.agentId = task.agentId || '';
 
 // A restarted process cannot resume an in-flight tool loop, approval wait or question.
@@ -1632,6 +1636,7 @@ async function handle(req, res) {
       }
       store.data.settings.compatible = { ...(store.data.settings.compatible || {}), baseUrl: base };
       store.save();
+      resetCompatibleDetection(); // a cleared URL must look for the app again
     }
     if (body.key !== undefined) {
       const key = String(body.key ?? '').trim();
