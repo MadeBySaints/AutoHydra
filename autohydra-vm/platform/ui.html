@@ -152,6 +152,7 @@
   .profile-summary{color:var(--muted);font-size:12px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
   .profile-tags{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
   main.profiles{max-width:1180px}
+  .adv-group{margin:12px 0 2px;font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--dim)}
   @media (max-width:980px){ main{grid-template-columns:1fr} }
 </style>
 </head>
@@ -203,7 +204,7 @@
       <h2>Agents <span class="spacer"></span><button class="ghost tiny" id="new-agent">+ new</button></h2>
       <div id="agents"><div class="empty">no agents yet</div></div>
     </section>
-
+
 
     <section class="card">
       <h2>New task</h2>
@@ -1038,20 +1039,40 @@ function renderAdvisor() {
       </div>
     </div>` : '<div class="tiny muted">No recommendation yet.</div>';
 
-  const alternatives = ollamaData.alternatives || [];
-  $('adv-list').innerHTML = alternatives.length ? alternatives.map((item) => `
+  // Every installed model gets a row, then a separate block of downloads. The old
+  // list showed only the top five alternatives, so most installed models were
+  // invisible while the note counted all of them.
+  const candidates = ollamaData.candidates || [];
+  const installed = candidates.filter((item) => item.installed);
+  const downloads = candidates.filter((item) => !item.installed).slice(0, 5);
+  const notChat = Math.max(0, (ollamaData.models || []).length - installed.length);
+  const fitTag = (item) => `<span class="fit ${esc(item.fit)}">${esc(FIT_LABELS[item.fit] || item.fit)}</span>`;
+  const noTools = (item) => (item.tools ? '' : '<span class="tag" title="This model cannot call tools.">no tools</span>');
+
+  $('adv-list').innerHTML = `
+    <div class="adv-group">Installed · ${installed.length}</div>
+    ${installed.length ? installed.map((item) => `
     <div class="cand">
       <span class="m">${esc(item.model)}</span>
       <span class="tiny muted">${fmtGB(item.sizeBytes)}</span>
-      <span class="fit ${esc(item.fit)}">${esc(FIT_LABELS[item.fit] || item.fit)}</span>
-      ${item.tools ? '' : '<span class="tag" title="This model cannot call tools.">no tools</span>'}
+      ${fitTag(item)}
+      ${noTools(item)}
       <span class="spacer"></span>
-      <button class="ghost tiny" data-adv-use="${esc(item.model)}" ${item.installed ? '' : 'disabled title="Download it first"'}>use</button>
-      <button class="ghost tiny" data-adv-download="${esc(item.model)}" ${item.installed ? 'disabled' : ''}>${item.installed ? 'installed' : 'download'}</button>
-    </div>`).join('') : '';
+      <button class="ghost tiny" data-adv-use="${esc(item.model)}">use</button>
+    </div>`).join('') : '<div class="tiny muted" style="padding:6px 0">none installed yet</div>'}
+    <div class="adv-group">Download suggestions · ${downloads.length}</div>
+    ${downloads.length ? downloads.map((item) => `
+    <div class="cand">
+      <span class="m">${esc(item.model)}</span>
+      <span class="tiny muted">${fmtGB(item.sizeBytes)}</span>
+      ${fitTag(item)}
+      ${noTools(item)}
+      <span class="spacer"></span>
+      <button class="primary tiny" data-adv-download="${esc(item.model)}">download</button>
+    </div>`).join('') : '<div class="tiny muted" style="padding:6px 0">nothing to suggest</div>'}`;
 
   $('adv-note').textContent = ollamaData.running
-    ? `${(ollamaData.models || []).length} models available · Ollama ${ollamaData.version || ''} · ${Math.round((ollamaData.contextLength || 32768) / 1024)}k server context · ${ollamaData.modelsDirSource === 'configured' ? 'custom folder' : 'default folder'}`
+    ? `${installed.length} installed${notChat ? ` · ${notChat} not chat-capable` : ''} · ${downloads.length} download suggestions · Ollama ${ollamaData.version || ''} · ${Math.round((ollamaData.contextLength || 32768) / 1024)}k server context · ${ollamaData.modelsDirSource === 'configured' ? 'custom folder' : 'default folder'}`
     : (ollamaData.error || 'Ollama is not answering on 127.0.0.1:11434.');
 
   const dir = $('adv-dir');
