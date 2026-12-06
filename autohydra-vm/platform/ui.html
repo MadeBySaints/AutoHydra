@@ -1494,7 +1494,7 @@ function renderAgentForm(id) {
           <option value="codex">Codex</option>
         </select>
       </div>
-      <div class="field"><label for="a-model">Model</label><input id="a-model" list="agent-models" value="${esc(a.model || '')}" /><datalist id="agent-models"></datalist></div>
+      <div class="field"><label for="a-model">Model</label><select id="a-model" aria-label="Detected models"></select></div>
     </div>
     <div class="model-list" id="agent-model-list" aria-label="Available models"></div>
     <div class="row">
@@ -1516,17 +1516,15 @@ function renderAgentForm(id) {
   $('a-scope').value = a.scope;
   $('a-workspace').value = a.workspaceId || '';
   $('a-effort').value = a.effort || settings.defaultEffort || 'auto';
-  syncAgentForm();
+  syncAgentForm(a.model || '');
 }
 
-function syncAgentForm() {
+function syncAgentForm(preferred) {
   const provider = $('a-provider')?.value;
   const scope = $('a-scope')?.value;
   const ws = $('a-workspace');
   if (!provider || !scope || !ws) return;
-  syncAgentModelList();
-  const d = providers?.defaults?.[provider] || {};
-  $('a-model').placeholder = d.model || (provider === 'codex' ? 'Codex default' : 'model id');
+  syncAgentModelList(preferred);
   if (provider === 'codex' && !modalId) $('a-model').value = '';
   ws.disabled = false;
   $('a-ws-optional').textContent = scope === 'machine' ? '(optional)' : '';
@@ -1538,13 +1536,29 @@ function syncAgentForm() {
   else note.textContent = 'Host shell runs in Git Bash. Writes and commands pause for approval; reads do not.';
 }
 
-function syncAgentModelList() {
+function syncAgentModelList(preferred) {
   const provider = $('a-provider')?.value;
+  const select = $('a-model');
   const list = $('agent-model-list');
-  if (!provider || !list) return;
+  if (!provider || !select || !list) return;
   const models = providers?.providers?.[provider]?.models || [];
+  const detected = new Set(models);
+  const current = String(preferred !== undefined ? preferred : select.value || '').trim() || models[0] || '';
+
+  if (provider === 'codex') {
+    select.innerHTML = '<option value="">Codex default</option>';
+  } else if (!models.length && !current) {
+    select.innerHTML = '<option value="">no models detected</option>';
+  } else {
+    const options = current && !detected.has(current) ? [current, ...models] : models.slice();
+    select.innerHTML = options
+      .map((model) => `<option value="${esc(model)}"${model === current ? ' selected' : ''}>${esc(model)}${detected.has(model) ? '' : ' — not detected'}</option>`)
+      .join('');
+    if (current) select.value = current;
+  }
+
   list.innerHTML = models.length
-    ? modelChips(models, $('a-model')?.value || '')
+    ? modelChips(models, select.value || '')
     : `<span class="tiny muted">${noModelsText(provider)}</span>`;
 }
 
@@ -1789,10 +1803,10 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'a-provider') {
-    const d = providers?.defaults?.[e.target.value] || {};
-    $('a-model').value = d.model || '';
+    syncAgentForm(providers?.defaults?.[e.target.value]?.model || '');
+    return;
   }
-  if (e.target.id === 'a-provider' || e.target.id === 'a-scope') syncAgentForm();
+  if (e.target.id === 'a-scope') syncAgentForm();
 });
 document.querySelectorAll('.tab').forEach((tab) => {
   tab.addEventListener('click', () => setView(tab.dataset.view));
