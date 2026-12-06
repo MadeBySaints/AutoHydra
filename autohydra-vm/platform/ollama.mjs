@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { WINGET_IDS, wingetInstall } from './runtime.mjs';
 
 const exec = promisify(execFile);
 const GB = 1024 ** 3;
@@ -392,6 +393,15 @@ async function stopServers() {
 export function createOllamaManager({ store, dataDir, log = () => {}, onModelsChanged = () => {} }) {
   let pullState = null;
   let pullRunning = false;
+  let installing = false;
+  let exeCache = { at: 0, value: '' };
+
+  async function installedExe({ refresh = false } = {}) {
+    if (!refresh && exeCache.value && Date.now() - exeCache.at < 60000) return exeCache.value;
+    const exe = await findOllamaExe();
+    exeCache = { at: Date.now(), value: exe };
+    return exe;
+  }
 
   const settings = () => {
     if (!store.data.settings.ollama || typeof store.data.settings.ollama !== 'object') {
@@ -429,14 +439,19 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
   async function info({ refresh = false } = {}) {
     const current = settings();
     const dir = path.resolve(String(current.modelsDir || '').trim() || defaultModelsDir());
-    const [ver, rawModels, hardware] = await Promise.all([
+    const [ver, rawModels, hardware, exe] = await Promise.all([
       version(),
       tags(),
       probeHardware({ refresh, modelsDir: dir }),
+      installedExe(),
     ]);
     const plan = planRecommendations({ hardware, models: rawModels, contextLength: current.contextLength });
     return {
       running: ver.ok,
+      installed: Boolean(exe),
+      exePath: exe,
+      installable: process.platform === 'win32',
+      installing,
       version: ver.version,
       baseUrl: OLLAMA_BASE,
       modelsDir: dir,
@@ -520,6 +535,51 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
     onModelsChanged();
     log(`ollama ready · models ${dir} · context ${ctx}`);
     return { modelsDir: dir, contextLength: ctx };
+  }
+
+  /** Start `ollama serve` with the stored models folder and context. */
+  async function start() {
+    const ver = await version();
+    if (ver.ok) return info({ refresh: true });
+    const exe = await installedExe({ refresh: true });
+    if (!exe) throw httpError(500, 'Ollama is not installed. Press Set up Ollama to install it, or install it from ollama.com.');
+    const current = settings();
+    const dir = currentModelsDir();
+    fs.mkdirSync(dir, { recursive: true });
+    log(`starting ollama (${exe}) · models ${dir} · context ${current.contextLength}`);
+    spawnServer(exe, dir, current.contextLength);
+    const up = await waitFor(() => version().then((value) => value.ok), 30000);
+    if (!up) throw httpError(502, `Ollama did not start. See ${path.join(dataDir, 'ollama.log')}.`);
+    log('ollama ready');
+    return info({ refresh: true });
+  }
+
+  /** Stop the Ollama server and tray app; `ollama run` clients are left alone. */
+  async function stop() {
+    await stopServers();
+    const down = await waitFor(() => version().then((value) => !value.ok), 15000);
+    if (!down) throw httpError(502, 'Ollama is still answering. Quit it from the tray, then try again.');
+    log('ollama stopped');
+    return info({ refresh: true });
+  }
+
+  /** Install Ollama with winget (Windows only), then start it. */
+  async function install() {
+    if (installing) throw httpError(409, 'Ollama is already being installed.');
+    if (await findOllamaExe()) return start();
+    if (process.platform !== 'win32') {
+      throw httpError(400, 'Automatic install is Windows-only. Install Ollama from ollama.com, then press Launch Ollama.');
+    }
+    installing = true;
+    try {
+      log('installing ollama with winget');
+      await wingetInstall(WINGET_IDS.ollama, { log });
+      const exe = await installedExe({ refresh: true });
+      if (!exe) throw httpError(502, 'winget finished, but ollama.exe was not found. Open Ollama once, then press Launch Ollama.');
+      return await start();
+    } finally {
+      installing = false;
+    }
   }
 
   async function runPull(name, dir) {
@@ -650,5 +710,5 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
     return pullState;
   }
 
-  return { info, pull, restart, getPull, currentModelsDir, defaultModelsDir };
+  return { info, pull, restart, start, stop, install, getPull, currentModelsDir, defaultModelsDir };
 }
