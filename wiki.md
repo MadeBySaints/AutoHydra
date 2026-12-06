@@ -76,7 +76,7 @@ already active, and `pumpQueue()` starts it when the previous one settles. This 
 
 | Entity | Fields that matter |
 | --- | --- |
-| `settings` | `serializeRuns`, `defaultRoute`, `defaultModel`, `defaultEffort`, `ollama { modelsDir, contextLength }`, `telegram { enabled, chatIds[] }` |
+| `settings` | `serializeRuns`, `defaultRoute`, `defaultModel`, `defaultEffort`, `ollama { modelsDir, contextLength }`, `compatible { baseUrl }`, `telegram { enabled, chatIds[] }` |
 | `agent` | `id`, `name`, `provider`, `model`, `baseUrl`, `scope` (`workspace`\|`machine`), `workspaceId`, `instructions` (≤12k), `contextTokens` (4096–131072), `maxSteps` (1–40), `effort`, timestamps |
 | `workspace` | `id`, `name`, `hostPath`, `readOnlyDirs[]` (`{name, slug, hostPath}`) |
 | `task` | `id`, `name`, `goal` (≤12k, required), `agentId`, `provider`, `model`, `baseUrl`, `everyMinutes` (0–1440), `enabled`, `maxSteps`, `effort`, `lastRunAt` |
@@ -229,6 +229,7 @@ instructions, not as a second system prompt.
 | `local` | `PLATFORM_MODEL_URL` → `http://127.0.0.1:11434/v1` | `PLATFORM_MODEL` → `qwen3:4b` | none |
 | `anthropic` | `ANTHROPIC_BASE_URL` → `https://api.anthropic.com` | `PLATFORM_ANTHROPIC_MODEL` → `claude-sonnet-4-5` | API key |
 | `openrouter` | `OPENROUTER_BASE_URL` → `https://openrouter.ai/api/v1` | `PLATFORM_OPENROUTER_MODEL` → `openrouter/auto` | `OPENROUTER_API_KEY` or a saved key |
+| `compatible` | saved `settings.compatible.baseUrl`, else `COMPATIBLE_BASE_URL` → `http://127.0.0.1:3001/v1` | `PLATFORM_COMPATIBLE_MODEL` → `auto` | `COMPATIBLE_API_KEY` or a saved key (optional) |
 | `codex` | Codex CLI | Codex's own | `codex login` |
 
 `openrouter` is bring-your-own: the key comes from `OPENROUTER_API_KEY` or the Models card
@@ -237,13 +238,24 @@ configured base URL, and is redacted from run logs. Runs use the OpenAI-compatib
 chat uses `/chat/completions`; `GET /models` on that base fills the model list, so any model
 id the account can reach works.
 
+`compatible` is the same OpenAI-compatible loop pointed at a base URL the user owns — FreeLLMAPI
+(local port 3001 or `https://api.freellmapi.ai/v1`), LM Studio, vLLM, llama.cpp, Groq — with an
+optional key (local servers often need none). The URL lives in `settings.compatible.baseUrl`
+(`POST /api/providers/compatible`, validated as http/https) and the key in `secrets.json` as
+`compatibleKey`; `compatibleBase(store)` is the single place that decides which URL a run uses, so
+`listModels`, status, chat and runs never disagree. A missing key is not an error: the endpoint
+answers 401 and the run reports it.
+
 `ollama.mjs` lists models and hardware, recommends a model for the GPU/VRAM, pulls with progress,
 and can restart the Ollama server with a different `modelsDir` / `contextLength` (it kills the
 tray app's server, which the UI warns about). Restart is refused while a local-model run is active.
 `GET /api/ollama` returns `recommendation`, `alternatives` and the full `candidates` ranking; the
-advisor renders every installed candidate under **Installed** and the top five uninstalled ones
-under **Download suggestions**, and its note counts installed models separately from the total tags
-(embeddings and image models are not chat models and are counted as "not chat-capable").
+advisor renders every installed candidate under **Installed** and every uninstalled catalog entry
+under **Library**, filtered client-side by `advisorFilter` (the search box) and limited only by the
+catalog itself. The tag box pulls any Ollama model by name through the same `POST /api/ollama/pull`
+route, so the catalog is a shortcut, not a gate. Its note counts installed models separately from
+the total tags (embeddings and image models are not chat models and are counted as "not
+chat-capable").
 
 ### Connectors (`connectors.mjs`, `vault.mjs`)
 
@@ -302,8 +314,11 @@ line, and **clear** calls `DELETE /api/agents/:id/chat`. The agent modal also ca
 textarea and **Daily tokens** cap; a card with a cap shows `today N / cap`. A run waiting on a brief
 renders `questionBlock()` — option buttons plus a free-text box — and both call `answerRun()`, which
 posts to `/api/runs/:id/answer`. A run with delivered files shows `outboxBlock()` — name, size,
-note and a download link to `/api/files/:runId/outbox/:file`. The Models card carries key fields for
-Claude and OpenRouter; the Options tab carries the Telegram card (token, enable, paired chat ids,
+note and a download link to `/api/files/:runId/outbox/:file`. The **Models** tab holds the whole
+model story: the Endpoints card (`#providers`, key fields for Claude, OpenRouter and
+OpenAI-compatible plus its base URL), the local model advisor with the library browser, the Ollama
+runtime card and the Default model card. The Options tab keeps the Telegram card (token, enable,
+paired chat ids,
 send test), which renders from `state.telegram`. Native additions belong in this file, using its
 existing helpers.
 
@@ -371,6 +386,9 @@ them.
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | platform | unset / `https://api.anthropic.com` |
 | `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL` | platform | unset / `https://openrouter.ai/api/v1` |
 | `PLATFORM_OPENROUTER_MODEL` | platform | `openrouter/auto` |
+| `COMPATIBLE_BASE_URL` | platform | `http://127.0.0.1:3001/v1` (a saved base URL wins) |
+| `COMPATIBLE_API_KEY` | platform | unset (saved key in `secrets.json` otherwise) |
+| `PLATFORM_COMPATIBLE_MODEL` | platform | `auto` |
 | `TELEGRAM_BOT_TOKEN` | platform/telegram | unset (saved key in `secrets.json` otherwise) |
 | `TELEGRAM_API_BASE` | platform/telegram | `https://api.telegram.org` (tests point it at a fake) |
 | `TELEGRAM_POLL_TIMEOUT_SECONDS` | platform/telegram | `25` (`0` for tests) |

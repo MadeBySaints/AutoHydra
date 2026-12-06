@@ -106,9 +106,14 @@ writing into the user's real store. The tests already do this; follow their lead
 
 ## R9 — Respect the agent/task model
 
-Routes are `local`, `anthropic`, `openrouter` and `codex`. `openrouter` is bring-your-own: its key
-lives in `OPENROUTER_API_KEY` or `secrets.json` (`POST /api/providers/openrouter`) and must never be
-logged, echoed or defaulted to a shared key.
+Routes are `local`, `anthropic`, `openrouter`, `compatible` and `codex`. `openrouter` and
+`compatible` are bring-your-own: their keys live in `OPENROUTER_API_KEY` / `COMPATIBLE_API_KEY` or
+`secrets.json` (`POST /api/providers/openrouter`, `POST /api/providers/compatible`) and must never
+be logged, echoed or defaulted to a shared key.
+
+- `compatible` is any user-owned OpenAI-compatible gateway (FreeLLMAPI, LM Studio, vLLM). Its base
+  URL lives in `settings.compatible.baseUrl` and is read through `compatibleBase(store)` — do not
+  hard-code a second source of truth, and do not require a key (local servers are keyless).
 
 - An agent is `name + instructions + provider + model + scope (+ workspaceId)`. Workspace scope
   **requires** a workspace; both scopes require a model unless the provider is `codex`.
@@ -194,7 +199,7 @@ Bump all of them together, or the app and the MCP handshake disagree:
 ## R13 — Tests and the smoke run
 
 - `node --test autohydra-vm/platform/test.mjs` is hermetic: fake VM, fake OpenAI-compatible model,
-  fake Claude, fake OpenRouter, fake Telegram. Safe to run any time; last known result 16/16.
+  fake Claude, fake OpenRouter, fake OpenAI-compatible endpoint, fake Telegram. Safe to run any time; last known result 17/17.
 - `node autohydra-vm/smoke.mjs` is **live**: it clicks, types, opens Chromium in the VM and writes
   screenshots to `%TEMP%`. Run it only against a VM you are allowed to disturb.
 - StarNet suites are separate: `integrations/starnet/starnet-mcp/test.mjs` and
