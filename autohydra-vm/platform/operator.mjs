@@ -403,6 +403,8 @@ async function openAiLoop({ baseUrl, model, key, goal, execute, record, run, max
 
     const message = json?.choices?.[0]?.message || {};
     addUsage(usage, json?.usage);
+    // Live usage, so a Night Shift leash can stop the run before the loop ends.
+    run.usage = { ...usage };
     const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
     const text = typeof message.content === 'string' ? message.content.trim() : '';
 
@@ -500,6 +502,7 @@ async function ollamaLoop({ baseUrl, model, goal, execute, record, run, maxSteps
     }
 
     addUsage(usage, { prompt_tokens: json?.prompt_eval_count, completion_tokens: json?.eval_count });
+    run.usage = { ...usage };
     const message = json?.message || {};
     const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
     const text = typeof message.content === 'string' ? message.content.trim() : '';
@@ -564,6 +567,7 @@ async function anthropicLoop({ baseUrl, model, key, goal, execute, record, run, 
     }
 
     addUsage(usage, json?.usage);
+    run.usage = { ...usage };
     const blocks = Array.isArray(json?.content) ? json.content : [];
     const text = blocks
       .filter((b) => b.type === 'text')

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# hydra -p "<goal>" — one AutoHydra run without the dashboard.
+# Thin wrapper around autohydra-vm/platform/cli.mjs (see README.md).
+set -euo pipefail
+exec node "$(cd "$(dirname "$0")" && pwd)/autohydra-vm/platform/cli.mjs" "$@"
