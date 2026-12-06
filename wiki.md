@@ -274,6 +274,11 @@ catalog). `.gitignore` excludes `platform/data/`, `workspaces/`, `desktop/dist/`
 one of those. `.gitattributes` keeps `*.sh` at LF so the Docker entrypoint survives a fresh
 clone on Windows.
 
+Superseded artifacts are deleted rather than kept: each build replaces `dist/`, the installer
+replaces the installed copy, and `win-unpacked/` is only a `npm run pack` by-product. Git history
+is the record of what used to exist (rule **R15** in `agents.md`). Merged branches are deleted
+after merge; only `main` and branches with open work should exist.
+
 ## 10. Doc maintenance
 
 This file, `index.md` and `agents.md` are the project's memory (rule **R1** in `agents.md`).

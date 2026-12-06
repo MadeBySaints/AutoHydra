@@ -166,6 +166,25 @@ renames, new dependencies, extra endpoints or "while I was here" cleanups. If a 
 alter an external contract (API shape, tool names, file layout, packaged paths, `STARNET_*`),
 stop and surface it instead of doing it quietly.
 
+## R15 — No legacy files; git history and the three docs are the archive
+
+Do not keep superseded files "just in case": old installers, old installed copies, exported
+releases, `win-unpacked/`, `.blockmap` files, renamed duplicates, `.bak` / `.old` / dated copies,
+backups of a file you just replaced, or dead scripts. When a build, install, rename or refactor
+replaces something, delete the old one in the same run. If you are not sure something is still
+needed, check the code and these docs first, then ask once — never silently accumulate.
+
+What is worth keeping lives in exactly three places: **`wiki.md`** for how it worked,
+**`index.md`** for where it lived, **`agents.md`** for the rule it taught. Git history holds the
+old bytes. A leftover copy in the working tree is not memory, it is clutter.
+
+`dist/`, `node_modules/`, `backups/` and `desktop/logs/` are regenerable or disposable and are
+gitignored; never commit them, and rebuild rather than archiving build output.
+
+This rule does **not** license deleting user data or anything outside the repo: platform data in
+`platform/data/`, `%APPDATA%\AutoHydra`, workspaces, and `backups/pre-rename-*` (the only snapshot
+from before git existed) go only on an explicit request.
+
 ## Checklist before replying
 
 - [ ] Did I read `index.md`, this file and the module I changed?
@@ -173,3 +192,4 @@ stop and surface it instead of doing it quietly.
 - [ ] Did I verify with a real exit status, and note what I could not check?
 - [ ] Did I bump all four version locations if the version changed?
 - [ ] **Did I update `index.md`, `agents.md` and `wiki.md` where this run made them stale?**
+- [ ] Did I delete whatever this run superseded, instead of leaving it in the tree?
