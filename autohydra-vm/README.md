@@ -139,11 +139,21 @@ any number of `/context/<name>` read-only directories.
 
 ### Agent profiles
 
-`platform/profiles.mjs` ships a catalog of ready-made agents — inbox organizer, video game
+`platform/profiles.mjs` ships a catalog of 20 ready-made agents — inbox organizer, video game
+developer, sound engineer, data analyst, DevOps, technical writer, code reviewer, release manager,
+security auditor, API designer, UX writer, meeting scribe and more.`platform/profiles.mjs` ships a catalog of ready-made agents — inbox organizer, video game
 developer, sound engineer, data analyst, DevOps, technical writer and more. They are **not**
 created on boot: the dashboard lists them under **Agent profiles**, and **use** copies one into
 the New agent form (name, instructions, scope, effort, context size, step budget). Nothing is
 written to `platform.json` until you press Save. Edit the file to add your own.
+
+### Workspace chat
+
+Every workspace has a **chat** button. It opens a room for that workspace: tick the agents you
+want in it (only agents assigned to that workspace can be invited), then ask a question and each
+invited agent answers in turn with its own model, seeing what the earlier ones said. It is a
+conversation, not a run: no tools are attached and nothing on the computer changes. Each agent
+keeps a separate one-to-one chat of its own (**chat** on the agent card), and the two never mix.
 
 | Scope | Tools | Edits |
 | --- | --- | --- |
@@ -331,6 +341,9 @@ for saved keys before it reaches the run log.
 | GET | `/api/ollama/pull` | current download progress |
 | GET/POST | `/api/workspaces` | list / create |
 | PATCH/DELETE | `/api/workspaces/:id` | edit / remove (files are untouched) |
+| GET/POST | `/api/workspaces/:id/chat` | read the room chat / send a message (every invited agent answers) |
+| PATCH | `/api/workspaces/:id/chat` | `{invitedAgentIds}` — invite agents assigned to this workspace |
+| DELETE | `/api/workspaces/:id/chat` | clear the room chat (invites stay) |
 | GET | `/api/profiles` | read-only agent profile catalog (creates nothing) |
 | GET/POST | `/api/agents` | list / create |
 | PATCH/DELETE | `/api/agents/:id` | edit / remove |

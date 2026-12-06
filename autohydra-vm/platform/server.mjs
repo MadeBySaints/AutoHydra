@@ -104,6 +104,7 @@ if (!String(store.data.settings.defaultModel || '').trim() && store.data.setting
   store.data.settings.defaultModel = PROVIDERS[store.data.settings.defaultRoute].defaultModel;
 }
 store.data.agents = Array.isArray(store.data.agents) ? store.data.agents : [];
+store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
 store.data.connections = Array.isArray(store.data.connections) ? store.data.connections : [];
 store.data.settings.telegram = {
@@ -192,12 +193,89 @@ function chatSystemPrompt(agent) {
   ].filter(Boolean).join('\n\n');
 }
 
-async function chatCompletion(agent, messages) {
+/* --------------------------- workspace group chat -------------------------- */
+
+// A workspace chat is a conversation with several of that workspace's agents.
+// Each invited agent answers in turn with its own model; nothing is executed,
+// and an agent can only join the chat of the workspace it is assigned to.
+const WS_CHAT_MESSAGES = 80;
+const WS_CHAT_MAX_AGENTS = 8;
+const wsChatting = new Set();
+
+function workspaceAgents(workspaceId) {
+  return store.data.agents.filter((agent) => agent.workspaceId === workspaceId);
+}
+
+function workspaceChatFor(workspaceId) {
+  if (!Array.isArray(store.data.workspaceChats)) store.data.workspaceChats = [];
+  let chat = store.data.workspaceChats.find((entry) => entry.workspaceId === workspaceId);
+  if (!chat) {
+    chat = { workspaceId, invitedAgentIds: [], messages: [], updatedAt: null };
+    store.data.workspaceChats.push(chat);
+  }
+  if (!Array.isArray(chat.messages)) chat.messages = [];
+  if (!Array.isArray(chat.invitedAgentIds)) chat.invitedAgentIds = [];
+  // An agent reassigned elsewhere leaves this room.
+  chat.invitedAgentIds = chat.invitedAgentIds.filter((id) => agentById(id)?.workspaceId === workspaceId);
+  return chat;
+}
+
+function workspaceChatPayload(workspace, chat) {
+  return {
+    workspaceId: workspace.id,
+    workspaceName: workspace.name,
+    messages: chat.messages,
+    invitedAgentIds: chat.invitedAgentIds,
+    updatedAt: chat.updatedAt,
+    agents: workspaceAgents(workspace.id).map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      provider: agent.provider,
+      model: agent.model || '',
+      scope: agent.scope,
+    })),
+  };
+}
+
+// Providers disagree about transcripts that end with a model turn: Google returns
+// "Requests ending with a model turn are not supported" and Claude wants a user
+// last too. Room history is therefore collapsed into alternating turns and the
+// current user message is always the final turn.
+function chatTurn(entry) {
+  return {
+    role: entry.role === 'user' ? 'user' : 'assistant',
+    content: entry.role === 'user' ? entry.content : (entry.agentName || 'agent') + ': ' + entry.content,
+  };
+}
+
+function collapseTurns(turns) {
+  const out = [];
+  for (const turn of turns) {
+    const last = out[out.length - 1];
+    if (last && last.role === turn.role) last.content += '\n\n' + turn.content;
+    else out.push({ role: turn.role, content: turn.content });
+  }
+  return out;
+}
+
+function workspaceChatSystemPrompt(agent, workspace, participants) {
+  const others = participants.filter((entry) => entry.id !== agent.id).map((entry) => entry.name);
+  return [
+    'You are one of several agents talking with the user in a shared workspace chat inside AutoHydra. This is a conversation, not a run: no tools are attached and nothing on their computer changes because of what you say here.',
+    'Workspace: ' + workspace.name + '.',
+    'You are: ' + agent.name + '.',
+    others.length
+      ? 'Also in this chat: ' + others.join(', ') + '. Their messages arrive prefixed with their name.'
+      : 'Nobody else is invited yet besides you and the user.',
+    'Answer as yourself, in plain text. Keep it short, build on what the others said instead of repeating it, never claim to be another agent, and do not start your reply with your own name — the chat labels it.',
+    agent.instructions ? 'Your standing instructions:\n' + agent.instructions : '',
+  ].filter(Boolean).join('\n\n');
+}
+async function chatCompletion(agent, messages, system = chatSystemPrompt(agent)) {
   if (agent.provider === 'codex') {
     throw Object.assign(new Error('Codex agents run through the Codex CLI; chat is available for local and Claude agents.'), { status: 400 });
   }
   const model = String(agent.model || '').trim();
-  const system = chatSystemPrompt(agent);
   const history = messages.map(({ role, content }) => ({ role, content }));
 
   if (agent.provider === 'openrouter' || agent.provider === 'compatible') {
@@ -1745,6 +1823,7 @@ async function handle(req, res) {
       }
       const busy = [...activeRuns.values()].some((entry) => entry.run.workspaceId === workspace.id);
       if (busy) return sendJson(res, 409, { ok: false, error: 'A run is using this workspace.' });
+      store.data.workspaceChats = (store.data.workspaceChats || []).filter((entry) => entry.workspaceId !== workspace.id);
       store.data.workspaces = store.data.workspaces.filter((w) => w.id !== workspace.id);
       store.save();
       WS.stopSandbox(workspace);
@@ -1796,6 +1875,9 @@ async function handle(req, res) {
         || queue.some((id) => runById(id)?.agentId === agent.id);
       if (busy) return sendJson(res, 409, { ok: false, error: 'A run is using this agent. Wait for it to finish.' });
       store.data.agents = store.data.agents.filter((a) => a.id !== agent.id);
+      for (const entry of store.data.workspaceChats || []) {
+        entry.invitedAgentIds = (entry.invitedAgentIds || []).filter((id) => id !== agent.id);
+      }
       store.data.chats = (store.data.chats || []).filter((entry) => entry.agentId !== agent.id);
       store.save();
       return sendJson(res, 200, { ok: true });
@@ -1843,6 +1925,111 @@ async function handle(req, res) {
         return sendJson(res, error.status || 502, { ok: false, error: error.message });
       } finally {
         chatting.delete(agent.id);
+      }
+    }
+
+    return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+  }
+
+  /* --------------------------- workspace group chat -------------------------- */
+
+  const wsChatMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/chat$/);
+  if (wsChatMatch) {
+    const workspace = workspaceById(wsChatMatch[1]);
+    if (!workspace) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
+    const chat = workspaceChatFor(workspace.id);
+
+    if (req.method === 'GET') return sendJson(res, 200, { ok: true, chat: workspaceChatPayload(workspace, chat) });
+
+    if (req.method === 'DELETE') {
+      chat.messages = [];
+      chat.updatedAt = now();
+      store.save();
+      return sendJson(res, 200, { ok: true, chat: workspaceChatPayload(workspace, chat) });
+    }
+
+    if (req.method === 'PATCH') {
+      const body = await readJson(req);
+      if (!Array.isArray(body.invitedAgentIds)) {
+        return sendJson(res, 400, { ok: false, error: '`invitedAgentIds` must be a list of agent ids.' });
+      }
+      const invited = [];
+      for (const id of body.invitedAgentIds.map(String)) {
+        const agent = agentById(id);
+        if (!agent) return sendJson(res, 400, { ok: false, error: 'Agent ' + id + ' no longer exists.' });
+        if (agent.workspaceId !== workspace.id) {
+          return sendJson(res, 400, { ok: false, error: agent.name + ' is not assigned to this workspace.' });
+        }
+        if (!invited.includes(agent.id)) invited.push(agent.id);
+      }
+      if (invited.length > WS_CHAT_MAX_AGENTS) {
+        return sendJson(res, 400, { ok: false, error: 'A chat can hold up to ' + WS_CHAT_MAX_AGENTS + ' agents.' });
+      }
+      chat.invitedAgentIds = invited;
+      chat.updatedAt = now();
+      store.save();
+      return sendJson(res, 200, { ok: true, chat: workspaceChatPayload(workspace, chat) });
+    }
+
+    if (req.method === 'POST') {
+      const body = await readJson(req);
+      const message = String(body.message || '').trim();
+      if (!message) return sendJson(res, 400, { ok: false, error: 'Write a message first.' });
+      if (message.length > CHAT_MESSAGE_MAX) {
+        return sendJson(res, 400, { ok: false, error: 'Messages are limited to ' + CHAT_MESSAGE_MAX + ' characters.' });
+      }
+      const participants = chat.invitedAgentIds.map(agentById).filter(Boolean);
+      if (!participants.length) {
+        return sendJson(res, 400, { ok: false, error: 'Invite at least one agent from this workspace first.' });
+      }
+      if (wsChatting.has(workspace.id)) {
+        return sendJson(res, 409, { ok: false, error: 'This chat is still answering the previous message.' });
+      }
+      wsChatting.add(workspace.id);
+      chat.messages.push({ role: 'user', content: message, at: now() });
+      const turnStart = chat.messages.length - 1;
+      try {
+        for (const agent of participants) {
+          // Earlier replies from this turn ride inside the user message so the
+          // transcript still ends with the user.
+          const already = chat.messages.slice(turnStart + 1);
+          const prompt = already.length
+            ? message + '\n\nAlready said in this chat:\n'
+              + already.map((entry) => (entry.agentName || 'agent') + ': ' + entry.content).join('\n\n')
+              + '\n\nReply now as ' + agent.name + '.'
+            : message;
+          const history = collapseTurns([
+            ...chat.messages.slice(0, turnStart).map(chatTurn),
+            { role: 'user', content: prompt },
+          ]);
+          // One agent failing to answer must not lose the others' replies.
+          try {
+            const reply = await chatCompletion(agent, history, workspaceChatSystemPrompt(agent, workspace, participants));
+            chat.messages.push({
+              role: 'agent',
+              agentId: agent.id,
+              agentName: agent.name,
+              content: reply.text,
+              usage: reply.usage,
+              at: now(),
+            });
+          } catch (error) {
+            chat.messages.push({
+              role: 'agent',
+              agentId: agent.id,
+              agentName: agent.name,
+              content: agent.name + ' could not answer: ' + error.message,
+              failed: true,
+              at: now(),
+            });
+          }
+          chat.messages = chat.messages.slice(-WS_CHAT_MESSAGES);
+          chat.updatedAt = now();
+          store.save();
+        }
+        return sendJson(res, 200, { ok: true, chat: workspaceChatPayload(workspace, chat) });
+      } finally {
+        wsChatting.delete(workspace.id);
       }
     }
 
