@@ -140,6 +140,85 @@ const vm = {
   screenshot: (width) => vmFetch(`/screenshot.png?width=${Math.round(width || 900)}`, {}, 30000),
 };
 
+/* ---------------------------------- chat --------------------------------- */
+
+const CHAT_MESSAGES = 40;
+const CHAT_MESSAGE_MAX = 8000;
+const chatting = new Set();
+
+function chatFor(agentId) {
+  if (!Array.isArray(store.data.chats)) store.data.chats = [];
+  let chat = store.data.chats.find((entry) => entry.agentId === agentId);
+  if (!chat) {
+    chat = { agentId, messages: [], updatedAt: null };
+    store.data.chats.push(chat);
+  }
+  if (!Array.isArray(chat.messages)) chat.messages = [];
+  return chat;
+}
+
+function chatSystemPrompt(agent) {
+  const workspace = agent.workspaceId ? workspaceById(agent.workspaceId) : null;
+  return [
+    'You are chatting with the user inside AutoHydra. This is a conversation, not a run: no tools are attached and nothing on their computer changes because of what you say here.',
+    'Agent name: ' + agent.name,
+    'Scope: ' + (agent.scope === 'workspace'
+      ? 'workspace ' + (workspace ? workspace.name : '(missing)')
+      : 'this machine') + '.',
+    agent.instructions ? 'Your standing instructions:\n' + agent.instructions : '',
+    'Answer in plain text. Be concrete, and keep it short unless the user asks for depth.',
+  ].filter(Boolean).join('\n\n');
+}
+
+async function chatCompletion(agent, messages) {
+  if (agent.provider === 'codex') {
+    throw Object.assign(new Error('Codex agents run through the Codex CLI; chat is available for local and Claude agents.'), { status: 400 });
+  }
+  const model = String(agent.model || '').trim();
+  const system = chatSystemPrompt(agent);
+  const history = messages.map(({ role, content }) => ({ role, content }));
+
+  if (agent.provider === 'anthropic') {
+    const { key } = anthropicKey(store);
+    if (!key) throw Object.assign(new Error('No Claude API key saved yet. Add one under Models, then try again.'), { status: 400 });
+    const base = String(agent.baseUrl || ANTHROPIC_BASE).replace(/\/$/, '');
+    const res = await fetch(base + '/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model, max_tokens: 2000, system, messages: history }),
+      signal: AbortSignal.timeout(120000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error((json && json.error && json.error.message) || 'Claude returned ' + res.status + '.'), { status: 502 });
+    const text = (json.content || []).filter((part) => part.type === 'text').map((part) => part.text).join('\n').trim();
+    return {
+      text: text || '(no text returned)',
+      usage: { input: (json.usage && json.usage.input_tokens) || 0, output: (json.usage && json.usage.output_tokens) || 0 },
+    };
+  }
+
+  // Local models go through Ollama's native /api/chat, the same endpoint runs use.
+  const root = String(agent.baseUrl || LOCAL_BASE).replace(/\/$/, '').replace(/\/v1$/i, '');
+  const res = await fetch(root + '/api/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      stream: false,
+      keep_alive: process.env.PLATFORM_OLLAMA_KEEP_ALIVE || '2m',
+      messages: [{ role: 'system', content: system }, ...history],
+      options: { num_ctx: Math.max(4096, Math.min(131072, Number(agent.contextTokens) || 32768)), temperature: 0.4 },
+    }),
+    signal: AbortSignal.timeout(180000),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(json && json.error || 'Ollama returned ' + res.status + '. Is ' + model + ' loaded?'), { status: 502 });
+  return {
+    text: String((json && json.message && json.message.content) || '').trim() || '(no text returned)',
+    usage: { input: Number(json && json.prompt_eval_count) || 0, output: Number(json && json.eval_count) || 0 },
+  };
+}
+
 function trim(value, max = 4000) {
   const text = String(value ?? '');
   return text.length > max ? text.slice(0, max) + `\n… [truncated ${text.length - max} chars]` : text;
@@ -1286,9 +1365,57 @@ async function handle(req, res) {
         || queue.some((id) => runById(id)?.agentId === agent.id);
       if (busy) return sendJson(res, 409, { ok: false, error: 'A run is using this agent. Wait for it to finish.' });
       store.data.agents = store.data.agents.filter((a) => a.id !== agent.id);
+      store.data.chats = (store.data.chats || []).filter((entry) => entry.agentId !== agent.id);
       store.save();
       return sendJson(res, 200, { ok: true });
     }
+  }
+
+  /* --------------------------------- chat --------------------------------- */
+
+  const chatMatch = pathname.match(/^\/api\/agents\/([^/]+)\/chat$/);
+  if (chatMatch) {
+    const agent = agentById(chatMatch[1]);
+    if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
+    const chat = chatFor(agent.id);
+
+    if (req.method === 'GET') return sendJson(res, 200, { ok: true, chat });
+
+    if (req.method === 'DELETE') {
+      chat.messages = [];
+      chat.updatedAt = now();
+      store.save();
+      return sendJson(res, 200, { ok: true, chat });
+    }
+
+    if (req.method === 'POST') {
+      const body = await readJson(req);
+      const message = String(body.message || '').trim();
+      if (!message) return sendJson(res, 400, { ok: false, error: 'Write a message first.' });
+      if (message.length > CHAT_MESSAGE_MAX) {
+        return sendJson(res, 400, { ok: false, error: 'Messages are limited to ' + CHAT_MESSAGE_MAX + ' characters.' });
+      }
+      if (chatting.has(agent.id)) {
+        return sendJson(res, 409, { ok: false, error: 'This agent is still answering the previous message.' });
+      }
+      chatting.add(agent.id);
+      chat.messages.push({ role: 'user', content: message, at: now() });
+      try {
+        const reply = await chatCompletion(agent, chat.messages);
+        chat.messages.push({ role: 'assistant', content: reply.text, at: now() });
+        chat.messages = chat.messages.slice(-CHAT_MESSAGES);
+        chat.updatedAt = now();
+        store.save();
+        return sendJson(res, 200, { ok: true, chat, usage: reply.usage });
+      } catch (error) {
+        chat.messages.pop(); // leave the transcript as it was so the send can be retried
+        return sendJson(res, error.status || 502, { ok: false, error: error.message });
+      } finally {
+        chatting.delete(agent.id);
+      }
+    }
+
+    return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
   }
 
   /* -------------------------------- tasks -------------------------------- */

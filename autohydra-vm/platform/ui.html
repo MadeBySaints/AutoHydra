@@ -153,6 +153,14 @@
   .profile-tags{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
   main.profiles{max-width:1180px}
   .adv-group{margin:12px 0 2px;font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--dim)}
+  .chat-card{width:min(760px,100%);display:flex;flex-direction:column;max-height:90vh}
+  .chat-log{flex:1;min-height:200px;max-height:56vh;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;background:#0a0d13}
+  .msg{max-width:86%;padding:9px 12px;border:1px solid var(--line, #1c2230);border-radius:10px;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+  .msg.user{align-self:flex-end;background:#17233a;border-color:#243a5e}
+  .msg.agent{align-self:flex-start;background:#10141c}
+  .msg-role{font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim, #8b93a7);margin-bottom:4px}
+  .chat-compose{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line, #1c2230)}
+  .chat-compose textarea{flex:1;resize:vertical;min-height:48px}
   @media (max-width:980px){ main{grid-template-columns:1fr} }
 </style>
 </head>
@@ -372,6 +380,17 @@
   </section>
 </main>
 
+<div class="modal" id="chat-modal" hidden>
+  <div class="modal-card chat-card">
+    <div class="head"><h3 id="chat-title">Chat</h3><span class="tiny muted" id="chat-meta"></span><span class="spacer"></span><button class="ghost tiny" id="chat-clear" title="Clear this conversation">clear</button><button class="ghost" id="chat-close" title="Close">✕</button></div>
+    <div class="chat-log" id="chat-log"></div>
+    <div class="chat-compose">
+      <textarea id="chat-input" rows="2" placeholder="Message this agent… (Enter sends, Shift+Enter adds a line)" spellcheck="true"></textarea>
+      <button class="primary" id="chat-send">Send</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="modal" hidden>
   <div class="modal-card">
     <div class="head"><h3 id="modal-title">Edit</h3><span class="spacer"></span><button class="ghost" id="modal-close">✕</button></div>
@@ -531,6 +550,7 @@ function renderAgents() {
       </div>
       <div class="meta">${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''}${effortTag(a.effort)}${a.workspaceId ? ' · ' + esc(workspaceName(a.workspaceId)) : ''}</div>
       <div class="actions">
+        <button class="ghost tiny" data-agent-act="chat" title="Open this agent's chat">chat</button>
         <button class="ghost tiny" data-agent-act="edit">edit</button>
         <button class="ghost tiny danger" data-agent-act="delete">delete</button>
       </div>
@@ -740,6 +760,82 @@ async function refreshState() {
     $('vm-dot').className = 'dot off';
   }
 }
+
+/* ---------------------------------- chat --------------------------------- */
+
+let chatAgentId = null;
+let chatSending = false;
+
+async function openChat(agentId) {
+  const agent = (state?.agents || []).find((a) => a.id === agentId);
+  if (!agent) return;
+  chatAgentId = agentId;
+  $('chat-title').textContent = 'Chat · ' + agent.name;
+  $('chat-meta').textContent = agent.provider + (agent.model ? ' · ' + agent.model : '');
+  $('chat-modal').hidden = false;
+  $('chat-log').innerHTML = '<div class="tiny muted">loading…</div>';
+  try {
+    const res = await api('/api/agents/' + agentId + '/chat');
+    renderChat((res.chat && res.chat.messages) || []);
+  } catch (e) {
+    $('chat-log').innerHTML = '<div class="tiny muted">' + esc(e.message) + '</div>';
+  }
+  $('chat-input').focus();
+}
+
+function renderChat(messages) {
+  const log = $('chat-log');
+  log.innerHTML = messages.length ? messages.map((m) => {
+    const role = m.role === 'user' ? 'user' : 'agent';
+    return '<div class="msg ' + role + '"><div class="msg-role">' + role + '</div><div class="msg-text">' + esc(m.content) + '</div></div>';
+  }).join('') : '<div class="tiny muted">No messages yet. Say something.</div>';
+  log.scrollTop = log.scrollHeight;
+}
+
+async function sendChat() {
+  if (chatSending || !chatAgentId) return;
+  const input = $('chat-input');
+  const message = input.value.trim();
+  if (!message) return;
+  chatSending = true;
+  input.value = '';
+  const button = $('chat-send');
+  button.disabled = true;
+  button.textContent = 'Sending…';
+  try {
+    const res = await api('/api/agents/' + chatAgentId + '/chat', { method: 'POST', body: JSON.stringify({ message }) });
+    renderChat((res.chat && res.chat.messages) || []);
+  } catch (e) {
+    input.value = message; // give the text back so nothing is lost
+    toast(e.message);
+  } finally {
+    chatSending = false;
+    button.disabled = false;
+    button.textContent = 'Send';
+  }
+}
+
+async function clearChat() {
+  if (!chatAgentId || !confirm('Clear this conversation? The agent starts fresh; nothing else is deleted.')) return;
+  try {
+    await api('/api/agents/' + chatAgentId + '/chat', { method: 'DELETE' });
+    renderChat([]);
+    toast('Conversation cleared.');
+  } catch (e) { toast(e.message); }
+}
+
+function closeChat() {
+  $('chat-modal').hidden = true;
+  chatAgentId = null;
+}
+
+$('chat-close').addEventListener('click', closeChat);
+$('chat-clear').addEventListener('click', clearChat);
+$('chat-send').addEventListener('click', sendChat);
+$('chat-input').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendChat(); }
+});
+$('chat-modal').addEventListener('click', (event) => { if (event.target === $('chat-modal')) closeChat(); });
 
 async function refreshProviders() {
   try {
@@ -1758,7 +1854,8 @@ document.addEventListener('click', (event) => {
   const agentBtn = event.target.closest('[data-agent-act]');
   if (agentBtn) {
     const id = agentBtn.closest('.item').dataset.id;
-    if (agentBtn.dataset.agentAct === 'edit') openModal('agent', id);
+    if (agentBtn.dataset.agentAct === 'chat') openChat(id);
+    else if (agentBtn.dataset.agentAct === 'edit') openModal('agent', id);
     else if (agentBtn.dataset.agentAct === 'delete') {
       if (!confirm('Delete this agent? Its tasks must be deleted or reassigned first.')) return;
       api(`/api/agents/${id}`, { method: 'DELETE' }).then(refreshState).catch((e) => toast(e.message));
