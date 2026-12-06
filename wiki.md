@@ -85,6 +85,22 @@ Run statuses: `queued`, `running`, `waiting_approval`, `completed`, `failed`, `c
 `GET /api/state` returns `summarize(run)` entries (no full step payload); the full run comes from
 `GET /api/runs/:id`.
 
+### Agent profiles (`profiles.mjs`)
+
+`AGENT_PROFILES` is a static array of ready-made starting points (inbox organizer, game
+developer, sound engineer, data analyst, …). It is exposed as `profiles` in `GET /api/state` and
+at `GET /api/profiles`, and it is **never** written to the store. The dashboard's Agent profiles
+card renders it; **use** calls `openModal('agent', null, id)` and `renderAgentForm()` copies
+`name`, `instructions`, `scope`, `effort`, `contextTokens` and `maxSteps` into the New agent form.
+The modal states that nothing is created until Save, and saving goes through the normal
+`POST /api/agents` validation. There is no `profileId` field on the API, so a client cannot create
+agents implicitly.
+
+Each entry: `id`, `name`, `category`, `icon`, `summary`, `scope`, `effort`, `contextTokens`,
+`maxSteps`, `tags[]`, `starters[]`, `instructions`. `profileById()` and `PROFILE_CATEGORIES` are
+exports for reuse. Instructions are appended under "Agent instructions:" by `buildSystemPrompt`,
+so they describe method and must not restate scope rules.
+
 ### Agents, tasks, runs
 
 - `validAgent()` enforces name, provider, model (not for `codex`), http(s) `baseUrl`, scope,
@@ -198,9 +214,10 @@ started by `start.sh` and shares no state with the platform.
 | StarNet MCP | `node --test integrations/starnet/starnet-mcp/test.mjs` | hermetic | 10/10 |
 | Freebuff bridge | `node --test integrations/starnet/freebuff-bridge/test.mjs` | hermetic | 8/8 |
 
-The platform suite covers workspace confinement (including traversal and read-only context),
-approval gating for machine scope, run serialization and settings/default inheritance. Counts
-above are from the 2026-12-05 run; re-run rather than trusting them.
+The platform suite covers the profile catalog (listed, complete, creates no agents), workspace
+confinement (including traversal and read-only context), approval gating for machine scope, run
+serialization and settings/default inheritance. Counts above are from the 2026-12-06 run; re-run
+rather than trusting them.
 
 ## 7. Environment variables
 

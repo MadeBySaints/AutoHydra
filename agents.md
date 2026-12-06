@@ -108,8 +108,9 @@ writing into the user's real store. The tests already do this; follow their lead
 - Tasks inherit the agent's provider/model/effort; agentless tasks are the legacy VM path.
 - GUI tools (`open_url`, `click`, `type_text`, `key`, `screenshot`) always target the desktop
   VM, regardless of agent scope. Do not repurpose them for host work.
-- Never seed, auto-create or "activate" agents. The built-in profiles (when present) are a
-  catalog the user picks from; nothing is written to the store until they save an agent.
+- Never seed, auto-create or "activate" agents. The built-in catalog is
+  `autohydra-vm/platform/profiles.mjs`; it is read-only and only prefills the New agent form.
+  Nothing is written to the store until the user presses Save.
 
 ## R10 — Versions live in four places
 

@@ -69,6 +69,7 @@ Produces `autohydra-vm/desktop/dist/AutoHydra.exe` (portable) and
 | Task | Open |
 | --- | --- |
 | Add/change an API route or validation | `autohydra-vm/platform/server.mjs` |
+| Add or edit a built-in agent profile | `autohydra-vm/platform/profiles.mjs` |
 | Change agent prompts, tool loops, provider calls | `autohydra-vm/platform/operator.mjs`, `codex.mjs` |
 | Add or fix a connector | `autohydra-vm/platform/connectors.mjs` |
 | Workspace sandbox, path checks, host shell | `autohydra-vm/platform/workspaces.mjs` |
