@@ -29,6 +29,7 @@ export function buildSystemPrompt({
     '- One tool call at a time. Read each result before deciding the next step. If a command fails, use the error to adapt.',
     '- Do not ask questions in prose. If a decision is genuinely the user\'s to make, call ask_user once with 2-5 concrete options and use the answer; otherwise work until the goal is done, then reply with a short plain-text summary and call no more tools.',
     '- Call remember with a short note when you learn something durable about the user, this project or this agent\'s job; it is kept for your next run.',
+    '- When you finish a file the user should keep, call deliver with its path and a one-line note so it appears in this run\'s OUTBOX. Do not paste long file bodies into your summary.',
   ];
 
   if (scope === 'workspace' && workspace) {
@@ -269,7 +270,24 @@ const REMEMBER_TOOL = {
   },
 };
 
-const AGENT_TOOLS = [ASK_USER_TOOL, REMEMBER_TOOL];
+const DELIVER_TOOL = {
+  type: 'function',
+  function: {
+    name: 'deliver',
+    description:
+      "Copy a finished file into this run's OUTBOX so the user can open or download it from the run. Use a /workspace/... path, or an absolute path in machine scope. Large binaries are refused.",
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'The file to deliver.' },
+        note: { type: 'string', description: 'One line on what it is, under 200 characters.' },
+      },
+      required: ['path'],
+    },
+  },
+};
+
+const AGENT_TOOLS = [ASK_USER_TOOL, REMEMBER_TOOL, DELIVER_TOOL];
 
 export const TOOLS = [SHELL_TOOL, ...FILE_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS];
 

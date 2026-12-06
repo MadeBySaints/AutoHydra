@@ -25,7 +25,10 @@ import {
   LOCAL_DEFAULT_MODEL,
   ANTHROPIC_BASE,
   ANTHROPIC_DEFAULT_MODEL,
+  OPENROUTER_BASE,
+  OPENROUTER_DEFAULT_MODEL,
   anthropicKey,
+  openRouterKey,
   listModels,
   providerStatus,
 } from './providers.mjs';
@@ -46,6 +49,7 @@ const VM_API = (process.env.VM_API_URL || 'http://127.0.0.1:8790').replace(/\/$/
 const DEFAULT_WORKSPACES = process.env.PLATFORM_WORKSPACES_ROOT || path.join(ROOT, 'workspaces');
 const APPROVAL_TIMEOUT_MS = Math.max(30000, Number(process.env.PLATFORM_APPROVAL_TIMEOUT_MS) || 600000);
 const EFFORTS = ['auto', 'low', 'medium', 'high'];
+const DELIVER_MAX_BYTES = 25 * 1024 * 1024;
 
 const store = createStore(DATA);
 const runsDir = path.join(DATA, 'runs');
@@ -179,6 +183,30 @@ async function chatCompletion(agent, messages) {
   const system = chatSystemPrompt(agent);
   const history = messages.map(({ role, content }) => ({ role, content }));
 
+  if (agent.provider === 'openrouter') {
+    const { key } = openRouterKey(store);
+    if (!key) throw Object.assign(new Error('No OpenRouter key saved yet. Add one under Models, then try again.'), { status: 400 });
+    const base = String(agent.baseUrl || OPENROUTER_BASE).replace(/\/$/, '');
+    const res = await fetch(base + '/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'system', content: system }, ...history],
+        temperature: 0.4,
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(180000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error((json && json.error && json.error.message) || 'OpenRouter returned ' + res.status + '.'), { status: 502 });
+    const choice = (json.choices && json.choices[0] && json.choices[0].message) || {};
+    return {
+      text: String(choice.content || '').trim() || '(no text returned)',
+      usage: { input: Number(json.usage && json.usage.prompt_tokens) || 0, output: Number(json.usage && json.usage.completion_tokens) || 0 },
+    };
+  }
+
   if (agent.provider === 'anthropic') {
     const { key } = anthropicKey(store);
     if (!key) throw Object.assign(new Error('No Claude API key saved yet. Add one under Models, then try again.'), { status: 400 });
@@ -249,6 +277,7 @@ const docker = createDockerManager({
 function secretValues() {
   return [
     process.env.ANTHROPIC_API_KEY,
+    process.env.OPENROUTER_API_KEY,
     ...Object.values(store.secrets || {}),
     ...connectors.secretValues(),
   ].filter((value) => typeof value === 'string' && value.length >= 8);
@@ -382,7 +411,10 @@ function resolveConfig(task) {
     ? store.data.settings.defaultModel
     : PROVIDERS[provider].defaultModel;
   const model = agent?.model || task.model || (provider === 'codex' ? '' : fallbackModel);
-  const baseUrl = agent?.baseUrl || task.baseUrl || (provider === 'anthropic' ? ANTHROPIC_BASE : provider === 'local' ? LOCAL_BASE : '');
+  const baseUrl = agent?.baseUrl || task.baseUrl
+    || (provider === 'anthropic' ? ANTHROPIC_BASE
+      : provider === 'openrouter' ? OPENROUTER_BASE
+        : provider === 'local' ? LOCAL_BASE : '');
   const scope = agent ? agent.scope : 'vm';
   const workspace = agent?.workspaceId ? workspaceById(agent.workspaceId) : null;
   if (agent && agent.scope === 'workspace' && !workspace) {
@@ -660,6 +692,43 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           return { ok: true, saved: true, memoryChars: agent.memory.length };
         }
 
+        case 'deliver': {
+          const target = String(args.path || '').trim();
+          if (!target) return { ok: false, error: '`path` is required.' };
+          const virtual = isVirtualPath(target);
+          if (!virtual && cfg.scope !== 'machine') {
+            return { ok: false, error: 'deliver needs a /workspace/... path, or an absolute host path in machine scope.' };
+          }
+          if (!virtual) assertNotSecrets(target);
+          const resolved = WS.resolveToolPath(cfg.workspace, target, { allowAbsolute: cfg.scope === 'machine' });
+          const stat = await fs.promises.stat(resolved.hostPath);
+          if (!stat.isFile()) return { ok: false, error: 'That is not a file.' };
+          if (stat.size > DELIVER_MAX_BYTES) {
+            return { ok: false, error: `File is too large to deliver (${stat.size} bytes, max ${DELIVER_MAX_BYTES}).` };
+          }
+          const base = path.basename(resolved.hostPath).replace(/[^\w.-]+/g, '_').slice(-120) || 'deliverable';
+          if (!Array.isArray(run.outbox)) run.outbox = [];
+          const taken = new Set(run.outbox.map((entry) => entry.file));
+          let file = base;
+          for (let n = 2; taken.has(file); n += 1) {
+            const ext = path.extname(base);
+            file = `${base.slice(0, base.length - ext.length)}-${n}${ext}`;
+          }
+          const outDir = path.join(runDir, 'outbox');
+          fs.mkdirSync(outDir, { recursive: true });
+          await fs.promises.copyFile(resolved.hostPath, path.join(outDir, file));
+          run.outbox.push({
+            file,
+            name: base,
+            source: resolved.virtual || resolved.hostPath,
+            note: String(args.note || '').replace(/\s+/g, ' ').slice(0, 200),
+            bytes: stat.size,
+            at: now(),
+          });
+          store.save();
+          return { ok: true, delivered: file, bytes: stat.size, url: `/api/files/${run.id}/outbox/${file}` };
+        }
+
         case 'screenshot': {
           const shot = await vm.screenshot(Number(args.width) || 900);
           if (!shot.ok) return { ok: false, error: 'Screenshot failed.' };
@@ -700,6 +769,7 @@ function summarize(run) {
     startedAt: run.startedAt,
     endedAt: run.endedAt,
     stepCount: run.steps.length,
+    outboxCount: Array.isArray(run.outbox) ? run.outbox.length : 0,
     lastStep: run.steps.length ? run.steps[run.steps.length - 1] : null,
     pendingApproval: run.pendingApproval || null,
     pendingQuestion: run.pendingQuestion || null,
@@ -754,6 +824,7 @@ function startRun(task, trigger = 'manual') {
     startedAt: null,
     endedAt: null,
     steps: [],
+    outbox: [],
     usage: null,
     output: null,
     error: null,
@@ -827,9 +898,14 @@ function launchRun(run, task, cfg) {
         run.output = result.output;
         run.usage = result.usage;
       } else {
-        const { key } = anthropicKey(store);
-        if (cfg.provider === 'anthropic' && !key) {
+        const anthropicApiKey = anthropicKey(store).key;
+        const openRouterApiKey = openRouterKey(store).key;
+        const key = cfg.provider === 'openrouter' ? openRouterApiKey : anthropicApiKey;
+        if (cfg.provider === 'anthropic' && !anthropicApiKey) {
           throw new Error('No Claude API key saved. Add one under Models → Claude.');
+        }
+        if (cfg.provider === 'openrouter' && !openRouterApiKey) {
+          throw new Error('No OpenRouter key saved. Add one under Models → OpenRouter.');
         }
         const result = await runAgent({
           provider: cfg.provider,
@@ -945,6 +1021,21 @@ if (!process.env.PLATFORM_DISABLE_SCHEDULER) {
 
 /* -------------------------------- helpers -------------------------------- */
 
+const OUTBOX_TYPES = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.svg': 'image/svg+xml', '.pdf': 'application/pdf',
+  '.json': 'application/json; charset=utf-8', '.csv': 'text/csv; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.ts': 'text/plain; charset=utf-8', '.log': 'text/plain; charset=utf-8',
+  '.zip': 'application/zip',
+};
+
+function outboxType(file) {
+  return OUTBOX_TYPES[path.extname(String(file || '')).toLowerCase()] || 'application/octet-stream';
+}
+
 function sendJson(res, status, value) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(JSON.stringify(value, null, 2));
@@ -1015,6 +1106,7 @@ function providerPayload(status) {
     defaults: {
       local: { model: LOCAL_DEFAULT_MODEL, baseUrl: LOCAL_BASE, contextTokens: 32768 },
       anthropic: { model: ANTHROPIC_DEFAULT_MODEL, baseUrl: ANTHROPIC_BASE },
+      openrouter: { model: OPENROUTER_DEFAULT_MODEL, baseUrl: OPENROUTER_BASE, contextTokens: 32768 },
       codex: { model: '' },
     },
     efforts: EFFORTS,
@@ -1116,6 +1208,7 @@ async function handle(req, res) {
       defaults: {
         local: LOCAL_DEFAULT_MODEL,
         anthropic: ANTHROPIC_DEFAULT_MODEL,
+        openrouter: OPENROUTER_DEFAULT_MODEL,
         contextTokens: 32768,
       },
       efforts: EFFORTS,
@@ -1236,6 +1329,17 @@ async function handle(req, res) {
     } catch (e) {
       return sendJson(res, 502, { ok: false, error: e.message });
     }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/providers/openrouter') {
+    const body = await readJson(req);
+    const key = String(body.key ?? '').trim();
+    if (key) store.secrets.openrouterKey = key;
+    else delete store.secrets.openrouterKey;
+    store.saveSecrets();
+    statusCache = { at: 0, value: null };
+    sendJson(res, 200, { ok: true, hasKey: !!openRouterKey(store).key, source: openRouterKey(store).source });
+    return;
   }
 
   if (req.method === 'POST' && pathname === '/api/providers/anthropic') {
@@ -1625,6 +1729,22 @@ async function handle(req, res) {
     const settled = settleQuestion(run.id, answer.slice(0, 4000));
     if (!settled) return sendJson(res, 409, { ok: false, error: 'That question was already answered.' });
     return sendJson(res, 200, { ok: true, answered: true });
+  }
+
+  const outboxFile = pathname.match(/^\/api\/files\/([^/]+)\/outbox\/([^/]+)$/);
+  if (req.method === 'GET' && outboxFile) {
+    const [, runId, file] = outboxFile;
+    const run = runById(runId);
+    const entry = run && Array.isArray(run.outbox) ? run.outbox.find((item) => item.file === file) : null;
+    if (!entry) return sendJson(res, 404, { ok: false, error: 'File not found.' });
+    const full = path.join(runsDir, runId, 'outbox', entry.file);
+    if (!fs.existsSync(full)) return sendJson(res, 404, { ok: false, error: 'File not found.' });
+    res.writeHead(200, {
+      'content-type': outboxType(entry.file),
+      'content-disposition': `attachment; filename="${String(entry.name || entry.file).replace(/"/g, '')}"`,
+      'cache-control': 'no-store',
+    });
+    return res.end(fs.readFileSync(full));
   }
 
   const fileMatch = pathname.match(/^\/api\/files\/([^/]+)\/([^/]+)$/);

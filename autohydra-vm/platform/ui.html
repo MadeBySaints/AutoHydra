@@ -118,6 +118,12 @@
   .approval .head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
   .approval pre{margin:6px 0;background:#120f08;border:1px solid #4a3d1c;border-radius:7px;padding:8px 10px;white-space:pre-wrap;word-break:break-word;color:#ffe0a3;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:180px;overflow:auto}
   .approval .actions{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+  .outbox{border:1px solid #2d3f63;background:#0f1727;border-radius:10px;padding:12px;margin:12px 0}
+  .outbox .head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .outbox .ob-row{display:flex;align-items:baseline;gap:10px;padding:5px 0;border-top:1px solid #1b2537;flex-wrap:wrap}
+  .outbox .ob-row:first-of-type{border-top:0}
+  .outbox a{color:#9db8ff;text-decoration:none;overflow-wrap:anywhere}
+  .outbox a:hover{text-decoration:underline}
   .muted{color:var(--muted)} .tiny{font-size:11px}
   .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#241418;border:1px solid #4a2a31;color:#ffc9c9;padding:9px 14px;border-radius:9px;max-width:70vw;opacity:0;pointer-events:none;transition:opacity .18s;z-index:80}
   .toast.show{opacity:1}
@@ -225,6 +231,7 @@
               <select id="f-provider">
                 <option value="local">Local LLM</option>
                 <option value="anthropic">Claude</option>
+                <option value="openrouter">OpenRouter</option>
                 <option value="codex">Codex</option>
               </select>
             </div>
@@ -447,6 +454,7 @@ let advisorCtxTouched = false;
 let optionsDirty = false;
 let selected = null;
 let detail = null;
+let answerDraft = { id: '', text: '' };
 let toastTimer = null;
 let modalKind = null;
 let modalId = null;
@@ -483,7 +491,9 @@ const noModelsText = (route) => route === 'codex'
   ? 'Codex uses its own configured model.'
   : route === 'anthropic'
     ? 'No Claude models loaded yet. Add a key or press Refresh models.'
-    : 'No models detected. Is Ollama running? Press Refresh models.';
+    : route === 'openrouter'
+      ? 'No OpenRouter models loaded yet. Add a key or press Refresh models.'
+      : 'No models detected. Is Ollama running? Press Refresh models.';
 
 function modelChips(models, selected = '') {
   return models.map((m) => `<button type="button" class="model-chip${m === selected ? ' active' : ''}" data-pick-model="${esc(m)}" title="Use ${esc(m)}">${esc(m)}</button>`).join('');
@@ -627,6 +637,7 @@ function renderProviders() {
   const d = providers.defaults || {};
   const local = p.local || {};
   const anthropic = p.anthropic || {};
+  const openrouter = p.openrouter || {};
   const codex = p.codex || {};
 
   el.innerHTML = `
@@ -642,6 +653,14 @@ function renderProviders() {
       <div class="inline">
         <input id="claude-key" type="password" placeholder="${anthropic.hasKey ? 'replace API key…' : 'sk-ant-…'}" autocomplete="off" />
         <button data-act="save-claude-key">Save</button>
+      </div>
+    </div>
+    <div class="provider">
+      <div class="prow"><span class="dot ${openrouter.hasKey ? 'on' : 'off'}"></span><span class="pname">OpenRouter</span><span class="pmeta">your own key</span><span class="spacer"></span><button class="ghost tiny" data-test="openrouter">test</button></div>
+      <div class="pmeta">${openrouter.hasKey ? `key saved${openrouter.keySource === 'env' ? ' (env)' : ''} · ${(openrouter.models || []).length} models · default ${esc(d.openrouter?.model || '')}` : 'no key yet — paste one below'}</div>
+      <div class="inline">
+        <input id="openrouter-key" type="password" placeholder="${openrouter.hasKey ? 'replace key…' : 'sk-or-v1-…'}" autocomplete="off" />
+        <button data-act="save-openrouter-key">Save</button>
       </div>
     </div>
     <div class="provider">
@@ -721,12 +740,32 @@ function questionBlock(run) {
   </div>`;
 }
 
+function fmtBytes(bytes) {
+  const value = Number(bytes) || 0;
+  if (value < 1024) return value + ' B';
+  if (value < 1024 * 1024) return (value / 1024).toFixed(1) + ' KB';
+  return (value / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function outboxBlock(run) {
+  const files = run.outbox || [];
+  if (!files.length) return '';
+  return `<div class="outbox">
+    <div class="head"><strong>OUTBOX</strong><span class="spacer"></span><span class="tiny muted">${files.length} file${files.length === 1 ? '' : 's'} delivered</span></div>
+    ${files.map((file) => `<div class="ob-row">
+      <a href="/api/files/${esc(run.id)}/outbox/${esc(file.file)}" download="${esc(file.name)}">${esc(file.name)}</a>
+      <span class="tiny muted">${fmtBytes(file.bytes)}${file.note ? ' · ' + esc(file.note) : ''}</span>
+    </div>`).join('')}
+  </div>`;
+}
+
 async function answerRun(answer) {
   if (!selected) return;
   const text = String(answer || '').trim();
   if (!text) { toast('Type an answer first.'); return; }
   try {
     await api(`/api/runs/${selected}/answer`, { method: 'POST', body: JSON.stringify({ answer: text }) });
+    answerDraft = { id: '', text: '' };
     toast('Answer sent.');
     await refreshDetail();
   } catch (e) { toast(e.message); }
@@ -737,6 +776,10 @@ function renderDetail() {
   if (!selected || !detail) { card.hidden = true; return; }
   const run = detail.run || {};
   card.hidden = false;
+  // The run is polled every 1.5 s and this card is rebuilt each time, so the
+  // answer box keeps its draft and caret instead of being wiped mid-sentence.
+  const previousAnswer = $('answer-text');
+  const keepAnswerFocus = !!previousAnswer && document.activeElement === previousAnswer;
   const steps = (run.steps || []).map((s) => renderStep(s, run.id)).join('');
   const usage = run.usage ? `<div class="usage"><span>${run.usage.prompt_tokens || 0} in</span><span>${run.usage.completion_tokens || 0} out</span></div>` : '';
   const scope = run.scope ? `<span class="badge ${esc(run.scope)}">${esc(run.scope)}</span>` : '';
@@ -754,6 +797,7 @@ function renderDetail() {
     ${run.status === 'queued' ? '<div class="hint">Queued — it will start when the VRAM guard is free.</div>' : ''}
     ${approvalBlock(run)}
     ${questionBlock(run)}
+    ${outboxBlock(run)}
     ${usage}
     ${run.error ? `<div class="step error"><div class="ico">!</div><div><div class="stitle">failed</div><pre>${esc(run.error)}</pre></div></div>` : ''}
     ${steps || '<div class="empty">waiting for the first step…</div>'}
@@ -775,7 +819,15 @@ function renderDetail() {
   if (answerSend) answerSend.onclick = () => answerRun($('answer-text')?.value || '');
   const answerText = $('answer-text');
   if (answerText) {
+    const questionId = run.pendingQuestion?.id || '';
+    if (answerDraft.id === questionId && answerDraft.text) answerText.value = answerDraft.text;
+    answerText.oninput = () => { answerDraft = { id: questionId, text: answerText.value }; };
     answerText.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); answerRun(answerText.value); } };
+    if (keepAnswerFocus) {
+      answerText.focus();
+      const end = answerText.value.length;
+      try { answerText.setSelectionRange(end, end); } catch { /* not a text input */ }
+    }
   }
 }
 
@@ -949,7 +1001,7 @@ function applyProviderDefaults() {
 /* ------------------------------- options -------------------------------- */
 
 function routeLabel(route) {
-  return { local: 'Local LLM', anthropic: 'Claude', codex: 'Codex' }[route] || route;
+  return { local: 'Local LLM', anthropic: 'Claude', openrouter: 'OpenRouter', codex: 'Codex' }[route] || route;
 }
 
 function syncOptionsModels(fillDefault = false) {
@@ -968,6 +1020,7 @@ function syncOptionsModels(fillDefault = false) {
   const notes = {
     local: 'Ollama on this machine. Effort is sent as an Ollama thinking level; model suggestions come from the running Ollama server.',
     anthropic: 'Claude through the Anthropic API. Effort is sent as output_config.effort; the API key is under Models below.',
+    openrouter: 'Any OpenRouter model through your own key. Effort is sent as reasoning_effort when the model accepts it; the key is under Models below.',
     codex: 'The installed Codex CLI. Model is optional; leave it blank to use the CLI’s configured model. Effort becomes model_reasoning_effort.',
   };
   $('o-note').textContent = notes[route] || '';
@@ -1648,6 +1701,7 @@ function renderAgentForm(id) {
         <select id="a-provider">
           <option value="local">Local LLM</option>
           <option value="anthropic">Claude</option>
+          <option value="openrouter">OpenRouter</option>
           <option value="codex">Codex</option>
         </select>
       </div>
@@ -1865,6 +1919,17 @@ async function providerAction(event) {
         : `${res.count} model${res.count === 1 ? '' : 's'} found`);
       await refreshProviders();
     } catch (e) { toast(e.message); } finally { test.disabled = false; }
+    return;
+  }
+  const orSave = event.target.closest('button[data-act="save-openrouter-key"]');
+  if (orSave) {
+    const input = $('openrouter-key');
+    try {
+      await api('/api/providers/openrouter', { method: 'POST', body: JSON.stringify({ key: input.value.trim() }) });
+      input.value = '';
+      toast('OpenRouter key saved.');
+      await refreshProviders();
+    } catch (e) { toast(e.message); }
     return;
   }
   const save = event.target.closest('button[data-act="save-claude-key"]');
