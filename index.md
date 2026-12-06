@@ -20,7 +20,7 @@ services bind to loopback only and have no authentication.
 | Path | What it is | Active? |
 | --- | --- | --- |
 | `autohydra-vm/` | Everything that ships: container, control API, MCP server, platform, tests, Electron shell | yes |
-| `autohydra-vm/platform/` | Control plane on 8791 — agents (persisted chat, memory, daily token budget), workspaces, tasks, runs with briefs/approvals, connectors, host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
+| `autohydra-vm/platform/` | Control plane on 8791 — agents (persisted chat, memory, daily token budget), workspaces, tasks, runs with briefs/approvals/OUTBOX, connectors, provider routes (local, Claude, OpenRouter BYO key, Codex), host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
 | `autohydra-vm/server/` | VM control API on 8790 — `docker exec` wrappers, screenshots, viewer page | yes |
 | `autohydra-vm/mcp/` | MCP server exposing `vm_*` tools; thin client of the 8790 API | yes |
 | `autohydra-vm/desktop/` | Electron shell, packaging config, shortcuts, `build/icon.ico` + `icon.png`; `dist/` holds the built exe + installer | yes |
@@ -72,6 +72,8 @@ Produces `autohydra-vm/desktop/dist/AutoHydra.exe` (portable) and
 | Per-agent chat (`/api/agents/:id/chat`, store `chats`, window `#chat-modal`) | `autohydra-vm/platform/server.mjs` chat helpers + `ui.html` `openChat()` |
 | Add or edit a built-in agent profile | `autohydra-vm/platform/profiles.mjs` |
 | Change agent prompts, tool loops, provider calls | `autohydra-vm/platform/operator.mjs`, `codex.mjs` |
+| Provider routes, keys, model lists (including OpenRouter) | `autohydra-vm/platform/providers.mjs` + `/api/providers*` in `server.mjs` |
+| OUTBOX delivery and run file downloads | `server.mjs` `case 'deliver'` + `/api/files/:runId/outbox`, `ui.html` `outboxBlock()` |
 | Add or fix a connector | `autohydra-vm/platform/connectors.mjs` |
 | Workspace sandbox, path checks, host shell | `autohydra-vm/platform/workspaces.mjs` |
 | Ollama models, context, VRAM advice, Ollama launch/stop/install | `autohydra-vm/platform/ollama.mjs` |

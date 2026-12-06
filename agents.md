@@ -105,6 +105,10 @@ writing into the user's real store. The tests already do this; follow their lead
 
 ## R9 — Respect the agent/task model
 
+Routes are `local`, `anthropic`, `openrouter` and `codex`. `openrouter` is bring-your-own: its key
+lives in `OPENROUTER_API_KEY` or `secrets.json` (`POST /api/providers/openrouter`) and must never be
+logged, echoed or defaulted to a shared key.
+
 - An agent is `name + instructions + provider + model + scope (+ workspaceId)`. Workspace scope
   **requires** a workspace; both scopes require a model unless the provider is `codex`.
 - Instructions are capped at 12,000 characters, `contextTokens` 4096–131072, `maxSteps` 1–40.
@@ -115,6 +119,9 @@ writing into the user's real store. The tests already do this; follow their lead
 - An agent has `memory` (≤8000 chars, injected into every run's system prompt, appended by the
   `remember` tool) and `dailyTokens` (0 = no cap, enforced in `startRun()` with HTTP 429). Both are
   agent state: never edit them from a connector or a chat reply.
+- `deliver` is the only way a file leaves a run. It copies one host-reachable file into
+  `runs/<runId>/outbox/` (25 MB cap) and lists it on `run.outbox`; `/api/files/:runId/outbox/:file`
+  serves only names the run lists. Never widen that route to arbitrary paths or directories.
 - `ask_user` is the only way an agent may ask a question. It pauses the run as `awaiting_input` and
   is settled by `POST /api/runs/:id/answer`; never add a second question mechanism, and never let a
   run block without a timeout (the approval timeout is reused).
@@ -177,7 +184,7 @@ Bump all of them together, or the app and the MCP handshake disagree:
 ## R13 — Tests and the smoke run
 
 - `node --test autohydra-vm/platform/test.mjs` is hermetic: fake VM, fake OpenAI-compatible model,
-  fake Claude. Safe to run any time; last known result 12/12.
+  fake Claude, fake OpenRouter. Safe to run any time; last known result 13/13.
 - `node autohydra-vm/smoke.mjs` is **live**: it clicks, types, opens Chromium in the VM and writes
   screenshots to `%TEMP%`. Run it only against a VM you are allowed to disturb.
 - StarNet suites are separate: `integrations/starnet/starnet-mcp/test.mjs` and
