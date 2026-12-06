@@ -326,7 +326,7 @@
   <section class="card">
     <h2>Add a connection</h2>
     <div class="body">
-      <div class="hint">Bring your own key, token, app password or OAuth app. Credentials are encrypted on this computer and offered to agents as read-only tools. Nothing is sent anywhere except the service you connect.</div>
+      <div class="hint">Bring your own key, token or OAuth app. Credentials are encrypted on this computer and offered to agents as read-only tools. Nothing is sent anywhere except the service you connect.</div>
       <div class="row">
         <div class="field"><label for="c-type">Connector</label><select id="c-type"></select></div>
         <div class="field"><label for="c-name">Name</label><input id="c-name" placeholder="e.g. Work GitHub" autocomplete="off" /></div>
@@ -349,7 +349,7 @@
     <div class="body">
       <div class="provider"><div class="prow"><span class="pname">Read-only tools</span></div><div class="pmeta">Each connection adds a small tool set to workspace and machine agents. Tools only read: list, search and read. There are no send, write or delete tools.</div></div>
       <div class="provider"><div class="prow"><span class="pname">MCP servers</span></div><div class="pmeta">An MCP connection discovers tools from the server you configure. MCP tools can act outside read-only bounds, so every MCP call pauses for approval.</div></div>
-      <div class="provider"><div class="prow"><span class="pname">OAuth apps</span></div><div class="pmeta">Drive and OneDrive use your own OAuth client and a loopback callback (port 53682). Tokens stay in the encrypted vault; AutoHydra ships no shared client secret.</div></div>
+      <div class="provider"><div class="prow"><span class="pname">OAuth apps</span></div><div class="pmeta">Gmail, Drive and OneDrive use your own OAuth client and a loopback callback (port 53682). Tokens stay in the encrypted vault; AutoHydra ships no shared client secret.</div></div>
     </div>
   </section>
 </main>

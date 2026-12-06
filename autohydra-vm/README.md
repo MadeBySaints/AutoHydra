@@ -210,7 +210,7 @@ owner-only permissions. Secrets are never returned by the API and are redacted f
 | Linear | personal API key | list/search issues, read issue, list projects |
 | Jira + Confluence | site URL + email + API token | JQL search, read issue, list projects, Confluence search/read |
 | Notion | internal integration token | search, read page, query database |
-| Gmail | address + app password (IMAP) | list messages, read message |
+| Gmail | your own Google OAuth client | search/list messages, read message |
 | Google Calendar | secret iCal address | list upcoming events, search events |
 | RSS / Atom | feed URL | list items, search items |
 | Postgres | connection string | read-only SQL, list tables (runs in a read-only transaction) |
@@ -222,16 +222,19 @@ Every built-in connector is read-only: there are no send, write or delete tools.
 act outside that boundary, so each MCP tool call pauses for Approve/Deny unless you approve all
 for the run. Connections apply to local and Claude runs (Codex has its own MCP support).
 
-**OAuth setup.** Google Drive needs a Google Cloud project with the Drive API enabled and an
-OAuth client of type *Desktop app*; paste its client ID and secret. OneDrive needs an Entra app
+**OAuth setup.** Gmail and Google Drive need a Google Cloud project with the Gmail API (or Drive
+API) enabled and an OAuth client of type *Desktop app*; paste its client ID and secret. OneDrive needs an Entra app
 registration with a *Mobile and desktop applications* redirect URI
 `http://localhost:53682/callback` and delegated `Files.Read` permission; paste the client ID
 (and a secret only if the app requires one). Press **authorize**; sign-in happens in your
 browser and the loopback callback stores the refresh token encrypted. AutoHydra ships no
 OAuth client of its own.
 
-**Gmail** uses IMAP with a 16-character app password (2-Step Verification required; IMAP must be
-enabled in Gmail). Advanced Protection and some Workspace tenants block app passwords.
+**Gmail** uses the Gmail API with the `gmail.readonly` scope, so there is no app password to
+create and IMAP does not need to be enabled. The connection can search with Gmail syntax
+(`from:`, `has:attachment`, `newer_than:` …) and read messages; it cannot send, label or delete.
+Refresh tokens from a Google *testing* app still expire after 7 days, so publish the OAuth app
+for long-lived use.
 
 **MCP** connections run the command you provide over stdio inside the platform process (on
 Windows through `cmd.exe` for `npx`/`.cmd` shims). The environment field is where vendor tokens
@@ -344,6 +347,7 @@ node --test autohydra-vm/platform/test.mjs
   it runs. Treat the Windows account as the trust boundary. OAuth refresh tokens inherit the
   provider's own limits: Google testing apps expire refresh tokens after 7 days and cap
   unverified apps at 100 users, so publish/verify the OAuth app for long-lived use.
-- Gmail app passwords are account-wide and only as safe as the Windows account. Revoke them in
-  Google Account settings when a connection is no longer needed. Drive access is read-only but
-  covers everything the Google account can see in Drive, including shared files.
+- Gmail access is read-only (`gmail.readonly`) but covers the whole mailbox the account can see,
+  including labels and attachments; revoke it at <https://myaccount.google.com/permissions>.
+  Drive access is read-only but covers everything the Google account can see in Drive, including
+  shared files.
