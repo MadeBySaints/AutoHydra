@@ -20,7 +20,7 @@ services bind to loopback only and have no authentication.
 | Path | What it is | Active? |
 | --- | --- | --- |
 | `autohydra-vm/` | Everything that ships: container, control API, MCP server, platform, tests, Electron shell | yes |
-| `autohydra-vm/platform/` | Control plane on 8791 — agents (each with its own persisted chat), workspaces, tasks, runs, connectors, host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
+| `autohydra-vm/platform/` | Control plane on 8791 — agents (persisted chat, memory, daily token budget), workspaces, tasks, runs with briefs/approvals, connectors, host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
 | `autohydra-vm/server/` | VM control API on 8790 — `docker exec` wrappers, screenshots, viewer page | yes |
 | `autohydra-vm/mcp/` | MCP server exposing `vm_*` tools; thin client of the 8790 API | yes |
 | `autohydra-vm/desktop/` | Electron shell, packaging config, shortcuts, `build/icon.ico` + `icon.png`; `dist/` holds the built exe + installer | yes |

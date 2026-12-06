@@ -118,6 +118,18 @@ so they describe method and must not restate scope rules.
 - Approvals: machine-scope shell, writes outside `/workspace`, `replace_in_file` and every MCP
   tool call pause the run with `pendingApproval`; `POST /api/runs/:id/approval {approve, all}`
   settles it. Default timeout 600 s (`PLATFORM_APPROVAL_TIMEOUT_MS`, floor 30 s).
+- Briefs: `ask_user` pauses the run with status `awaiting_input` and `pendingQuestion {id,
+  question, options, allowFreeText}`; `POST /api/runs/:id/answer {answer}` settles it and the text
+  comes back as the tool result. Same timeout as approvals; an unanswered brief resolves as
+  `{ok:false, answered:false}` so the loop adapts instead of stalling. Deleting the agent or
+  cancelling/finishing the run settles it with an empty answer.
+- Memory: an agent carries `memory` (max 8000 chars), returned by `resolveConfig()` and injected
+  into the system prompt as "Your memory from earlier runs". The `remember` tool appends one dated
+  line, capped, and saves; it fails on an agentless (legacy VM) run.
+- Budget: `agent.dailyTokens` (0 = no cap) is compared against `agentTokensToday()` — the sum of
+  `usage.total_tokens` of that agent's runs started today — inside `startRun()`. At or above the
+  cap the run is refused with HTTP 429 and never created. `/api/state` adds `spendTokensToday` to
+  each agent so the card can show `today N / cap`.
 - Deleting an entity is refused with 409 while another entity or an active run references it
   (agent ← task, workspace ← agent/run).
 
@@ -137,7 +149,9 @@ agent drops its chat.
 ### Executor tools (`server.mjs`)
 
 `shell`, `list_files`, `read_file`, `write_file`, `replace_in_file`, `open_url`, `click`,
-`type_text`, `key`, `wait`, `screenshot` — plus connector tools injected per run.
+`type_text`, `key`, `wait`, `screenshot`, `ask_user`, `remember` — plus connector tools injected
+per run. `ask_user` and `remember` are defined in `operator.mjs` (`AGENT_TOOLS`) and handled in
+`makeExecutor()`; the first pauses the run, the second writes the agent's memory.
 
 | Scope | `shell` runs | Paths | Approval |
 | --- | --- | --- | --- |
@@ -231,8 +245,10 @@ single "Codex default" option, and it is the modal's only model control (the Opt
 `openModal('agent', null, id)`. Nothing is written until Save. Each agent card also has a **chat**
 button (`openChat()`) that opens `#chat-modal`, a dedicated window for that agent's persisted
 conversation: bubbles render through `renderChat()`, Enter sends (`sendChat()`), Shift+Enter adds a
-line, and **clear** calls `DELETE /api/agents/:id/chat`. Native additions belong in this file, using
-its existing helpers.
+line, and **clear** calls `DELETE /api/agents/:id/chat`. The agent modal also carries the **Memory**
+textarea and **Daily tokens** cap; a card with a cap shows `today N / cap`. A run waiting on a brief
+renders `questionBlock()` — option buttons plus a free-text box — and both call `answerRun()`, which
+posts to `/api/runs/:id/answer`. Native additions belong in this file, using its existing helpers.
 
 ## 4. Desktop shell — `autohydra-vm/desktop/`
 

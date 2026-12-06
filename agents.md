@@ -112,6 +112,12 @@ writing into the user's real store. The tests already do this; follow their lead
 - Chat is per agent and is talk only: `GET|POST|DELETE /api/agents/:id/chat` keeps one conversation
   per agent in `store.data.chats` (last 40 messages) and attaches **no tools**, so chat can never
   act on the machine. Do not route chat through `startRun()` or give it the run tool set.
+- An agent has `memory` (≤8000 chars, injected into every run's system prompt, appended by the
+  `remember` tool) and `dailyTokens` (0 = no cap, enforced in `startRun()` with HTTP 429). Both are
+  agent state: never edit them from a connector or a chat reply.
+- `ask_user` is the only way an agent may ask a question. It pauses the run as `awaiting_input` and
+  is settled by `POST /api/runs/:id/answer`; never add a second question mechanism, and never let a
+  run block without a timeout (the approval timeout is reused).
 - GUI tools (`open_url`, `click`, `type_text`, `key`, `screenshot`) always target the desktop
   VM, regardless of agent scope. Do not repurpose them for host work.
 - Never seed, auto-create or "activate" agents. The built-in catalog is
