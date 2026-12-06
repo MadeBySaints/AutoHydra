@@ -410,6 +410,20 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
   const base = `http://127.0.0.1:${platformPort}`;
   await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
 
+  // Agent profiles are a catalog: exposed for the picker, never created on boot.
+  const bootState = (await fetchJson(`${base}/api/state`)).json;
+  assert.ok(Array.isArray(bootState.profiles) && bootState.profiles.length >= 10, 'profiles are listed');
+  for (const profile of bootState.profiles) {
+    assert.ok(profile.id && profile.name && profile.summary, `profile ${profile.id} is complete`);
+    assert.ok(profile.instructions.length > 200, `profile ${profile.id} has instructions`);
+    assert.ok(['workspace', 'machine'].includes(profile.scope), `profile ${profile.id} scope`);
+    assert.ok(profile.maxSteps >= 1 && profile.maxSteps <= 40, `profile ${profile.id} step budget`);
+  }
+  const profileList = await fetchJson(`${base}/api/profiles`);
+  assert.equal(profileList.status, 200, JSON.stringify(profileList.json));
+  assert.equal(profileList.json.profiles.length, bootState.profiles.length);
+  assert.equal((await fetchJson(`${base}/api/agents`)).json.agents.length, 0, 'profiles create no agents on boot');
+
   const workspace = await fetchJson(`${base}/api/workspaces`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

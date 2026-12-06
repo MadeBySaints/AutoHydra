@@ -137,6 +137,14 @@ An **agent** is a name + instructions + model + scope. A **task** is a goal that
 agent. A **workspace** is a real host directory; agents see it as `/workspace` (writable) plus
 any number of `/context/<name>` read-only directories.
 
+### Agent profiles
+
+`platform/profiles.mjs` ships a catalog of ready-made agents — inbox organizer, video game
+developer, sound engineer, data analyst, DevOps, technical writer and more. They are **not**
+created on boot: the dashboard lists them under **Agent profiles**, and **use** copies one into
+the New agent form (name, instructions, scope, effort, context size, step budget). Nothing is
+written to `platform.json` until you press Save. Edit the file to add your own.
+
 | Scope | Tools | Edits |
 | --- | --- | --- |
 | **Workspace** | file tools + shell | File tools are confined to `/workspace` with realpath checks. Shell runs in a reused Docker container whose only host mounts are the workspace (rw) and context dirs (ro). |
@@ -279,6 +287,7 @@ for saved keys before it reaches the run log.
 | GET | `/api/ollama/pull` | current download progress |
 | GET/POST | `/api/workspaces` | list / create |
 | PATCH/DELETE | `/api/workspaces/:id` | edit / remove (files are untouched) |
+| GET | `/api/profiles` | read-only agent profile catalog (creates nothing) |
 | GET/POST | `/api/agents` | list / create |
 | PATCH/DELETE | `/api/agents/:id` | edit / remove |
 | GET/POST | `/api/tasks` | list / create |
