@@ -116,7 +116,9 @@ checked programmatically.
 - The old workspace folder still exists at
   `C:\Users\hunsi\Desktop\Starnet Test Freebuff`. Do not launch its app; it is a fallback copy.
   Delete it only after you are comfortable with this copy.
-- This folder has **no git repository**; nothing is committed or pushed.
+- This folder is now a git repository: `MadeBySaints/AutoHydra` (private), with `main` as the
+  baseline import and feature branches on top. Runtime data, build output and secrets are
+  gitignored.
 - The project's operating notes are now `agents.md` (rules), `index.md` (map) and `wiki.md`
   (mechanics). This handoff is historical state from the rename, not the rulebook.
 - `.agents/mcp.json` in this folder points at the new path. If this folder is moved again,
