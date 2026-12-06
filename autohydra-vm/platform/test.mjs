@@ -1684,3 +1684,169 @@ test('compatible: a BYOK OpenAI-compatible endpoint lists models and runs with i
   assert.ok(seen.some((hit) => hit.path === '/v1/chat/completions' && hit.model === 'glm-5.2'
     && hit.authorization === 'Bearer sk_test_compat'), JSON.stringify(seen));
 });
+
+test('workspace chat: assigned agents join a room chat and answer in turn', async (t) => {
+  const asked = [];
+  const endpoint = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'ws-a' }, { id: 'ws-b' }] }));
+      return;
+    }
+    if (!url.pathname.endsWith('/chat/completions')) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    const json = JSON.parse((await body(req)) || '{}');
+    asked.push({
+      model: json.model,
+      tools: json.tools,
+      system: (json.messages || []).filter((m) => m.role === 'system').map((m) => m.content).join('\n'),
+      history: (json.messages || []).filter((m) => m.role !== 'system').map((m) => m.role + ': ' + m.content),
+      roles: (json.messages || []).map((m) => m.role),
+    });
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'answer from ' + json.model } }],
+      usage: { prompt_tokens: 3, completion_tokens: 2 },
+    }));
+  });
+
+  const vmServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/health') {
+      res.end(JSON.stringify({ ok: true, container_running: true }));
+      return;
+    }
+    await body(req);
+    res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: '', stderr: '' }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-wschat-'));
+  const root = path.join(dataDir, 'host');
+  fs.mkdirSync(path.join(root, 'room'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'other'), { recursive: true });
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'default-workspaces'),
+      VM_API_URL: 'http://127.0.0.1:' + vmServer.address().port,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+      PLATFORM_MODEL_URL: 'http://127.0.0.1:' + endpoint.address().port + '/v1',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => endpoint.close(resolve));
+    await new Promise((resolve) => vmServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const base = 'http://127.0.0.1:' + platformPort;
+  await waitFor(async () => (await fetchJson(base + '/api/state')).status === 200, 15000, 'platform boot');
+
+  const send = (pathname, payload, method = 'POST') => fetchJson(base + pathname, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: payload === undefined ? undefined : JSON.stringify(payload),
+  });
+
+  const savedEndpoint = await send('/api/providers/compatible', {
+    baseUrl: 'http://127.0.0.1:' + endpoint.address().port + '/v1',
+    key: 'sk_ws_chat',
+  });
+  assert.equal(savedEndpoint.status, 200, JSON.stringify(savedEndpoint.json));
+
+  const room = await send('/api/workspaces', { name: 'room', hostPath: path.join(root, 'room') });
+  assert.equal(room.status, 201, JSON.stringify(room.json));
+  const roomId = room.json.workspace.id;
+  const other = await send('/api/workspaces', { name: 'other', hostPath: path.join(root, 'other') });
+  assert.equal(other.status, 201, JSON.stringify(other.json));
+  const otherId = other.json.workspace.id;
+
+  const makeAgent = async (name, model, workspaceId) => {
+    const made = await send('/api/agents', { name, provider: 'compatible', model, scope: 'workspace', workspaceId });
+    assert.equal(made.status, 201, JSON.stringify(made.json));
+    return made.json.agent.id;
+  };
+  const alpha = await makeAgent('Alpha', 'ws-a', roomId);
+  const beta = await makeAgent('Beta', 'ws-b', roomId);
+  const outsider = await makeAgent('Outside', 'ws-b', otherId);
+
+  const fresh = await send('/api/workspaces/' + roomId + '/chat', undefined, 'GET');
+  assert.equal(fresh.status, 200, JSON.stringify(fresh.json));
+  assert.deepEqual(fresh.json.chat.messages, [], 'a workspace chat starts empty');
+  assert.equal(fresh.json.chat.agents.length, 2, 'only agents assigned to the workspace are offered');
+  assert.deepEqual(fresh.json.chat.invitedAgentIds, [], 'nobody is invited yet');
+
+  const noInvite = await send('/api/workspaces/' + roomId + '/chat', { message: 'hello?' });
+  assert.equal(noInvite.status, 400, 'a chat with no invited agents is refused');
+  assert.match(noInvite.json.error, /Invite at least one agent/);
+
+  const invited = await send('/api/workspaces/' + roomId + '/chat', { invitedAgentIds: [alpha, beta] }, 'PATCH');
+  assert.equal(invited.status, 200, JSON.stringify(invited.json));
+  assert.deepEqual(invited.json.chat.invitedAgentIds, [alpha, beta]);
+
+  const outsideInvite = await send('/api/workspaces/' + roomId + '/chat', { invitedAgentIds: [alpha, outsider] }, 'PATCH');
+  assert.equal(outsideInvite.status, 400, 'an agent from another workspace cannot be invited');
+  assert.match(outsideInvite.json.error, /not assigned to this workspace/);
+
+  const first = await send('/api/workspaces/' + roomId + '/chat', { message: 'who is here?' });
+  assert.equal(first.status, 200, JSON.stringify(first.json));
+  const firstMessages = first.json.chat.messages;
+  assert.equal(firstMessages.length, 3, 'one user message and one reply per invited agent');
+  assert.equal(firstMessages[0].role, 'user');
+  assert.equal(firstMessages[1].agentName, 'Alpha');
+  assert.equal(firstMessages[1].content, 'answer from ws-a', 'each agent answers with its own model');
+  assert.equal(firstMessages[2].agentName, 'Beta');
+  assert.equal(firstMessages[2].content, 'answer from ws-b');
+  assert.equal(asked.length, 2, 'each invited agent was asked once');
+  assert.equal(asked[0].tools, undefined, 'a chat attaches no tools');
+  assert.match(asked[0].system, /Workspace: room/, 'the workspace is named in the prompt');
+  assert.match(asked[0].system, /Beta/, 'Alpha is told who else is in the chat');
+  assert.match(asked[1].system, /Alpha/, 'Beta is told who else is in the chat');
+  assert.equal(asked[0].roles[asked[0].roles.length - 1], 'user', 'a request ends with the user turn');
+  assert.equal(asked[1].roles[asked[1].roles.length - 1], 'user',
+    'the second agent still gets a user turn (Google rejects a trailing model turn)');
+  assert.ok(asked[1].history[asked[1].history.length - 1].includes('Already said in this chat'),
+    'the second agent is told what the first one said');
+
+  const second = await send('/api/workspaces/' + roomId + '/chat', { message: 'and now?' });
+  assert.equal(second.status, 200, JSON.stringify(second.json));
+  assert.equal(second.json.chat.messages.length, 6);
+  assert.ok(asked[2].history.some((line) => line.includes('Beta: answer from ws-b')),
+    'a later agent sees what earlier agents said, with their names');
+  assert.ok(asked[2].history.some((line) => line.includes('and now?')), 'the new message is in the history');
+  assert.ok(asked.every((hit) => hit.roles[hit.roles.length - 1] === 'user'),
+    'every room request ends with the user turn, however many agents answered before');
+
+  const kept = await send('/api/workspaces/' + roomId + '/chat', undefined, 'GET');
+  assert.equal(kept.json.chat.messages.length, 6, 'the room chat is persisted');
+
+  const one = await send('/api/workspaces/' + roomId + '/chat', { invitedAgentIds: [beta] }, 'PATCH');
+  assert.deepEqual(one.json.chat.invitedAgentIds, [beta]);
+  const third = await send('/api/workspaces/' + roomId + '/chat', { message: 'beta only' });
+  assert.equal(third.json.chat.messages.length, 8, 'only the remaining invited agent answers');
+  assert.equal(third.json.chat.messages[7].agentName, 'Beta');
+
+  // Individual chats stay per agent and never touch the room.
+  const personal = await send('/api/agents/' + alpha + '/chat', { message: 'hi alpha' });
+  assert.equal(personal.status, 200, JSON.stringify(personal.json));
+  assert.equal(personal.json.chat.messages.length, 2, 'the agent keeps its own conversation');
+  const stillRoom = await send('/api/workspaces/' + roomId + '/chat', undefined, 'GET');
+  assert.equal(stillRoom.json.chat.messages.length, 8, 'an agent chat does not change the workspace chat');
+
+  const cleared = await send('/api/workspaces/' + roomId + '/chat', undefined, 'DELETE');
+  assert.deepEqual(cleared.json.chat.messages, []);
+  assert.deepEqual(cleared.json.chat.invitedAgentIds, [beta], 'clearing keeps the invite list');
+
+  const missing = await send('/api/workspaces/nope/chat', undefined, 'GET');
+  assert.equal(missing.status, 404, 'a chat for an unknown workspace is a 404');
+});

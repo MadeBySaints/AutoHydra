@@ -72,6 +72,7 @@ Produces `autohydra-vm/desktop/dist/AutoHydra.exe` (portable) and
 | --- | --- |
 | Add/change an API route or validation | `autohydra-vm/platform/server.mjs` |
 | Per-agent chat (`/api/agents/:id/chat`, store `chats`, window `#chat-modal`) | `autohydra-vm/platform/server.mjs` chat helpers + `ui.html` `openChat()` |
+| Workspace group chat (`/api/workspaces/:id/chat`, store `workspaceChats`, window `#ws-chat-modal`) | `server.mjs` workspace-chat helpers + `ui.html` `openWorkspaceChat()` |
 | Add or edit a built-in agent profile | `autohydra-vm/platform/profiles.mjs` |
 | Change agent prompts, tool loops, provider calls | `autohydra-vm/platform/operator.mjs`, `codex.mjs` |
 | Provider routes, keys, model lists (OpenRouter, OpenAI-compatible) | `autohydra-vm/platform/providers.mjs` + `/api/providers*` in `server.mjs` |
