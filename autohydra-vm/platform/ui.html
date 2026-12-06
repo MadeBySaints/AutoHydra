@@ -178,6 +178,7 @@
   <nav class="tabbar" aria-label="Main views">
     <button class="tab active" type="button" data-view="dashboard">Dashboard</button>
     <button class="tab" type="button" data-view="profiles">Profiles</button>
+    <button class="tab" type="button" data-view="models">Models</button>
     <button class="tab" type="button" data-view="options">Options</button>
     <button class="tab" type="button" data-view="connectors">Connectors</button>
   </nav>
@@ -206,10 +207,6 @@
       </div>
     </section>
 
-    <section class="card">
-      <h2>Models</h2>
-      <div class="body" id="providers"><div class="empty">checking…</div></div>
-    </section>
 
     <section class="card">
       <h2>Workspaces <span class="spacer"></span><button class="ghost tiny" id="new-workspace">+ new</button></h2>
@@ -233,6 +230,7 @@
                 <option value="local">Local LLM</option>
                 <option value="anthropic">Claude</option>
                 <option value="openrouter">OpenRouter</option>
+                <option value="compatible">OpenAI-compatible</option>
                 <option value="codex">Codex</option>
               </select>
             </div>
@@ -278,12 +276,25 @@
   </section>
 </main>
 
-<main id="view-options" class="options" hidden>
+<main id="view-models" class="options" hidden>
+  <section class="card" style="margin-bottom:14px">
+    <h2>Endpoints <span class="spacer"></span><span class="tiny muted">bring your own key</span></h2>
+    <div class="body" id="providers"><div class="empty">checking…</div></div>
+  </section>
+
   <section class="card" style="margin-bottom:14px">
     <h2>Local model advisor <span class="spacer"></span><span class="tiny muted" id="adv-updated"></span><button class="ghost tiny" id="adv-refresh">Refresh models</button></h2>
     <div class="body">
       <div class="hw-grid" id="adv-hw"><div class="tiny muted">reading this machine…</div></div>
       <div id="adv-rec"></div>
+      <div class="inline" style="margin:10px 0 0">
+        <input id="adv-search" placeholder="Filter the library — qwen, coder, tools…" spellcheck="false" autocomplete="off" />
+      </div>
+      <div class="inline" style="margin:8px 0 0">
+        <input id="adv-tag" placeholder="Any Ollama tag, e.g. llama3.1:8b" spellcheck="false" autocomplete="off" />
+        <button id="adv-tag-pull">Download tag</button>
+      </div>
+      <div class="hint" style="margin:8px 0 0">Downloads come from ollama.com and land in the folder below. An agent can use a model once it is installed.</div>
       <div id="adv-list"></div>
       <div class="hint" id="adv-note" style="margin:8px 0 0"></div>
     </div>
@@ -324,6 +335,8 @@
           <select id="o-route">
             <option value="local">Local LLM</option>
             <option value="anthropic">Claude</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="compatible">OpenAI-compatible</option>
             <option value="codex">Codex</option>
           </select>
         </div>
@@ -346,7 +359,9 @@
       </div>
     </div>
   </section>
+</main>
 
+<main id="view-options" class="options" hidden>
   <section class="card" style="margin-top:14px">
     <h2>Telegram <span class="spacer"></span><span class="tiny muted" id="tg-state"></span></h2>
     <div class="body">
@@ -511,7 +526,9 @@ const noModelsText = (route) => route === 'codex'
     ? 'No Claude models loaded yet. Add a key or press Refresh models.'
     : route === 'openrouter'
       ? 'No OpenRouter models loaded yet. Add a key or press Refresh models.'
-      : 'No models detected. Is Ollama running? Press Refresh models.';
+      : route === 'compatible'
+        ? 'The endpoint has not listed models yet. Set its base URL and key under Endpoints.'
+        : 'No models detected. Is Ollama running? Press Refresh models.';
 
 function modelChips(models, selected = '') {
   return models.map((m) => `<button type="button" class="model-chip${m === selected ? ' active' : ''}" data-pick-model="${esc(m)}" title="Use ${esc(m)}">${esc(m)}</button>`).join('');
@@ -656,6 +673,7 @@ function renderProviders() {
   const local = p.local || {};
   const anthropic = p.anthropic || {};
   const openrouter = p.openrouter || {};
+  const compatible = p.compatible || {};
   const codex = p.codex || {};
 
   el.innerHTML = `
@@ -680,6 +698,19 @@ function renderProviders() {
         <input id="openrouter-key" type="password" placeholder="${openrouter.hasKey ? 'replace key…' : 'sk-or-v1-…'}" autocomplete="off" />
         <button data-act="save-openrouter-key">Save</button>
       </div>
+    </div>
+    <div class="provider">
+      <div class="prow"><span class="dot ${compatible.ok ? 'on' : (compatible.hasKey ? 'warn' : 'off')}"></span><span class="pname">OpenAI-compatible</span><span class="pmeta">your key</span><span class="spacer"></span><button class="ghost tiny" data-test="compatible">test</button></div>
+      <div class="pmeta">${compatible.hasKey ? `key saved${compatible.keySource === 'env' ? ' (env)' : ''} · ${(compatible.models || []).length} models` : 'no key yet — local servers often need none'}${compatible.error ? ' · ' + esc(compatible.error) : ''}</div>
+      <div class="inline">
+        <input id="compatible-base" value="${esc(compatible.baseUrl || '')}" placeholder="http://127.0.0.1:3001/v1" spellcheck="false" autocomplete="off" />
+        <button data-act="save-compatible-base">Set URL</button>
+      </div>
+      <div class="inline">
+        <input id="compatible-key" type="password" placeholder="${compatible.hasKey ? 'replace key…' : 'sk_live_…'}" autocomplete="off" />
+        <button data-act="save-compatible-key">Save</button>
+      </div>
+      <div class="pmeta">FreeLLMAPI: <code>http://127.0.0.1:3001/v1</code> self-hosted, or <code>https://api.freellmapi.ai/v1</code> hosted. Models are whatever its <code>/v1/models</code> lists.</div>
     </div>
     <div class="provider">
       <div class="prow"><span class="dot ${codex.installed && codex.loggedIn ? 'on' : (codex.installed ? 'warn' : 'off')}"></span><span class="pname">Codex</span><span class="pmeta">${codex.installed ? esc(codex.version || 'CLI') : 'CLI not found'}</span><span class="spacer"></span><button class="ghost tiny" data-test="codex">test</button></div>
@@ -1028,7 +1059,7 @@ function applyProviderDefaults() {
 /* ------------------------------- options -------------------------------- */
 
 function routeLabel(route) {
-  return { local: 'Local LLM', anthropic: 'Claude', openrouter: 'OpenRouter', codex: 'Codex' }[route] || route;
+  return { local: 'Local LLM', anthropic: 'Claude', openrouter: 'OpenRouter', compatible: 'OpenAI-compatible', codex: 'Codex' }[route] || route;
 }
 
 function syncOptionsModels(fillDefault = false) {
@@ -1047,7 +1078,8 @@ function syncOptionsModels(fillDefault = false) {
   const notes = {
     local: 'Ollama on this machine. Effort is sent as an Ollama thinking level; model suggestions come from the running Ollama server.',
     anthropic: 'Claude through the Anthropic API. Effort is sent as output_config.effort; the API key is under Models below.',
-    openrouter: 'Any OpenRouter model through your own key. Effort is sent as reasoning_effort when the model accepts it; the key is under Models below.',
+    openrouter: 'Any OpenRouter model through your own key. Effort is sent as reasoning_effort when the model accepts it; the key is under Endpoints.',
+    compatible: 'Any OpenAI-compatible endpoint — FreeLLMAPI, LM Studio, vLLM, Groq — with its own base URL and key. Effort is sent as reasoning_effort when the model accepts it.',
     codex: 'The installed Codex CLI. Model is optional; leave it blank to use the CLI’s configured model. Effort becomes model_reasoning_effort.',
   };
   $('o-note').textContent = notes[route] || '';
@@ -1240,6 +1272,7 @@ $('runtime').addEventListener('click', (event) => {
 /* --------------------------- local model advisor ------------------------ */
 
 const FIT_LABELS = { gpu: 'fits GPU', shared: 'GPU + RAM', ram: 'RAM only', 'too-large': 'too large' };
+let advisorFilter = '';
 const fmtGB = (bytes) => {
   const value = Number(bytes) / 1024 ** 3;
   if (!Number.isFinite(value) || value <= 0) return '0 GB';
@@ -1292,7 +1325,12 @@ function renderAdvisor() {
   // invisible while the note counted all of them.
   const candidates = ollamaData.candidates || [];
   const installed = candidates.filter((item) => item.installed);
-  const downloads = candidates.filter((item) => !item.installed).slice(0, 5);
+  // The whole library, filterable: the old list stopped at five suggestions.
+  const library = candidates.filter((item) => !item.installed);
+  const needle = advisorFilter.trim().toLowerCase();
+  const downloads = needle
+    ? library.filter((item) => [item.model, item.label, item.note, item.tools ? 'tools' : 'no tools'].join(' ').toLowerCase().includes(needle))
+    : library;
   const notChat = Math.max(0, (ollamaData.models || []).length - installed.length);
   const fitTag = (item) => `<span class="fit ${esc(item.fit)}">${esc(FIT_LABELS[item.fit] || item.fit)}</span>`;
   const noTools = (item) => (item.tools ? '' : '<span class="tag" title="This model cannot call tools.">no tools</span>');
@@ -1308,7 +1346,7 @@ function renderAdvisor() {
       <span class="spacer"></span>
       <button class="ghost tiny" data-adv-use="${esc(item.model)}">use</button>
     </div>`).join('') : '<div class="tiny muted" style="padding:6px 0">none installed yet</div>'}
-    <div class="adv-group">Download suggestions · ${downloads.length}</div>
+    <div class="adv-group">Library · ${downloads.length}${needle ? ` of ${library.length}` : ''}</div>
     ${downloads.length ? downloads.map((item) => `
     <div class="cand">
       <span class="m">${esc(item.model)}</span>
@@ -1317,8 +1355,9 @@ function renderAdvisor() {
       ${noTools(item)}
       <span class="spacer"></span>
       <button class="primary tiny" data-adv-download="${esc(item.model)}">download</button>
-    </div>`).join('') : '<div class="tiny muted" style="padding:6px 0">nothing to suggest</div>'}`;
+    </div>`).join('') : '<div class="tiny muted" style="padding:6px 0">no model matches that filter</div>'}`;
 
+  if ($('adv-search') && $('adv-search').value !== advisorFilter) $('adv-search').value = advisorFilter;
   $('adv-note').textContent = ollamaData.running
     ? `${installed.length} installed${notChat ? ` · ${notChat} not chat-capable` : ''} · ${downloads.length} download suggestions · Ollama ${ollamaData.version || ''} · ${Math.round((ollamaData.contextLength || 32768) / 1024)}k server context · ${ollamaData.modelsDirSource === 'configured' ? 'custom folder' : 'default folder'}`
     : (ollamaData.error || 'Ollama is not answering on 127.0.0.1:11434.');
@@ -1479,7 +1518,7 @@ function advisorAction(event) {
 
 function pickModel(model) {
   if (!model) return;
-  if (!$('view-options').hidden) {
+  if (!$('view-models').hidden) {
     $('o-model').value = model;
     optionsDirty = true;
     markModelChips($('o-model-list'), model);
@@ -1491,7 +1530,7 @@ function pickModel(model) {
     toast(`Model set to ${model}.`);
     return;
   }
-  setView('options');
+  setView('models');
   $('o-model').value = model;
   optionsDirty = true;
   markModelChips($('o-model-list'), model);
@@ -1519,12 +1558,13 @@ async function saveOptions() {
 function setView(view) {
   document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === view));
   $('view-dashboard').hidden = view !== 'dashboard';
+  $('view-models').hidden = view !== 'models';
   $('view-options').hidden = view !== 'options';
   $('view-profiles').hidden = view !== 'profiles';
   $('view-connectors').hidden = view !== 'connectors';
   if (view === 'profiles') renderProfiles();
   if (view === 'dashboard') refreshRuntime();
-  if (view === 'options') { syncOptionsModels(); refreshOllama(); }
+  if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshProviders(); }
   if (view === 'connectors') refreshConnectors();
 }
 
@@ -1761,6 +1801,7 @@ function renderAgentForm(id) {
           <option value="local">Local LLM</option>
           <option value="anthropic">Claude</option>
           <option value="openrouter">OpenRouter</option>
+          <option value="compatible">OpenAI-compatible</option>
           <option value="codex">Codex</option>
         </select>
       </div>
@@ -1802,7 +1843,8 @@ function syncAgentForm(preferred) {
   $('a-ws-optional').textContent = scope === 'machine' ? '(optional)' : '';
   $('a-context').disabled = provider !== 'local';
   const note = $('a-note');
-  if (provider === 'codex' && scope === 'workspace') note.textContent = 'Codex workspace agents run with Codex’s own workspace-write sandbox. The VM tools stay available for GUI work.';
+  if (provider === 'compatible') note.textContent = 'Runs against the OpenAI-compatible endpoint configured under Models → Endpoints (base URL and key).';
+  else if (provider === 'codex' && scope === 'workspace') note.textContent = 'Codex workspace agents run with Codex’s own workspace-write sandbox. The VM tools stay available for GUI work.';
   else if (provider === 'codex') note.textContent = 'Codex machine agents run only the VM desktop; the host sandbox stays read-only.';
   else if (scope === 'workspace') note.textContent = 'Shell commands run in a Docker sandbox with only the workspace mounted writable.';
   else note.textContent = 'Host shell runs in Git Bash. Writes and commands pause for approval; reads do not.';
@@ -1991,6 +2033,26 @@ async function providerAction(event) {
     } catch (e) { toast(e.message); }
     return;
   }
+  const baseSave = event.target.closest('button[data-act="save-compatible-base"]');
+  if (baseSave) {
+    try {
+      const res = await api('/api/providers/compatible', { method: 'POST', body: JSON.stringify({ baseUrl: $('compatible-base').value.trim() }) });
+      toast(res.compatible?.models?.length ? `${res.compatible.models.length} models found.` : 'Endpoint URL saved.');
+      await refreshProviders();
+    } catch (e) { toast(e.message); }
+    return;
+  }
+  const compatSave = event.target.closest('button[data-act="save-compatible-key"]');
+  if (compatSave) {
+    const input = $('compatible-key');
+    try {
+      await api('/api/providers/compatible', { method: 'POST', body: JSON.stringify({ key: input.value.trim() }) });
+      input.value = '';
+      toast('Endpoint key saved.');
+      await refreshProviders();
+    } catch (e) { toast(e.message); }
+    return;
+  }
   const save = event.target.closest('button[data-act="save-claude-key"]');
   if (save) {
     const input = $('claude-key');
@@ -2121,6 +2183,12 @@ $('tg-test').addEventListener('click', async () => {
 $('adv-refresh').addEventListener('click', refreshOllamaNow);
 $('adv-rec').addEventListener('click', advisorAction);
 $('adv-list').addEventListener('click', advisorAction);
+  $('adv-search').addEventListener('input', () => { advisorFilter = $('adv-search').value; renderAdvisor(); });
+  $('adv-tag-pull').addEventListener('click', () => {
+    const tag = $('adv-tag').value.trim();
+    if (!tag) { toast('Type a model tag first, e.g. llama3.1:8b.'); return; }
+    downloadModel(tag);
+  });
 $('adv-browse').addEventListener('click', browseModelsDir);
 $('adv-restart').addEventListener('click', restartOllama);
 $('adv-dir').addEventListener('input', () => { advisorDirTouched = true; });
