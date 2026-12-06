@@ -27,8 +27,11 @@ import {
   ANTHROPIC_DEFAULT_MODEL,
   OPENROUTER_BASE,
   OPENROUTER_DEFAULT_MODEL,
+  COMPATIBLE_DEFAULT_MODEL,
   anthropicKey,
   openRouterKey,
+  compatibleBase,
+  compatibleKey,
   listModels,
   providerStatus,
 } from './providers.mjs';
@@ -108,6 +111,11 @@ store.data.settings.telegram = {
   chatIds: Array.isArray(store.data.settings.telegram?.chatIds)
     ? store.data.settings.telegram.chatIds.map(String).slice(0, 10)
     : [],
+};
+// The OpenAI-compatible route is BYOK and user-addressed: an empty base URL means
+// the default (FreeLLMAPI's self-hosted port).
+store.data.settings.compatible = {
+  baseUrl: String(store.data.settings.compatible?.baseUrl || '').trim(),
 };
 for (const task of store.data.tasks || []) task.agentId = task.agentId || '';
 
@@ -192,13 +200,16 @@ async function chatCompletion(agent, messages) {
   const system = chatSystemPrompt(agent);
   const history = messages.map(({ role, content }) => ({ role, content }));
 
-  if (agent.provider === 'openrouter') {
-    const { key } = openRouterKey(store);
-    if (!key) throw Object.assign(new Error('No OpenRouter key saved yet. Add one under Models, then try again.'), { status: 400 });
-    const base = String(agent.baseUrl || OPENROUTER_BASE).replace(/\/$/, '');
+  if (agent.provider === 'openrouter' || agent.provider === 'compatible') {
+    const isCompatible = agent.provider === 'compatible';
+    const { key } = isCompatible ? compatibleKey(store) : openRouterKey(store);
+    if (!key && !isCompatible) {
+      throw Object.assign(new Error('No OpenRouter key saved yet. Add one under Models, then try again.'), { status: 400 });
+    }
+    const base = String(agent.baseUrl || (isCompatible ? compatibleBase(store) : OPENROUTER_BASE)).replace(/\/$/, '');
     const res = await fetch(base + '/chat/completions', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
       body: JSON.stringify({
         model,
         messages: [{ role: 'system', content: system }, ...history],
@@ -208,7 +219,7 @@ async function chatCompletion(agent, messages) {
       signal: AbortSignal.timeout(180000),
     });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error((json && json.error && json.error.message) || 'OpenRouter returned ' + res.status + '.'), { status: 502 });
+    if (!res.ok) throw Object.assign(new Error((json && json.error && json.error.message) || (isCompatible ? 'The endpoint' : 'OpenRouter') + ' returned ' + res.status + (isCompatible && res.status === 401 ? ' — check its key under Models.' : '.')), { status: 502 });
     const choice = (json.choices && json.choices[0] && json.choices[0].message) || {};
     return {
       text: String(choice.content || '').trim() || '(no text returned)',
@@ -443,7 +454,8 @@ function resolveConfig(task) {
   const baseUrl = agent?.baseUrl || task.baseUrl
     || (provider === 'anthropic' ? ANTHROPIC_BASE
       : provider === 'openrouter' ? OPENROUTER_BASE
-        : provider === 'local' ? LOCAL_BASE : '');
+        : provider === 'compatible' ? compatibleBase(store)
+          : provider === 'local' ? LOCAL_BASE : '');
   const scope = agent ? agent.scope : 'vm';
   const workspace = agent?.workspaceId ? workspaceById(agent.workspaceId) : null;
   if (agent && agent.scope === 'workspace' && !workspace) {
@@ -1038,7 +1050,11 @@ function launchRun(run, task, cfg) {
       } else {
         const anthropicApiKey = anthropicKey(store).key;
         const openRouterApiKey = openRouterKey(store).key;
-        const key = cfg.provider === 'openrouter' ? openRouterApiKey : anthropicApiKey;
+        const compatibleApiKey = compatibleKey(store).key;
+        // A keyless compatible endpoint is normal (LM Studio, llama.cpp).
+        const key = cfg.provider === 'openrouter' ? openRouterApiKey
+          : cfg.provider === 'compatible' ? compatibleApiKey
+            : anthropicApiKey;
         if (cfg.provider === 'anthropic' && !anthropicApiKey) {
           throw new Error('No Claude API key saved. Add one under Models → Claude.');
         }
@@ -1263,6 +1279,7 @@ function providerPayload(status) {
       local: { model: LOCAL_DEFAULT_MODEL, baseUrl: LOCAL_BASE, contextTokens: 32768 },
       anthropic: { model: ANTHROPIC_DEFAULT_MODEL, baseUrl: ANTHROPIC_BASE },
       openrouter: { model: OPENROUTER_DEFAULT_MODEL, baseUrl: OPENROUTER_BASE, contextTokens: 32768 },
+      compatible: { model: COMPATIBLE_DEFAULT_MODEL, baseUrl: compatibleBase(store), contextTokens: 32768 },
       codex: { model: '' },
     },
     efforts: EFFORTS,
@@ -1366,6 +1383,7 @@ async function handle(req, res) {
         local: LOCAL_DEFAULT_MODEL,
         anthropic: ANTHROPIC_DEFAULT_MODEL,
         openrouter: OPENROUTER_DEFAULT_MODEL,
+        compatible: COMPATIBLE_DEFAULT_MODEL,
         contextTokens: 32768,
       },
       efforts: EFFORTS,
@@ -1525,6 +1543,31 @@ async function handle(req, res) {
     statusCache = { at: 0, value: null };
     sendJson(res, 200, { ok: true, hasKey: !!openRouterKey(store).key, source: openRouterKey(store).source });
     return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/providers/compatible') {
+    const body = await readJson(req);
+    if (body.baseUrl !== undefined) {
+      const base = String(body.baseUrl || '').trim().replace(/\/$/, '');
+      if (base && !/^https?:\/\//i.test(base)) {
+        return sendJson(res, 400, { ok: false, error: '`baseUrl` must start with http:// or https://.' });
+      }
+      store.data.settings.compatible = { ...(store.data.settings.compatible || {}), baseUrl: base };
+      store.save();
+    }
+    if (body.key !== undefined) {
+      const key = String(body.key ?? '').trim();
+      if (key) store.secrets.compatibleKey = key;
+      else delete store.secrets.compatibleKey;
+      store.saveSecrets();
+    }
+    statusCache = { at: 0, value: null };
+    try {
+      const status = await cachedStatus();
+      return sendJson(res, 200, { ok: true, compatible: status.compatible });
+    } catch (error) {
+      return sendJson(res, 200, { ok: true, compatible: { hasKey: !!compatibleKey(store).key } });
+    }
   }
 
   if (req.method === 'POST' && pathname === '/api/providers/anthropic') {

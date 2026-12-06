@@ -29,7 +29,7 @@ Options
   -p, --prompt <goal>    what the run should do (required)
       --agent <name|id>  agent to run (default: the only agent, when there is one)
       --model <model>    override the agent's model
-      --route <route>    local | anthropic | openrouter | codex
+      --route <route>    local | anthropic | openrouter | compatible | codex
       --steps <n>        tool-step budget (1-40)
       --minutes <n>      Night Shift leash: stop after n minutes of running
       --tokens <n>       Night Shift leash: stop after n tokens
