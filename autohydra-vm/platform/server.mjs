@@ -98,14 +98,15 @@ store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.worksp
 store.data.connections = Array.isArray(store.data.connections) ? store.data.connections : [];
 for (const task of store.data.tasks || []) task.agentId = task.agentId || '';
 
-// A restarted process cannot resume an in-flight tool loop or approval wait.
+// A restarted process cannot resume an in-flight tool loop, approval wait or question.
 let recovered = 0;
 for (const run of store.data.runs || []) {
-  if (['running', 'queued', 'waiting_approval'].includes(run.status)) {
+  if (['running', 'queued', 'waiting_approval', 'awaiting_input'].includes(run.status)) {
     run.status = 'failed';
     run.error = 'Platform restarted before this run finished.';
     run.endedAt = run.endedAt || now();
     run.pendingApproval = null;
+    run.pendingQuestion = null;
     recovered++;
   }
 }
@@ -361,11 +362,13 @@ function validAgent(body, existing = {}) {
   }
 
   const instructions = String(body.instructions ?? existing.instructions ?? '').slice(0, 12000);
+  const memory = String(body.memory ?? existing.memory ?? '').slice(0, 8000);
+  const dailyTokens = clamp(body.dailyTokens ?? existing.dailyTokens ?? 0, 0, 500000000);
   const contextTokens = clamp(body.contextTokens ?? existing.contextTokens ?? 32768, 4096, 131072);
   const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? 12, 1, 40);
   const effort = validEffort(body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
 
-  return { name, provider, model, baseUrl, scope, workspaceId, instructions, contextTokens, maxSteps, effort };
+  return { name, provider, model, baseUrl, scope, workspaceId, instructions, memory, contextTokens, maxSteps, effort, dailyTokens };
 }
 
 function resolveConfig(task) {
@@ -395,6 +398,8 @@ function resolveConfig(task) {
     scope,
     workspace,
     instructions: agent?.instructions || '',
+    memory: agent?.memory || '',
+    dailyTokens: Number(agent?.dailyTokens) || 0,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     contextTokens: agent?.contextTokens || 32768,
     maxSteps: Number(agent?.maxSteps || task.maxSteps) || 12,
@@ -437,6 +442,42 @@ function askApproval(run, request) {
     run.pendingApproval = { id, ...request, requestedAt: now() };
     run.status = 'waiting_approval';
     store.save();
+  });
+}
+
+/* -------------------------------- questions ------------------------------ */
+
+const questionWaiters = new Map(); // runId -> { resolve, timer }
+
+function settleQuestion(runId, answer) {
+  const waiter = questionWaiters.get(runId);
+  if (!waiter) return false;
+  questionWaiters.delete(runId);
+  clearTimeout(waiter.timer);
+  const run = runById(runId);
+  if (run) {
+    run.pendingQuestion = null;
+    if (run.status === 'awaiting_input') run.status = 'running';
+    store.save();
+  }
+  waiter.resolve(answer);
+  return true;
+}
+
+function askQuestion(run, { question, options = [], allowFreeText = true }) {
+  if (run.cancelRequested) return Promise.resolve({ answered: false, reason: 'Run cancelled.' });
+  return new Promise((resolve) => {
+    const id = newId('ask');
+    const timer = setTimeout(() => settleQuestion(run.id, ''), APPROVAL_TIMEOUT_MS);
+    questionWaiters.set(run.id, { resolve, timer });
+    run.pendingQuestion = { id, question, options, allowFreeText, askedAt: now() };
+    run.status = 'awaiting_input';
+    store.save();
+  }).then((answer) => {
+    const text = String(answer || '').trim();
+    return text
+      ? { answered: true, answer: text }
+      : { answered: false, reason: 'The user did not answer in time; continue without it.' };
   });
 }
 
@@ -590,6 +631,35 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           await sleep(seconds * 1000);
           return { ok: true, waited: seconds };
         }
+        case 'ask_user': {
+          const question = String(args.question || '').trim();
+          if (!question) return { ok: false, error: '`question` is required.' };
+          const options = (Array.isArray(args.options) ? args.options : [])
+            .map((option) => String(option || '').trim().slice(0, 160))
+            .filter(Boolean)
+            .slice(0, 5);
+          const asked = await askQuestion(run, {
+            question: question.slice(0, 1000),
+            options,
+            allowFreeText: args.allow_free_text !== false,
+          });
+          if (!asked.answered) return { ok: false, answered: false, error: asked.reason };
+          return { ok: true, answer: asked.answer };
+        }
+
+        case 'remember': {
+          const note = String(args.note || '').trim();
+          if (!note) return { ok: false, error: '`note` is required.' };
+          if (!cfg.agentId) return { ok: false, error: 'This run has no agent, so there is no memory to write to.' };
+          const agent = agentById(cfg.agentId);
+          if (!agent) return { ok: false, error: 'The agent for this run no longer exists.' };
+          const line =
+            new Date().toISOString().slice(0, 10) + ': ' + note.replace(/\s+/g, ' ').slice(0, 500);
+          agent.memory = trim([String(agent.memory || '').trim(), '- ' + line].filter(Boolean).join('\n'), 8000);
+          store.save();
+          return { ok: true, saved: true, memoryChars: agent.memory.length };
+        }
+
         case 'screenshot': {
           const shot = await vm.screenshot(Number(args.width) || 900);
           if (!shot.ok) return { ok: false, error: 'Screenshot failed.' };
@@ -632,12 +702,37 @@ function summarize(run) {
     stepCount: run.steps.length,
     lastStep: run.steps.length ? run.steps[run.steps.length - 1] : null,
     pendingApproval: run.pendingApproval || null,
+    pendingQuestion: run.pendingQuestion || null,
     error: run.error || null,
   };
 }
 
+function agentTokensToday(agentId) {
+  if (!agentId) return 0;
+  const day = new Date().toISOString().slice(0, 10);
+  let total = 0;
+  for (const past of store.data.runs) {
+    if (past.agentId !== agentId) continue;
+    if (String(past.startedAt || '').slice(0, 10) !== day) continue;
+    total += Number(past.usage && past.usage.total_tokens) || 0;
+  }
+  return total;
+}
+
 function startRun(task, trigger = 'manual') {
   const cfg = resolveConfig(task);
+  if (cfg.dailyTokens > 0) {
+    const used = agentTokensToday(cfg.agentId);
+    if (used >= cfg.dailyTokens) {
+      throw Object.assign(
+        new Error(
+          (cfg.agentName || 'This agent') + ' has used ' + used + ' of its ' + cfg.dailyTokens +
+            ' daily tokens. Raise its budget, or wait until tomorrow.',
+        ),
+        { status: 429 },
+      );
+    }
+  }
   const shouldQueue = store.data.settings.serializeRuns && (activeRuns.size > 0 || queue.length > 0);
   const run = {
     id: newId('run'),
@@ -663,6 +758,7 @@ function startRun(task, trigger = 'manual') {
     output: null,
     error: null,
     pendingApproval: null,
+    pendingQuestion: null,
   };
 
   store.data.runs.unshift(run);
@@ -748,6 +844,7 @@ function launchRun(run, task, cfg) {
           scope: cfg.scope,
           workspace: cfg.workspace,
           instructions: cfg.instructions,
+          memory: cfg.memory,
           effort: cfg.effort,
           contextTokens: cfg.contextTokens,
           extraTools: runtime.defs,
@@ -773,7 +870,9 @@ function launchRun(run, task, cfg) {
 
 function finishRun(run) {
   settleApproval(run.id, false, 'Run finished.');
+  settleQuestion(run.id, '');
   run.pendingApproval = null;
+  run.pendingQuestion = null;
   run.endedAt = now();
   activeRuns.delete(run.id);
   store.save();
@@ -1010,7 +1109,7 @@ async function handle(req, res) {
       settings: store.data.settings,
       vm: vmHealth,
       profiles: AGENT_PROFILES,
-      agents: store.data.agents,
+      agents: store.data.agents.map((agent) => ({ ...agent, spendTokensToday: agentTokensToday(agent.id) })),
       workspaces: store.data.workspaces,
       tasks: store.data.tasks,
       runs: store.data.runs.map(summarize),
@@ -1486,11 +1585,12 @@ async function handle(req, res) {
       store.save();
       return sendJson(res, 200, { ok: true });
     }
-    if (!['running', 'waiting_approval'].includes(run.status)) {
+    if (!['running', 'waiting_approval', 'awaiting_input'].includes(run.status)) {
       return sendJson(res, 409, { ok: false, error: `Run is already ${run.status}.` });
     }
     run.cancelRequested = true;
     settleApproval(run.id, false, 'Run cancelled.');
+    settleQuestion(run.id, '');
     const handle = activeRuns.get(run.id);
     if (handle?.kill) handle.kill();
     store.save();
@@ -1510,6 +1610,21 @@ async function handle(req, res) {
     const settled = settleApproval(run.id, approved, approved ? '' : 'The user denied this action.');
     if (!settled) return sendJson(res, 409, { ok: false, error: 'Approval was already settled.' });
     return sendJson(res, 200, { ok: true, approved });
+  }
+
+  const answerMatch = pathname.match(/^\/api\/runs\/([^/]+)\/answer$/);
+  if (req.method === 'POST' && answerMatch) {
+    const run = runById(answerMatch[1]);
+    if (!run) return sendJson(res, 404, { ok: false, error: 'Run not found.' });
+    if (run.status !== 'awaiting_input' || !run.pendingQuestion) {
+      return sendJson(res, 409, { ok: false, error: 'This run is not waiting for an answer.' });
+    }
+    const body = await readJson(req);
+    const answer = String(body.answer ?? '').trim();
+    if (!answer) return sendJson(res, 400, { ok: false, error: '`answer` is required.' });
+    const settled = settleQuestion(run.id, answer.slice(0, 4000));
+    if (!settled) return sendJson(res, 409, { ok: false, error: 'That question was already answered.' });
+    return sendJson(res, 200, { ok: true, answered: true });
   }
 
   const fileMatch = pathname.match(/^\/api\/files\/([^/]+)\/([^/]+)$/);

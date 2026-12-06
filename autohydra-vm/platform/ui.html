@@ -97,6 +97,7 @@
   .pill.failed{color:#ffb3b3;background:#2a1418;border-color:#4a2a31}
   .pill.running{color:#ffe0a3;background:#2a2210;border-color:#4a3d1c}
   .pill.waiting_approval{color:#ffd08a;background:#2a2210;border-color:#6b5520}
+  .pill.awaiting_input{color:#ffd08a;background:#241d0f;border-color:#5c4a1e}
   .pill.queued{color:#b9c6ff;background:#151a2b;border-color:#2d3858}
   .pill.cancelled{color:#c3c8d4;background:#1a1e27}
   .empty{padding:22px 14px;color:var(--dim);text-align:center}
@@ -549,6 +550,7 @@ function renderAgents() {
         <span class="badge ${esc(a.scope)}">${esc(a.scope)}</span>
       </div>
       <div class="meta">${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''}${effortTag(a.effort)}${a.workspaceId ? ' · ' + esc(workspaceName(a.workspaceId)) : ''}</div>
+      ${a.dailyTokens ? `<div class="meta">today ${Number(a.spendTokensToday || 0).toLocaleString()} / ${Number(a.dailyTokens).toLocaleString()} tokens</div>` : ''}
       <div class="actions">
         <button class="ghost tiny" data-agent-act="chat" title="Open this agent's chat">chat</button>
         <button class="ghost tiny" data-agent-act="edit">edit</button>
@@ -702,6 +704,34 @@ function approvalBlock(run) {
   </div>`;
 }
 
+function questionBlock(run) {
+  const q = run.pendingQuestion;
+  if (!q) return '';
+  const options = (q.options || [])
+    .map((option) => `<button class="primary" data-answer="${esc(option)}">${esc(option)}</button>`)
+    .join('');
+  const freeText = q.allowFreeText === false
+    ? ''
+    : `<div class="inline" style="margin-top:8px"><input id="answer-text" placeholder="Type an answer…" /><button id="answer-send">Send</button></div>`;
+  return `<div class="approval">
+    <div class="head"><strong>The agent needs an answer</strong><span class="spacer"></span><span class="tiny muted">waiting</span></div>
+    <div style="white-space:pre-wrap;margin:8px 0">${esc(q.question)}</div>
+    <div class="actions">${options}</div>
+    ${freeText}
+  </div>`;
+}
+
+async function answerRun(answer) {
+  if (!selected) return;
+  const text = String(answer || '').trim();
+  if (!text) { toast('Type an answer first.'); return; }
+  try {
+    await api(`/api/runs/${selected}/answer`, { method: 'POST', body: JSON.stringify({ answer: text }) });
+    toast('Answer sent.');
+    await refreshDetail();
+  } catch (e) { toast(e.message); }
+}
+
 function renderDetail() {
   const card = $('detail-card');
   if (!selected || !detail) { card.hidden = true; return; }
@@ -718,11 +748,12 @@ function renderDetail() {
       ${scope}
       <span class="spacer"></span>
       <span class="tiny muted">${esc(run.agentName || run.provider)}${run.model ? ' · ' + esc(run.model) : ''}${effortTag(run.effort)}${run.workspaceName ? ' · ' + esc(run.workspaceName) : ''} · ${fmtTime(run.startedAt)}</span>
-      ${['running', 'waiting_approval', 'queued'].includes(run.status) ? '<button class="danger" id="cancel">Cancel</button>' : ''}
+      ${['running', 'waiting_approval', 'awaiting_input', 'queued'].includes(run.status) ? '<button class="danger" id="cancel">Cancel</button>' : ''}
     </div>
     <div class="goal">${esc(run.goal || '')}</div>
     ${run.status === 'queued' ? '<div class="hint">Queued — it will start when the VRAM guard is free.</div>' : ''}
     ${approvalBlock(run)}
+    ${questionBlock(run)}
     ${usage}
     ${run.error ? `<div class="step error"><div class="ico">!</div><div><div class="stitle">failed</div><pre>${esc(run.error)}</pre></div></div>` : ''}
     ${steps || '<div class="empty">waiting for the first step…</div>'}
@@ -737,6 +768,15 @@ function renderDetail() {
   if (approve) approve.onclick = () => decideApproval(true);
   const deny = $('deny');
   if (deny) deny.onclick = () => decideApproval(false);
+  $('detail').querySelectorAll('[data-answer]').forEach((button) => {
+    button.onclick = () => answerRun(button.dataset.answer);
+  });
+  const answerSend = $('answer-send');
+  if (answerSend) answerSend.onclick = () => answerRun($('answer-text')?.value || '');
+  const answerText = $('answer-text');
+  if (answerText) {
+    answerText.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); answerRun(answerText.value); } };
+  }
 }
 
 async function decideApproval(approved) {
@@ -1594,6 +1634,7 @@ function renderAgentForm(id) {
     effort: profile?.effort || settings.defaultEffort || 'auto',
     scope: profile?.scope || 'workspace', workspaceId: (state?.workspaces || [])[0]?.id || '',
     contextTokens: profile?.contextTokens || 32768, maxSteps: profile?.maxSteps || 12,
+    memory: '', dailyTokens: 0,
   };
   const profileNote = profile
     ? `<div class="hint" style="margin:0 0 10px">Prefilled from the <strong>${esc(profile.name)}</strong> profile. Nothing is created until you press Save.</div>`
@@ -1624,7 +1665,10 @@ function renderAgentForm(id) {
       </div>
       <div class="field"><label for="a-context">Context tokens (local)</label><input id="a-context" type="number" min="4096" max="131072" step="4096" value="${Number(a.contextTokens) || 32768}" /></div>
       <div class="field"><label for="a-steps">Max tool steps</label><input id="a-steps" type="number" min="1" max="40" value="${Number(a.maxSteps) || 12}" /></div>
+      <div class="field"><label for="a-budget">Daily tokens</label><input id="a-budget" type="number" min="0" step="1000" value="${Number(a.dailyTokens) || 0}" /></div>
     </div>
+    <div class="field"><label for="a-memory">Memory <span class="tiny muted">(carried into every run; the agent can append with <code>remember</code>)</span></label><textarea id="a-memory" rows="3" placeholder="Durable facts this agent should keep between runs…">${esc(a.memory || '')}</textarea></div>
+    <div class="hint">Daily tokens 0 means no cap. A run is refused once the agent has spent its budget for the day.</div>
     <div class="hint" id="a-note"></div>
     <div class="hint">Workspace agents edit only /workspace and read their read-only context dirs. Machine agents see the whole host, but every shell command and write outside /workspace pauses for approval.</div>`;
   $('a-provider').value = a.provider;
@@ -1787,6 +1831,8 @@ async function saveModal() {
         workspaceId: $('a-workspace').value,
         contextTokens: Number($('a-context').value) || 32768,
         maxSteps: Number($('a-steps').value) || 12,
+        memory: $('a-memory').value,
+        dailyTokens: Number($('a-budget').value) || 0,
       };
       if (modalId) await api(`/api/agents/${modalId}`, { method: 'PATCH', body: JSON.stringify(body) });
       else await api('/api/agents', { method: 'POST', body: JSON.stringify(body) });
