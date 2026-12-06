@@ -20,7 +20,7 @@ services bind to loopback only and have no authentication.
 | Path | What it is | Active? |
 | --- | --- | --- |
 | `autohydra-vm/` | Everything that ships: container, control API, MCP server, platform, tests, Electron shell | yes |
-| `autohydra-vm/platform/` | Control plane on 8791 — agents, workspaces, tasks, runs, connectors, Ollama manager, dashboard `ui.html` | yes |
+| `autohydra-vm/platform/` | Control plane on 8791 — agents, workspaces, tasks, runs, connectors, host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
 | `autohydra-vm/server/` | VM control API on 8790 — `docker exec` wrappers, screenshots, viewer page | yes |
 | `autohydra-vm/mcp/` | MCP server exposing `vm_*` tools; thin client of the 8790 API | yes |
 | `autohydra-vm/desktop/` | Electron shell, packaging config, shortcuts; `dist/` holds the built exe + installer | yes |
@@ -73,7 +73,8 @@ Produces `autohydra-vm/desktop/dist/AutoHydra.exe` (portable) and
 | Change agent prompts, tool loops, provider calls | `autohydra-vm/platform/operator.mjs`, `codex.mjs` |
 | Add or fix a connector | `autohydra-vm/platform/connectors.mjs` |
 | Workspace sandbox, path checks, host shell | `autohydra-vm/platform/workspaces.mjs` |
-| Ollama models, context, VRAM advice | `autohydra-vm/platform/ollama.mjs` |
+| Ollama models, context, VRAM advice, Ollama launch/stop/install | `autohydra-vm/platform/ollama.mjs` |
+| Docker Desktop launch, container start, winget installs | `autohydra-vm/platform/runtime.mjs` |
 | Store shape or migration | `autohydra-vm/platform/store.mjs` + the migration block at the top of `server.mjs` |
 | Dashboard markup, styles, client JS | `autohydra-vm/platform/ui.html` (single file, no framework) |
 | VM endpoints, screenshots, viewer page | `autohydra-vm/server/server.mjs` |
