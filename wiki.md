@@ -76,7 +76,7 @@ already active, and `pumpQueue()` starts it when the previous one settles. This 
 
 | Entity | Fields that matter |
 | --- | --- |
-| `settings` | `serializeRuns`, `defaultRoute`, `defaultModel`, `defaultEffort`, `ollama { modelsDir, contextLength }` |
+| `settings` | `serializeRuns`, `defaultRoute`, `defaultModel`, `defaultEffort`, `ollama { modelsDir, contextLength }`, `telegram { enabled, chatIds[] }` |
 | `agent` | `id`, `name`, `provider`, `model`, `baseUrl`, `scope` (`workspace`\|`machine`), `workspaceId`, `instructions` (≤12k), `contextTokens` (4096–131072), `maxSteps` (1–40), `effort`, timestamps |
 | `workspace` | `id`, `name`, `hostPath`, `readOnlyDirs[]` (`{name, slug, hostPath}`) |
 | `task` | `id`, `name`, `goal` (≤12k, required), `agentId`, `provider`, `model`, `baseUrl`, `everyMinutes` (0–1440), `enabled`, `maxSteps`, `effort`, `lastRunAt` |
@@ -154,6 +154,27 @@ only run through the Codex CLI. `POST` stores the user message, calls the model,
 and saves; on failure the user message is popped again so the send can be retried, and a second
 concurrent send for the same agent gets 409. `DELETE` empties the conversation, and deleting an
 agent drops its chat.
+
+### Telegram channel (`telegram.mjs`)
+
+Bring-your-own bot. The token comes from `TELEGRAM_BOT_TOKEN` or `secrets.json`
+(`POST /api/telegram {token}`), is validated with `getMe` before it is saved, and is scrubbed from
+every error. The platform **polls** `getUpdates` (long poll, `TELEGRAM_POLL_TIMEOUT_SECONDS`,
+default 25) and sends with `sendMessage`, so it opens no port and needs no webhook or public URL.
+Polling starts only when `settings.telegram.enabled` is true and a token exists;
+`PLATFORM_DISABLE_TELEGRAM=1` suppresses the boot start. `settings.telegram.chatIds` (≤10) is the
+allowlist: while it is empty the first `/start` pairs that chat, and afterwards unknown chats are
+ignored entirely, so the paired chat id is the channel's only credential.
+
+`GET /api/telegram` returns status (never the token), `POST /api/telegram` saves
+`{token}` / `{enabled}` / `{chatIds}`, and `POST /api/telegram/test` messages every paired chat.
+Commands reuse the normal run paths through the `actions` handed in by `server.mjs`: `/tasks`,
+`/run <n|id>` → `startRun(task, 'telegram')`, `/status`, `/runs`, `/approve [all]` / `/deny` →
+`settleApproval`, `/answer <text>` or a plain reply → `settleQuestion`, `/cancel`. When exactly
+one run is waiting, plain text is the answer, which is what a phone needs. `askApproval` and
+`askQuestion` push their prompt to the paired chats, and a run started from Telegram reports its
+final status there. Telegram never blocks a run: `notify()` is fire-and-forget and records its own
+errors instead of throwing.
 
 ### Executor tools (`server.mjs`)
 
@@ -267,7 +288,9 @@ textarea and **Daily tokens** cap; a card with a cap shows `today N / cap`. A ru
 renders `questionBlock()` — option buttons plus a free-text box — and both call `answerRun()`, which
 posts to `/api/runs/:id/answer`. A run with delivered files shows `outboxBlock()` — name, size,
 note and a download link to `/api/files/:runId/outbox/:file`. The Models card carries key fields for
-Claude and OpenRouter. Native additions belong in this file, using its existing helpers.
+Claude and OpenRouter; the Options tab carries the Telegram card (token, enable, paired chat ids,
+send test), which renders from `state.telegram`. Native additions belong in this file, using its
+existing helpers.
 
 ## 4. Desktop shell — `autohydra-vm/desktop/`
 
@@ -302,7 +325,7 @@ started by `start.sh` and shares no state with the platform.
 
 | Suite | Command | Kind | Last known |
 | --- | --- | --- | --- |
-| Platform | `node --test autohydra-vm/platform/test.mjs` | hermetic (fake VM, fake model, fake Claude) | 13/13 |
+| Platform | `node --test autohydra-vm/platform/test.mjs` | hermetic (fake VM, fake model, fake Claude, fake Telegram) | 14/14 |
 | Live smoke | `node autohydra-vm/smoke.mjs` | **live**, drives the VM and Chromium, writes `%TEMP%\autohydra-vm-smoke*.png` | 8/8 |
 | StarNet MCP | `node --test integrations/starnet/starnet-mcp/test.mjs` | hermetic | 10/10 |
 | Freebuff bridge | `node --test integrations/starnet/freebuff-bridge/test.mjs` | hermetic | 8/8 |
@@ -311,8 +334,10 @@ The platform suite covers the profile catalog (listed, complete, creates no agen
 confinement (including traversal and read-only context), approval gating for machine scope, run
 serialization and settings/default inheritance. It also covers agent memory and `remember`, the
 brief pause/answer round trip, the daily token refusal, OUTBOX delivery and its download route
-(including an unlisted name and a traversal attempt), and the OpenRouter bearer token. Counts
-above are from the 2026-12-06 run; re-run rather than trusting them.
+(including an unlisted name and a traversal attempt), the OpenRouter bearer token, and the Telegram
+channel end to end (pairing, `/tasks`, `/run`, an approval, a brief answered by plain text, and an
+unpaired chat being ignored). Counts above are from the 2026-12-06 run; re-run rather than trusting
+them.
 
 ## 7. Environment variables
 
@@ -331,6 +356,10 @@ above are from the 2026-12-06 run; re-run rather than trusting them.
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | platform | unset / `https://api.anthropic.com` |
 | `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL` | platform | unset / `https://openrouter.ai/api/v1` |
 | `PLATFORM_OPENROUTER_MODEL` | platform | `openrouter/auto` |
+| `TELEGRAM_BOT_TOKEN` | platform/telegram | unset (saved key in `secrets.json` otherwise) |
+| `TELEGRAM_API_BASE` | platform/telegram | `https://api.telegram.org` (tests point it at a fake) |
+| `TELEGRAM_POLL_TIMEOUT_SECONDS` | platform/telegram | `25` (`0` for tests) |
+| `PLATFORM_DISABLE_TELEGRAM` | platform | unset (boot start allowed) |
 | `VM_API_URL` | platform, MCP | `http://127.0.0.1:8790` |
 | `VM_CONTAINER`, `VM_API_PORT`, `VM_NOVNC_URL` | VM control API | `autohydra-vm`, `8790`, `http://127.0.0.1:6080` |
 | `AUTOHYDRA_ROOT` | desktop shell (dev) | `../..` from `desktop/` |

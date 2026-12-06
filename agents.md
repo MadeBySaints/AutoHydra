@@ -59,7 +59,8 @@ credentials and none are present, report the check as skipped, not passed.
 ## R5 — Loopback only, no auth
 
 Every service binds `127.0.0.1`. Do not add a `0.0.0.0` bind, a public tunnel, CORS `*`, or a
-"temporary" open port. The APIs are unauthenticated by design and must stay local. Dev servers
+"temporary" open port. The Telegram channel stays outbound-only (Bot API polling): no webhook, no
+inbound port, no tunnel. The APIs are unauthenticated by design and must stay local. Dev servers
 you start for inspection also go on `127.0.0.1`.
 
 ## R6 — Keep runtime data out of source
@@ -119,6 +120,9 @@ logged, echoed or defaulted to a shared key.
 - An agent has `memory` (≤8000 chars, injected into every run's system prompt, appended by the
   `remember` tool) and `dailyTokens` (0 = no cap, enforced in `startRun()` with HTTP 429). Both are
   agent state: never edit them from a connector or a chat reply.
+- The Telegram channel (`telegram.mjs`) is bring-your-own too: token from `TELEGRAM_BOT_TOKEN` or
+  `secrets.json`, paired `settings.telegram.chatIds` as its only authorization, and `notify()`
+  must never throw into a run. Never widen it to unpaired chats or add a webhook.
 - `deliver` is the only way a file leaves a run. It copies one host-reachable file into
   `runs/<runId>/outbox/` (25 MB cap) and lists it on `run.outbox`; `/api/files/:runId/outbox/:file`
   serves only names the run lists. Never widen that route to arbitrary paths or directories.
@@ -184,7 +188,7 @@ Bump all of them together, or the app and the MCP handshake disagree:
 ## R13 — Tests and the smoke run
 
 - `node --test autohydra-vm/platform/test.mjs` is hermetic: fake VM, fake OpenAI-compatible model,
-  fake Claude, fake OpenRouter. Safe to run any time; last known result 13/13.
+  fake Claude, fake OpenRouter, fake Telegram. Safe to run any time; last known result 14/14.
 - `node autohydra-vm/smoke.mjs` is **live**: it clicks, types, opens Chromium in the VM and writes
   screenshots to `%TEMP%`. Run it only against a VM you are allowed to disturb.
 - StarNet suites are separate: `integrations/starnet/starnet-mcp/test.mjs` and
