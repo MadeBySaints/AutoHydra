@@ -334,8 +334,9 @@ every 2 s, `/api/providers` every 15 s, the selected run every 1.5 s, and the VM
 `renderAgentForm()`; save is `saveModal()`. Its Model field is a `<select>` filled by
 `syncAgentModelList()` from `providers.providers[route].models`; an agent's saved model is kept as an
 "— not detected" option when the route currently reports it (e.g. Ollama stopped), and Codex shows a
-single "Codex default" option, and it is the modal's only model control (the Options tab keeps its
-`o-model-list` chips). The Profiles tab is a card grid over the same read-only
+single "Codex default" option, and it is the modal's only model control. The Default model card on
+the Models tab uses the same select pattern: `syncOptionsModels()` fills `#o-model` from the chosen
+route's models, with no chip list underneath. The Profiles tab is a card grid over the same read-only
 `state.profiles` (filter `#profile-filter`, cards carry `data-profile-open`); clicking a card opens
 `#profile-modal` with the summary, tags, starter goals and defaults, and **Use this profile** calls
 `openModal('agent', null, id)`. Nothing is written until Save. Each agent card also has a **chat**
@@ -355,7 +356,8 @@ posts to `/api/runs/:id/answer`. A run with delivered files shows `outboxBlock()
 note and a download link to `/api/files/:runId/outbox/:file`. The **Models** tab holds the whole
 model story: the Endpoints card (`#providers`, key fields for Claude, OpenRouter and
 OpenAI-compatible plus its base URL), the local model advisor with the library browser, the Ollama
-runtime card and the Default model card. The Options tab keeps the Telegram card (token, enable,
+runtime card and the Default model card, whose model field is a dropdown (`#o-model`) of the route's
+models. The Options tab keeps the Telegram card (token, enable,
 paired chat ids,
 send test), which renders from `state.telegram`. Native additions belong in this file, using its
 existing helpers.
