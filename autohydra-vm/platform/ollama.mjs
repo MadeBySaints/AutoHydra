@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { WINGET_IDS, wingetInstall } from './runtime.mjs';
+import { WINGET_IDS, wingetInstallWithRetry } from './runtime.mjs';
 
 const exec = promisify(execFile);
 const GB = 1024 ** 3;
@@ -573,9 +573,14 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
     installing = true;
     try {
       log('installing ollama with winget');
-      await wingetInstall(WINGET_IDS.ollama, { log });
+      const result = await wingetInstallWithRetry(WINGET_IDS.ollama, {
+        log,
+        verify: async () => Boolean(await installedExe({ refresh: true })),
+      });
       const exe = await installedExe({ refresh: true });
-      if (!exe) throw httpError(502, 'winget finished, but ollama.exe was not found. Open Ollama once, then press Launch Ollama.');
+      if (!exe) {
+        throw httpError(502, `Ollama is still not on this computer: ${result.detail}. Install it from ollama.com, then press Launch Ollama.`);
+      }
       return await start();
     } finally {
       installing = false;
