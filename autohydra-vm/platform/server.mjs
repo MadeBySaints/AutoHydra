@@ -1,0 +1,1346 @@
+#!/usr/bin/env node
+/**
+ * AutoHydra control plane.
+ *
+ * Agents pin a model to a scope:
+ *   workspace  host workspace, file tools confined to /workspace, sandboxed shell
+ *   machine    full host access, with an approval prompt for shell/writes
+ *   vm         legacy path: tasks without an agent drive the desktop VM
+ *
+ * Runs are durable (JSON store), queued when the VRAM guard is on, and record
+ * every tool call, result and screenshot. Binds 127.0.0.1 only: local control
+ * plane, no auth.
+ */
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createStore } from './store.mjs';
+import {
+  PROVIDERS,
+  LOCAL_BASE,
+  LOCAL_DEFAULT_MODEL,
+  ANTHROPIC_BASE,
+  ANTHROPIC_DEFAULT_MODEL,
+  anthropicKey,
+  listModels,
+  providerStatus,
+} from './providers.mjs';
+import { runAgent, Cancelled } from './operator.mjs';
+import { runCodex } from './codex.mjs';
+import * as WS from './workspaces.mjs';
+import { createVault } from './vault.mjs';
+import { createConnectorManager } from './connectors.mjs';
+import { createOllamaManager } from './ollama.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(here, '..');
+const PORT = Number(process.env.PLATFORM_PORT || 8791);
+const DATA = process.env.PLATFORM_DATA || path.join(here, 'data');
+const VM_API = (process.env.VM_API_URL || 'http://127.0.0.1:8790').replace(/\/$/, '');
+const DEFAULT_WORKSPACES = process.env.PLATFORM_WORKSPACES_ROOT || path.join(ROOT, 'workspaces');
+const APPROVAL_TIMEOUT_MS = Math.max(30000, Number(process.env.PLATFORM_APPROVAL_TIMEOUT_MS) || 600000);
+const EFFORTS = ['auto', 'low', 'medium', 'high'];
+
+const store = createStore(DATA);
+const runsDir = path.join(DATA, 'runs');
+fs.mkdirSync(runsDir, { recursive: true });
+const vault = createVault(DATA, process.env.PLATFORM_VAULT_KEY || '');
+
+const now = () => new Date().toISOString();
+const newId = (prefix) => `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const clamp = (n, min, max) => Math.max(min, Math.min(max, Number(n) || min));
+
+function log(line) {
+  try {
+    process.stderr.write(`[autohydra] ${line}\n`);
+  } catch {
+    /* closed */
+  }
+}
+
+/* ------------------------------- migration ------------------------------- */
+
+store.data.version = 2;
+store.data.settings = {
+  serializeRuns: true,
+  defaultRoute: 'local',
+  defaultModel: LOCAL_DEFAULT_MODEL,
+  defaultEffort: 'auto',
+  ...(store.data.settings || {}),
+};
+if (!PROVIDERS[store.data.settings.defaultRoute]) {
+  store.data.settings.defaultRoute = 'local';
+  store.data.settings.defaultModel = LOCAL_DEFAULT_MODEL;
+}
+if (!EFFORTS.includes(store.data.settings.defaultEffort)) store.data.settings.defaultEffort = 'auto';
+store.data.settings.ollama = {
+  modelsDir: '',
+  contextLength: 32768,
+  ...(store.data.settings.ollama || {}),
+};
+store.data.settings.ollama.modelsDir = String(store.data.settings.ollama.modelsDir || '');
+store.data.settings.ollama.contextLength = Math.max(
+  4096,
+  Math.min(131072, Number(store.data.settings.ollama.contextLength) || 32768),
+);
+if (!String(store.data.settings.defaultModel || '').trim() && store.data.settings.defaultRoute !== 'codex') {
+  store.data.settings.defaultModel = PROVIDERS[store.data.settings.defaultRoute].defaultModel;
+}
+store.data.agents = Array.isArray(store.data.agents) ? store.data.agents : [];
+store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
+store.data.connections = Array.isArray(store.data.connections) ? store.data.connections : [];
+for (const task of store.data.tasks || []) task.agentId = task.agentId || '';
+
+// A restarted process cannot resume an in-flight tool loop or approval wait.
+let recovered = 0;
+for (const run of store.data.runs || []) {
+  if (['running', 'queued', 'waiting_approval'].includes(run.status)) {
+    run.status = 'failed';
+    run.error = 'Platform restarted before this run finished.';
+    run.endedAt = run.endedAt || now();
+    run.pendingApproval = null;
+    recovered++;
+  }
+}
+store.save();
+
+/* ------------------------------- VM client ------------------------------- */
+
+async function vmFetch(pathname, init = {}, timeout = 120000) {
+  const res = await fetch(`${VM_API}${pathname}`, { ...init, signal: AbortSignal.timeout(timeout) });
+  const type = res.headers.get('content-type') || '';
+  if (type.startsWith('image/')) {
+    return { ok: res.ok, buffer: Buffer.from(await res.arrayBuffer()) };
+  }
+  const json = await res.json().catch(() => ({}));
+  return { ok: res.ok && json.ok !== false, status: res.status, ...json };
+}
+
+const vm = {
+  health: () => vmFetch('/health', {}, 2500),
+  shell: (command, timeoutSeconds) =>
+    vmFetch('/shell', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ command, timeout_seconds: timeoutSeconds }),
+    }, 130000),
+  post: (pathname, body) =>
+    vmFetch(pathname, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    }),
+  screenshot: (width) => vmFetch(`/screenshot.png?width=${Math.round(width || 900)}`, {}, 30000),
+};
+
+function trim(value, max = 4000) {
+  const text = String(value ?? '');
+  return text.length > max ? text.slice(0, max) + `\n… [truncated ${text.length - max} chars]` : text;
+}
+
+const connectors = createConnectorManager({ store, vault, log });
+
+let statusCache = { at: 0, value: null };
+const ollama = createOllamaManager({
+  store,
+  dataDir: DATA,
+  log,
+  onModelsChanged: () => {
+    statusCache = { at: 0, value: null };
+  },
+});
+
+function secretValues() {
+  return [
+    process.env.ANTHROPIC_API_KEY,
+    ...Object.values(store.secrets || {}),
+    ...connectors.secretValues(),
+  ].filter((value) => typeof value === 'string' && value.length >= 8);
+}
+
+function redact(value) {
+  if (typeof value !== 'string' || !value) return value;
+  let out = value;
+  for (const secret of secretValues()) out = out.split(secret).join('[redacted]');
+  return out;
+}
+
+function redactDeep(value, depth = 0) {
+  if (depth > 4) return value;
+  if (typeof value === 'string') return redact(value);
+  if (Array.isArray(value)) return value.map((item) => redactDeep(item, depth + 1));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key] = redactDeep(item, depth + 1);
+    return out;
+  }
+  return value;
+}
+
+function cleanResult(result) {
+  const out = {};
+  for (const key of [
+    'ok', 'exit_code', 'timed_out', 'x', 'y', 'button', 'keys', 'characters', 'press_enter', 'url',
+    'waited', 'bytes', 'path', 'read_only', 'truncated', 'replacements', 'type', 'denied',
+  ]) {
+    if (result[key] !== undefined) out[key] = result[key];
+  }
+  if (result.stdout) out.stdout = trim(result.stdout, 20000);
+  if (result.stderr) out.stderr = trim(result.stderr, 20000);
+  if (result.error) out.error = trim(result.error, 4000);
+  if (result.content) out.content = trim(result.content, 100000);
+  if (result.entries) out.entries = result.entries;
+  if (result.screenshot) out.screenshot = result.screenshot;
+  return redactDeep(out);
+}
+
+function isVirtualPath(value) {
+  return /^\/(workspace|context)(\/|$)/.test(String(value || ''));
+}
+
+function assertNotSecrets(hostPath) {
+  if (WS.samePath(hostPath, store.secretsFile)) {
+    throw Object.assign(new Error('Reading the platform secrets file is blocked.'), { status: 400 });
+  }
+}
+
+/* --------------------------- agents / workspaces -------------------------- */
+
+const agentById = (id) => store.data.agents.find((a) => a.id === id);
+const workspaceById = (id) => store.data.workspaces.find((w) => w.id === id);
+const taskById = (id) => store.data.tasks.find((t) => t.id === id);
+const runById = (id) => store.data.runs.find((r) => r.id === id);
+
+function validWorkspace(body, existing = null) {
+  const merged = {
+    name: body.name ?? existing?.name ?? '',
+    hostPath: body.hostPath !== undefined ? body.hostPath : existing?.hostPath ?? '',
+    readOnlyDirs: body.readOnlyDirs !== undefined ? body.readOnlyDirs : existing?.readOnlyDirs ?? [],
+  };
+  if (existing && !String(merged.hostPath || '').trim()) merged.hostPath = existing.hostPath;
+  return WS.validateWorkspaceInput(merged, { defaultRoot: DEFAULT_WORKSPACES });
+}
+
+function validEffort(value, fallback = 'auto') {
+  const effort = String(value ?? fallback).trim().toLowerCase();
+  if (!EFFORTS.includes(effort)) {
+    throw Object.assign(new Error('`effort` must be auto, low, medium, or high.'), { status: 400 });
+  }
+  return effort;
+}
+
+function validAgent(body, existing = {}) {
+  const name = String(body.name ?? existing.name ?? '').trim();
+  if (!name) throw Object.assign(new Error('`name` is required.'), { status: 400 });
+  if (name.length > 80) throw Object.assign(new Error('`name` is limited to 80 characters.'), { status: 400 });
+
+  const provider = String(body.provider ?? existing.provider ?? store.data.settings.defaultRoute ?? 'local');
+  if (!PROVIDERS[provider]) throw Object.assign(new Error(`Unknown provider: ${provider}`), { status: 400 });
+
+  const fallbackModel = provider === store.data.settings.defaultRoute
+    ? store.data.settings.defaultModel
+    : PROVIDERS[provider].defaultModel;
+  const model = String(
+    body.model ?? existing.model ?? (provider === 'codex' ? '' : fallbackModel),
+  ).trim();
+  if (provider !== 'codex' && !model) {
+    throw Object.assign(new Error('Choose a model for this agent.'), { status: 400 });
+  }
+
+  const baseUrl = String(body.baseUrl ?? existing.baseUrl ?? '').trim();
+  if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
+    throw Object.assign(new Error('`baseUrl` must start with http:// or https://.'), { status: 400 });
+  }
+
+  const scope = String(body.scope ?? existing.scope ?? 'workspace');
+  if (!['workspace', 'machine'].includes(scope)) {
+    throw Object.assign(new Error('`scope` must be workspace or machine.'), { status: 400 });
+  }
+
+  const workspaceId = String(body.workspaceId ?? existing.workspaceId ?? '').trim();
+  if (scope === 'workspace' && !workspaceId) {
+    throw Object.assign(new Error('A workspace-scope agent needs a workspace.'), { status: 400 });
+  }
+  if (workspaceId && !workspaceById(workspaceId)) {
+    throw Object.assign(new Error('That workspace does not exist.'), { status: 400 });
+  }
+
+  const instructions = String(body.instructions ?? existing.instructions ?? '').slice(0, 12000);
+  const contextTokens = clamp(body.contextTokens ?? existing.contextTokens ?? 32768, 4096, 131072);
+  const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? 12, 1, 40);
+  const effort = validEffort(body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
+
+  return { name, provider, model, baseUrl, scope, workspaceId, instructions, contextTokens, maxSteps, effort };
+}
+
+function resolveConfig(task) {
+  const agent = task.agentId ? agentById(task.agentId) : null;
+  if (task.agentId && !agent) {
+    throw Object.assign(new Error('This task points at an agent that no longer exists.'), { status: 400 });
+  }
+  const provider = agent?.provider || task.provider || store.data.settings.defaultRoute || 'local';
+  if (!PROVIDERS[provider]) throw Object.assign(new Error(`Unknown provider: ${provider}`), { status: 400 });
+  const fallbackModel = provider === store.data.settings.defaultRoute
+    ? store.data.settings.defaultModel
+    : PROVIDERS[provider].defaultModel;
+  const model = agent?.model || task.model || (provider === 'codex' ? '' : fallbackModel);
+  const baseUrl = agent?.baseUrl || task.baseUrl || (provider === 'anthropic' ? ANTHROPIC_BASE : provider === 'local' ? LOCAL_BASE : '');
+  const scope = agent ? agent.scope : 'vm';
+  const workspace = agent?.workspaceId ? workspaceById(agent.workspaceId) : null;
+  if (agent && agent.scope === 'workspace' && !workspace) {
+    throw Object.assign(new Error('The agent\'s workspace no longer exists.'), { status: 400 });
+  }
+  return {
+    agent: agent || null,
+    agentId: agent?.id || '',
+    agentName: agent?.name || '',
+    provider,
+    model,
+    baseUrl,
+    scope,
+    workspace,
+    instructions: agent?.instructions || '',
+    effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
+    contextTokens: agent?.contextTokens || 32768,
+    maxSteps: Number(agent?.maxSteps || task.maxSteps) || 12,
+  };
+}
+
+function isTaskActiveOrQueued(taskId) {
+  for (const entry of activeRuns.values()) if (entry.run.taskId === taskId) return true;
+  return queue.some((id) => runById(id)?.taskId === taskId);
+}
+
+/* -------------------------------- approvals ------------------------------ */
+
+const waiters = new Map(); // runId -> { settle, timer }
+
+function settleApproval(runId, approved, reason = '') {
+  const waiter = waiters.get(runId);
+  if (!waiter) return false;
+  waiters.delete(runId);
+  clearTimeout(waiter.timer);
+  const run = runById(runId);
+  if (run) {
+    run.pendingApproval = null;
+    if (run.status === 'waiting_approval') run.status = 'running';
+    store.save();
+  }
+  waiter.resolve({ approved, reason });
+  return true;
+}
+
+function askApproval(run, request) {
+  if (run.autoApprove) return Promise.resolve({ approved: true, reason: '' });
+  if (run.cancelRequested) return Promise.resolve({ approved: false, reason: 'Run cancelled.' });
+  return new Promise((resolve) => {
+    const id = newId('ask');
+    const timer = setTimeout(() => {
+      settleApproval(run.id, false, 'Approval timed out.');
+    }, APPROVAL_TIMEOUT_MS);
+    waiters.set(run.id, { resolve, timer });
+    run.pendingApproval = { id, ...request, requestedAt: now() };
+    run.status = 'waiting_approval';
+    store.save();
+  });
+}
+
+/* ------------------------------- executor -------------------------------- */
+
+function makeExecutor(run, runDir, cfg, handlers = new Map()) {
+  return async (name, args = {}) => {
+    const handler = handlers.get(name);
+    if (handler) {
+      try {
+        if (handler.requiresApproval) {
+          const decision = await askApproval(run, {
+            kind: 'connector_tool',
+            connection: handler.connection?.name || '',
+            tool: name,
+            args: trim(JSON.stringify(args || {}), 1200),
+          });
+          if (!decision.approved) {
+            return { ok: false, denied: true, error: `The user did not approve this connector call. ${decision.reason || ''}`.trim() };
+          }
+        }
+        const result = await handler.run(args);
+        if (result && typeof result === 'object' && 'output' in result) {
+          return { ok: result.ok !== false, output: trim(result.output, 60000) };
+        }
+        if (result === undefined || result === null) return { ok: true };
+        const serialized = JSON.stringify(result);
+        if (serialized.length > 60000) {
+          return redactDeep({ ok: result.ok !== false, truncated: true, preview: serialized.slice(0, 60000) });
+        }
+        return redactDeep(result);
+      } catch (e) {
+        return { ok: false, error: (e && e.message) || String(e) };
+      }
+    }
+
+    try {
+      switch (name) {
+        case 'shell': {
+          const command = String(args.command || '').trim();
+          if (!command) return { ok: false, error: '`command` is required.' };
+          const timeout = Number(args.timeout_seconds) || undefined;
+
+          if (cfg.scope === 'workspace') {
+            if (!cfg.workspace) return { ok: false, error: 'No workspace is assigned to this agent.' };
+            return cleanResult(await WS.runSandboxShell(cfg.workspace, command, timeout));
+          }
+
+          if (cfg.scope === 'machine') {
+            const decision = await askApproval(run, {
+              kind: 'shell',
+              command,
+              cwd: cfg.workspace?.hostPath || '~',
+            });
+            if (!decision.approved) {
+              return { ok: false, denied: true, error: `The user did not approve this command. ${decision.reason || ''}`.trim() };
+            }
+            return cleanResult(
+              await WS.runHostShell(command, { cwd: cfg.workspace?.hostPath, timeoutSeconds: timeout }),
+            );
+          }
+
+          return cleanResult(await vm.shell(command, timeout));
+        }
+
+        case 'list_files': {
+          const target = String(args.path || '').trim();
+          if (!target) return { ok: false, error: '`path` is required.' };
+          if (isVirtualPath(target)) {
+            if (!cfg.workspace) return { ok: false, error: 'This agent has no workspace.' };
+            return cleanResult(await WS.listDir(cfg.workspace, target));
+          }
+          if (cfg.scope !== 'machine') return { ok: false, error: 'Absolute paths require a machine-scope agent.' };
+          assertNotSecrets(target);
+          return cleanResult(await WS.listHostPath(target));
+        }
+
+        case 'read_file': {
+          const target = String(args.path || '').trim();
+          if (!target) return { ok: false, error: '`path` is required.' };
+          if (isVirtualPath(target)) {
+            if (!cfg.workspace) return { ok: false, error: 'This agent has no workspace.' };
+            return cleanResult(await WS.readTextFile(cfg.workspace, target));
+          }
+          if (cfg.scope !== 'machine') return { ok: false, error: 'Absolute paths require a machine-scope agent.' };
+          assertNotSecrets(target);
+          return cleanResult(await WS.readHostText(target));
+        }
+
+        case 'write_file': {
+          const target = String(args.path || '').trim();
+          if (!target) return { ok: false, error: '`path` is required.' };
+          const content = String(args.content ?? '');
+          if (isVirtualPath(target)) {
+            if (!cfg.workspace) return { ok: false, error: 'This agent has no workspace.' };
+            return cleanResult(await WS.writeTextFile(cfg.workspace, target, content));
+          }
+          if (cfg.scope !== 'machine') return { ok: false, error: 'Absolute paths require a machine-scope agent.' };
+          assertNotSecrets(target);
+          const decision = await askApproval(run, {
+            kind: 'write_file',
+            path: target,
+            bytes: Buffer.byteLength(content),
+            preview: content.slice(0, 800),
+          });
+          if (!decision.approved) {
+            return { ok: false, denied: true, error: `The user did not approve this write. ${decision.reason || ''}`.trim() };
+          }
+          return cleanResult(await WS.writeHostText(target, content));
+        }
+
+        case 'replace_in_file': {
+          const target = String(args.path || '').trim();
+          const find = String(args.find ?? '');
+          const replace = String(args.replace ?? '');
+          const all = Boolean(args.all);
+          if (!target) return { ok: false, error: '`path` is required.' };
+          if (!find) return { ok: false, error: '`find` is required.' };
+          if (isVirtualPath(target)) {
+            if (!cfg.workspace) return { ok: false, error: 'This agent has no workspace.' };
+            return cleanResult(await WS.replaceInFile(cfg.workspace, target, find, replace, all));
+          }
+          if (cfg.scope !== 'machine') return { ok: false, error: 'Absolute paths require a machine-scope agent.' };
+          assertNotSecrets(target);
+          const existing = await WS.readHostText(target);
+          if (!existing.content.includes(find)) return { ok: false, error: '`find` was not found in the file.' };
+          const decision = await askApproval(run, {
+            kind: 'replace_in_file',
+            path: target,
+            find: find.slice(0, 400),
+            replace: replace.slice(0, 400),
+          });
+          if (!decision.approved) {
+            return { ok: false, denied: true, error: `The user did not approve this edit. ${decision.reason || ''}`.trim() };
+          }
+          const content = all ? existing.content.split(find).join(replace) : existing.content.replace(find, replace);
+          const wrote = await WS.writeHostText(target, content);
+          return cleanResult({ ...wrote, replacements: all ? existing.content.split(find).length - 1 : 1 });
+        }
+
+        case 'open_url':
+          return cleanResult(await vm.post('/open', { url: args.url }));
+        case 'click':
+          return cleanResult(await vm.post('/click', { x: args.x, y: args.y, button: args.button, click_count: args.click_count }));
+        case 'type_text':
+          return cleanResult(await vm.post('/type', { text: args.text, press_enter: args.press_enter }));
+        case 'key':
+          return cleanResult(await vm.post('/key', { keys: args.keys }));
+        case 'wait': {
+          const seconds = Math.max(0.5, Math.min(30, Number(args.seconds) || 2));
+          await sleep(seconds * 1000);
+          return { ok: true, waited: seconds };
+        }
+        case 'screenshot': {
+          const shot = await vm.screenshot(Number(args.width) || 900);
+          if (!shot.ok) return { ok: false, error: 'Screenshot failed.' };
+          const file = `shot-${run.steps.length + 1}.png`;
+          fs.mkdirSync(runDir, { recursive: true });
+          fs.writeFileSync(path.join(runDir, file), shot.buffer);
+          return { ok: true, screenshot: file, bytes: shot.buffer.length };
+        }
+        default:
+          return { ok: false, error: `Unknown tool: ${name}` };
+      }
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || String(e) };
+    }
+  };
+}
+
+/* --------------------------------- runs --------------------------------- */
+
+const activeRuns = new Map(); // runId -> { run, kill }
+const queue = [];
+
+function summarize(run) {
+  return {
+    id: run.id,
+    taskId: run.taskId,
+    taskName: run.taskName,
+    status: run.status,
+    provider: run.provider,
+    model: run.model,
+    effort: run.effort || 'auto',
+    agentId: run.agentId || '',
+    agentName: run.agentName || '',
+    scope: run.scope || 'vm',
+    workspaceId: run.workspaceId || '',
+    workspaceName: run.workspaceName || '',
+    trigger: run.trigger,
+    startedAt: run.startedAt,
+    endedAt: run.endedAt,
+    stepCount: run.steps.length,
+    lastStep: run.steps.length ? run.steps[run.steps.length - 1] : null,
+    pendingApproval: run.pendingApproval || null,
+    error: run.error || null,
+  };
+}
+
+function startRun(task, trigger = 'manual') {
+  const cfg = resolveConfig(task);
+  const shouldQueue = store.data.settings.serializeRuns && (activeRuns.size > 0 || queue.length > 0);
+  const run = {
+    id: newId('run'),
+    taskId: task.id,
+    taskName: task.name,
+    goal: task.goal,
+    provider: cfg.provider,
+    model: cfg.model || '',
+    effort: cfg.effort,
+    agentId: cfg.agentId,
+    agentName: cfg.agentName,
+    scope: cfg.scope,
+    workspaceId: cfg.workspace?.id || '',
+    workspaceName: cfg.workspace?.name || '',
+    trigger,
+    status: 'queued',
+    cancelRequested: false,
+    autoApprove: false,
+    startedAt: null,
+    endedAt: null,
+    steps: [],
+    usage: null,
+    output: null,
+    error: null,
+    pendingApproval: null,
+  };
+
+  store.data.runs.unshift(run);
+  store.data.runs = store.data.runs.slice(0, 50);
+  task.lastRunAt = now();
+  store.save();
+
+  if (shouldQueue) {
+    queue.push(run.id);
+    log(`queued ${run.id} for ${task.name}`);
+    return run;
+  }
+
+  launchRun(run, task, cfg);
+  return run;
+}
+
+function launchRun(run, task, cfg) {
+  if (!run || run.status !== 'queued') return;
+  run.status = 'running';
+  run.startedAt = run.startedAt || now();
+  activeRuns.set(run.id, { run, kill: null });
+  store.save();
+
+  const record = (step) => {
+    const safe = { ...step, at: now() };
+    if (safe.text) safe.text = redact(safe.text);
+    if (safe.result) safe.result = redactDeep(safe.result);
+    run.steps.push(safe);
+    store.save();
+  };
+
+  const runDir = path.join(runsDir, run.id);
+  fs.mkdirSync(runDir, { recursive: true });
+
+  (async () => {
+    try {
+      // Connector tools are gathered per run, so adding or removing a
+      // connection takes effect on the next run without a restart.
+      const runtime = await connectors.runtimeTools().catch((error) => {
+        log(`connector tools unavailable: ${error.message}`);
+        return { defs: [], handlers: new Map() };
+      });
+      const connectorSummary = connectors.list()
+        .filter((connection) => connection.tools.length && !['error', 'needs_auth'].includes(connection.status))
+        .slice(0, 8)
+        .map((connection) => `- ${connection.name} (${connection.label}): ${connection.tools.slice(0, 8).join(', ')}${connection.tools.length > 8 ? ', …' : ''}`)
+        .join('\n');
+
+      if (cfg.provider === 'codex') {
+        const result = await runCodex({
+          task: { ...task, goal: run.goal },
+          run,
+          record,
+          runDir,
+          vmApiUrl: VM_API,
+          onSpawn: (pid) => {
+            const entry = activeRuns.get(run.id);
+            if (entry) entry.kill = () => killTree(pid);
+          },
+          scope: cfg.scope,
+          workspacePath: cfg.workspace?.hostPath || '',
+          instructions: cfg.instructions,
+          effort: cfg.effort,
+        });
+        run.output = result.output;
+        run.usage = result.usage;
+      } else {
+        const { key } = anthropicKey(store);
+        if (cfg.provider === 'anthropic' && !key) {
+          throw new Error('No Claude API key saved. Add one under Models → Claude.');
+        }
+        const result = await runAgent({
+          provider: cfg.provider,
+          baseUrl: cfg.baseUrl,
+          model: cfg.model,
+          key,
+          goal: run.goal,
+          execute: makeExecutor(run, runDir, cfg, runtime.handlers),
+          record,
+          run,
+          maxSteps: cfg.maxSteps,
+          scope: cfg.scope,
+          workspace: cfg.workspace,
+          instructions: cfg.instructions,
+          effort: cfg.effort,
+          contextTokens: cfg.contextTokens,
+          extraTools: runtime.defs,
+          connectorSummary,
+        });
+        run.output = redact(result.output);
+        run.usage = result.usage;
+      }
+      run.status = 'completed';
+    } catch (e) {
+      if (run.cancelRequested || e instanceof Cancelled) {
+        run.status = 'cancelled';
+      } else {
+        run.status = 'failed';
+        run.error = (e && e.message) || String(e);
+        record({ type: 'error', text: run.error });
+      }
+    } finally {
+      finishRun(run);
+    }
+  })();
+}
+
+function finishRun(run) {
+  settleApproval(run.id, false, 'Run finished.');
+  run.pendingApproval = null;
+  run.endedAt = now();
+  activeRuns.delete(run.id);
+  store.save();
+  pumpQueue();
+}
+
+function pumpQueue() {
+  while (queue.length) {
+    if (store.data.settings.serializeRuns && activeRuns.size > 0) return;
+    const id = queue.shift();
+    const run = runById(id);
+    if (!run || run.status !== 'queued') continue;
+    const task = taskById(run.taskId);
+    if (!task) {
+      run.status = 'failed';
+      run.error = 'Task was deleted before this run started.';
+      run.endedAt = now();
+      store.save();
+      continue;
+    }
+    let cfg;
+    try {
+      cfg = resolveConfig(task);
+    } catch (e) {
+      run.status = 'failed';
+      run.error = e.message;
+      run.endedAt = now();
+      store.save();
+      continue;
+    }
+    launchRun(run, task, cfg);
+    if (store.data.settings.serializeRuns) return;
+  }
+}
+
+function killTree(pid) {
+  if (!pid) return;
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    } else {
+      process.kill(-pid, 'SIGKILL');
+    }
+  } catch {
+    /* already gone */
+  }
+}
+
+/* ------------------------------- scheduling ------------------------------ */
+
+function tick() {
+  for (const task of store.data.tasks) {
+    if (!task.enabled || !task.everyMinutes) continue;
+    if (isTaskActiveOrQueued(task.id)) continue;
+    const due = !task.lastRunAt || Date.now() - Date.parse(task.lastRunAt) >= task.everyMinutes * 60000;
+    if (!due) continue;
+    try {
+      log(`scheduled run for ${task.name}`);
+      startRun(task, 'schedule');
+    } catch (e) {
+      log(`scheduled run skipped for ${task.name}: ${e.message}`);
+    }
+    return;
+  }
+}
+
+if (!process.env.PLATFORM_DISABLE_SCHEDULER) {
+  setInterval(tick, 15000);
+}
+
+/* -------------------------------- helpers -------------------------------- */
+
+function sendJson(res, status, value) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(value, null, 2));
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > 1024 * 1024) {
+        reject(new Error('Body too large.'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('Body must be JSON.'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function validTask(body, existing = {}) {
+  const goal = String(body.goal ?? existing.goal ?? '').trim();
+  if (!goal) throw Object.assign(new Error('`goal` is required.'), { status: 400 });
+  if (goal.length > 12000) throw Object.assign(new Error('`goal` is limited to 12000 characters.'), { status: 400 });
+
+  const agentId = String(body.agentId ?? existing.agentId ?? '').trim();
+  const agent = agentId ? agentById(agentId) : null;
+  if (agentId && !agent) throw Object.assign(new Error('That agent does not exist.'), { status: 400 });
+
+  const provider = String(agent?.provider ?? body.provider ?? existing.provider ?? store.data.settings.defaultRoute ?? 'local');
+  if (!PROVIDERS[provider]) throw Object.assign(new Error(`Unknown provider: ${provider}`), { status: 400 });
+
+  const fallbackModel = provider === store.data.settings.defaultRoute
+    ? store.data.settings.defaultModel
+    : PROVIDERS[provider].defaultModel;
+  const model = String(
+    agent?.model ?? body.model ?? existing.model ?? (provider === 'codex' ? '' : fallbackModel),
+  ).trim();
+  const baseUrl = String(agent?.baseUrl ?? body.baseUrl ?? existing.baseUrl ?? '').trim();
+  if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
+    throw Object.assign(new Error('`baseUrl` must start with http:// or https://.'), { status: 400 });
+  }
+
+  const everyMinutes = Math.max(0, Math.min(1440, Number(body.everyMinutes ?? existing.everyMinutes ?? 0) || 0));
+  const enabled = Boolean(body.enabled ?? existing.enabled ?? false);
+  const name = String(body.name ?? existing.name ?? '').trim() || goal.slice(0, 60);
+  const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? (agent?.maxSteps || 12), 1, 40);
+  const effort = validEffort(agent?.effort ?? body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
+
+  return { name, goal, agentId, provider, model, baseUrl, everyMinutes, enabled, maxSteps, effort };
+}
+
+function providerPayload(status) {
+  return {
+    ok: true,
+    providers: status,
+    defaults: {
+      local: { model: LOCAL_DEFAULT_MODEL, baseUrl: LOCAL_BASE, contextTokens: 32768 },
+      anthropic: { model: ANTHROPIC_DEFAULT_MODEL, baseUrl: ANTHROPIC_BASE },
+      codex: { model: '' },
+    },
+    efforts: EFFORTS,
+  };
+}
+
+async function cachedStatus() {
+  if (statusCache.value && Date.now() - statusCache.at < 15000) return statusCache.value;
+  const value = await providerStatus(store);
+  statusCache = { at: Date.now(), value };
+  return value;
+}
+
+/* ------------------------------ host folders ----------------------------- */
+
+const HOST_DIR_CAP = 500;
+
+function hostQuickLinks() {
+  const home = os.homedir();
+  const links = [{ name: 'Home', path: home }];
+  for (const name of ['Desktop', 'Documents', 'Downloads']) {
+    const dir = path.join(home, name);
+    if (fs.existsSync(dir)) links.push({ name, path: dir });
+  }
+  if (process.platform === 'win32') {
+    for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
+      const drive = `${letter}:\\`;
+      if (fs.existsSync(drive)) links.push({ name: drive, path: drive });
+    }
+  }
+  return links;
+}
+
+/** List subfolders of a host path for the folder picker. */
+async function listHostDirs(raw) {
+  const resolved = path.resolve(String(raw || '').trim() || os.homedir());
+  const stat = await fs.promises.stat(resolved).catch(() => null);
+  if (!stat) throw Object.assign(new Error(`Folder not found: ${resolved}`), { status: 404 });
+  if (!stat.isDirectory()) throw Object.assign(new Error(`Not a folder: ${resolved}`), { status: 400 });
+
+  let entries = [];
+  try {
+    entries = await fs.promises.readdir(resolved, { withFileTypes: true });
+  } catch (error) {
+    throw Object.assign(new Error(`Cannot read that folder (${error.code || error.message}).`), { status: 403 });
+  }
+
+  // Skip dotfolders and junctions: they are config noise or duplicate aliases,
+  // and a path can still be typed by hand when one is really wanted.
+  const names = entries
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+
+  const root = path.parse(resolved).root;
+  return {
+    ok: true,
+    path: resolved,
+    parent: resolved === root ? null : path.dirname(resolved),
+    roots: hostQuickLinks(),
+    dirs: names.slice(0, HOST_DIR_CAP).map((name) => ({ name, path: path.join(resolved, name) })),
+    truncated: names.length > HOST_DIR_CAP,
+  };
+}
+
+/* --------------------------------- routes -------------------------------- */
+
+async function handle(req, res) {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  const pathname = url.pathname;
+
+  if (req.method === 'GET' && (pathname === '/' || pathname === '/ui')) {
+    const html = fs.readFileSync(path.join(here, 'ui.html'), 'utf8');
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(html);
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/state') {
+    let vmHealth = { ok: false, container_running: false };
+    try {
+      const health = await vm.health();
+      vmHealth = { ok: health.ok === true, container_running: health.container_running === true, novnc: health.novnc === true };
+    } catch (e) {
+      vmHealth = { ok: false, container_running: false, error: e.message };
+    }
+    sendJson(res, 200, {
+      ok: true,
+      activeRunId: activeRuns.size ? activeRuns.values().next().value.run.id : null,
+      activeRunIds: [...activeRuns.keys()],
+      queueCount: queue.length,
+      settings: store.data.settings,
+      vm: vmHealth,
+      agents: store.data.agents,
+      workspaces: store.data.workspaces,
+      tasks: store.data.tasks,
+      runs: store.data.runs.map(summarize),
+      defaults: {
+        local: LOCAL_DEFAULT_MODEL,
+        anthropic: ANTHROPIC_DEFAULT_MODEL,
+        contextTokens: 32768,
+      },
+      efforts: EFFORTS,
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/settings') {
+    sendJson(res, 200, { ok: true, settings: store.data.settings });
+    return;
+  }
+
+  if (req.method === 'PATCH' && pathname === '/api/settings') {
+    const body = await readJson(req);
+    if (body.serializeRuns !== undefined) store.data.settings.serializeRuns = Boolean(body.serializeRuns);
+
+    if (body.defaultRoute !== undefined || body.defaultModel !== undefined || body.defaultEffort !== undefined) {
+      const current = store.data.settings;
+      const route = String(body.defaultRoute ?? current.defaultRoute);
+      if (!PROVIDERS[route]) return sendJson(res, 400, { ok: false, error: `Unknown route: ${route}` });
+
+      let model;
+      if (body.defaultModel !== undefined) model = String(body.defaultModel).trim();
+      else if (route !== current.defaultRoute) model = route === 'codex' ? '' : PROVIDERS[route].defaultModel;
+      else model = String(current.defaultModel || '').trim();
+      if (route !== 'codex' && !model) return sendJson(res, 400, { ok: false, error: 'Choose a default model for this route.' });
+      const effort = validEffort(body.defaultEffort ?? current.defaultEffort);
+
+      current.defaultRoute = route;
+      current.defaultModel = model;
+      current.defaultEffort = effort;
+    }
+
+    store.save();
+    pumpQueue();
+    sendJson(res, 200, { ok: true, settings: store.data.settings });
+    return;
+  }
+
+  // Folder picker support: the dashboard lists host folders so a read-only
+  // context directory can be chosen instead of typed. Local-only server.
+  if (req.method === 'GET' && pathname === '/api/host/dirs') {
+    try {
+      sendJson(res, 200, await listHostDirs(url.searchParams.get('path')));
+    } catch (error) {
+      sendJson(res, error.status || 500, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  /* ------------------------------ connectors ----------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/connectors') {
+    sendJson(res, 200, { ok: true, catalog: connectors.catalog, connections: connectors.list() });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/connections') {
+    const body = await readJson(req);
+    try {
+      const result = connectors.add({ type: String(body.type || ''), name: body.name, fields: body.fields || {} });
+      sendJson(res, 201, { ok: true, ...result });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const connectionTest = pathname.match(/^\/api\/connections\/([^/]+)\/test$/);
+  if (req.method === 'POST' && connectionTest) {
+    try {
+      sendJson(res, 200, { ok: true, ...(await connectors.test(connectionTest[1])) });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const connectionOauth = pathname.match(/^\/api\/connections\/([^/]+)\/oauth\/start$/);
+  if (req.method === 'POST' && connectionOauth) {
+    try {
+      sendJson(res, 200, { ok: true, ...(await connectors.oauthStart(connectionOauth[1])) });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const connectionMatch = pathname.match(/^\/api\/connections\/([^/]+)$/);
+  if (req.method === 'DELETE' && connectionMatch) {
+    try {
+      connectors.remove(connectionMatch[1]);
+      sendJson(res, 200, { ok: true });
+    } catch (error) {
+      sendJson(res, error.status || 404, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/providers') {
+    const status = await cachedStatus();
+    sendJson(res, 200, providerPayload(status));
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/providers/test') {
+    const body = await readJson(req);
+    const provider = String(body.provider || '');
+    try {
+      if (provider === 'codex') {
+        const status = await providerStatus(store);
+        statusCache = { at: 0, value: null };
+        return sendJson(res, 200, { ok: true, codex: status.codex });
+      }
+      const models = await listModels(provider, { store, baseUrl: body.baseUrl });
+      statusCache = { at: 0, value: null };
+      return sendJson(res, 200, { ok: true, models, count: models.length });
+    } catch (e) {
+      return sendJson(res, 502, { ok: false, error: e.message });
+    }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/providers/anthropic') {
+    const body = await readJson(req);
+    const key = String(body.key ?? '').trim();
+    if (key) store.secrets.anthropicKey = key;
+    else delete store.secrets.anthropicKey;
+    store.saveSecrets();
+    statusCache = { at: 0, value: null };
+    sendJson(res, 200, { ok: true, hasKey: !!anthropicKey(store).key, source: anthropicKey(store).source });
+    return;
+  }
+
+  /* -------------------------------- ollama -------------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/ollama') {
+    try {
+      sendJson(res, 200, { ok: true, ...(await ollama.info({ refresh: url.searchParams.get('refresh') === '1' })) });
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/ollama/pull') {
+    sendJson(res, 200, { ok: true, pull: ollama.getPull() });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/ollama/refresh') {
+    try {
+      statusCache = { at: 0, value: null };
+      sendJson(res, 200, { ok: true, ...(await ollama.info({ refresh: true })) });
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/ollama/restart') {
+    const body = await readJson(req);
+    const localRun = [...activeRuns.values()].find((entry) => entry.run.provider === 'local');
+    if (localRun) {
+      return sendJson(res, 409, { ok: false, error: 'A local run is active. Restart Ollama after it finishes.' });
+    }
+    try {
+      await ollama.restart({ contextLength: body.contextLength, modelsDir: body.modelsDir });
+      statusCache = { at: 0, value: null };
+      return sendJson(res, 200, { ok: true, ...(await ollama.info({ refresh: true })) });
+    } catch (error) {
+      return sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/ollama/pull') {
+    const body = await readJson(req);
+    if (body.restart) {
+      const localRun = [...activeRuns.values()].find((entry) => entry.run.provider === 'local');
+      if (localRun) {
+        return sendJson(res, 409, { ok: false, error: 'A local run is active. Download after it finishes.' });
+      }
+    }
+    try {
+      const pull = await ollama.pull({
+        model: body.model,
+        modelsDir: body.modelsDir,
+        contextLength: body.contextLength,
+        restart: body.restart === true,
+      });
+      return sendJson(res, 202, { ok: true, pull });
+    } catch (error) {
+      return sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+  }
+
+  /* ------------------------------ workspaces ----------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/workspaces') {
+    sendJson(res, 200, { ok: true, workspaces: store.data.workspaces });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/workspaces') {
+    const body = await readJson(req);
+    const fields = validWorkspace(body);
+    const workspace = { id: newId('ws'), ...fields, createdAt: now() };
+    store.data.workspaces.push(workspace);
+    store.save();
+    sendJson(res, 201, { ok: true, workspace });
+    return;
+  }
+
+  const wsMatch = pathname.match(/^\/api\/workspaces\/([^/]+)$/);
+  if (wsMatch) {
+    const workspace = workspaceById(wsMatch[1]);
+    if (!workspace) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
+
+    if (req.method === 'PATCH') {
+      const busy = [...activeRuns.values()].some((entry) => entry.run.workspaceId === workspace.id)
+        || queue.some((id) => runById(id)?.workspaceId === workspace.id);
+      if (busy) return sendJson(res, 409, { ok: false, error: 'A run is using this workspace. Wait for it to finish.' });
+      const body = await readJson(req);
+      const fields = validWorkspace(body, workspace);
+      const changedPaths = fields.hostPath !== workspace.hostPath
+        || JSON.stringify(fields.readOnlyDirs) !== JSON.stringify(workspace.readOnlyDirs);
+      Object.assign(workspace, fields, { updatedAt: now() });
+      store.save();
+      if (changedPaths) WS.stopSandbox(workspace);
+      return sendJson(res, 200, { ok: true, workspace });
+    }
+
+    if (req.method === 'DELETE') {
+      if (store.data.agents.some((a) => a.workspaceId === workspace.id)) {
+        return sendJson(res, 409, { ok: false, error: 'An agent uses this workspace. Reassign or delete the agent first.' });
+      }
+      const busy = [...activeRuns.values()].some((entry) => entry.run.workspaceId === workspace.id);
+      if (busy) return sendJson(res, 409, { ok: false, error: 'A run is using this workspace.' });
+      store.data.workspaces = store.data.workspaces.filter((w) => w.id !== workspace.id);
+      store.save();
+      WS.stopSandbox(workspace);
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  /* -------------------------------- agents ------------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/agents') {
+    sendJson(res, 200, { ok: true, agents: store.data.agents });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/agents') {
+    const body = await readJson(req);
+    const fields = validAgent(body);
+    const agent = { id: newId('agent'), ...fields, createdAt: now() };
+    store.data.agents.push(agent);
+    store.save();
+    sendJson(res, 201, { ok: true, agent });
+    return;
+  }
+
+  const agentMatch = pathname.match(/^\/api\/agents\/([^/]+)$/);
+  if (agentMatch) {
+    const agent = agentById(agentMatch[1]);
+    if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
+
+    if (req.method === 'PATCH') {
+      const body = await readJson(req);
+      Object.assign(agent, validAgent(body, agent), { updatedAt: now() });
+      store.save();
+      return sendJson(res, 200, { ok: true, agent });
+    }
+
+    if (req.method === 'DELETE') {
+      if (store.data.tasks.some((t) => t.agentId === agent.id)) {
+        return sendJson(res, 409, { ok: false, error: 'Tasks still use this agent. Delete or reassign them first.' });
+      }
+      const busy = [...activeRuns.values()].some((entry) => entry.run.agentId === agent.id)
+        || queue.some((id) => runById(id)?.agentId === agent.id);
+      if (busy) return sendJson(res, 409, { ok: false, error: 'A run is using this agent. Wait for it to finish.' });
+      store.data.agents = store.data.agents.filter((a) => a.id !== agent.id);
+      store.save();
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  /* -------------------------------- tasks -------------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/tasks') {
+    sendJson(res, 200, { ok: true, tasks: store.data.tasks });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/tasks') {
+    const body = await readJson(req);
+    const fields = validTask(body);
+    const task = { id: newId('task'), ...fields, createdAt: now(), lastRunAt: null };
+    store.data.tasks.unshift(task);
+    store.save();
+    sendJson(res, 201, { ok: true, task });
+    return;
+  }
+
+  const taskMatch = pathname.match(/^\/api\/tasks\/([^/]+)$/);
+  if (taskMatch) {
+    const task = taskById(taskMatch[1]);
+    if (!task) return sendJson(res, 404, { ok: false, error: 'Task not found.' });
+
+    if (req.method === 'PATCH') {
+      const body = await readJson(req);
+      Object.assign(task, validTask(body, task));
+      store.save();
+      return sendJson(res, 200, { ok: true, task });
+    }
+    if (req.method === 'DELETE') {
+      store.data.tasks = store.data.tasks.filter((t) => t.id !== task.id);
+      store.save();
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  const runTaskMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/run$/);
+  if (req.method === 'POST' && runTaskMatch) {
+    const task = taskById(runTaskMatch[1]);
+    if (!task) return sendJson(res, 404, { ok: false, error: 'Task not found.' });
+    try {
+      const run = startRun(task, 'manual');
+      return sendJson(res, 202, { ok: true, run_id: run.id, status: run.status });
+    } catch (e) {
+      return sendJson(res, e.status || 500, { ok: false, error: e.message });
+    }
+  }
+
+  /* --------------------------------- runs -------------------------------- */
+
+  const runMatch = pathname.match(/^\/api\/runs\/([^/]+)$/);
+  if (req.method === 'GET' && runMatch) {
+    const run = runById(runMatch[1]);
+    if (!run) return sendJson(res, 404, { ok: false, error: 'Run not found.' });
+    return sendJson(res, 200, { ok: true, run });
+  }
+
+  const cancelMatch = pathname.match(/^\/api\/runs\/([^/]+)\/cancel$/);
+  if (req.method === 'POST' && cancelMatch) {
+    const run = runById(cancelMatch[1]);
+    if (!run) return sendJson(res, 404, { ok: false, error: 'Run not found.' });
+    if (run.status === 'queued') {
+      const at = queue.indexOf(run.id);
+      if (at !== -1) queue.splice(at, 1);
+      run.status = 'cancelled';
+      run.endedAt = now();
+      store.save();
+      return sendJson(res, 200, { ok: true });
+    }
+    if (!['running', 'waiting_approval'].includes(run.status)) {
+      return sendJson(res, 409, { ok: false, error: `Run is already ${run.status}.` });
+    }
+    run.cancelRequested = true;
+    settleApproval(run.id, false, 'Run cancelled.');
+    const handle = activeRuns.get(run.id);
+    if (handle?.kill) handle.kill();
+    store.save();
+    return sendJson(res, 202, { ok: true });
+  }
+
+  const approvalMatch = pathname.match(/^\/api\/runs\/([^/]+)\/approval$/);
+  if (req.method === 'POST' && approvalMatch) {
+    const run = runById(approvalMatch[1]);
+    if (!run) return sendJson(res, 404, { ok: false, error: 'Run not found.' });
+    if (run.status !== 'waiting_approval' || !run.pendingApproval) {
+      return sendJson(res, 409, { ok: false, error: 'This run is not waiting for approval.' });
+    }
+    const body = await readJson(req);
+    if (body.all === true) run.autoApprove = true;
+    const approved = body.approve === true;
+    const settled = settleApproval(run.id, approved, approved ? '' : 'The user denied this action.');
+    if (!settled) return sendJson(res, 409, { ok: false, error: 'Approval was already settled.' });
+    return sendJson(res, 200, { ok: true, approved });
+  }
+
+  const fileMatch = pathname.match(/^\/api\/files\/([^/]+)\/([^/]+)$/);
+  if (req.method === 'GET' && fileMatch) {
+    const [, runId, file] = fileMatch;
+    if (!/^shot-\d+\.png$/.test(file)) return sendJson(res, 400, { ok: false, error: 'Bad file name.' });
+    const full = path.join(runsDir, runId, file);
+    if (!fs.existsSync(full)) return sendJson(res, 404, { ok: false, error: 'File not found.' });
+    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
+    return res.end(fs.readFileSync(full));
+  }
+
+  sendJson(res, 404, { ok: false, error: `No route for ${req.method} ${pathname}` });
+}
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    try {
+      connectors.close();
+    } catch {
+      /* ignore */
+    }
+    process.exit(0);
+  });
+}
+
+http
+  .createServer((req, res) => {
+    handle(req, res).catch((e) => {
+      log(`request failed: ${(e && e.stack) || e}`);
+      if (!res.headersSent) sendJson(res, e.status || 500, { ok: false, error: e.message || 'Internal error.' });
+      else res.end();
+    });
+  })
+  .listen(PORT, '127.0.0.1', () => {
+    log(`control plane on http://127.0.0.1:${PORT} (vm ${VM_API})`);
+    log(`data ${DATA}`);
+    log(`workspaces ${DEFAULT_WORKSPACES}`);
+    if (recovered) log(`marked ${recovered} interrupted run(s) as failed`);
+  });

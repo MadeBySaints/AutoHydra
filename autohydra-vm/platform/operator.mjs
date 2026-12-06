@@ -1,0 +1,577 @@
+/**
+ * The operator: a small tool-calling loop shared by the local (Ollama /
+ * OpenAI-compatible), Claude (Anthropic Messages) and Codex providers.
+ *
+ * `execute` is supplied by the server: it enforces the agent's scope, workspace
+ * boundary and approvals, and records screenshots on disk.
+ */
+
+export class Cancelled extends Error {
+  constructor() {
+    super('Run cancelled.');
+    this.name = 'Cancelled';
+  }
+}
+
+export const SYSTEM_PROMPT = `You are the operator of a real Linux desktop: Debian 12 with XFCE at 1440x900, running in a local Docker container. You act only through the tools you are given.`;
+
+export function buildSystemPrompt({ scope = 'vm', workspace = null, instructions = '', connectorSummary = '' } = {}) {
+  const lines = [
+    'You are an autonomous agent working on the user\'s local computer. You act only through the tools you are given.',
+    '',
+    'Working rules:',
+    '- One tool call at a time. Read each result before deciding the next step. If a command fails, use the error to adapt.',
+    '- Do not ask questions. Work until the goal is done, then reply with a short plain-text summary and call no more tools.',
+  ];
+
+  if (scope === 'workspace' && workspace) {
+    const ctx = Array.isArray(workspace.readOnlyDirs) && workspace.readOnlyDirs.length
+      ? workspace.readOnlyDirs.map((d) => `  - /context/${d.slug} — ${d.name}`).join('\n')
+      : '  (none)';
+    lines.push(
+      '',
+      `Scope: WORKSPACE “${workspace.name}”.`,
+      '- File tools see /workspace (read-write) and these read-only reference directories:',
+      ctx,
+      '- shell runs inside an isolated Linux sandbox. Only /workspace is writable there; context directories are mounted read-only.',
+      '- Use /workspace/... and /context/<name>/... paths. Never attempt to write outside /workspace.',
+      '- To inspect context, use the file tools or shell. To change project files, write under /workspace.',
+    );
+  } else if (scope === 'machine') {
+    lines.push(
+      '',
+      'Scope: MACHINE (full host access).',
+      '- shell runs on the user\'s host (Git Bash on Windows); file tools accept absolute host paths as well as /workspace paths.',
+      '- Every host shell command and every write outside /workspace requires explicit user approval. If approval is denied, do not retry the same action; adapt.',
+      '- Read first, keep changes minimal, and never print credentials or secrets.',
+      workspace ? `- A workspace is also available at /workspace (“${workspace.name}”). Writes there do not need approval.` : '',
+    );
+  } else {
+    lines.push(
+      '',
+      'Scope: VM DESKTOP.',
+      '- shell runs inside the Linux desktop VM. Use it for files, downloads, packages and CLI tools.',
+      '- Use open_url, click, type_text and key for GUI work. Coordinates are desktop pixels.',
+      '- After a GUI action, take a screenshot so the run log shows the result. You cannot see images yourself, so also verify state with shell when you can.',
+    );
+  }
+
+  if (connectorSummary && String(connectorSummary).trim()) {
+    lines.push(
+      '',
+      'Connected services (read-only tools, supplied by the user):',
+      String(connectorSummary).trim(),
+      '- Use these tools for live data instead of guessing. They are read-only; never attempt to write, send or delete through them.',
+    );
+  }
+
+  if (instructions && String(instructions).trim()) {
+    lines.push('', 'Agent instructions:', String(instructions).trim());
+  }
+  return lines.filter(Boolean).join('\n');
+}
+
+const SHELL_TOOL = {
+  type: 'function',
+  function: {
+    name: 'shell',
+    description:
+      'Run a shell command. Workspace runs are sandboxed to the workspace; machine runs execute on the host and require user approval; legacy VM runs execute inside the desktop VM.',
+    parameters: {
+      type: 'object',
+      properties: {
+        command: { type: 'string', description: 'Shell command line.' },
+        timeout_seconds: { type: 'integer', minimum: 1, maximum: 120, description: 'Default 30.' },
+      },
+      required: ['command'],
+    },
+  },
+};
+
+const FILE_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'list_files',
+      description: 'List a workspace directory (/workspace or /context/<name>), or an absolute host directory in machine scope.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string', description: 'Virtual path, or an absolute path in machine scope.' } },
+        required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_file',
+      description: 'Read a UTF-8 text file. Paths use /workspace/... or /context/<name>/...; machine scope also accepts absolute paths.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'write_file',
+      description: 'Create or overwrite a file. Only /workspace/... is writable; context directories are read-only. Machine scope may write absolute host paths after approval.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          content: { type: 'string' },
+        },
+        required: ['path', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'replace_in_file',
+      description: 'Replace an exact string in a workspace file (or an approved absolute host file in machine scope).',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          find: { type: 'string' },
+          replace: { type: 'string' },
+          all: { type: 'boolean', description: 'Replace every occurrence; default false.' },
+        },
+        required: ['path', 'find', 'replace'],
+      },
+    },
+  },
+];
+
+const GUI_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'open_url',
+      description: 'Open a URL in the VM Chromium browser.',
+      parameters: {
+        type: 'object',
+        properties: { url: { type: 'string' } },
+        required: ['url'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'click',
+      description: 'Move the VM mouse to (x, y) and click.',
+      parameters: {
+        type: 'object',
+        properties: {
+          x: { type: 'integer' },
+          y: { type: 'integer' },
+          button: { type: 'integer', enum: [1, 2, 3] },
+          click_count: { type: 'integer', minimum: 1, maximum: 3 },
+        },
+        required: ['x', 'y'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'type_text',
+      description: 'Type text into the focused VM window with real key events.',
+      parameters: {
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          press_enter: { type: 'boolean' },
+        },
+        required: ['text'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'key',
+      description: 'Press a key or chord in the VM, e.g. "Return", "ctrl+l", "alt+F4".',
+      parameters: {
+        type: 'object',
+        properties: { keys: { type: 'string' } },
+        required: ['keys'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'screenshot',
+      description: 'Capture the VM screen into the run log (for the human watching).',
+      parameters: { type: 'object', properties: { width: { type: 'integer' } } },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'wait',
+      description: 'Pause for a few seconds, e.g. while an app starts.',
+      parameters: {
+        type: 'object',
+        properties: { seconds: { type: 'number', minimum: 0.5, maximum: 30 } },
+        required: ['seconds'],
+      },
+    },
+  },
+];
+
+export const TOOLS = [SHELL_TOOL, ...FILE_TOOLS, ...GUI_TOOLS];
+
+function toolsFor(scope) {
+  if (scope === 'vm') return [SHELL_TOOL, ...GUI_TOOLS];
+  return [SHELL_TOOL, ...FILE_TOOLS, ...GUI_TOOLS];
+}
+
+function addUsage(total, usage) {
+  if (!usage) return total;
+  total.prompt_tokens += Number(usage.prompt_tokens || usage.input_tokens || 0);
+  total.completion_tokens += Number(usage.completion_tokens || usage.output_tokens || 0);
+  total.total_tokens = total.prompt_tokens + total.completion_tokens;
+  return total;
+}
+
+function describeHttpError(status, text, provider) {
+  let detail = '';
+  try {
+    const j = JSON.parse(text);
+    detail = j.error?.message || j.message || j.error || '';
+    if (typeof detail === 'object') detail = JSON.stringify(detail);
+  } catch {
+    detail = text.slice(0, 300);
+  }
+  if (status === 401 || status === 403) {
+    return provider === 'anthropic'
+      ? 'Claude rejected the API key. Check it under Models → Claude.'
+      : 'The model endpoint rejected the API key (401/403).';
+  }
+  if (status === 404) return `Model or endpoint not found (404). ${detail}`;
+  if (status === 429) return 'The model endpoint is rate-limited (429). Try again shortly.';
+  return `Model request failed (${status}). ${detail}`.trim();
+}
+
+async function requestJson(url, { body, headers = {}, provider }) {
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(Number(process.env.PLATFORM_MODEL_TIMEOUT_MS) || 300000),
+    });
+  } catch (e) {
+    const err = new Error(`Cannot reach the model endpoint at ${url}: ${(e && e.message) || e}`);
+    err.network = true;
+    throw err;
+  }
+  const text = await res.text();
+  if (!res.ok) {
+    const err = new Error(describeHttpError(res.status, text, provider));
+    err.status = res.status;
+    throw err;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`The model endpoint returned non-JSON: ${text.slice(0, 200)}`);
+  }
+}
+
+function normalizeCall(call) {
+  const name = call?.function?.name || call?.name || 'unknown';
+  let args = call?.function?.arguments ?? call?.arguments ?? {};
+  if (typeof args === 'string') {
+    try {
+      args = JSON.parse(args || '{}');
+    } catch {
+      args = { _raw: args };
+    }
+  }
+  return { name, args: args && typeof args === 'object' ? args : {}, id: call?.id };
+}
+
+async function openAiLoop({ baseUrl, model, key, goal, execute, record, run, maxSteps, systemPrompt, tools, effort = 'auto' }) {
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: goal },
+  ];
+  const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  let effortActive = effort && effort !== 'auto';
+  const post = (body) =>
+    requestJson(`${baseUrl}/chat/completions`, {
+      provider: 'local',
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      body,
+    });
+
+  for (let step = 0; step < maxSteps; step++) {
+    if (run.cancelRequested) throw new Cancelled();
+
+    const body = {
+      model,
+      messages,
+      tools,
+      tool_choice: 'auto',
+      temperature: 0.2,
+      stream: false,
+    };
+    if (effortActive) body.reasoning_effort = effort;
+
+    let json;
+    try {
+      json = await post(body);
+    } catch (e) {
+      if (!effortActive || ![400, 422].includes(e.status)) throw e;
+      effortActive = false;
+      record({ type: 'notice', text: `${model} rejected effort "${effort}"; using the model default.` });
+      delete body.reasoning_effort;
+      json = await post(body);
+    }
+
+    const message = json?.choices?.[0]?.message || {};
+    addUsage(usage, json?.usage);
+    const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+    const text = typeof message.content === 'string' ? message.content.trim() : '';
+
+    if (!calls.length) {
+      return { output: text || '(the model returned no text)', usage };
+    }
+
+    messages.push({ role: 'assistant', content: message.content ?? '', tool_calls: calls });
+    if (text) record({ type: 'thought', text });
+
+    for (const rawCall of calls) {
+      if (run.cancelRequested) throw new Cancelled();
+      const call = normalizeCall(rawCall);
+      const result = await execute(call.name, call.args);
+      record({ type: 'tool', tool: call.name, args: call.args, result, screenshot: result.screenshot });
+      messages.push({
+        role: 'tool',
+        tool_call_id: call.id || `call_${step}`,
+        content: JSON.stringify(result).slice(0, 8000),
+      });
+    }
+  }
+
+  throw new Error(`Stopped after ${maxSteps} tool steps without finishing.`);
+}
+
+function nativeRoot(baseUrl) {
+  return String(baseUrl || '').replace(/\/$/, '').replace(/\/v1$/i, '');
+}
+
+function isNativeOllama(baseUrl) {
+  if (process.env.PLATFORM_OLLAMA_NATIVE === '0') return false;
+  if (process.env.PLATFORM_OLLAMA_NATIVE === '1') return true;
+  try {
+    const url = new URL(baseUrl);
+    const local = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname);
+    return local && (url.port === '11434' || (!url.port && url.protocol === 'http:'));
+  } catch {
+    return false;
+  }
+}
+
+async function ollamaLoop({ baseUrl, model, goal, execute, record, run, maxSteps, systemPrompt, tools, contextTokens, effort = 'auto' }) {
+  const root = nativeRoot(baseUrl);
+  const ceiling = Math.max(4096, Math.min(131072, Number(contextTokens) || 32768));
+  // Start at 8k, not Ollama's 4k default: a system prompt plus tool schemas
+  // already needs most of 4k, and the old /v1 path silently truncated there.
+  const ladder = [8192, 16384, 32768, 65536, 131072].filter((n) => n <= ceiling);
+  if (!ladder.length) ladder.push(ceiling);
+  let numCtx = ladder[0] || 4096;
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: goal },
+  ];
+  const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  let effortActive = effort && effort !== 'auto';
+
+  // A ladder, not one fixed window: small prompts start at 8k (so a 20B model
+  // fits on a 16 GB card) and only step up when the transcript actually needs it.
+  const fitContext = () => {
+    const need = Math.ceil(JSON.stringify({ messages, tools }).length / 4) + 1024;
+    for (const size of ladder) {
+      if (size >= need) {
+        if (size > numCtx) numCtx = size;
+        return;
+      }
+    }
+    numCtx = ceiling;
+  };
+  fitContext();
+
+  for (let step = 0; step < maxSteps; step++) {
+    if (run.cancelRequested) throw new Cancelled();
+    fitContext();
+
+    const body = {
+      model,
+      messages,
+      tools,
+      stream: false,
+      keep_alive: process.env.PLATFORM_OLLAMA_KEEP_ALIVE || '2m',
+      options: { num_ctx: numCtx, temperature: 0.2 },
+    };
+    if (effortActive) body.think = effort;
+
+    let json;
+    try {
+      json = await requestJson(`${root}/api/chat`, { provider: 'local', body });
+    } catch (e) {
+      if (!effortActive || ![400, 422].includes(e.status)) throw e;
+      effortActive = false;
+      record({ type: 'notice', text: `${model} rejected effort "${effort}"; using the model default.` });
+      delete body.think;
+      json = await requestJson(`${root}/api/chat`, { provider: 'local', body });
+    }
+
+    addUsage(usage, { prompt_tokens: json?.prompt_eval_count, completion_tokens: json?.eval_count });
+    const message = json?.message || {};
+    const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+    const text = typeof message.content === 'string' ? message.content.trim() : '';
+
+    if (!calls.length) {
+      return { output: text || '(the model returned no text)', usage };
+    }
+
+    messages.push({ role: 'assistant', content: message.content ?? '', tool_calls: calls });
+    if (text) record({ type: 'thought', text });
+
+    for (const rawCall of calls) {
+      if (run.cancelRequested) throw new Cancelled();
+      const call = normalizeCall(rawCall);
+      const result = await execute(call.name, call.args);
+      record({ type: 'tool', tool: call.name, args: call.args, result, screenshot: result.screenshot });
+      messages.push({ role: 'tool', content: JSON.stringify(result).slice(0, 8000) });
+    }
+  }
+
+  throw new Error(`Stopped after ${maxSteps} tool steps without finishing.`);
+}
+
+async function anthropicLoop({ baseUrl, model, key, goal, execute, record, run, maxSteps, systemPrompt, tools, effort = 'auto' }) {
+  const messages = [{ role: 'user', content: goal }];
+  const anthropicTools = tools.map((t) => ({
+    name: t.function.name,
+    description: t.function.description,
+    input_schema: t.function.parameters,
+  }));
+  const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  let effortActive = effort && effort !== 'auto';
+  const post = (body) =>
+    requestJson(`${baseUrl}/v1/messages`, {
+      provider: 'anthropic',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+      body,
+    });
+
+  for (let step = 0; step < maxSteps; step++) {
+    if (run.cancelRequested) throw new Cancelled();
+
+    const body = {
+      model,
+      max_tokens: 4096,
+      system: systemPrompt,
+      messages,
+      tools: anthropicTools,
+      tool_choice: { type: 'auto' },
+    };
+    if (effortActive) body.output_config = { effort };
+
+    let json;
+    try {
+      json = await post(body);
+    } catch (e) {
+      if (!effortActive || ![400, 422].includes(e.status)) throw e;
+      effortActive = false;
+      record({ type: 'notice', text: `${model} rejected effort "${effort}"; using the model default.` });
+      delete body.output_config;
+      json = await post(body);
+    }
+
+    addUsage(usage, json?.usage);
+    const blocks = Array.isArray(json?.content) ? json.content : [];
+    const text = blocks
+      .filter((b) => b.type === 'text')
+      .map((b) => b.text)
+      .join('\n')
+      .trim();
+    const toolUses = blocks.filter((b) => b.type === 'tool_use');
+
+    messages.push({ role: 'assistant', content: blocks });
+
+    if (!toolUses.length) {
+      return { output: text || '(the model returned no text)', usage };
+    }
+    if (text) record({ type: 'thought', text });
+
+    const results = [];
+    for (const use of toolUses) {
+      if (run.cancelRequested) throw new Cancelled();
+      const result = await execute(use.name, use.input || {});
+      record({ type: 'tool', tool: use.name, args: use.input || {}, result, screenshot: result.screenshot });
+      results.push({
+        type: 'tool_result',
+        tool_use_id: use.id,
+        content: JSON.stringify(result).slice(0, 8000),
+        is_error: result.ok === false,
+      });
+    }
+    messages.push({ role: 'user', content: results });
+  }
+
+  throw new Error(`Stopped after ${maxSteps} tool steps without finishing.`);
+}
+
+export async function runAgent({
+  provider,
+  baseUrl,
+  model,
+  key,
+  goal,
+  execute,
+  record,
+  run,
+  maxSteps = 12,
+  scope = 'vm',
+  workspace = null,
+  instructions = '',
+  contextTokens = 32768,
+  effort = 'auto',
+  extraTools = [],
+  connectorSummary = '',
+}) {
+  const base = String(baseUrl || '').replace(/\/$/, '');
+  if (!base) throw new Error('No model endpoint configured.');
+  if (!model) throw new Error('No model selected for this agent.');
+  const systemPrompt = buildSystemPrompt({ scope, workspace, instructions, connectorSummary });
+  const tools = [...toolsFor(scope), ...extraTools];
+  const shared = { baseUrl: base, model, goal, execute, record, run, maxSteps, systemPrompt, tools, effort };
+
+  if (provider === 'anthropic') {
+    return anthropicLoop({ ...shared, key });
+  }
+
+  if (provider === 'local' && isNativeOllama(base)) {
+    try {
+      return await ollamaLoop({ ...shared, contextTokens });
+    } catch (e) {
+      // A custom OpenAI-compatible server can live on 11434; fall back once.
+      if (e.status === 404 || e.status === 405) return openAiLoop({ ...shared, key });
+      throw e;
+    }
+  }
+
+  return openAiLoop({ ...shared, key });
+}

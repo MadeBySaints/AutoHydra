@@ -1,0 +1,820 @@
+/**
+ * Offline platform tests: fake VM, fake OpenAI-compatible model, fake Anthropic.
+ * Proves the run loop, step log, provider dispatch and API without any paid calls.
+ *
+ *   node autohydra-vm/platform/test.mjs
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { listModels } from './providers.mjs';
+import { createVault } from './vault.mjs';
+import { authorizeUrl, parseIcsEvents, parseFeedXml } from './connectors.mjs';
+import { McpClient } from './mcp-client.mjs';
+import { planRecommendations, probeHardware } from './ollama.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const GB = 1024 ** 3;
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+function listen(handler) {
+  return new Promise((resolve) => {
+    const server = http.createServer(handler);
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+function body(req) {
+  return new Promise((resolve) => {
+    let raw = '';
+    req.on('data', (d) => (raw += d));
+    req.on('end', () => resolve(raw));
+  });
+}
+
+function freePort() {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(fn, timeoutMs = 15000, label = 'condition') {
+  const start = Date.now();
+  for (;;) {
+    const value = await fn().catch(() => null);
+    if (value) return value;
+    if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for ${label}`);
+    await sleep(100);
+  }
+}
+
+async function fetchJson(url, options) {
+  const res = await fetch(url, options);
+  const json = await res.json().catch(() => ({}));
+  return { status: res.status, json };
+}
+
+test('platform: Ollama model discovery uses tags and falls back to /v1/models', async () => {
+  let tagsAvailable = true;
+  const server = await listen((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/api/tags' && tagsAvailable) {
+      res.end(JSON.stringify({ models: [{ name: 'qwen3:4b' }, { model: 'gemma4:12b' }] }));
+      return;
+    }
+    if (url.pathname === '/v1/models') {
+      res.end(JSON.stringify({ data: [{ id: 'fallback:latest' }] }));
+      return;
+    }
+    res.writeHead(404);
+    res.end('{}');
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
+  try {
+    assert.deepEqual(await listModels('local', { baseUrl }), ['gemma4:12b', 'qwen3:4b']);
+    tagsAvailable = false;
+    assert.deepEqual(await listModels('local', { baseUrl }), ['fallback:latest']);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('platform: model recommendations fit the detected hardware', () => {
+  const hardware = {
+    cpu: { model: 'Test CPU', threads: 16 },
+    memory: { totalBytes: 64 * GB, freeBytes: 32 * GB },
+    gpus: [{ name: 'RTX 4060 Ti', vramBytes: 16 * GB }],
+    disk: { freeBytes: 500 * GB, totalBytes: 1000 * GB },
+  };
+  const models = [{
+    name: 'qwen3:4b',
+    size: 2.5 * GB,
+    details: { parameter_size: '4.0B', context_length: 40960 },
+    capabilities: ['tools', 'completion'],
+  }];
+  const plan = planRecommendations({ hardware, models, contextLength: 32768 });
+  assert.ok(plan.recommendation);
+  assert.equal(plan.recommendation.fit, 'gpu');
+  assert.ok(plan.recommendation.tools);
+  assert.ok(plan.candidates.length >= 6);
+  assert.ok(plan.candidates.some((item) => item.installed));
+  assert.ok(plan.candidates.some((item) => !item.installed));
+  assert.ok(plan.recommendation.why.includes('VRAM'));
+
+  const small = planRecommendations({
+    hardware: { cpu: { model: 'Test CPU', threads: 4 }, memory: { totalBytes: 8 * GB }, gpus: [] },
+    models: [],
+    contextLength: 32768,
+  });
+  assert.ok(small.recommendation);
+  assert.equal(small.recommendation.fit, 'ram');
+  assert.ok(small.recommendation.sizeGB <= 6);
+});
+
+test('platform: hardware probe reports this machine', async () => {
+  const hardware = await probeHardware({ refresh: true });
+  assert.ok(Number(hardware.cpu?.threads) >= 1);
+  assert.ok(hardware.memory?.totalBytes > 0);
+  assert.ok(Array.isArray(hardware.gpus));
+  assert.ok(hardware.disk?.freeBytes > 0);
+});
+
+test('platform: local and Claude loops complete and record steps', async (t) => {
+  const vmCalls = { shell: [], clicks: [] };
+  const vmServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/health') {
+      res.end(JSON.stringify({ ok: true, container_running: true, novnc: true }));
+      return;
+    }
+    if (url.pathname === '/screenshot.png') {
+      res.writeHead(200, { 'content-type': 'image/png' });
+      res.end(PNG);
+      return;
+    }
+    const raw = await body(req);
+    const json = raw ? JSON.parse(raw) : {};
+    if (url.pathname === '/shell') {
+      vmCalls.shell.push(json.command);
+      res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: 'hi\n', stderr: '' }));
+      return;
+    }
+    if (url.pathname === '/click') vmCalls.clicks.push(json);
+    res.end(JSON.stringify({ ok: true }));
+  });
+
+  let modelCalls = 0;
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const raw = await body(req);
+    const json = JSON.parse(raw);
+    modelCalls++;
+    const seenTool = (json.messages || []).some((m) => m.role === 'tool');
+    if (!seenTool) {
+      res.end(JSON.stringify({
+        choices: [{
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'shell', arguments: JSON.stringify({ command: 'echo hi' }) } }],
+          },
+        }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      }));
+      return;
+    }
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'Done locally.' } }],
+      usage: { prompt_tokens: 20, completion_tokens: 6 },
+    }));
+  });
+
+  let anthropicCalls = 0;
+  const anthropicServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const raw = await body(req);
+    const json = JSON.parse(raw);
+    anthropicCalls++;
+    assert.equal(req.headers['x-api-key'], 'test-key', 'Claude key header');
+    const sawResult = (json.messages || []).some(
+      (m) => Array.isArray(m.content) && m.content.some((c) => c.type === 'tool_result'),
+    );
+    if (!sawResult) {
+      res.end(JSON.stringify({
+        content: [{ type: 'tool_use', id: 'tu_1', name: 'shell', input: { command: 'echo hi' } }],
+        stop_reason: 'tool_use',
+        usage: { input_tokens: 12, output_tokens: 8 },
+      }));
+      return;
+    }
+    res.end(JSON.stringify({
+      content: [{ type: 'text', text: 'Done with Claude.' }],
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 30, output_tokens: 9 },
+    }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-platform-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      ANTHROPIC_API_KEY: 'test-key',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const stderr = [];
+  child.stderr.on('data', (d) => stderr.push(d.toString()));
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((r) => {
+      vmServer.close(r);
+    });
+    await new Promise((r) => {
+      modelServer.close(r);
+    });
+    await new Promise((r) => {
+      anthropicServer.close(r);
+    });
+  });
+
+  const base = `http://127.0.0.1:${platformPort}`;
+
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  const health = await fetchJson(`${base}/api/state`);
+  assert.equal(health.json.vm.container_running, true);
+
+  // Local provider.
+  const localTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'local test',
+      goal: 'Run echo hi and report.',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    }),
+  });
+  assert.equal(localTask.status, 201, JSON.stringify(localTask.json));
+  const localRun = await fetchJson(`${base}/api/tasks/${localTask.json.task.id}/run`, { method: 'POST' });
+  assert.equal(localRun.status, 202, JSON.stringify(localRun.json));
+
+  const localDone = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${localRun.json.run_id}`);
+    return got.json.run && got.json.run.status !== 'running' ? got.json.run : null;
+  }, 15000, 'local run');
+  assert.equal(localDone.status, 'completed', JSON.stringify(localDone));
+  assert.match(localDone.output, /Done locally/);
+  assert.ok(localDone.steps.some((s) => s.type === 'tool' && s.tool === 'shell'), 'tool step recorded');
+  assert.ok(vmCalls.shell.includes('echo hi'), 'shell executed in the VM');
+
+  // Claude provider.
+  const claudeTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'claude test',
+      goal: 'Run echo hi through Claude.',
+      provider: 'anthropic',
+      model: 'claude-test',
+      baseUrl: `http://127.0.0.1:${anthropicServer.address().port}`,
+    }),
+  });
+  assert.equal(claudeTask.status, 201, JSON.stringify(claudeTask.json));
+  const claudeRun = await fetchJson(`${base}/api/tasks/${claudeTask.json.task.id}/run`, { method: 'POST' });
+  assert.equal(claudeRun.status, 202);
+
+  const claudeDone = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${claudeRun.json.run_id}`);
+    return got.json.run && got.json.run.status !== 'running' ? got.json.run : null;
+  }, 15000, 'claude run');
+  assert.equal(claudeDone.status, 'completed', JSON.stringify(claudeDone));
+  assert.match(claudeDone.output, /Done with Claude/);
+  assert.ok(anthropicCalls >= 2);
+
+  // Codex detection (the CLI is installed on this machine).
+  const providers = await fetchJson(`${base}/api/providers`);
+  assert.equal(providers.status, 200);
+  assert.equal(typeof providers.json.providers.codex.installed, 'boolean');
+  assert.ok(modelCalls >= 2);
+  assert.equal(stderr.join('').includes('Error'), false, stderr.join(''));
+});
+
+test('platform: workspaces, agents, approvals and serialized runs', async (t) => {
+  const vmServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/health') {
+      res.end(JSON.stringify({ ok: true, container_running: true, novnc: true }));
+      return;
+    }
+    if (url.pathname === '/screenshot.png') {
+      res.writeHead(200, { 'content-type': 'image/png' });
+      res.end(PNG);
+      return;
+    }
+    await body(req);
+    if (url.pathname === '/shell') {
+      res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: 'vm output\n', stderr: '' }));
+      return;
+    }
+    res.end(JSON.stringify({ ok: true }));
+  });
+
+  const toolCall = (res, name, args) => {
+    res.end(JSON.stringify({
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'call_x', type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+        },
+      }],
+      usage: { prompt_tokens: 3, completion_tokens: 2 },
+    }));
+  };
+
+  const modelBodies = [];
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const json = JSON.parse(await body(req));
+    modelBodies.push(json);
+    const messages = json.messages || [];
+    const user = messages.find((m) => m.role === 'user')?.content || '';
+    const toolResults = messages.filter((m) => m.role === 'tool');
+
+    if (user.includes('WORKSPACE WRITE')) {
+      if (toolResults.length === 0) return toolCall(res, 'write_file', { path: '/workspace/agent-out.txt', content: 'agent-ok' });
+      if (toolResults.length === 1) return toolCall(res, 'write_file', { path: '/workspace/../escape.txt', content: 'nope' });
+      if (toolResults.length === 2) return toolCall(res, 'write_file', { path: '/context/ctx/ro.txt', content: 'nope' });
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'workspace done' } }], usage: { prompt_tokens: 4, completion_tokens: 2 } }));
+      return;
+    }
+
+    if (user.includes('MACHINE SHELL')) {
+      if (toolResults.length === 0) return toolCall(res, 'shell', { command: 'printf approved' });
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'machine done' } }], usage: { prompt_tokens: 4, completion_tokens: 2 } }));
+      return;
+    }
+
+    if (user.includes('SLOW')) {
+      await sleep(450);
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'slow done' } }], usage: { prompt_tokens: 2, completion_tokens: 1 } }));
+      return;
+    }
+
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }], usage: { prompt_tokens: 2, completion_tokens: 1 } }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-platform-agents-'));
+  const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-ws-root-'));
+  const workspaceDir = path.join(workspaceRoot, 'project');
+  const contextDir = path.join(workspaceRoot, 'reference');
+  fs.mkdirSync(workspaceDir);
+  fs.mkdirSync(contextDir);
+  fs.writeFileSync(path.join(contextDir, 'notes.md'), 'reference notes\n');
+
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(workspaceRoot, 'default-workspaces'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_APPROVAL_TIMEOUT_MS: '60000',
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((r) => vmServer.close(r));
+    await new Promise((r) => modelServer.close(r));
+  });
+
+  const base = `http://127.0.0.1:${platformPort}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  const workspace = await fetchJson(`${base}/api/workspaces`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'test project',
+      hostPath: workspaceDir,
+      readOnlyDirs: [{ name: 'ctx', hostPath: contextDir }],
+    }),
+  });
+  assert.equal(workspace.status, 201, JSON.stringify(workspace.json));
+  assert.equal(workspace.json.workspace.readOnlyDirs[0].slug, 'ctx');
+
+  const agent = await fetchJson(`${base}/api/agents`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'workspace agent',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      scope: 'workspace',
+      workspaceId: workspace.json.workspace.id,
+      contextTokens: 8192,
+      maxSteps: 6,
+    }),
+  });
+  assert.equal(agent.status, 201, JSON.stringify(agent.json));
+
+  const task = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'workspace task', goal: 'WORKSPACE WRITE check', agentId: agent.json.agent.id }),
+  });
+  assert.equal(task.status, 201, JSON.stringify(task.json));
+  const run = await fetchJson(`${base}/api/tasks/${task.json.task.id}/run`, { method: 'POST' });
+  assert.equal(run.status, 202);
+
+  const done = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${run.json.run_id}`);
+    return got.json.run && !['queued', 'running', 'waiting_approval'].includes(got.json.run.status) ? got.json.run : null;
+  }, 15000, 'workspace run');
+  assert.equal(done.status, 'completed', JSON.stringify(done));
+  assert.equal(fs.readFileSync(path.join(workspaceDir, 'agent-out.txt'), 'utf8'), 'agent-ok');
+  assert.equal(fs.existsSync(path.join(workspaceRoot, 'escape.txt')), false, 'traversal write was blocked');
+  assert.equal(fs.existsSync(path.join(contextDir, 'ro.txt')), false, 'context write was blocked');
+  assert.ok(done.steps.some((s) => s.type === 'tool' && s.tool === 'write_file' && s.result?.ok === false));
+
+  // Serialized runs: the second is queued behind the first, never overlapping.
+  const slowOne = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'slow one', goal: 'SLOW one', agentId: agent.json.agent.id }),
+  });
+  const slowTwo = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'slow two', goal: 'SLOW two', agentId: agent.json.agent.id }),
+  });
+  const first = await fetchJson(`${base}/api/tasks/${slowOne.json.task.id}/run`, { method: 'POST' });
+  const second = await fetchJson(`${base}/api/tasks/${slowTwo.json.task.id}/run`, { method: 'POST' });
+  assert.equal(second.json.status, 'queued', JSON.stringify(second.json));
+
+  const finished = await waitFor(async () => {
+    const a = (await fetchJson(`${base}/api/runs/${first.json.run_id}`)).json.run;
+    const b = (await fetchJson(`${base}/api/runs/${second.json.run_id}`)).json.run;
+    return a?.status === 'completed' && b?.status === 'completed' ? { a, b } : null;
+  }, 20000, 'queued runs');
+  assert.ok(Date.parse(finished.b.startedAt) >= Date.parse(finished.a.endedAt), 'second run started after the first ended');
+
+  // Machine scope: shell pauses for approval, then runs on the host.
+  const machineAgent = await fetchJson(`${base}/api/agents`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'machine agent',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      scope: 'machine',
+      maxSteps: 4,
+    }),
+  });
+  assert.equal(machineAgent.status, 201, JSON.stringify(machineAgent.json));
+  const machineTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'machine task', goal: 'MACHINE SHELL check', agentId: machineAgent.json.agent.id }),
+  });
+  const machineRun = await fetchJson(`${base}/api/tasks/${machineTask.json.task.id}/run`, { method: 'POST' });
+  const waiting = await waitFor(async () => {
+    const got = (await fetchJson(`${base}/api/runs/${machineRun.json.run_id}`)).json.run;
+    return got?.status === 'waiting_approval' ? got : null;
+  }, 10000, 'approval prompt');
+  assert.equal(waiting.pendingApproval.kind, 'shell');
+  const approved = await fetchJson(`${base}/api/runs/${waiting.id}/approval`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ approve: true }),
+  });
+  assert.equal(approved.status, 200, JSON.stringify(approved.json));
+  const machineDone = await waitFor(async () => {
+    const got = (await fetchJson(`${base}/api/runs/${waiting.id}`)).json.run;
+    return got && !['running', 'waiting_approval'].includes(got.status) ? got : null;
+  }, 15000, 'machine run');
+  assert.equal(machineDone.status, 'completed', JSON.stringify(machineDone));
+  assert.ok(machineDone.steps.some((s) => s.type === 'tool' && s.result?.stdout?.includes('approved')), JSON.stringify(machineDone.steps));
+
+  const settings = await fetchJson(`${base}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ serializeRuns: false }),
+  });
+  assert.equal(settings.json.settings.serializeRuns, false);
+  const settingsBack = await fetchJson(`${base}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ serializeRuns: true }),
+  });
+  assert.equal(settingsBack.json.settings.serializeRuns, true);
+
+  // Defaults: new agents and agentless tasks inherit route/model/effort.
+  const defaults = await fetchJson(`${base}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ defaultRoute: 'local', defaultModel: 'fake-local', defaultEffort: 'high' }),
+  });
+  assert.equal(defaults.status, 200, JSON.stringify(defaults.json));
+  assert.equal(defaults.json.settings.defaultEffort, 'high');
+
+  const invalidEffort = await fetchJson(`${base}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ defaultEffort: 'turbo' }),
+  });
+  assert.equal(invalidEffort.status, 400, JSON.stringify(invalidEffort.json));
+
+  const defaultAgent = await fetchJson(`${base}/api/agents`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'default agent', scope: 'machine' }),
+  });
+  assert.equal(defaultAgent.status, 201, JSON.stringify(defaultAgent.json));
+  assert.equal(defaultAgent.json.agent.provider, 'local');
+  assert.equal(defaultAgent.json.agent.model, 'fake-local');
+  assert.equal(defaultAgent.json.agent.effort, 'high');
+
+  const defaultTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'default effort', goal: 'DEFAULT EFFORT check' }),
+  });
+  assert.equal(defaultTask.status, 201, JSON.stringify(defaultTask.json));
+  assert.equal(defaultTask.json.task.provider, 'local');
+  assert.equal(defaultTask.json.task.model, 'fake-local');
+  assert.equal(defaultTask.json.task.effort, 'high');
+
+  const defaultRun = await fetchJson(`${base}/api/tasks/${defaultTask.json.task.id}/run`, { method: 'POST' });
+  assert.equal(defaultRun.status, 202, JSON.stringify(defaultRun.json));
+  const defaultDone = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${defaultRun.json.run_id}`);
+    return got.json.run && !['queued', 'running', 'waiting_approval'].includes(got.json.run.status) ? got.json.run : null;
+  }, 15000, 'default effort run');
+  assert.equal(defaultDone.status, 'completed', JSON.stringify(defaultDone));
+  const effortRequest = modelBodies.find((b) =>
+    (b.messages || []).some((m) => m.role === 'user' && String(m.content).includes('DEFAULT EFFORT')),
+  );
+  assert.ok(effortRequest, 'default task reached the model');
+  assert.equal(effortRequest.reasoning_effort, 'high');
+});
+
+test('connectors: vault encrypts secrets at rest and round-trips', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-vault-'));
+  try {
+    const vault = createVault(dir);
+    vault.set('conn_1', { token: 'super-secret-token-value', note: 'visible only in memory' });
+    const raw = fs.readFileSync(path.join(dir, 'connections.enc'), 'utf8');
+    assert.equal(raw.includes('super-secret-token-value'), false, 'ciphertext does not contain the secret');
+    const reopened = createVault(dir);
+    assert.equal(reopened.get('conn_1').token, 'super-secret-token-value');
+    assert.ok(reopened.secretValues().includes('super-secret-token-value'));
+    reopened.remove('conn_1');
+    assert.deepEqual(reopened.get('conn_1'), {});
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('connectors: ICS and RSS parsing', async () => {
+  const at = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const start = Date.now() + 86400000;
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'BEGIN:VEVENT',
+    'UID:event-1@example',
+    'DTSTART:' + at(start),
+    'DTEND:' + at(start + 3600000),
+    'SUMMARY:Design review',
+    'LOCATION:Room 4',
+    'DESCRIPTION:Review the connector layer\\nand ship it.',
+    'END:VEVENT',
+    'BEGIN:VEVENT',
+    'UID:event-2@example',
+    'DTSTART:' + at(start + 90 * 86400000),
+    'SUMMARY:Too far away',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+  const events = parseIcsEvents(ics, { from: start - 3600000, to: start + 7 * 86400000 });
+  assert.equal(events.length, 1, JSON.stringify(events));
+  assert.equal(events[0].summary, 'Design review');
+  assert.equal(events[0].location, 'Room 4');
+  assert.match(events[0].description, /connector layer/);
+
+  const rss = `<?xml version="1.0"?><rss><channel><title>Feed</title>
+    <item><title>First &amp; best</title><link>https://example.com/1</link><pubDate>Mon, 01 Dec 2026 10:00:00 GMT</pubDate><description><![CDATA[<p>Hello <b>world</b></p>]]></description></item>
+    <item><title>Second</title><link>https://example.com/2</link></item>
+  </channel></rss>`;
+  const items = parseFeedXml(rss);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].title, 'First & best');
+  assert.equal(items[0].link, 'https://example.com/1');
+  assert.equal(items[0].summary, 'Hello world');
+});
+
+test('connectors: OAuth authorize URLs carry PKCE, state and read-only scopes', async () => {
+  const google = new URL(authorizeUrl('drive', { clientId: 'client-1' }, { state: 'state-1', challenge: 'challenge-1' }));
+  assert.equal(google.searchParams.get('redirect_uri'), 'http://localhost:53682/callback');
+  assert.equal(google.searchParams.get('client_id'), 'client-1');
+  assert.equal(google.searchParams.get('code_challenge'), 'challenge-1');
+  assert.equal(google.searchParams.get('code_challenge_method'), 'S256');
+  assert.equal(google.searchParams.get('state'), 'state-1');
+  assert.match(google.searchParams.get('scope'), /drive\.readonly/);
+
+  const microsoft = new URL(authorizeUrl('onedrive', { clientId: 'client-2' }, { state: 'state-2', challenge: 'challenge-2' }));
+  assert.equal(microsoft.searchParams.get('redirect_uri'), 'http://localhost:53682/callback');
+  assert.match(microsoft.searchParams.get('scope'), /Files\.Read/);
+  assert.equal(microsoft.searchParams.get('response_mode'), 'query');
+});
+
+test('connectors: MCP client initializes, lists and calls tools', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-mcp-'));
+  const fixture = path.join(dir, 'fixture.mjs');
+  fs.writeFileSync(fixture, `import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin });
+const send = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
+rl.on('line', (line) => {
+  let message;
+  try { message = JSON.parse(line); } catch { return; }
+  if (message.id === undefined) return;
+  if (message.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1.0.0' } } });
+  } else if (message.method === 'tools/list') {
+    send({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'echo', description: 'Echo text', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }] } });
+  } else if (message.method === 'tools/call') {
+    send({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'echo: ' + String(message.params.arguments?.text || '') }], isError: false } });
+  } else {
+    send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'unsupported' } });
+  }
+});
+`);
+  const client = new McpClient({ command: process.execPath, args: [fixture], label: 'fixture' });
+  try {
+    await client.connect();
+    const tools = await client.listTools();
+    assert.deepEqual(tools.map((tool) => tool.name), ['echo']);
+    const result = await client.callTool('echo', { text: 'hello mcp' });
+    assert.equal(result.ok, true);
+    assert.match(result.output, /hello mcp/);
+  } finally {
+    client.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('connectors: API stores a connection and its tool runs in a task', async (t) => {
+  const githubCalls = [];
+  const githubServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    githubCalls.push({ path: url.pathname, authorization: req.headers.authorization });
+    if (url.pathname === '/user') {
+      res.end(JSON.stringify({ login: 'octo', name: 'Octo Cat' }));
+      return;
+    }
+    if (url.pathname === '/repos/acme/widgets/issues') {
+      res.end(JSON.stringify([{
+        number: 7,
+        title: 'Broken build',
+        state: 'open',
+        user: { login: 'alice' },
+        labels: [{ name: 'bug' }],
+        html_url: 'https://example.com/acme/widgets/issues/7',
+      }]));
+      return;
+    }
+    res.writeHead(404);
+    res.end('{}');
+  });
+
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const json = JSON.parse(await body(req));
+    const hasToolResult = (json.messages || []).some((message) => message.role === 'tool');
+    if (!hasToolResult) {
+      res.end(JSON.stringify({
+        choices: [{
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'call_conn', type: 'function', function: { name: 'github_list_issues', arguments: JSON.stringify({ repo: 'acme/widgets' }) } }],
+          },
+        }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      }));
+      return;
+    }
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'The build issue is #7.' } }],
+      usage: { prompt_tokens: 20, completion_tokens: 6 },
+    }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-connectors-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'workspaces'),
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => githubServer.close(resolve));
+    await new Promise((resolve) => modelServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${platformPort}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  const catalog = await fetchJson(`${base}/api/connectors`);
+  assert.equal(catalog.status, 200);
+  assert.ok(catalog.json.catalog.some((entry) => entry.type === 'github'));
+  assert.ok(catalog.json.catalog.some((entry) => entry.type === 'gmail'));
+  assert.ok(catalog.json.catalog.some((entry) => entry.type === 'drive'));
+  assert.ok(catalog.json.catalog.some((entry) => entry.type === 'mcp'));
+
+  const created = await fetchJson(`${base}/api/connections`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      type: 'github',
+      name: 'Test GitHub',
+      fields: { token: 'test-token-123', apiBase: `http://127.0.0.1:${githubServer.address().port}` },
+    }),
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const connectionId = created.json.connection.id;
+  assert.equal(created.json.connection.status, 'unverified');
+
+  const listed = await fetchJson(`${base}/api/connectors`);
+  assert.equal(JSON.stringify(listed.json).includes('test-token-123'), false, 'secret is not returned by the API');
+  assert.ok(listed.json.connections[0].tools.includes('github_list_issues'));
+
+  const tested = await fetchJson(`${base}/api/connections/${connectionId}/test`, { method: 'POST' });
+  assert.equal(tested.status, 200, JSON.stringify(tested.json));
+  assert.match(tested.json.message, /octo/);
+  assert.equal((await fetchJson(`${base}/api/connectors`)).json.connections[0].status, 'connected');
+
+  const task = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'connector task',
+      goal: 'Check the open issues and report.',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    }),
+  });
+  assert.equal(task.status, 201, JSON.stringify(task.json));
+  const run = await fetchJson(`${base}/api/tasks/${task.json.task.id}/run`, { method: 'POST' });
+  assert.equal(run.status, 202, JSON.stringify(run.json));
+
+  const done = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${run.json.run_id}`);
+    return got.json.run && !['queued', 'running', 'waiting_approval'].includes(got.json.run.status) ? got.json.run : null;
+  }, 20000, 'connector run');
+  assert.equal(done.status, 'completed', JSON.stringify(done));
+  assert.ok(done.steps.some((step) => step.type === 'tool' && step.tool === 'github_list_issues'), JSON.stringify(done.steps));
+  assert.match(JSON.stringify(done.steps), /Broken build/);
+  assert.ok(githubCalls.some((call) => call.authorization === 'Bearer test-token-123'), JSON.stringify(githubCalls));
+  assert.match(done.output, /build issue/);
+
+  const deleted = await fetchJson(`${base}/api/connections/${connectionId}`, { method: 'DELETE' });
+  assert.equal(deleted.status, 200);
+  assert.equal((await fetchJson(`${base}/api/connectors`)).json.connections.length, 0);
+});
