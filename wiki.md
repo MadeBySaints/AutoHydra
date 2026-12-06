@@ -282,7 +282,7 @@ rather than trusting them.
   `GET /health`. A 404 on the other one is expected.
 - **Install folder is not the product name.** The NSIS install lands in
   `%LOCALAPPDATA%\Programs\autohydra-desktop` (from package `name`), while shortcuts and the Apps
-  entry say "AutoHydra 0.1.0".
+  entry say "AutoHydra 0.2.0".
 - **Two shortcuts, two targets.** The Desktop shortcut from `make-shortcut.ps1` (and
   `build-desktop.cmd`) points at the portable `dist\AutoHydra.exe`, not the installed copy. Running
   the build repoints it. Prefer the Start Menu shortcut when testing the installed build.
@@ -290,6 +290,13 @@ rather than trusting them.
   check the status directly.
 - **Stale X lock.** Docker restarts can leave `/tmp/.X1-lock`; `entrypoint.sh` clears it. Rebuild
   only if the desktop still fails to start.
+- **Ollama flashing console windows.** `ollama.exe` is a console program. Spawning it with
+  `detached: true` gives it `DETACHED_PROCESS`, so Windows allocates a *fresh* console that Windows
+  Terminal shows as a flashing window — and every device probe (`ollama gpu-discover`,
+  `llama-server --list-devices`) adds another. On Windows `spawnServer()` therefore starts it via a
+  short-lived hidden PowerShell (`Start-Process -WindowStyle Hidden`, output to `ollama.log`), which
+  keeps the console invisible and still outlives AutoHydra. Do not "simplify" it back to a detached
+  spawn.
 - **`platform/data/` is not packaged** but `platform/node_modules/` is copied separately — a new
   runtime dependency needs both `npm install` locally and a rebuild.
 - **Codex agent scope.** `codex` workspace agents run under Codex's own sandbox; machine-scope
