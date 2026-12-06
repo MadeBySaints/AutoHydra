@@ -345,7 +345,7 @@
             <option value="codex">Codex</option>
           </select>
         </div>
-        <div class="field"><label for="o-model">Model</label><input id="o-model" list="o-models" autocomplete="off" placeholder="model id" /><datalist id="o-models"></datalist></div>
+        <div class="field"><label for="o-model">Model</label><select id="o-model" aria-label="Detected models"></select></div>
         <div class="field"><label for="o-effort">Effort</label>
           <select id="o-effort">
             <option value="auto">Auto (model default)</option>
@@ -356,7 +356,6 @@
         </div>
       </div>
       <div class="hint" id="o-note"></div>
-      <div class="model-list" id="o-model-list" aria-label="Available models"></div>
       <div class="actions-line">
         <button class="primary" id="o-save">Save defaults</button>
         <button id="o-refresh">Refresh models</button>
@@ -549,11 +548,6 @@ const noModelsText = (route) => route === 'codex'
 
 function modelChips(models, selected = '') {
   return models.map((m) => `<button type="button" class="model-chip${m === selected ? ' active' : ''}" data-pick-model="${esc(m)}" title="Use ${esc(m)}">${esc(m)}</button>`).join('');
-}
-
-function markModelChips(el, value) {
-  if (!el) return;
-  el.querySelectorAll('[data-pick-model]').forEach((chip) => chip.classList.toggle('active', chip.dataset.pickModel === value));
 }
 
 function renderHeader() {
@@ -1201,18 +1195,26 @@ function routeLabel(route) {
   return { local: 'Local LLM', anthropic: 'Claude', openrouter: 'OpenRouter', compatible: 'OpenAI-compatible', codex: 'Codex' }[route] || route;
 }
 
-function syncOptionsModels(fillDefault = false) {
+function syncOptionsModels(fillDefault = false, preferred) {
   const route = $('o-route')?.value || 'local';
+  const select = $('o-model');
+  if (!select) return;
   const d = providers?.defaults?.[route] || {};
   const models = providers?.providers?.[route]?.models || [];
+  const detected = new Set(models);
   const fallback = d.model || state?.defaults?.[route] || '';
-  $('o-models').innerHTML = models.map((m) => `<option value="${esc(m)}"></option>`).join('');
-  $('o-model').placeholder = route === 'codex' ? 'Codex default (optional)' : (fallback || 'model id');
-  if (fillDefault) $('o-model').value = route === 'codex' ? '' : fallback;
-  if ($('o-model-list')) {
-    $('o-model-list').innerHTML = models.length
-      ? modelChips(models, $('o-model').value)
-      : `<span class="tiny muted">${noModelsText(route)}</span>`;
+  const wanted = String(preferred !== undefined ? preferred : (fillDefault ? '' : select.value || '')).trim();
+  const current = route === 'codex' ? '' : (wanted || fallback || models[0] || '');
+  if (route === 'codex') {
+    select.innerHTML = '<option value="">Codex default (CLI)</option>';
+  } else if (!models.length && !current) {
+    select.innerHTML = '<option value="">' + esc(noModelsText(route)) + '</option>';
+  } else {
+    const options = current && !detected.has(current) ? [current, ...models] : models.slice();
+    select.innerHTML = options
+      .map((model) => '<option value="' + esc(model) + '"' + (model === current ? ' selected' : '') + '>' + esc(model) + (detected.has(model) ? '' : ' — not listed') + '</option>')
+      .join('');
+    if (current) select.value = current;
   }
   const notes = {
     local: 'Ollama on this machine. Effort is sent as an Ollama thinking level; model suggestions come from the running Ollama server.',
@@ -1234,8 +1236,7 @@ function renderOptions(force = false) {
     .map((effort) => `<option value="${esc(effort)}">${esc(EFFORT_LABELS[effort] || effort)}</option>`)
     .join('');
   $('o-effort').value = settings.defaultEffort || 'auto';
-  $('o-model').value = settings.defaultModel || '';
-  syncOptionsModels();
+  syncOptionsModels(true, settings.defaultModel || '');
   const model = settings.defaultModel || (settings.defaultRoute === 'codex' ? 'Codex default' : '');
   $('o-status').textContent = `Saved: ${routeLabel(settings.defaultRoute)} · ${model} · ${settings.defaultEffort || 'auto'}`;
   optionsDirty = false;
@@ -1555,7 +1556,7 @@ async function pollPull() {
 
 async function applyModelDefault(model) {
   $('o-route').value = 'local';
-  $('o-model').value = model;
+  syncOptionsModels(true, model);
   optionsDirty = true;
   await saveOptions();
   toast(`${model} is now the default model.`);
@@ -1658,9 +1659,8 @@ function advisorAction(event) {
 function pickModel(model) {
   if (!model) return;
   if (!$('view-models').hidden) {
-    $('o-model').value = model;
     optionsDirty = true;
-    markModelChips($('o-model-list'), model);
+    syncOptionsModels(false, model);
     toast(`Model set to ${model}. Save defaults to keep it.`);
     return;
   }
@@ -1670,9 +1670,8 @@ function pickModel(model) {
     return;
   }
   setView('models');
-  $('o-model').value = model;
   optionsDirty = true;
-  markModelChips($('o-model-list'), model);
+  syncOptionsModels(false, model);
   toast(`Model set to ${model}. Save defaults to keep it.`);
 }
 
@@ -2296,7 +2295,7 @@ document.querySelectorAll('.tab').forEach((tab) => {
 });
 $('o-route').addEventListener('change', () => { optionsDirty = true; syncOptionsModels(true); });
 $('o-route').addEventListener('input', () => { optionsDirty = true; });
-$('o-model').addEventListener('input', () => { optionsDirty = true; markModelChips($('o-model-list'), $('o-model').value); });
+$('o-model').addEventListener('change', () => { optionsDirty = true; });
 $('o-effort').addEventListener('change', () => { optionsDirty = true; });
 $('o-save').addEventListener('click', saveOptions);
 $('c-type').addEventListener('change', renderConnectorFields);
