@@ -203,7 +203,10 @@ and `PLATFORM_NO_VM` is not `1`; the platform suite disables it.
 Single HTML file, no build step, four tabs (Dashboard, Profiles, Options, Connectors). Polls `/api/state`
 every 2 s, `/api/providers` every 15 s, the selected run every 1.5 s, and the VM thumbnail every
 4 s, and `/api/runtime` every 15 s (every 2.5 s while Docker or an install is busy). Writes go through `api()`; all interpolated text goes through `esc()`. The New agent modal is
-`renderAgentForm()`; save is `saveModal()`. The Profiles tab is a card grid over the same read-only
+`renderAgentForm()`; save is `saveModal()`. Its Model field is a `<select>` filled by
+`syncAgentModelList()` from `providers.providers[route].models`; an agent's saved model is kept as an
+"— not detected" option when the route currently reports it (e.g. Ollama stopped), and Codex shows a
+single "Codex default" option. The Profiles tab is a card grid over the same read-only
 `state.profiles` (filter `#profile-filter`, cards carry `data-profile-open`); clicking a card opens
 `#profile-modal` with the summary, tags, starter goals and defaults, and **Use this profile** calls
 `openModal('agent', null, id)`. Nothing is written until Save. Native additions belong in this file, using its
