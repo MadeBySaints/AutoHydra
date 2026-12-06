@@ -97,6 +97,8 @@ The canonical, numbered set is in **`agents.md`**. The ones worth repeating here
 - Do not launch the packaged GUI or drive the user's mouse/keyboard unless asked.
 - Keep runtime data out of the repo: `autohydra-vm/platform/data/`,
   `autohydra-vm/workspaces/`, `autohydra-vm/desktop/dist/`, `backups/` are gitignored.
+- Delete what a change supersedes: old installers, old installs, `win-unpacked/`, `.old` copies
+  and dead scripts go in the same run (R15). Git history and these three docs are the archive.
 
 ## Doc maintenance
 
@@ -108,3 +110,8 @@ place and link to it from the others:
 - a mechanism, schema, endpoint or workaround → `wiki.md`
 
 Keep the "Last reviewed" date in this file current when you touch all three.
+
+When a change retires a file, a command or a whole approach, do not leave the old copy or a
+"legacy" section behind: record the replacement here, put the mechanism in `wiki.md`, keep the
+rule in `agents.md`, and delete the old artifact (R15). Branches are for work in progress; once
+merged, delete the branch.
