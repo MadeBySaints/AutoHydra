@@ -36,6 +36,7 @@ import { createVault } from './vault.mjs';
 import { createConnectorManager } from './connectors.mjs';
 import { createOllamaManager } from './ollama.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
+import { createDockerManager } from './runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -154,6 +155,15 @@ const ollama = createOllamaManager({
   onModelsChanged: () => {
     statusCache = { at: 0, value: null };
   },
+});
+
+// Docker Desktop and the desktop container. Boot starts them when they are
+// installed; installing is only ever the dashboard's Set up Docker button.
+const docker = createDockerManager({
+  root: ROOT,
+  dataDir: DATA,
+  log,
+  autostart: process.env.PLATFORM_AUTOSTART_DOCKER !== '0' && process.env.PLATFORM_NO_VM !== '1',
 });
 
 function secretValues() {
@@ -1123,6 +1133,66 @@ async function handle(req, res) {
     }
   }
 
+  /* -------------------------------- runtime ------------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/runtime') {
+    try {
+      sendJson(res, 200, {
+        ok: true,
+        docker: await docker.status({ fresh: url.searchParams.get('fresh') === '1' }),
+        ollama: await ollama.info(),
+      });
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/runtime/docker/launch') {
+    try {
+      sendJson(res, 202, { ok: true, docker: await docker.launch() });
+    } catch (error) {
+      sendJson(res, error.status || 500, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/runtime/docker/install') {
+    try {
+      sendJson(res, 202, { ok: true, docker: await docker.install() });
+    } catch (error) {
+      sendJson(res, error.status || 500, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/runtime/ollama/launch') {
+    try {
+      sendJson(res, 200, { ok: true, ollama: await ollama.start() });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/runtime/ollama/stop') {
+    try {
+      sendJson(res, 200, { ok: true, ollama: await ollama.stop() });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/runtime/ollama/install') {
+    try {
+      sendJson(res, 200, { ok: true, ollama: await ollama.install() });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
   /* ------------------------------ workspaces ----------------------------- */
 
   if (req.method === 'GET' && pathname === '/api/workspaces') {
@@ -1351,5 +1421,6 @@ http
     log(`control plane on http://127.0.0.1:${PORT} (vm ${VM_API})`);
     log(`data ${DATA}`);
     log(`workspaces ${DEFAULT_WORKSPACES}`);
+    docker.autoStart();
     if (recovered) log(`marked ${recovered} interrupted run(s) as failed`);
   });

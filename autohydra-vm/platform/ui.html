@@ -168,6 +168,12 @@
 <main id="view-dashboard">
   <div class="col">
     <section class="card">
+    <section class="card">
+      <h2>Runtime <span class="spacer"></span><span class="tiny muted" id="rt-note"></span></h2>
+      <div class="body" id="runtime"><div class="empty">checking docker and ollama…</div></div>
+    </section>
+
+    <section class="card">
       <h2>Machine <span class="spacer"></span><a class="tiny muted" id="machine-link" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">full screen</a></h2>
       <div class="screenwrap">
         <img class="screen" id="screen" alt="desktop preview" />
@@ -849,6 +855,124 @@ async function refreshOptionModels() {
   }
 }
 
+/* ------------------------------- runtime -------------------------------- */
+
+let runtimeData = null;
+let runtimePollTimer = null;
+const RUNTIME_BUSY = ['checking', 'launching', 'building-image', 'starting-container', 'installing'];
+const runtimeBusy = () => RUNTIME_BUSY.includes(runtimeData?.docker?.phase)
+  || runtimeData?.docker?.busy === true
+  || runtimeData?.ollama?.installing === true;
+
+async function refreshRuntime() {
+  try {
+    runtimeData = await api('/api/runtime');
+  } catch (error) {
+    runtimeData = { ...(runtimeData || {}), error: error.message };
+  }
+  renderRuntime();
+  clearTimeout(runtimePollTimer);
+  if (runtimeBusy()) runtimePollTimer = setTimeout(refreshRuntime, 2500);
+}
+
+function runtimeRow(name, dot, status, meta, buttons) {
+  return `<div class="provider"><div class="prow"><span class="dot ${dot}"></span><span class="pname">${esc(name)}</span><span class="pmeta">${esc(status)}</span><span class="spacer"></span>${buttons}</div>`
+    + (meta ? `<div class="pmeta" style="margin-left:14px">${esc(meta)}</div>` : '')
+    + '</div>';
+}
+
+function renderRuntime() {
+  const box = $('runtime');
+  if (!box) return;
+  const d = runtimeData?.docker || {};
+  const o = runtimeData?.ollama || {};
+  const phase = d.phase || 'idle';
+  const working = RUNTIME_BUSY.includes(phase);
+  const rows = [];
+
+  if (!d.installed) {
+    rows.push(runtimeRow('Docker', phase === 'installing' ? 'warn' : 'off',
+      phase === 'installing' ? 'installing Docker Desktop…' : 'not installed',
+      phase === 'error' ? d.error : 'Docker runs the virtual desktop. Set up installs Docker Desktop with winget; Windows asks for permission and may want WSL 2.',
+      `<button class="primary tiny" data-rt="docker-install" ${phase === 'installing' ? 'disabled' : ''}>${phase === 'installing' ? 'installing…' : 'Set up Docker'}</button>`));
+  } else if (working) {
+    rows.push(runtimeRow('Docker', 'warn', d.message || 'starting…', d.error || '', '<button class="ghost tiny" disabled>working…</button>'));
+  } else if (d.daemon && d.container?.running) {
+    rows.push(runtimeRow('Docker', 'on', 'running', `container ${d.containerName || 'autohydra-vm'} · Docker Desktop ready`, ''));
+  } else if (d.daemon) {
+    rows.push(runtimeRow('Docker', 'warn', 'container stopped', d.error || 'Docker is ready, but the desktop container is not running.', '<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>'));
+  } else {
+    rows.push(runtimeRow('Docker', d.error ? 'warn' : 'off', d.error ? 'not ready' : 'not running',
+      d.error || 'Docker Desktop is installed but not running. Launch starts it and the container.',
+      '<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>'));
+  }
+
+  if (o.installing) {
+    rows.push(runtimeRow('Ollama', 'warn', 'installing…', 'winget is installing Ollama; Windows may ask for permission.', '<button class="ghost tiny" disabled>installing…</button>'));
+  } else if (o.installed === false) {
+    rows.push(runtimeRow('Ollama', 'off', 'not installed', 'Local models run on Ollama. Set up installs it with winget.', '<button class="primary tiny" data-rt="ollama-install">Set up Ollama</button>'));
+  } else if (o.running) {
+    rows.push(runtimeRow('Ollama', 'on', `running · ${(o.models || []).length} models`, `${o.version ? `Ollama ${o.version}` : 'Ollama'} · ${o.modelsDir || ''}`, '<button class="ghost tiny danger" data-rt="ollama-stop">Stop Ollama</button>'));
+  } else {
+    rows.push(runtimeRow('Ollama', 'off', 'not running', o.error || 'Ollama is installed but not answering on 127.0.0.1:11434.', '<button class="primary tiny" data-rt="ollama-launch">Launch Ollama</button>'));
+  }
+
+  box.innerHTML = rows.join('');
+  $('rt-note').textContent = runtimeData?.error ? 'status unavailable' : '';
+}
+
+async function runtimeAction(button) {
+  const kind = button.dataset.rt;
+  const prompts = {
+    'docker-install': 'Install Docker Desktop with winget?\n\nDocker Desktop needs WSL 2 or Hyper-V. Windows asks for permission and the download can take several minutes.',
+    'ollama-install': 'Install Ollama with winget?\n\nWindows may ask for permission.',
+    'ollama-stop': 'Stop Ollama? Local-model runs fail until you launch it again.',
+  };
+  if (prompts[kind] && !confirm(prompts[kind])) return;
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = kind.endsWith('install') ? 'installing…' : 'working…';
+  try {
+    if (kind === 'docker-launch') {
+      const result = await api('/api/runtime/docker/launch', { method: 'POST' });
+      runtimeData = { ...(runtimeData || {}), docker: result.docker };
+      toast('Docker is starting. This card updates as it comes up.');
+    } else if (kind === 'docker-install') {
+      const result = await api('/api/runtime/docker/install', { method: 'POST' });
+      runtimeData = { ...(runtimeData || {}), docker: result.docker };
+      toast('Installing Docker Desktop with winget…');
+    } else if (kind === 'ollama-launch') {
+      await api('/api/runtime/ollama/launch', { method: 'POST' });
+      toast('Ollama is running.');
+      await refreshOllama();
+      await refreshProviders();
+    } else if (kind === 'ollama-stop') {
+      await api('/api/runtime/ollama/stop', { method: 'POST' });
+      toast('Ollama stopped.');
+      await refreshOllama();
+      await refreshProviders();
+    } else if (kind === 'ollama-install') {
+      await api('/api/runtime/ollama/install', { method: 'POST' });
+      toast('Ollama is installed and running.');
+      await refreshOllama();
+      await refreshProviders();
+    }
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+    await refreshRuntime();
+    await refreshState();
+  }
+}
+
+$('runtime').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-rt]');
+  if (!button || button.disabled) return;
+  void runtimeAction(button);
+});
+
 /* --------------------------- local model advisor ------------------------ */
 
 const FIT_LABELS = { gpu: 'fits GPU', shared: 'GPU + RAM', ram: 'RAM only', 'too-large': 'too large' };
@@ -1114,6 +1238,7 @@ function setView(view) {
   $('view-dashboard').hidden = view !== 'dashboard';
   $('view-options').hidden = view !== 'options';
   $('view-connectors').hidden = view !== 'connectors';
+  if (view === 'dashboard') refreshRuntime();
   if (view === 'options') { syncOptionsModels(); refreshOllama(); }
   if (view === 'connectors') refreshConnectors();
 }
@@ -1647,12 +1772,13 @@ setInterval(() => {
   img.src = `${vmBase}/screenshot.png?width=560&t=${Date.now()}`;
 }, 4000);
 
-refreshState(); refreshProviders(); refreshOllama();
+refreshState(); refreshProviders(); refreshOllama(); refreshRuntime();
 refreshConnectors();
 window.addEventListener('focus', () => { if (!$('view-connectors').hidden) refreshConnectors(); });
 $('screen').src = `${vmBase}/screenshot.png?width=560&t=${Date.now()}`;
 setInterval(refreshState, 2000);
 setInterval(refreshProviders, 15000);
+setInterval(refreshRuntime, 15000);
 setInterval(refreshDetail, 1500);
 </script>
 </body>

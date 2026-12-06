@@ -56,7 +56,8 @@ The VM has **no host mounts**, so it cannot read workspaces or the host disk. Th
    routes/models, normalizes `ollama.modelsDir` / `contextLength`;
 3. marks any `running` / `queued` / `waiting_approval` run as `failed` ("Platform restarted
    before this run finished") because a tool loop cannot be resumed;
-4. binds `127.0.0.1:PLATFORM_PORT` (8791).
+4. binds `127.0.0.1:PLATFORM_PORT` (8791);
+5. starts the host runtime in the background (`runtime.mjs`): if Docker is installed but not running it opens Docker Desktop, waits up to three minutes for the daemon, then starts (or creates) the `autohydra-vm` container with the same flags as `start.sh`. This never installs anything: installing is the dashboard's **Set up** button. Disable the auto-launch with `PLATFORM_AUTOSTART_DOCKER=0` (the tests set it) or `PLATFORM_NO_VM=1` (`start.sh --no-vm` exports it).
 
 The scheduler is a 15 s `setInterval` that starts at most one due task per tick
 (`enabled && everyMinutes > 0`, not already active). Disable with `PLATFORM_DISABLE_SCHEDULER`.
@@ -172,11 +173,32 @@ with a loopback callback on port 53682; no shared client secret ships with the a
 through the Gmail API (`gmail.readonly`), not IMAP — earlier builds used an app password, so a
 Gmail connection created then has to be removed and re-added.
 
+### Host runtime (`runtime.mjs`)
+
+Docker Desktop and the desktop container are controlled from the dashboard's Runtime card.
+
+| Route | Does |
+| --- | --- |
+| `GET /api/runtime` | docker facts (`installed`, `daemon`, `container {exists, running}`, `phase`, `message`, `error`, `logFile`) plus `ollama.info()` |
+| `POST /api/runtime/docker/launch` | starts Docker Desktop if the daemon is down, waits, then `docker start` or `docker run` / `docker build` |
+| `POST /api/runtime/docker/install` | `winget install Docker.DockerDesktop` (only from the button) |
+| `POST /api/runtime/ollama/launch` \| `/stop` \| `/install` | `ollama serve`, stop the server + tray app, `winget install Ollama.Ollama` then start |
+
+Launch and install run as one background job; the response is the current status and the UI polls
+while `phase` is `checking`, `launching`, `building-image`, `starting-container` or `installing`.
+`GET /api/runtime` caches the docker probe for 3 s so a polling dashboard does not spawn a docker
+CLI process every second. Docker Desktop is found at `C:\Program Files\Docker\Docker\Docker Desktop.exe`
+(or `DOCKER_EXE`); winget at `%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe`. Both installs need
+an administrator prompt from Windows, so a non-zero winget exit is reported with winget's last
+lines and the user is told to approve it or install by hand. Job output goes to
+`platform/data/docker.log`. `autoStart()` only runs when `PLATFORM_AUTOSTART_DOCKER` is not `0`
+and `PLATFORM_NO_VM` is not `1`; the platform suite disables it.
+
 ### Dashboard (`ui.html`)
 
 Single HTML file, no build step, three tabs (Dashboard, Options, Connectors). Polls `/api/state`
 every 2 s, `/api/providers` every 15 s, the selected run every 1.5 s, and the VM thumbnail every
-4 s. Writes go through `api()`; all interpolated text goes through `esc()`. The New agent modal is
+4 s, and `/api/runtime` every 15 s (every 2.5 s while Docker or an install is busy). Writes go through `api()`; all interpolated text goes through `esc()`. The New agent modal is
 `renderAgentForm()`; save is `saveModal()`. Native additions belong in this file, using its
 existing helpers.
 

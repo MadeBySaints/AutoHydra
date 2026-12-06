@@ -146,13 +146,18 @@ Bump all of them together, or the app and the MCP handshake disagree:
   a separate host process and is not restarted by Docker.
 - A container restart leaves `/tmp/.X1-lock`; `entrypoint.sh` removes stale locks. If the desktop
   stops appearing, check that before rebuilding.
+- The platform launches Docker Desktop and the `autohydra-vm` container when it boots, unless
+  `PLATFORM_AUTOSTART_DOCKER=0` or `PLATFORM_NO_VM=1`. It never installs Docker or Ollama on its
+  own: only the dashboard's **Set up** buttons run `winget install Docker.DockerDesktop` /
+  `Ollama.Ollama` (through `runtime.mjs`). A failed install is reported with winget's message, not
+  retried silently, and the packaged app must stay unsigned.
 - The desktop is not a security boundary (shared kernel, `--no-sandbox` Chromium, network
   access). Say so rather than implying isolation.
 
 ## R13 — Tests and the smoke run
 
 - `node --test autohydra-vm/platform/test.mjs` is hermetic: fake VM, fake OpenAI-compatible model,
-  fake Claude. Safe to run any time; last known result 10/10.
+  fake Claude. Safe to run any time; last known result 12/12.
 - `node autohydra-vm/smoke.mjs` is **live**: it clicks, types, opens Chromium in the VM and writes
   screenshots to `%TEMP%`. Run it only against a VM you are allowed to disturb.
 - StarNet suites are separate: `integrations/starnet/starnet-mcp/test.mjs` and
