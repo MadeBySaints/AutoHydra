@@ -100,6 +100,7 @@
   .pill.awaiting_input{color:#ffd08a;background:#241d0f;border-color:#5c4a1e}
   .pill.queued{color:#b9c6ff;background:#151a2b;border-color:#2d3858}
   .pill.cancelled{color:#c3c8d4;background:#1a1e27}
+  .pill.capped{color:#d3c3ff;background:#1c1730;border-color:#3f3266}
   .empty{padding:22px 14px;color:var(--dim);text-align:center}
   .detail{padding:16px}
   .detail .head{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
@@ -788,6 +789,14 @@ async function answerRun(answer) {
   } catch (e) { toast(e.message); }
 }
 
+function leashLine(run) {
+  if (!run.leash) return '';
+  const parts = [];
+  if (run.leash.minutes > 0) parts.push(`${run.leash.minutes} min`);
+  if (run.leash.tokens > 0) parts.push(`${Number(run.leash.tokens).toLocaleString()} tokens`);
+  return `<div class="hint">Night Shift leash: ${esc(parts.join(' · '))}${run.leash.hit ? ` · stopped by ${esc(run.leash.hit)}` : ''}</div>`;
+}
+
 function renderDetail() {
   const card = $('detail-card');
   if (!selected || !detail) { card.hidden = true; return; }
@@ -812,6 +821,7 @@ function renderDetail() {
     </div>
     <div class="goal">${esc(run.goal || '')}</div>
     ${run.status === 'queued' ? '<div class="hint">Queued — it will start when the VRAM guard is free.</div>' : ''}
+    ${leashLine(run)}
     ${approvalBlock(run)}
     ${questionBlock(run)}
     ${outboxBlock(run)}
