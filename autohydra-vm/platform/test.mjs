@@ -18,7 +18,7 @@ import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
-import { dockerRunArgs, wingetInstallArgs } from './runtime.mjs';
+import { dockerRunArgs, elevatedWingetScript, wingetInstallArgs } from './runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GB = 1024 ** 3;
@@ -148,6 +148,13 @@ test('platform: docker plan matches start.sh and winget installs are explicit', 
   assert.ok(winget.includes('--accept-package-agreements'));
   assert.ok(winget.includes('--accept-source-agreements'));
   assert.ok(!winget.includes('--force'), 'never reinstall over the user');
+
+  const script = elevatedWingetScript('C:\\Program Files\\WindowsApps\\winget.exe', 'Docker.DockerDesktop');
+  assert.ok(script.includes('-Verb RunAs'), 'retry asks Windows for elevation');
+  assert.ok(script.includes("'C:\\Program Files\\WindowsApps\\winget.exe'"), 'quoted winget path');
+  assert.ok(script.includes("'Docker.DockerDesktop'"), 'quoted package id');
+  assert.ok(script.includes("'--accept-package-agreements'"));
+  assert.ok(script.includes('exit $p.ExitCode'), 'returns the elevated exit code');
 });
 
 test('platform: local and Claude loops complete and record steps', async (t) => {
