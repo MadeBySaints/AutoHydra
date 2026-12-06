@@ -1850,3 +1850,96 @@ test('workspace chat: assigned agents join a room chat and answer in turn', asyn
   const missing = await send('/api/workspaces/nope/chat', undefined, 'GET');
   assert.equal(missing.status, 404, 'a chat for an unknown workspace is a 404');
 });
+
+test('compatible: finds the FreeLLMAPI desktop app without a saved base URL', async (t) => {
+  const asked = [];
+  const router = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/v1/models') {
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'desk-a' }, { id: 'auto' }] }));
+      return;
+    }
+    const json = JSON.parse((await body(req)) || '{}');
+    asked.push(json.model);
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'found you' } }],
+      usage: { prompt_tokens: 2, completion_tokens: 1 },
+    }));
+  });
+
+  const vmServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/health') {
+      res.end(JSON.stringify({ ok: true, container_running: true }));
+      return;
+    }
+    await body(req);
+    res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: '', stderr: '' }));
+  });
+
+  const liveBase = 'http://127.0.0.1:' + router.address().port + '/v1';
+  const deadBase = 'http://127.0.0.1:1/v1';
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-detect-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'workspaces'),
+      VM_API_URL: 'http://127.0.0.1:' + vmServer.address().port,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+      PLATFORM_MODEL_URL: 'http://127.0.0.1:' + vmServer.address().port + '/v1',
+      // No saved URL and no COMPATIBLE_BASE_URL: the route must search these.
+      COMPATIBLE_BASE_URL: '',
+      COMPATIBLE_DETECT_URLS: deadBase + ',' + liveBase,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => router.close(resolve));
+    await new Promise((resolve) => vmServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const base = 'http://127.0.0.1:' + platformPort;
+  await waitFor(async () => (await fetchJson(base + '/api/state')).status === 200, 15000, 'platform boot');
+
+  const providers = await fetchJson(base + '/api/providers');
+  assert.equal(providers.status, 200, JSON.stringify(providers.json));
+  assert.equal(providers.json.providers.compatible.baseUrl, liveBase,
+    'the listening port wins over the dead one');
+  assert.equal(providers.json.providers.compatible.ok, true, JSON.stringify(providers.json.providers.compatible));
+  assert.ok(providers.json.providers.compatible.models.includes('desk-a'), 'the detected endpoint lists models');
+  assert.equal(providers.json.defaults.compatible.baseUrl, liveBase, 'state defaults use the detected base');
+
+  // The route works end to end with nothing saved: detect once, then chat.
+  const agent = await fetchJson(base + '/api/agents', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Desk', provider: 'compatible', model: 'desk-a', scope: 'machine' }),
+  });
+  assert.equal(agent.status, 201, JSON.stringify(agent.json));
+  const said = await fetchJson(base + '/api/agents/' + agent.json.agent.id + '/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ message: 'hi' }),
+  });
+  assert.equal(said.status, 200, JSON.stringify(said.json));
+  assert.match(said.json.chat.messages[1].content, /found you/);
+  assert.deepEqual(asked, ['desk-a'], 'the chat used the detected endpoint and its model');
+
+  // A saved URL always wins over the search, even when it is the dead port.
+  const saved = await fetchJson(base + '/api/providers/compatible', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ baseUrl: deadBase }),
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal(saved.json.compatible.baseUrl, deadBase, 'a saved URL is not replaced by detection');
+  assert.equal(saved.json.compatible.ok, false, 'the dead saved URL is reported as unreachable');
+});
