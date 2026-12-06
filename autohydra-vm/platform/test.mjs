@@ -449,6 +449,18 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
       return;
     }
 
+    if (user.includes('ASK CHECK')) {
+      if (toolResults.length === 0) return toolCall(res, 'ask_user', { question: 'Which flavor?', options: ['vanilla', 'chocolate'] });
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'answer was ' + toolResults[0].content } }], usage: { prompt_tokens: 4, completion_tokens: 2 } }));
+      return;
+    }
+
+    if (user.includes('REMEMBER CHECK')) {
+      if (toolResults.length === 0) return toolCall(res, 'remember', { note: 'ships on Fridays' });
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'remembered' } }], usage: { prompt_tokens: 4, completion_tokens: 2 } }));
+      return;
+    }
+
     if (user.includes('SLOW')) {
       await sleep(450);
       res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'slow done' } }], usage: { prompt_tokens: 2, completion_tokens: 1 } }));
@@ -622,6 +634,108 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
   }, 15000, 'machine run');
   assert.equal(machineDone.status, 'completed', JSON.stringify(machineDone));
   assert.ok(machineDone.steps.some((s) => s.type === 'tool' && s.result?.stdout?.includes('approved')), JSON.stringify(machineDone.steps));
+
+  // Memory: kept on the agent, injected into the next run's system prompt, appended by remember.
+  const memAgent = await fetchJson(`${base}/api/agents`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'memory agent',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      scope: 'workspace',
+      workspaceId: workspace.json.workspace.id,
+      instructions: 'MEMORY check',
+      memory: 'Prefers terse answers.',
+      maxSteps: 4,
+    }),
+  });
+  assert.equal(memAgent.status, 201, JSON.stringify(memAgent.json));
+  const memTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'remember task', goal: 'REMEMBER CHECK', agentId: memAgent.json.agent.id }),
+  });
+  const memRun = await fetchJson(`${base}/api/tasks/${memTask.json.task.id}/run`, { method: 'POST' });
+  const memDone = await waitFor(async () => {
+    const got = (await fetchJson(`${base}/api/runs/${memRun.json.run_id}`)).json.run;
+    return got && !['running', 'waiting_approval', 'awaiting_input'].includes(got.status) ? got : null;
+  }, 15000, 'remember run');
+  assert.equal(memDone.status, 'completed', JSON.stringify(memDone));
+  const memState = await fetchJson(`${base}/api/state`);
+  const storedAgent = memState.json.agents.find((a) => a.id === memAgent.json.agent.id);
+  assert.ok(storedAgent.memory.includes('ships on Fridays'), storedAgent.memory);
+  assert.ok(modelBodies.some((b) => String(b.messages?.[0]?.content || '').includes('Prefers terse answers.')), 'memory reached the system prompt');
+
+  // Briefs: ask_user pauses the run until the user answers.
+  const askAgent = await fetchJson(`${base}/api/agents`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'ask agent',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      scope: 'workspace',
+      workspaceId: workspace.json.workspace.id,
+      maxSteps: 4,
+    }),
+  });
+  const askTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'ask task', goal: 'ASK CHECK', agentId: askAgent.json.agent.id }),
+  });
+  const askRun = await fetchJson(`${base}/api/tasks/${askTask.json.task.id}/run`, { method: 'POST' });
+  const asking = await waitFor(async () => {
+    const got = (await fetchJson(`${base}/api/runs/${askRun.json.run_id}`)).json.run;
+    return got?.status === 'awaiting_input' ? got : null;
+  }, 10000, 'brief prompt');
+  assert.equal(asking.pendingQuestion.question, 'Which flavor?');
+  assert.deepEqual(asking.pendingQuestion.options, ['vanilla', 'chocolate']);
+  const answered = await fetchJson(`${base}/api/runs/${asking.id}/answer`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ answer: 'chocolate' }),
+  });
+  assert.equal(answered.status, 200, JSON.stringify(answered.json));
+  const askDone = await waitFor(async () => {
+    const got = (await fetchJson(`${base}/api/runs/${asking.id}`)).json.run;
+    return got && !['running', 'waiting_approval', 'awaiting_input'].includes(got.status) ? got : null;
+  }, 15000, 'answered run');
+  assert.equal(askDone.status, 'completed', JSON.stringify(askDone));
+  assert.ok(String(askDone.output).includes('chocolate'), askDone.output);
+
+  // Budget: the second run is refused once the day's tokens are spent.
+  const budgetAgent = await fetchJson(`${base}/api/agents`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'budget agent',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      scope: 'workspace',
+      workspaceId: workspace.json.workspace.id,
+      dailyTokens: 1,
+      maxSteps: 2,
+    }),
+  });
+  const budgetTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'budget task', goal: 'BUDGET check', agentId: budgetAgent.json.agent.id }),
+  });
+  const budgetRun = await fetchJson(`${base}/api/tasks/${budgetTask.json.task.id}/run`, { method: 'POST' });
+  assert.equal(budgetRun.status, 202, JSON.stringify(budgetRun.json));
+  await waitFor(async () => {
+    const got = (await fetchJson(`${base}/api/runs/${budgetRun.json.run_id}`)).json.run;
+    return got && got.status === 'completed' ? got : null;
+  }, 15000, 'budget run');
+  const overBudget = await fetchJson(`${base}/api/tasks/${budgetTask.json.task.id}/run`, { method: 'POST' });
+  assert.equal(overBudget.status, 429, JSON.stringify(overBudget.json));
+  assert.match(overBudget.json.error, /daily tokens/);
 
   const settings = await fetchJson(`${base}/api/settings`, {
     method: 'PATCH',
