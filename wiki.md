@@ -224,7 +224,8 @@ every 2 s, `/api/providers` every 15 s, the selected run every 1.5 s, and the VM
 `renderAgentForm()`; save is `saveModal()`. Its Model field is a `<select>` filled by
 `syncAgentModelList()` from `providers.providers[route].models`; an agent's saved model is kept as an
 "— not detected" option when the route currently reports it (e.g. Ollama stopped), and Codex shows a
-single "Codex default" option. The Profiles tab is a card grid over the same read-only
+single "Codex default" option, and it is the modal's only model control (the Options tab keeps its
+`o-model-list` chips). The Profiles tab is a card grid over the same read-only
 `state.profiles` (filter `#profile-filter`, cards carry `data-profile-open`); clicking a card opens
 `#profile-modal` with the summary, tags, starter goals and defaults, and **Use this profile** calls
 `openModal('agent', null, id)`. Nothing is written until Save. Each agent card also has a **chat**
