@@ -4,15 +4,14 @@
  * Every connector stores non-secret configuration on the connection record and
  * secrets in the encrypted vault. Tools are offered to the local/Claude agent
  * loops for the duration of a run; each tool is a thin wrapper over a public
- * HTTP API, IMAP, an ICS/RSS feed, Postgres, or an MCP server.
+ * HTTP API, an ICS/RSS feed, Postgres, or an MCP server.
  *
- * OAuth connectors (Google Drive, OneDrive) use the user's own OAuth client and
- * a loopback callback on 127.0.0.1/localhost:53682. No shared client secret
- * ships with AutoHydra.
+ * OAuth connectors (Gmail, Google Drive, OneDrive) use the user's own OAuth
+ * client and a loopback callback on 127.0.0.1/localhost:53682. No shared
+ * client secret ships with AutoHydra.
  */
 import crypto from 'node:crypto';
 import http from 'node:http';
-import tls from 'node:tls';
 import { McpClient } from './mcp-client.mjs';
 
 const FETCH_TIMEOUT = 25000;
@@ -248,327 +247,99 @@ export function parseFeedXml(xml) {
 
 /* ---------------------------------- Gmail --------------------------------- */
 
-function imapQuote(value) {
-  return `"${String(value || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+function gmailUrl(pathname, params = {}) {
+  const url = new URL(`https://gmail.googleapis.com/gmail/v1/users/me${pathname}`);
+  for (const [key, value] of Object.entries(params)) {
+    if (Array.isArray(value)) {
+      for (const item of value) if (item !== undefined && item !== '') url.searchParams.append(key, String(item));
+    } else if (value !== undefined && value !== '') {
+      url.searchParams.set(key, String(value));
+    }
+  }
+  return url;
 }
 
-class ImapSession {
-  constructor({ host = 'imap.gmail.com', port = 993, user, pass }) {
-    this.host = host;
-    this.port = port;
-    this.user = user;
-    this.pass = pass;
-    this.socket = null;
-    this.buffer = Buffer.alloc(0);
-    this.literalRemaining = 0;
-    this.pending = null;
-    this.tag = 0;
-    this.greeting = null;
-  }
-
-  async connect() {
-    this.socket = tls.connect({ host: this.host, port: this.port, servername: this.host });
-    this.socket.setTimeout(45000, () => this.socket.destroy(new Error('The IMAP connection timed out.')));
-    await new Promise((resolve, reject) => {
-      this.socket.once('secureConnect', resolve);
-      this.socket.once('error', reject);
-    });
-    this.socket.on('data', (chunk) => this._onData(chunk));
-    this.socket.on('error', (error) => this._fail(error));
-    this.socket.on('close', () => this._fail(new Error('The IMAP connection closed.')));
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('The mail server did not send a greeting.')), 20000);
-      this.greeting = { resolve: (line) => { clearTimeout(timer); resolve(line); }, reject };
-    });
-  }
-
-  _onData(chunk) {
-    this.buffer = Buffer.concat([this.buffer, chunk]);
-    for (;;) {
-      if (this.literalRemaining > 0) {
-        if (this.buffer.length < this.literalRemaining) return;
-        const literal = this.buffer.subarray(0, this.literalRemaining);
-        this.buffer = this.buffer.subarray(this.literalRemaining);
-        this.literalRemaining = 0;
-        if (this.pending) this.pending.literals.push(Buffer.from(literal));
-        continue;
-      }
-      const index = this.buffer.indexOf('\r\n');
-      if (index === -1) return;
-      const line = this.buffer.subarray(0, index).toString('latin1');
-      this.buffer = this.buffer.subarray(index + 2);
-      const literal = line.match(/\{(\d+)\}$/);
-      if (literal) {
-        this.literalRemaining = Number(literal[1]);
-        if (this.pending) this.pending.lines.push(line);
-        continue;
-      }
-      if (!this.pending) {
-        if (this.greeting) {
-          const greeting = this.greeting;
-          this.greeting = null;
-          greeting.resolve(line);
-        }
-        continue;
-      }
-      this.pending.lines.push(line);
-      const prefix = `${this.pending.tag} `;
-      if (line.startsWith(prefix)) {
-        const rest = line.slice(prefix.length).trim();
-        const status = (rest.split(/\s+/)[0] || '').toUpperCase();
-        if (['OK', 'NO', 'BAD'].includes(status)) {
-          const pending = this.pending;
-          this.pending = null;
-          pending.resolve({ status, line: rest, lines: pending.lines, literals: pending.literals });
-        }
-      }
-    }
-  }
-
-  command(text, timeout = 30000) {
-    if (!this.socket || this.socket.destroyed) return Promise.reject(new Error('The IMAP connection is not open.'));
-    if (this.pending) return Promise.reject(new Error('An IMAP command is already running.'));
-    const tag = `a${++this.tag}`;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending = null;
-        reject(new Error('The mail server did not answer in time.'));
-        this.close();
-      }, timeout);
-      this.pending = {
-        tag,
-        lines: [],
-        literals: [],
-        resolve: (value) => {
-          clearTimeout(timer);
-          resolve(value);
-        },
-        reject: (error) => {
-          clearTimeout(timer);
-          reject(error);
-        },
-      };
-      this.socket.write(`${tag} ${text}\r\n`);
-    });
-  }
-
-  async simple(text, timeout) {
-    const result = await this.command(text, timeout);
-    if (result.status !== 'OK') {
-      const detail = result.line.slice(0, 400);
-      throw new Error(`IMAP rejected the command: ${detail}`);
-    }
-    return result;
-  }
-
-  _fail(error) {
-    if (this.pending) {
-      const pending = this.pending;
-      this.pending = null;
-      pending.reject(error);
-    }
-    if (this.greeting) {
-      const greeting = this.greeting;
-      this.greeting = null;
-      greeting.reject(error);
-    }
-  }
-
-  close() {
-    try {
-      this.socket?.destroy();
-    } catch {
-      /* ignore */
-    }
-    this.socket = null;
-  }
+async function gmailJson(ctx, pathname, params = {}) {
+  const token = await ctx.accessToken();
+  return requestJson(gmailUrl(pathname, params).toString(), {
+    headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+  }, 'Gmail');
 }
 
-function mailHeaders(raw) {
-  const unfolded = String(raw || '').replace(/\r?\n[ \t]+/g, ' ');
-  const out = {};
-  for (const line of unfolded.split(/\r?\n/)) {
-    const at = line.indexOf(':');
-    if (at < 0) continue;
-    const key = line.slice(0, at).trim().toLowerCase();
-    const value = line.slice(at + 1).trim();
-    if (out[key]) out[key] = `${out[key]} ${value}`;
-    else out[key] = value;
-  }
-  return out;
+function gmailHeader(headers, name) {
+  const wanted = String(name).toLowerCase();
+  const found = (Array.isArray(headers) ? headers : []).find((item) => String(item?.name || '').toLowerCase() === wanted);
+  return found?.value || '';
 }
 
-function decodeWords(value) {
-  return String(value || '').replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (match, charset, encoding, data) => {
-    try {
-      const utf8 = /utf-?8/i.test(charset);
-      if (encoding.toUpperCase() === 'B') {
-        return Buffer.from(data, 'base64').toString(utf8 ? 'utf8' : 'latin1');
-      }
-      // Q encoding: underscores are spaces, =XX is a raw byte. Build bytes so
-      // multi-byte UTF-8 characters survive.
-      const text = data.replace(/_/g, ' ');
-      const bytes = [];
-      for (let i = 0; i < text.length; i++) {
-        const hex = text.slice(i + 1, i + 3);
-        if (text[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(hex)) {
-          bytes.push(parseInt(hex, 16));
-          i += 2;
-        } else {
-          bytes.push(text.charCodeAt(i) & 0xff);
-        }
-      }
-      return Buffer.from(bytes).toString(utf8 ? 'utf8' : 'latin1');
-    } catch {
-      return match;
-    }
-  });
-}
-
-function decodeQuotedPrintable(text) {
-  const bytes = [];
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (char === '=') {
-      if (text[i + 1] === '\r' && text[i + 2] === '\n') {
-        i += 2;
-        continue;
-      }
-      if (text[i + 1] === '\n') {
-        i += 1;
-        continue;
-      }
-      const hex = text.slice(i + 1, i + 3);
-      if (/^[0-9A-Fa-f]{2}$/.test(hex)) {
-        bytes.push(parseInt(hex, 16));
-        i += 2;
-        continue;
-      }
-    }
-    bytes.push(char.charCodeAt(0) & 0xff);
-  }
-  return Buffer.from(bytes).toString('utf8');
-}
-
-function splitMailPart(raw) {
-  const match = String(raw).match(/\r?\n\r?\n/);
-  if (!match || match.index === undefined) return { head: String(raw), body: '' };
-  return { head: String(raw).slice(0, match.index), body: String(raw).slice(match.index + match[0].length) };
-}
-
-function mailText(raw, depth = 0) {
-  if (depth > 4) return '';
-  const { head, body } = splitMailPart(raw);
-  const headers = mailHeaders(head);
-  const contentType = headers['content-type'] || 'text/plain';
-  if (/^multipart\//i.test(contentType)) {
-    const boundary = (contentType.match(/boundary="?([^";]+)"?/i) || [])[1];
-    if (!boundary) return '';
-    const escaped = boundary.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const parts = body.split(new RegExp(`--${escaped}(?:--)?`));
-    let html = '';
-    for (const part of parts) {
-      if (!part.trim() || part.trim() === '--') continue;
-      const text = mailText(part, depth + 1);
-      if (!text) continue;
-      if (/text\/html/i.test(mailHeaders(splitMailPart(part).head)['content-type'] || '')) html = text;
-      else return text;
-    }
-    return html;
-  }
-  const encoding = (headers['content-transfer-encoding'] || '').toLowerCase();
-  let decoded = body;
-  if (encoding.includes('base64')) {
-    try {
-      decoded = Buffer.from(body.replace(/\s+/g, ''), 'base64').toString('utf8');
-    } catch {
-      decoded = body;
-    }
-  } else if (encoding.includes('quoted-printable')) {
-    decoded = decodeQuotedPrintable(body);
-  }
-  return /text\/html/i.test(contentType) ? stripHtml(decoded) : decoded;
-}
-
-function mailSummary(headers) {
+function gmailSummary(message) {
+  const headers = message?.payload?.headers || [];
+  const internal = Number(message?.internalDate || 0);
   return {
-    from: decodeWords(headers.from || ''),
-    to: decodeWords(headers.to || ''),
-    subject: decodeWords(headers.subject || '(no subject)'),
-    date: headers.date || '',
+    id: message?.id || '',
+    threadId: message?.threadId || '',
+    from: gmailHeader(headers, 'From'),
+    to: gmailHeader(headers, 'To'),
+    subject: gmailHeader(headers, 'Subject') || '(no subject)',
+    date: internal ? new Date(internal).toISOString() : gmailHeader(headers, 'Date'),
+    snippet: trimText(message?.snippet || '', 300),
   };
 }
 
-async function gmailSession(ctx) {
-  const session = new ImapSession({
-    host: ctx.config.host || 'imap.gmail.com',
-    port: Number(ctx.config.port) || 993,
-    user: ctx.config.email || ctx.secret.email || '',
-    pass: ctx.secret.appPassword || '',
-  });
-  if (!session.user) throw new Error('Gmail needs the account email address.');
-  if (!session.pass) throw new Error('Gmail needs an app password.');
-  await session.connect();
-  try {
-    await session.simple(`LOGIN ${imapQuote(session.user)} ${imapQuote(session.pass)}`);
-    await session.simple('EXAMINE "INBOX"');
-  } catch (error) {
-    session.close();
-    const message = String(error.message || error);
-    if (/AUTHENTICATIONFAILED|Invalid credentials|LOGIN failed/i.test(message)) {
-      throw new Error('Gmail rejected the app password. Use a 16-character app password (2-Step Verification required), not the account password.');
+function gmailPartText(part, depth = 0) {
+  if (!part || depth > 8) return { plain: '', html: '' };
+  const type = String(part.mimeType || '');
+  const data = part.body?.data;
+  if (data && /^text\//i.test(type)) {
+    let decoded = '';
+    try {
+      decoded = Buffer.from(data, 'base64url').toString('utf8');
+    } catch {
+      decoded = '';
     }
-    throw error;
+    return /text\/html/i.test(type) ? { plain: '', html: decoded } : { plain: decoded, html: '' };
   }
-  return session;
+  let plain = '';
+  let html = '';
+  for (const child of part.parts || []) {
+    const found = gmailPartText(child, depth + 1);
+    if (found.plain && !plain) plain = found.plain;
+    if (found.html && !html) html = found.html;
+  }
+  return { plain, html };
+}
+
+export function gmailPayloadText(payload) {
+  const { plain, html } = gmailPartText(payload || {});
+  const text = plain || stripHtml(html);
+  return text.replace(/\r\n/g, '\n').trim();
 }
 
 async function gmailList(ctx, { query = '', limit = 10 } = {}) {
-  const session = await gmailSession(ctx);
-  try {
-    const criteria = query ? `X-GM-RAW ${imapQuote(query)}` : 'ALL';
-    const search = await session.simple(`UID SEARCH ${criteria}`);
-    const ids = [];
-    for (const line of search.lines) {
-      if (!/^\* SEARCH/i.test(line)) continue;
-      for (const token of line.split(/\s+/).slice(2)) if (/^\d+$/.test(token)) ids.push(Number(token));
-    }
-    const wanted = ids.slice(-Math.max(1, Math.min(25, Number(limit) || 10))).reverse();
-    const messages = [];
-    for (const uid of wanted) {
-      const fetched = await session.command(`UID FETCH ${uid} (BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)])`);
-      if (fetched.status !== 'OK') continue;
-      messages.push({ uid, ...mailSummary(mailHeaders(fetched.literals[0]?.toString('utf8') || '')) });
-    }
-    return { count: messages.length, messages, query: query || '(all mail)' };
-  } finally {
-    try {
-      await session.command('LOGOUT', 5000);
-    } catch {
-      /* ignore */
-    }
-    session.close();
+  const capped = Math.max(1, Math.min(25, Number(limit) || 10));
+  const list = await gmailJson(ctx, '/messages', { q: query, maxResults: capped });
+  const messages = [];
+  for (const entry of list.messages || []) {
+    if (!entry?.id) continue;
+    const message = await gmailJson(ctx, `/messages/${encodeURIComponent(entry.id)}`, {
+      format: 'metadata',
+      metadataHeaders: ['From', 'To', 'Subject', 'Date'],
+    });
+    messages.push(gmailSummary(message));
   }
+  return { count: messages.length, messages, query: query || '(all mail)' };
 }
 
-async function gmailRead(ctx, { uid } = {}) {
-  if (!uid) throw new Error('`uid` is required (get it from gmail_list_messages).');
-  const session = await gmailSession(ctx);
-  try {
-    const fetched = await session.command(`UID FETCH ${Number(uid)} (BODY.PEEK[])`, 45000);
-    if (fetched.status !== 'OK') throw new Error(`Gmail could not fetch message ${uid}.`);
-    const raw = fetched.literals[0]?.toString('utf8') || '';
-    const { head } = splitMailPart(raw);
-    const headers = mailHeaders(head);
-    return { uid: Number(uid), ...mailSummary(headers), text: trimText(mailText(raw), 30000) };
-  } finally {
-    try {
-      await session.command('LOGOUT', 5000);
-    } catch {
-      /* ignore */
-    }
-    session.close();
-  }
+async function gmailRead(ctx, { id } = {}) {
+  const wanted = String(id || '').trim();
+  if (!wanted) throw new Error('`id` is required (get it from gmail_list_messages).');
+  const message = await gmailJson(ctx, `/messages/${encodeURIComponent(wanted)}`, { format: 'full' });
+  const text = gmailPayloadText(message.payload) || message.snippet || '';
+  return {
+    ...gmailSummary(message),
+    labels: message.labelIds || [],
+    text: trimText(text, 30000),
+  };
 }
 
 /* -------------------------------- providers ------------------------------- */
@@ -696,16 +467,19 @@ function base64url(buffer) {
 }
 
 function oauthProvider(type) {
-  return type === 'drive' ? 'google' : type === 'onedrive' ? 'microsoft' : '';
+  return type === 'gmail' || type === 'drive' ? 'google' : type === 'onedrive' ? 'microsoft' : '';
 }
 
 export function authorizeUrl(type, config, { state, challenge }) {
-  if (type === 'drive') {
+  if (oauthProvider(type) === 'google') {
+    const scope = type === 'gmail'
+      ? 'https://www.googleapis.com/auth/gmail.readonly'
+      : 'https://www.googleapis.com/auth/drive.readonly';
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.searchParams.set('client_id', config.clientId);
     url.searchParams.set('redirect_uri', OAUTH_REDIRECT);
     url.searchParams.set('response_type', 'code');
-    url.searchParams.set('scope', 'https://www.googleapis.com/auth/drive.readonly');
+    url.searchParams.set('scope', scope);
     url.searchParams.set('access_type', 'offline');
     url.searchParams.set('prompt', 'consent');
     url.searchParams.set('include_granted_scopes', 'true');
@@ -1357,30 +1131,22 @@ const DRIVERS = {
 
   gmail: {
     type: 'gmail',
-    name: 'Gmail (IMAP)',
+    name: 'Gmail',
     group: 'Communication',
-    description: 'Read your inbox over IMAP with an app password. Read-only; messages are never modified.',
+    description: 'Search and read your inbox through the Gmail API. Bring your own Google OAuth client; read-only scope.',
+    oauth: 'google',
     fields: [
-      { key: 'email', label: 'Gmail address', required: true, placeholder: 'you@gmail.com' },
-      { key: 'appPassword', label: 'App password', secret: true, required: true, placeholder: '16-character app password', help: 'Google Account → Security → 2-Step Verification → App passwords. Needs IMAP enabled in Gmail settings.' },
-      { key: 'host', label: 'IMAP host (optional)', placeholder: 'imap.gmail.com' },
+      { key: 'clientId', label: 'OAuth client ID', required: true, placeholder: '…apps.googleusercontent.com', help: 'Google Cloud → APIs & Services → Credentials → Create OAuth client → Desktop app. Enable the Gmail API.' },
+      { key: 'clientSecret', label: 'OAuth client secret', secret: true, required: true, placeholder: 'GOCSPX-…' },
     ],
     async test(ctx) {
-      const session = await gmailSession(ctx);
-      try {
-        const status = await session.simple('STATUS "INBOX" (MESSAGES UNSEEN)');
-        const line = status.lines.find((entry) => /^\* STATUS/i.test(entry)) || '';
-        const messages = (line.match(/MESSAGES (\d+)/i) || [])[1];
-        const unseen = (line.match(/UNSEEN (\d+)/i) || [])[1];
-        return `Inbox reachable${messages ? ` · ${messages} messages` : ''}${unseen ? ` · ${unseen} unread` : ''}.`;
-      } finally {
-        try {
-          await session.command('LOGOUT', 5000);
-        } catch {
-          /* ignore */
-        }
-        session.close();
-      }
+      const profile = await gmailJson(ctx, '/profile');
+      const total = Number(profile.messagesTotal || 0);
+      return `Connected as ${profile.emailAddress || 'a Google account'}${total ? ` · ${total} messages` : ''}.`;
+    },
+    async profile(ctx) {
+      const profile = await gmailJson(ctx, '/profile');
+      return profile.emailAddress || '';
     },
     tools(ctx) {
       return [
@@ -1400,11 +1166,11 @@ const DRIVERS = {
         },
         {
           name: 'gmail_read_message',
-          description: 'Read one Gmail message as plain text. Use the uid from gmail_list_messages.',
+          description: 'Read one Gmail message as plain text. Use the id from gmail_list_messages.',
           parameters: {
             type: 'object',
-            properties: { uid: { type: 'integer' } },
-            required: ['uid'],
+            properties: { id: { type: 'string' } },
+            required: ['id'],
           },
           async run(args) {
             return gmailRead(ctx, args);
@@ -2069,7 +1835,7 @@ h1{margin:0 0 10px;font-size:18px}p{margin:0;color:#b9c1d1}</style></head>
     const config = connection.config || {};
     if (!config.clientId) throw Object.assign(new Error('Add the OAuth client ID first.'), { status: 400 });
     if (driver.oauth === 'google' && !vault.get(id).clientSecret) {
-      throw Object.assign(new Error('Google Drive needs the OAuth client secret as well.'), { status: 400 });
+      throw Object.assign(new Error(`${driver.name} needs the OAuth client secret as well.`), { status: 400 });
     }
     const verifier = base64url(crypto.randomBytes(32));
     const challenge = base64url(crypto.createHash('sha256').update(verifier).digest());

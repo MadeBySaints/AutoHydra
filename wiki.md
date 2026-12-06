@@ -167,8 +167,10 @@ from `PLATFORM_VAULT_KEY`, or — in the packaged app — a random key wrapped b
 `safeStorage` in `vault.key.safe`.
 
 Built-in connector tools are strictly read-only (list/search/read). MCP connections can act, so
-every MCP tool call requires approval. Drive/OneDrive use the user's own OAuth client with a
-loopback callback on port 53682; no shared client secret ships with the app.
+every MCP tool call requires approval. Gmail, Drive and OneDrive use the user's own OAuth client
+with a loopback callback on port 53682; no shared client secret ships with the app. Gmail reads
+through the Gmail API (`gmail.readonly`), not IMAP — earlier builds used an app password, so a
+Gmail connection created then has to be removed and re-added.
 
 ### Dashboard (`ui.html`)
 
