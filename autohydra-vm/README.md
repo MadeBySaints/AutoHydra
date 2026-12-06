@@ -289,9 +289,10 @@ in the log and on the dashboard.
 Everything about models lives in one place:
 
 - **Endpoints** — one card per route. Local LLM, Claude and OpenRouter keep their key fields;
-  **OpenAI-compatible** adds a base URL and a key, so a FreeLLMAPI router
-  (`http://127.0.0.1:3001/v1` self-hosted, `https://api.freellmapi.ai/v1` hosted), LM Studio or a
-  vLLM box becomes a normal route that agents and tasks can pick.
+  **OpenAI-compatible** adds a base URL and a key, so a FreeLLMAPI router, LM Studio or a vLLM
+  box becomes a normal route that agents and tasks can pick. With no URL saved it finds the
+  FreeLLMAPI desktop app by itself (`http://127.0.0.1:31415/v1`), then the self-hosted server
+  (`http://127.0.0.1:3001/v1`); `https://api.freellmapi.ai/v1` is for the hosted service.
 - **Local model advisor** — this machine’s CPU/RAM/GPU, a recommendation, every installed model,
   and a searchable **library** of downloadable Ollama models with fit badges and sizes. The filter
   box narrows it; the tag box pulls any model by name (`llama3.1:8b`, a fine-tune, a quant).
@@ -317,7 +318,7 @@ Pick the model per agent:
 | **Local LLM** | none | Ollama (default `qwen3:4b`). Native `/api/chat` with a real context window. Free. |
 | **Claude** | Anthropic API key | Paste it under Models → Claude. Saved locally in `platform/data/secrets.json` (gitignored) or set `ANTHROPIC_API_KEY`. A Claude subscription is not an API key. |
 | **OpenRouter** | OpenRouter key | Any model behind your own key; saved under Models → OpenRouter or set `OPENROUTER_API_KEY`. |
-| **OpenAI-compatible** | base URL + optional key | FreeLLMAPI, LM Studio, vLLM, llama.cpp, Groq — anything that speaks `/v1/chat/completions` and `/v1/models`. Set the URL and key under Models → Endpoints. |
+| **OpenAI-compatible** | base URL + optional key | FreeLLMAPI, LM Studio, vLLM, llama.cpp, Groq — anything that speaks `/v1/chat/completions` and `/v1/models`. Set the URL and key under Models → Endpoints; with no URL saved it finds the FreeLLMAPI desktop app on 31415, then 3001. |
 | **Codex** | `codex login` | Runs the installed Codex CLI. Workspace-scope Codex uses Codex's own workspace-write sandbox; machine-scope Codex stays VM-only. No API key. |
 
 Keys are never returned by the API, API calls stay on loopback, and tool output is redacted
@@ -333,7 +334,7 @@ for saved keys before it reaches the run log.
 | POST | `/api/providers/test` | list models / Codex status |
 | POST | `/api/providers/anthropic` | save or clear the Claude key |
 | POST | `/api/providers/openrouter` | save or clear the OpenRouter key |
-| POST | `/api/providers/compatible` | `{baseUrl?, key?}` — save the OpenAI-compatible endpoint and its key |
+| POST | `/api/providers/compatible` | `{baseUrl?, key?}` — save the OpenAI-compatible endpoint and its key; an empty `baseUrl` clears it and the port search runs again |
 | GET | `/api/ollama` | hardware, Ollama models, recommendation, download progress |
 | POST | `/api/ollama/refresh` | re-read Ollama models and hardware |
 | POST | `/api/ollama/restart` | `{modelsDir, contextLength}` — restart the server |

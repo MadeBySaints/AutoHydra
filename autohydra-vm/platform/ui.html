@@ -722,14 +722,14 @@ function renderProviders() {
       <div class="prow"><span class="dot ${compatible.ok ? 'on' : (compatible.hasKey ? 'warn' : 'off')}"></span><span class="pname">OpenAI-compatible</span><span class="pmeta">your key</span><span class="spacer"></span><button class="ghost tiny" data-test="compatible">test</button></div>
       <div class="pmeta">${compatible.hasKey ? `key saved${compatible.keySource === 'env' ? ' (env)' : ''} · ${(compatible.models || []).length} models` : 'no key yet — local servers often need none'}${compatible.error ? ' · ' + esc(compatible.error) : ''}</div>
       <div class="inline">
-        <input id="compatible-base" value="${esc(compatible.baseUrl || '')}" placeholder="http://127.0.0.1:3001/v1" spellcheck="false" autocomplete="off" />
+        <input id="compatible-base" value="${esc(compatible.baseUrl || '')}" placeholder="http://127.0.0.1:31415/v1" spellcheck="false" autocomplete="off" />
         <button data-act="save-compatible-base">Set URL</button>
       </div>
       <div class="inline">
         <input id="compatible-key" type="password" placeholder="${compatible.hasKey ? 'replace key…' : 'sk_live_…'}" autocomplete="off" />
         <button data-act="save-compatible-key">Save</button>
       </div>
-      <div class="pmeta">FreeLLMAPI: <code>http://127.0.0.1:3001/v1</code> self-hosted, or <code>https://api.freellmapi.ai/v1</code> hosted. Models are whatever its <code>/v1/models</code> lists.</div>
+      <div class="pmeta">FreeLLMAPI desktop app: <code>http://127.0.0.1:31415/v1</code> (found automatically when no URL is saved), self-hosted server <code>http://127.0.0.1:3001/v1</code>, or hosted <code>https://api.freellmapi.ai/v1</code>. Models are whatever its <code>/v1/models</code> lists.</div>
     </div>
     <div class="provider">
       <div class="prow"><span class="dot ${codex.installed && codex.loggedIn ? 'on' : (codex.installed ? 'warn' : 'off')}"></span><span class="pname">Codex</span><span class="pmeta">${codex.installed ? esc(codex.version || 'CLI') : 'CLI not found'}</span><span class="spacer"></span><button class="ghost tiny" data-test="codex">test</button></div>
