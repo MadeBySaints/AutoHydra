@@ -111,7 +111,8 @@ The canonical, numbered set is in **`agents.md`**. The ones worth repeating here
 - Delete what a change supersedes: old installers, old installs, `win-unpacked/`, `.old` copies
   and dead scripts go in the same run (R15). Git history and these three docs are the archive.
 - Mirror non-trivial runs on the project's BoardHydra board, and put each finished card's `bh-`
-  tag in the commit that completes it (R16).
+  tag in the commit that completes it (R16). Finished cards stay open in **Done** — closing a card
+  archives it and the board then looks untouched.
 
 ## Doc maintenance
 

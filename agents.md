@@ -285,16 +285,25 @@ and after the work. The AutoHydra board is on <https://boardhydra.com> (board id
 `0d09b4a77b9c2a0fc7f932d4`, lists **To Do / Doing / Review / Done**, labels *Priority, Idea,
 Blocked, release, docs*).
 
-- Open a card for each deliverable at the start of the run (one card = one shippable step, with a
-  `desc` saying what done means), move it to **Doing** when you start it, **Review** once it builds
-  and its check passes, and mark it complete in **Done** when it is merged/installed.
+- The board is the run's memory, not a receipt. Open a card for each deliverable **before** starting
+  it (one card = one shippable step, a `desc` saying what done means, and a `checklists` list of the
+  steps), move it to **Doing** when you start, to **Review** once it builds and its check passes,
+  and to **Done** when it is merged/installed — as the work happens, not in one batch at the end.
+- A finished card moves to **Done** and stays **open**. `closed: true` *archives* it: the board then
+  returns no cards and reads as if nothing was tracked (that is what happened to the 0.3.0 cards on
+  first pass). Never close or archive a card unless the owner asks.
+- Keep a **To Do** backlog of the known next steps — blockers, deferred verification, the follow-up
+  the owner did not ask for yet — so a later run starts from the board instead of rediscovering
+  them. The card is the thing the owner reads; update it before you update the docs.
 - Every card has a tag `bh-` + the last 8 characters of its id. **Put the tags of the cards a commit
   advances in the commit message** (`Bump 0.3.0 (bh-b53ebcb5, bh-5d0a77cb)`) — BoardHydra pins that
   commit to the card. One tag per card the commit finishes; do not invent tags.
 - Reads: `GET /api/v1/boards` and `GET /api/v1/me` with `Authorization: Bearer <key>`. Writes are
   not all on the public API yet, so create/update through the signed-in browser tab
-  (`POST /api/boards/:id/cards {name, idList, desc}`, `PATCH /api/cards/:id`, lists and labels under
-  `/api/boards/:id/lists|labels`). Re-read the board after writing and act on what came back.
+  (`POST /api/boards/:id/cards {name, idList, desc, checklists}`, `PATCH /api/cards/:id {idList,
+  closed, idLabels, desc, checklists}`, lists and labels under `/api/boards/:id/lists|labels`).
+  `GET /api/boards/:id` omits closed cards; `/api/boards/:id/archive` lists them. Re-read the board
+  after writing and act on what came back.
 - The API key lives with the owner and in the browser session: never commit it, never print it, and
   never put it in `ui.html`, the platform store or a log. It does not belong in the repo at all.
 - A card is a report, not a gate: if the board is unreachable, do the work and say so in the final
