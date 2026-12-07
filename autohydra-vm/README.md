@@ -309,6 +309,15 @@ Everything about models lives in one place:
 Downloads stream through `POST /api/ollama/pull` and land in the configured models folder; an
 installed model appears under Installed immediately and can be picked as a default or per agent.
 
+### Installing and updating the tools
+
+The Dashboard's **Runtime** card handles the programs around the routes. **Set up** installs a
+missing package with winget; **Update** refreshes an installed one (`winget upgrade`) and says when
+a newer version exists. It covers Ollama, FreeLLMAPI, the Codex CLI and the Claude app, and shows
+the installed version of each. FreeLLMAPI also gets **Launch** and **Stop** there — and on the
+Models tab's FreeLLMAPI card — so the router can come up without leaving the dashboard. Nothing is
+installed, upgraded or launched unless you press the button, and AutoHydra stays unsigned.
+
 ### Why AutoHydra can run gpt-oss:20b
 
 AutoHydra is a host-native Tauri + Node sidecar: providers are adapters, each agent is pinned to
@@ -344,6 +353,9 @@ for saved keys before it reaches the run log.
 | POST | `/api/providers/compatible` | `{baseUrl?, key?}` — save the OpenAI-compatible endpoint and its key; an empty `baseUrl` clears it and the port search runs again |
 | GET | `/api/freellmapi` | detected router URL and its source, key presence, latency, and every `{id, owner}` it lists |
 | POST | `/api/freellmapi/refresh` | re-run the port search and re-read the model list |
+| POST | `/api/runtime/tools/install` | `{key}` — `ollama`, `freellmapi`, `codex` or `claude`; installs when missing, `winget upgrade` when installed |
+| POST | `/api/runtime/tools/launch` | `{key: "freellmapi"}` — start the router and wait for 31415 |
+| POST | `/api/runtime/tools/stop` | `{key: "freellmapi"}` — quit the router and wait for the port to close |
 | GET | `/api/ollama` | hardware, Ollama models, recommendation, download progress |
 | POST | `/api/ollama/refresh` | re-read Ollama models and hardware |
 | POST | `/api/ollama/restart` | `{modelsDir, contextLength}` — restart the server |
