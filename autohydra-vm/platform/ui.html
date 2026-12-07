@@ -1477,7 +1477,7 @@ async function telegramAction(body, message) {
 
 let runtimeData = null;
 let runtimePollTimer = null;
-const RUNTIME_BUSY = ['checking', 'launching', 'building-image', 'starting-container', 'updating', 'installing'];
+const RUNTIME_BUSY = ['checking', 'launching', 'building-image', 'starting-container', 'restarting', 'updating', 'installing'];
 const runtimeBusy = () => RUNTIME_BUSY.includes(runtimeData?.docker?.phase)
   || runtimeData?.docker?.busy === true
   || runtimeData?.ollama?.installing === true
@@ -1514,6 +1514,7 @@ const RUNTIME_STAGES = {
   verifying: 'checking the installed version…',
   elevated: 'waiting for the Windows permission prompt…',
   starting: 'starting Ollama…',
+  restarting: 'restarting the container…',
   launching: 'waiting for Docker Desktop…',
   'building-image': 'building the desktop image…',
   'starting-container': 'starting the desktop container…',
@@ -1562,8 +1563,10 @@ function renderRuntime() {
   } else if (working) {
     rows.push(runtimeRow('Docker', 'warn', d.message || 'starting…', d.error || '', '<button class="ghost tiny" disabled>working…</button>'));
   } else if (d.daemon && d.container?.running) {
+    // A restart is the normal cycle: `docker restart` keeps the home volume.
     rows.push(runtimeRow('Docker', 'on', d.updateAvailable ? `update ${d.latest} available` : 'running · up to date',
-      `container ${d.containerName || 'autohydra-vm'} · Docker Desktop ${d.version ? 'v' + esc(d.version) : 'ready'}`, dockerUpdate));
+      `container ${d.containerName || 'autohydra-vm'} · Docker Desktop ${d.version ? 'v' + esc(d.version) : 'ready'}`,
+      `<button class="ghost tiny" data-rt="docker-restart">Restart VM</button>${dockerUpdate}`));
   } else if (d.daemon) {
     rows.push(runtimeRow('Docker', 'warn', 'container stopped', d.message || d.error || 'Docker is ready, but the desktop container is not running.', `<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>${dockerUpdate}`));
   } else {
@@ -1693,6 +1696,7 @@ async function runtimeAction(button) {
   const prompts = {
     'docker-install': 'Install Docker Desktop with winget?\n\nDocker Desktop needs WSL 2 or Hyper-V. Windows asks for permission and the download can take several minutes.',
     'docker-update': 'Update Docker Desktop with winget?\n\nDocker Desktop restarts, so the desktop VM is unavailable until it is ready again. Windows may ask for permission.',
+    'docker-restart': 'Restart the desktop VM?\n\nautohydra-vm restarts, so the desktop is unavailable for a few seconds and anything running inside it stops. Files in the home volume are kept.',
     'ollama-install': 'Install Ollama with winget?\n\nWindows may ask for permission.',
     'ollama-stop': 'Stop Ollama? Local-model runs fail until you launch it again.',
   };
@@ -1701,7 +1705,7 @@ async function runtimeAction(button) {
   button.disabled = true;
   button.textContent = kind.endsWith('install') ? 'installing…' : 'working…';
   // docker install/update also answers only when winget is done.
-  const ticker = kind === 'docker-install' || kind === 'docker-update'
+  const ticker = kind === 'docker-install' || kind === 'docker-update' || kind === 'docker-restart'
     ? setInterval(() => { void refreshRuntime(); }, 1500)
     : null;
   try {
@@ -1717,6 +1721,10 @@ async function runtimeAction(button) {
       const result = await api('/api/runtime/docker/update', { method: 'POST' });
       runtimeData = { ...(runtimeData || {}), docker: result.docker };
       toast(result.docker?.message || 'Updating Docker Desktop with winget. Approve the Windows permission prompt if it appears.');
+    } else if (kind === 'docker-restart') {
+      const result = await api('/api/runtime/docker/restart', { method: 'POST' });
+      runtimeData = { ...(runtimeData || {}), docker: result.docker };
+      toast(result.docker?.message || 'Restarting the desktop VM. The desktop takes a few seconds to come back.');
     } else if (kind === 'ollama-launch') {
       await api('/api/runtime/ollama/launch', { method: 'POST' });
       toast('Ollama is running.');
