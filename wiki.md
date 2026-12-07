@@ -286,6 +286,25 @@ client-side by `freellmapiFilter`. Its URL and key fields post to the same
 `POST /api/providers/compatible` route, so there is still one stored base URL and one key;
 **use** on a row sets the default route to `compatible` with that model.
 
+### Tools (`runtime.mjs`)
+
+`createToolsManager()` owns the other programs around the model routes — FreeLLMAPI, the Codex CLI
+and the Claude app — and reports the Ollama version so a newer package can be offered. `status()`
+returns `{ winget, installing, items[] }`; each item carries `key`, `name`, `wingetId`, `installed`,
+`version`, `latest`, `updateAvailable`, `running`, `exePath` and `installable`. Installed versions
+come from one `winget list`, parsed on column gaps and cached 60 s (a refresh runs in the background
+while the previous answer is served); FreeLLMAPI also counts as installed when
+`findFreeLLMAPI()` finds `%LOCALAPPDATA%\Programs\freellmapi-desktop\FreeLLMAPI.exe` (override with
+`FREELLMAPI_EXE`), and `running` means its router answers on 31415 (a 401 counts).
+
+`install(key)` upgrades when the package is already there and installs when it is not
+(`wingetUpgradeWithRetry` / `wingetInstallWithRetry`: run, re-probe the real state, retry once
+elevated), then returns `{ installed, updated, detail, tools }`. `launch('freellmapi')` spawns the
+app detached and waits up to 40 s for the port; `stop('freellmapi')` ends `FreeLLMAPI` by process
+name and waits for the port to close. Nothing runs on boot. Routes:
+`POST /api/runtime/tools/install|launch|stop` with `{key}`, and `GET /api/runtime` now carries
+`tools` next to `docker` and `ollama`.
+
 `ollama.mjs` lists models and hardware, recommends a model for the GPU/VRAM, pulls with progress,
 and can restart the Ollama server with a different `modelsDir` / `contextLength` (it kills the
 tray app's server, which the UI warns about). Restart is refused while a local-model run is active.
@@ -367,7 +386,12 @@ model story: the Endpoints card (`#providers`, key fields for Claude, OpenRouter
 OpenAI-compatible plus its base URL), the FreeLLMAPI card (`#fl-hw` router status, `#fl-base` /
 `#fl-key` for the URL and key, `#fl-search` + `#fl-list` for the model catalog rendered by
 `renderFreeLLMAPI()`), the local model advisor with the library browser, the Ollama runtime card and
-the Default model card, whose model field is a dropdown (`#o-model`) of the route's models. The Options tab keeps the Telegram card (token, enable,
+the Default model card, whose model field is a dropdown (`#o-model`) of the route's models. The
+Dashboard's Runtime card (`renderRuntime()`) also lists FreeLLMAPI, Codex CLI and Claude from
+`runtimeData.tools.items`, with **Set up** for a missing package, **Update** when winget reports a
+newer version (`Update to <version>`), and Launch/Stop for FreeLLMAPI; `runtimeAction()` posts to
+`/api/runtime/tools/*` and re-reads the runtime, provider and Ollama state afterwards. The
+FreeLLMAPI card's own **Launch FreeLLMAPI** button (`#fl-launch`) calls the same launch route. The Options tab keeps the Telegram card (token, enable,
 paired chat ids,
 send test), which renders from `state.telegram`. Native additions belong in this file, using its
 existing helpers.
