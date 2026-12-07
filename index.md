@@ -84,7 +84,7 @@ Produces `autohydra-vm/desktop/dist/AutoHydra.exe` (portable) and
 | Ollama models, context, VRAM advice, Ollama launch/stop/install | `autohydra-vm/platform/ollama.mjs` |
 | Docker Desktop launch, container start, winget installs | `autohydra-vm/platform/runtime.mjs` |
 | winget install/update of Ollama, FreeLLMAPI, Codex CLI, Claude; FreeLLMAPI launch/stop | `runtime.mjs` (`createToolsManager`, `WINGET_IDS`, `wingetUpgrade*`) + `/api/runtime/tools/*` |
-| Store shape or migration | `autohydra-vm/platform/store.mjs` + the migration block at the top of `server.mjs` |
+| Store shape, migration, or an unreadable store (corrupt copy, `platform.json.prev`, sweep skip) | `autohydra-vm/platform/store.mjs` + the migration block at the top of `server.mjs` |
 | Dashboard markup, styles, client JS | `autohydra-vm/platform/ui.html` (single file, no framework) |
 | VM endpoints, screenshots, viewer page | `autohydra-vm/server/server.mjs` |
 | `vm_*` MCP tool names/schemas | `autohydra-vm/mcp/server.mjs` |

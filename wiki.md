@@ -73,6 +73,16 @@ already active, and `pumpQueue()` starts it when the previous one settles. This 
 { version, settings, agents[], workspaces[], tasks[], runs[], chats[], connections[] }
 ```
 
+Every save first copies the file it is about to replace to `platform.json.prev`, so one previous good
+save always exists. If `platform.json` (or `secrets.json`) cannot be parsed — or parses to something
+that is not an object — its bytes are copied to `<name>.corrupt-<stamp>`, `platform.json.prev` is
+loaded when it still parses, and `store.recovered` records what happened. That matters because boot
+saves the store at the end of migration: without the copy, a single bad file is overwritten within
+milliseconds and the owner's agents, tasks, runs and chats are gone. `GET /api/state` then carries a
+`storeNotice` string, the dashboard shows it in a **Store recovered** card, and the run-file sweep is
+skipped for that session — a store rebuilt from nothing must never be read as proof that every
+`runs/<id>/` folder is garbage. The sweep resumes on the next clean boot.
+
 | Entity | Fields that matter |
 | --- | --- |
 | `settings` | `serializeRuns`, `defaultRoute`, `defaultModel`, `defaultEffort`, `ollama { modelsDir, contextLength }`, `compatible { baseUrl }`, `telegram { enabled, chatIds[] }` |
@@ -481,7 +491,7 @@ and a one-line summary — the import → agent → run → session path works e
 
 | Suite | Command | Kind | Last known |
 | --- | --- | --- | --- |
-| Platform | `node --test autohydra-vm/platform/test.mjs` | hermetic (fake VM, fake model, fake Claude, fake Telegram) | 25/25 |
+| Platform | `node --test autohydra-vm/platform/test.mjs` | hermetic (fake VM, fake model, fake Claude, fake Telegram) | 26/26 |
 | Live smoke | `node autohydra-vm/smoke.mjs` | **live**, drives the VM and Chromium, writes `%TEMP%\autohydra-vm-smoke*.png` | 8/8 |
 
 The platform suite covers the profile catalog (listed, complete, creates no agents), workspace
@@ -491,7 +501,8 @@ continuity (the first run's outcome reaches the next run's system prompt, and th
 cleared), the brief pause/answer round trip, the daily token refusal, OUTBOX delivery and its
 download route (including an unlisted name and a traversal attempt), the OpenRouter bearer token, the
 StarNet backup parser (station roster, nested JSON, JSONL, agent-less), the boot sweep of
-unreferenced run files, the saved-vs-detected compatible URL, the
+unreferenced run files (and its guard: an unreadable store keeps its bytes, loads the previous save
+and leaves the run folders alone), the saved-vs-detected compatible URL, the
 upgrade verdict, and the Telegram channel end to end (pairing, `/tasks`, `/run`, an approval, a brief
 answered by plain text, and an unpaired chat being ignored). Counts above are from the 2026-12-07
 run; re-run rather than trusting them.
@@ -528,6 +539,12 @@ run; re-run rather than trusting them.
 
 ## 8. Known quirks and traps
 
+- **A corrupt store used to cost everything twice.** `store.mjs` dropped an unparseable
+  `platform.json` silently, boot's migration save then overwrote it, and `pruneRunFiles()` deleted
+  every `runs/<id>/` folder because the empty store referenced none — screenshots and delivered
+  files included. Now the bytes are kept as `platform.json.corrupt-<stamp>`, the last good save
+  (`platform.json.prev`) is loaded, the sweep is skipped for that session, and the dashboard says so.
+  Never make the sweep trust a store it could not read, and never write over an unreadable one.
 - **Health endpoints differ.** Platform: `GET /api/state` (no `/api/health`). VM API:
   `GET /health`. A 404 on the other one is expected.
 - **Install folder is not the product name.** The NSIS install lands in
