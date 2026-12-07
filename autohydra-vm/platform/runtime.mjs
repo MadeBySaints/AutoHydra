@@ -18,7 +18,28 @@ export const CONTAINER = 'autohydra-vm';
 export const IMAGE = 'autohydra-vm:latest';
 export const VOLUME = 'autohydra-vm-home';
 export const CONTAINER_PORT = 6080;
-export const WINGET_IDS = { docker: 'Docker.DockerDesktop', ollama: 'Ollama.Ollama' };
+// The packages the dashboard can install and update with winget. `claude` is
+// the Claude desktop app; the Claude route itself still needs an API key.
+export const WINGET_IDS = {
+  docker: 'Docker.DockerDesktop',
+  ollama: 'Ollama.Ollama',
+  freellmapi: 'TashfeenAhmed.FreeLLMAPI',
+  codex: 'OpenAI.Codex',
+  claude: 'Anthropic.Claude',
+};
+
+// The FreeLLMAPI desktop app is a per-user Electron install. A portable copy or
+// a custom location can be pointed at with FREELLMAPI_EXE.
+const FLE_PATHS = [
+  path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs', 'freellmapi-desktop', 'FreeLLMAPI.exe'),
+  'C:\\Program Files\\FreeLLMAPI\\FreeLLMAPI.exe',
+];
+
+export function findFreeLLMAPI() {
+  const configured = String(process.env.FREELLMAPI_EXE || '').trim();
+  if (configured && exists(configured)) return configured;
+  return FLE_PATHS.find(exists) || '';
+}
 
 // Docker Desktop's installer does not add itself to PATH on every machine, so
 // the known locations are checked before falling back to `where docker`.
@@ -65,21 +86,33 @@ export function findDockerDesktop() {
   return DESKTOP_PATHS.find(exists) || '';
 }
 
-/** winget, if this computer has it. */
+/**
+ * winget, if this computer has it. On Windows it is usually an app execution
+ * alias, which existsSync cannot see, so the command is asked for its version
+ * as well; a bare `winget` that answers is returned as the command.
+ */
 export async function findWinget() {
   if (process.platform !== 'win32') return '';
   const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-  const alias = path.join(local, 'Microsoft', 'WindowsApps', 'winget.exe');
-  if (exists(alias)) return alias;
+  const candidates = [path.join(local, 'Microsoft', 'WindowsApps', 'winget.exe')];
   try {
-    const { stdout } = await execFile('where.exe', ['winget'], { timeout: 5000, windowsHide: true });
-    return String(stdout || '')
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => line && exists(line)) || '';
+    const base = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'WindowsApps');
+    for (const entry of fs.readdirSync(base)) {
+      if (entry.startsWith('Microsoft.DesktopAppInstaller_')) candidates.push(path.join(base, entry, 'winget.exe'));
+    }
   } catch {
-    return '';
+    /* the WindowsApps folder is readable only on some installs */
   }
+  const known = candidates.find(exists);
+  if (known) return known;
+  const located = await runCommand('where.exe', ['winget'], 5000);
+  const onPath = String(located.stdout || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line && exists(line));
+  if (onPath) return onPath;
+  const probe = await runCommand('winget', ['--version'], 8000);
+  return probe.code === 0 ? 'winget' : '';
 }
 
 export function wingetInstallArgs(id) {
@@ -90,6 +123,20 @@ export function wingetInstallArgs(id) {
     '--source', 'winget',
     '--accept-package-agreements',
     '--accept-source-agreements',
+    '--silent',
+  ];
+}
+
+/** `winget upgrade` refreshes an installed package in place. */
+export function wingetUpgradeArgs(id) {
+  return [
+    'upgrade',
+    '--id', id,
+    '--exact',
+    '--source', 'winget',
+    '--accept-package-agreements',
+    '--accept-source-agreements',
+    '--include-unknown',
     '--silent',
   ];
 }
@@ -139,8 +186,8 @@ function lastLine(text, max = 400) {
 const psQuote = (value) => `'${String(value).replace(/'/g, "''")}'`;
 
 /** The PowerShell that reruns winget behind a UAC prompt. Exported for tests. */
-export function elevatedWingetScript(winget, id) {
-  const args = wingetInstallArgs(id).map(psQuote).join(', ');
+export function elevatedWingetScript(winget, id, argv = wingetInstallArgs(id)) {
+  const args = argv.map(psQuote).join(', ');
   return [
     `$p = Start-Process -FilePath ${psQuote(winget)} -ArgumentList @(${args}) -Verb RunAs -Wait -PassThru -ErrorAction Stop`,
     'exit $p.ExitCode',
@@ -177,6 +224,33 @@ export async function wingetInstallElevated(id, { timeout = 30 * 60 * 1000, log 
   return { code: got.code, detail: lastLine(got.stderr || got.stdout), elevated: true };
 }
 
+/** Refresh an installed package with winget. Never throws on a failed upgrade. */
+export async function wingetUpgrade(id, { timeout = 30 * 60 * 1000, log = () => {} } = {}) {
+  const winget = await findWinget();
+  if (!winget) {
+    throw Object.assign(
+      new Error('winget is not available on this computer, so AutoHydra cannot update it for you. Update it by hand, then press Launch.'),
+      { status: 501 },
+    );
+  }
+  log(`winget upgrade ${id}`);
+  const got = await runCommand(winget, wingetUpgradeArgs(id), timeout);
+  return { code: got.code, detail: lastLine(got.stderr || got.stdout), elevated: false };
+}
+
+/** Same upgrade behind a UAC prompt. */
+export async function wingetUpgradeElevated(id, { timeout = 30 * 60 * 1000, log = () => {} } = {}) {
+  const winget = await findWinget();
+  if (!winget) return { code: -1, detail: 'winget is not available', elevated: true };
+  log(`winget upgrade ${id} (elevated)`);
+  const got = await runCommand(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', elevatedWingetScript(winget, id, wingetUpgradeArgs(id))],
+    timeout,
+  );
+  return { code: got.code, detail: lastLine(got.stderr || got.stdout), elevated: true };
+}
+
 function describeAttempt(result) {
   if (!result) return '';
   if (/cancel(?:l)?ed by the user/i.test(result.detail || '')) return 'You dismissed the Windows permission prompt.';
@@ -198,6 +272,24 @@ export async function wingetInstallWithRetry(id, { verify, timeout = 30 * 60 * 1
 
   log(`winget ${id} left nothing installed (exit ${first.code}); retrying elevated`);
   const second = await wingetInstallElevated(id, { timeout, log });
+  attempts.push(second);
+  if (await verify()) return { installed: true, attempts, detail: '' };
+
+  return { installed: false, attempts, detail: describeAttempt(second) || describeAttempt(first) };
+}
+
+/**
+ * Upgrade, then ask `verify()` whether the new version is really there; retry
+ * once elevated. Same rule as installs: the probe answers, not the exit code.
+ */
+export async function wingetUpgradeWithRetry(id, { verify, timeout = 30 * 60 * 1000, log = () => {} } = {}) {
+  const attempts = [];
+  const first = await wingetUpgrade(id, { timeout, log });
+  attempts.push(first);
+  if (await verify()) return { installed: true, attempts, detail: '' };
+
+  log(`winget upgrade ${id} did not land (exit ${first.code}); retrying elevated`);
+  const second = await wingetUpgradeElevated(id, { timeout, log });
   attempts.push(second);
   if (await verify()) return { installed: true, attempts, detail: '' };
 
@@ -405,4 +497,217 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
   }
 
   return { status, launch, install, autoStart, logFile };
+}
+
+/* ------------------------------ other tools ------------------------------ */
+
+/** Where the FreeLLMAPI desktop app answers. */
+export const FREELLMAPI_URL = 'http://127.0.0.1:31415/v1/models';
+
+// `winget list` is the only cheap source of installed versions for apps
+// AutoHydra does not manage itself (Claude has no CLI to ask). One call covers
+// every tool and a dashboard poll must not pay for it, so it is cached.
+const TOOL_REGISTRY_TTL = 60000;
+let toolRegistryCache = { at: 0, value: null };
+let toolRegistryJob = null;
+
+async function readToolRegistry() {
+  const winget = await findWinget();
+  if (!winget) return {};
+  const got = await runCommand(winget, ['list', '--accept-source-agreements'], 60000);
+  const known = new Set(Object.values(WINGET_IDS));
+  const found = {};
+  for (const line of String(got.stdout || '').split(/\r?\n/)) {
+    const cells = line.trim().split(/\s{2,}/);
+    const index = cells.findIndex((cell) => known.has(cell.trim()));
+    if (index < 1) continue;
+    // Columns after the id: version, sometimes available, then the source.
+    const rest = cells.slice(index + 1).filter((cell) => !/^(winget|msstore)$/i.test(cell.trim()));
+    const clean = (cell) => (/^unknown$/i.test(cell || '') ? '' : String(cell || ''));
+    found[cells[index].trim()] = { version: clean(rest[0]), latest: clean(rest[1]) };
+  }
+  return found;
+}
+
+/** Installed and available versions by winget id. Serves the last answer while a refresh runs. */
+async function toolRegistry({ fresh = false } = {}) {
+  const stale = !toolRegistryCache.value || Date.now() - toolRegistryCache.at > TOOL_REGISTRY_TTL;
+  if (fresh || stale) {
+    if (!toolRegistryJob) {
+      toolRegistryJob = readToolRegistry()
+        .catch(() => ({}))
+        .then((value) => {
+          toolRegistryCache = { at: Date.now(), value };
+          return value;
+        })
+        .finally(() => {
+          toolRegistryJob = null;
+        });
+    }
+    if (fresh || !toolRegistryCache.value) return toolRegistryJob;
+  }
+  return toolRegistryCache.value;
+}
+
+// A CLI can be installed outside winget (Codex often is), so PATH is asked too.
+// Cached like the registry: probing a CLI costs a process start.
+let commandCache = { at: 0, value: new Map() };
+
+async function commandVersion(name) {
+  if (Date.now() - commandCache.at > TOOL_REGISTRY_TTL) commandCache = { at: Date.now(), value: new Map() };
+  if (commandCache.value.has(name)) return commandCache.value.get(name);
+  let version = '';
+  const found = await runCommand('where.exe', [name], 5000);
+  const exe = String(found.stdout || '').split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+  if (exe) {
+    const got = await runCommand(exe, ['--version'], 8000);
+    const text = String(got.stdout || got.stderr || '').trim().split(/\r?\n/)[0] || '';
+    version = got.code === 0 ? (text.match(/\d+\.\d+[^\s]*/)?.[0] || text) : '';
+  }
+  commandCache.value.set(name, version);
+  return version;
+}
+
+const TOOL_DEFS = [
+  { key: 'ollama', name: 'Ollama', wingetId: WINGET_IDS.ollama, note: 'local models' },
+  { key: 'freellmapi', name: 'FreeLLMAPI', wingetId: WINGET_IDS.freellmapi, note: 'router on 127.0.0.1:31415' },
+  { key: 'codex', name: 'Codex CLI', wingetId: WINGET_IDS.codex, command: 'codex', note: 'the Codex route runs this CLI' },
+  { key: 'claude', name: 'Claude', wingetId: WINGET_IDS.claude, note: 'the Claude route itself needs an API key' },
+];
+
+/**
+ * Install, update, launch and stop the desktop tools around the model routes.
+ * Ollama has its own manager for models and context; this one only reports its
+ * version and upgrades the package, so the two never disagree about models.
+ * Every action starts from a dashboard button; nothing runs on boot.
+ */
+export function createToolsManager({ log = () => {}, ollamaInfo = null, onChanged = () => {} } = {}) {
+  let installing = '';
+
+  async function routerUp() {
+    try {
+      const res = await fetch(FREELLMAPI_URL, { signal: AbortSignal.timeout(1500) });
+      return res.status < 500; // a 401 still proves the router is listening
+    } catch {
+      return false;
+    }
+  }
+
+  async function probe() {
+    const registry = await toolRegistry();
+    const [running, ollamaState] = await Promise.all([
+      routerUp(),
+      ollamaInfo ? ollamaInfo().catch(() => null) : Promise.resolve(null),
+    ]);
+    const cliVersions = {};
+    await Promise.all(TOOL_DEFS
+      .filter((def) => def.command)
+      .map(async (def) => {
+        cliVersions[def.key] = await commandVersion(def.command);
+      }));
+    return TOOL_DEFS.map((def) => {
+      const row = registry[def.wingetId] || {};
+      const isOllama = def.key === 'ollama';
+      const exePath = def.key === 'freellmapi' ? findFreeLLMAPI() : '';
+      const cli = cliVersions[def.key] || '';
+      const installed = isOllama
+        ? Boolean(ollamaState?.installed || row.version)
+        : Boolean(row.version || exePath || cli);
+      const version = (isOllama ? ollamaState?.version : '') || row.version || cli || '';
+      return {
+        ...def,
+        installed,
+        version,
+        latest: row.latest || '',
+        updateAvailable: Boolean(row.latest && row.version && row.latest !== row.version),
+        running: isOllama ? Boolean(ollamaState?.running) : (def.key === 'freellmapi' && running),
+        exePath,
+        installable: process.platform === 'win32',
+      };
+    });
+  }
+
+  async function status() {
+    return { winget: Boolean(await findWinget()), installing, items: await probe() };
+  }
+
+  const item = async (key) => (await probe()).find((tool) => tool.key === key) || null;
+
+  /** Install a missing package, or upgrade an installed one, then re-probe. */
+  async function install(key) {
+    const def = TOOL_DEFS.find((tool) => tool.key === key);
+    if (!def) throw Object.assign(new Error(`Unknown tool: ${key || '(none)'}.`), { status: 404 });
+    if (installing) throw Object.assign(new Error(`${installing} is already being installed.`), { status: 409 });
+    if (process.platform !== 'win32') {
+      throw Object.assign(new Error('Automatic install and update are Windows-only.'), { status: 400 });
+    }
+    installing = key;
+    try {
+      const before = await item(key);
+      const verify = async () => Boolean((await item(key))?.installed);
+      log(`${before?.installed ? 'updating' : 'installing'} ${key} with winget (${def.wingetId})`);
+      const result = before?.installed
+        ? await wingetUpgradeWithRetry(def.wingetId, { log, verify })
+        : await wingetInstallWithRetry(def.wingetId, { log, verify });
+      toolRegistryCache = { at: 0, value: null };
+      const after = await item(key);
+      onChanged();
+      if (!after?.installed) {
+        throw Object.assign(
+          new Error(`${def.name} is still not installed: ${result.detail || 'winget did not finish'}. Install it by hand, then press Launch.`),
+          { status: 502 },
+        );
+      }
+      return {
+        installed: true,
+        updated: Boolean(before?.installed && after.version && after.version !== before.version),
+        detail: result.detail,
+        tools: await status(),
+      };
+    } finally {
+      installing = '';
+    }
+  }
+
+  /** Start the FreeLLMAPI desktop app and wait for its router to answer. */
+  async function launch(key) {
+    if (key !== 'freellmapi') throw Object.assign(new Error('Only FreeLLMAPI is launched from here.'), { status: 400 });
+    if (await routerUp()) return { running: true, tools: await status() };
+    const exe = findFreeLLMAPI();
+    if (!exe) {
+      throw Object.assign(new Error('FreeLLMAPI is not installed. Press Set up FreeLLMAPI on the Runtime card to install it with winget.'), { status: 400 });
+    }
+    log(`launching FreeLLMAPI (${exe})`);
+    const child = spawn(exe, [], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', (error) => log(`could not open FreeLLMAPI: ${error.message}`));
+    child.unref();
+    const deadline = Date.now() + 40000;
+    while (Date.now() < deadline) {
+      await sleep(1000);
+      if (await routerUp()) return { running: true, tools: await status() };
+    }
+    throw Object.assign(new Error('FreeLLMAPI did not answer on 127.0.0.1:31415 within 40 seconds. Open it once by hand, then press Launch.'), { status: 502 });
+  }
+
+  /** Quit the FreeLLMAPI desktop app and wait for its port to close. */
+  async function stop(key) {
+    if (key !== 'freellmapi') throw Object.assign(new Error('Only FreeLLMAPI is stopped from here.'), { status: 400 });
+    if (!(await routerUp())) return { running: false, tools: await status() };
+    if (process.platform === 'win32') {
+      // Match the app by name only: no other process on this computer is called FreeLLMAPI.
+      const script = "$targets = Get-Process FreeLLMAPI -ErrorAction SilentlyContinue; if ($targets) { $targets | Stop-Process -Force }";
+      await runCommand('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], 15000);
+    }
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      if (!(await routerUp())) {
+        log('FreeLLMAPI stopped');
+        return { running: false, tools: await status() };
+      }
+      await sleep(1000);
+    }
+    throw Object.assign(new Error('FreeLLMAPI is still answering on 127.0.0.1:31415. Quit it from its window, then try again.'), { status: 502 });
+  }
+
+  return { status, install, launch, stop };
 }

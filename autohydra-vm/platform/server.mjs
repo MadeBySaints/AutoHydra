@@ -46,7 +46,7 @@ import { createConnectorManager } from './connectors.mjs';
 import { createOllamaManager } from './ollama.mjs';
 import { createTelegramManager } from './telegram.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
-import { createDockerManager } from './runtime.mjs';
+import { createDockerManager, createToolsManager } from './runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -395,6 +395,16 @@ const docker = createDockerManager({
   dataDir: DATA,
   log,
   autostart: process.env.PLATFORM_AUTOSTART_DOCKER !== '0' && process.env.PLATFORM_NO_VM !== '1',
+});
+
+// FreeLLMAPI, Codex CLI and Claude are installed and updated with winget from
+// the dashboard; nothing is installed until the user presses the button.
+const tools = createToolsManager({
+  log,
+  ollamaInfo: () => ollama.info(),
+  onChanged: () => {
+    statusCache = { at: 0, value: null };
+  },
 });
 
 function secretValues() {
@@ -1756,6 +1766,7 @@ async function handle(req, res) {
         ok: true,
         docker: await docker.status({ fresh: url.searchParams.get('fresh') === '1' }),
         ollama: await ollama.info(),
+        tools: await tools.status(),
       });
     } catch (error) {
       sendJson(res, 500, { ok: false, error: error.message });
@@ -1802,6 +1813,36 @@ async function handle(req, res) {
   if (req.method === 'POST' && pathname === '/api/runtime/ollama/install') {
     try {
       sendJson(res, 200, { ok: true, ollama: await ollama.install() });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/runtime/tools/install') {
+    const body = await readJson(req);
+    try {
+      sendJson(res, 200, { ok: true, ...(await tools.install(String(body.key || ''))) });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/runtime/tools/launch') {
+    const body = await readJson(req);
+    try {
+      sendJson(res, 200, { ok: true, ...(await tools.launch(String(body.key || ''))) });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/runtime/tools/stop') {
+    const body = await readJson(req);
+    try {
+      sendJson(res, 200, { ok: true, ...(await tools.stop(String(body.key || ''))) });
     } catch (error) {
       sendJson(res, error.status || 502, { ok: false, error: error.message });
     }

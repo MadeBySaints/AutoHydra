@@ -212,6 +212,13 @@ Bump all of them together, or the app and the MCP handshake disagree:
   retried once elevated (`Start-Process -Verb RunAs`, so Windows asks for permission), then
   reported from a real filesystem probe — never from winget's exit code. The packaged app must
   stay unsigned.
+- The other tools are winget actions too, and only from a dashboard button. `createToolsManager`
+  in `runtime.mjs` installs a missing package and upgrades an installed one for `WINGET_IDS.ollama`,
+  `.freellmapi`, `.codex` and `.claude` (`POST /api/runtime/tools/install {key}`). Verify by
+  re-probing the real state, never by winget's exit code, and never upgrade without that press.
+  Only FreeLLMAPI has launch/stop there (`/api/runtime/tools/launch|stop`, exe from
+  `findFreeLLMAPI()`, port 31415); Ollama keeps its own manager. `winget list` is parsed once and
+  cached 60 s — do not call it per request.
 - The desktop is not a security boundary (shared kernel, `--no-sandbox` Chromium, network
   access). Say so rather than implying isolation.
 
