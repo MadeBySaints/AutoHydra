@@ -221,7 +221,9 @@ export function runStreaming(file, args, { timeout = 30 * 60 * 1000, onChunk = (
 }
 
 const BYTE_UNITS = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3 };
-const toBytes = (value, unit) => Number(value) * (BYTE_UNITS[String(unit).toLowerCase()] || 1);
+// winget prints `1.24 GB` in English and `1,24 GB` on a localised build.
+const toNumber = (value) => Number(String(value).replace(',', '.'));
+const toBytes = (value, unit) => toNumber(value) * (BYTE_UNITS[String(unit).toLowerCase()] || 1);
 
 /**
  * The percentage and byte counts from winget's download bar, e.g.
@@ -232,7 +234,7 @@ const toBytes = (value, unit) => Number(value) * (BYTE_UNITS[String(unit).toLowe
  */
 export function parseWingetProgress(text) {
   const source = String(text || '');
-  const bars = [...source.matchAll(/([\d.]+)\s*(B|KB|MB|GB)\s*\/\s*([\d.]+)\s*(B|KB|MB|GB)/gi)];
+  const bars = [...source.matchAll(/(\d+(?:[.,]\d+)?)\s*(B|KB|MB|GB)\s*\/\s*(\d+(?:[.,]\d+)?)\s*(B|KB|MB|GB)/gi)];
   const bar = bars[bars.length - 1];
   if (bar) {
     const total = toBytes(bar[3], bar[4]);
@@ -963,7 +965,9 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
         }
         log(`updating ${key} with ${def.command} ${def.selfUpdate.join(' ')} (${exe})`);
         setStage('installing');
-        const got = await runCommand(exe, def.selfUpdate, 10 * 60 * 1000);
+        // `codex update` prints its own download bar: streaming it is what keeps
+        // the stage and clock moving for the one tool winget does not track.
+        const got = await runStreaming(exe, def.selfUpdate, { timeout: 10 * 60 * 1000, onChunk });
         setStage('verifying');
         const after = await recheck();
         onChanged();

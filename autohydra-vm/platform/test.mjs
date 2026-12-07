@@ -18,7 +18,7 @@ import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
-import { WINGET_IDS, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
+import { WINGET_IDS, createProgress, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -195,6 +195,11 @@ test('platform: a winget install reports the progress it prints', async () => {
   assert.equal(parsed.total, 1.24 * GB);
   // Output that is not a bar must never become a made-up percentage.
   assert.equal(parseWingetProgress('Successfully installed'), null);
+  // A localised winget writes a comma decimal; the bar is still the same bar.
+  const localised = parseWingetProgress('  ██████████ --> 512 MB / 1,24 GB');
+  assert.ok(localised, 'a comma decimal is read');
+  assert.equal(localised.percent, 40, `localised percent ${localised.percent}`);
+  assert.equal(parseWingetProgress('45 %').percent, 45, 'a space before the sign is still a percentage');
   assert.equal(wingetStage('Downloading https://example.test/OllamaSetup.exe'), 'downloading');
   assert.equal(wingetStage('Starting package install...'), 'installing');
   assert.equal(wingetStage('Successfully verified installer hash'), 'verifying');
@@ -208,6 +213,21 @@ test('platform: a winget install reports the progress it prints', async () => {
   assert.equal(got.code, 0, got.stderr);
   assert.match(chunks.join(''), /2\.0 MB/, 'output arrived while the command ran');
   assert.equal(parseWingetProgress(chunks.join('')).percent, 50);
+});
+
+test('platform: a published progress object drops its percentage while Windows verifies', async () => {
+  const tracker = createProgress({ key: 'ollama', name: 'Ollama' });
+  assert.equal(tracker.job.action, 'installing');
+  assert.equal(tracker.job.stage, 'checking');
+  assert.equal(tracker.job.percent, null, 'nothing has printed a bar yet');
+  tracker.onChunk('  1.0 MB / 2.0 MB');
+  assert.equal(tracker.job.percent, 50);
+  tracker.setStage('installing');
+  tracker.setStage('verifying');
+  assert.equal(tracker.job.percent, null, 'a held 50% would read as stalled while Windows verifies');
+  tracker.setAction('updating');
+  assert.equal(tracker.job.action, 'updating');
+  assert.ok(tracker.job.startedAt, 'the card needs a start time for its clock');
 });
 
 test('platform: boot sweeps run files no run references', async (t) => {
