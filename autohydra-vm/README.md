@@ -294,6 +294,11 @@ Everything about models lives in one place:
   box becomes a normal route that agents and tasks can pick. With no URL saved it finds the
   FreeLLMAPI desktop app by itself (`http://127.0.0.1:31415/v1`), then the self-hosted server
   (`http://127.0.0.1:3001/v1`); `https://api.freellmapi.ai/v1` is for the hosted service.
+- **FreeLLMAPI** — one card for the router: where it answered (the desktop app on 31415, the
+  self-hosted server on 3001, the hosted service or a custom URL), whether a key is saved, how long
+  it took, and every model it lists, grouped by upstream provider with a filter. **use** makes a
+  model the OpenAI-compatible default; the URL and key fields save to the same setting the
+  Endpoints card uses.
 - **Local model advisor** — this machine’s CPU/RAM/GPU, a recommendation, every installed model,
   and a searchable **library** of downloadable Ollama models with fit badges and sizes. The filter
   box narrows it; the tag box pulls any model by name (`llama3.1:8b`, a fine-tune, a quant).
@@ -337,6 +342,8 @@ for saved keys before it reaches the run log.
 | POST | `/api/providers/anthropic` | save or clear the Claude key |
 | POST | `/api/providers/openrouter` | save or clear the OpenRouter key |
 | POST | `/api/providers/compatible` | `{baseUrl?, key?}` — save the OpenAI-compatible endpoint and its key; an empty `baseUrl` clears it and the port search runs again |
+| GET | `/api/freellmapi` | detected router URL and its source, key presence, latency, and every `{id, owner}` it lists |
+| POST | `/api/freellmapi/refresh` | re-run the port search and re-read the model list |
 | GET | `/api/ollama` | hardware, Ollama models, recommendation, download progress |
 | POST | `/api/ollama/refresh` | re-read Ollama models and hardware |
 | POST | `/api/ollama/restart` | `{modelsDir, contextLength}` — restart the server |
