@@ -18,7 +18,7 @@ import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
-import { dockerRunArgs, elevatedWingetScript, wingetInstallArgs } from './runtime.mjs';
+import { WINGET_IDS, dockerRunArgs, elevatedWingetScript, wingetInstallArgs, wingetUpgradeArgs } from './runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GB = 1024 ** 3;
@@ -178,6 +178,26 @@ test('platform: docker plan matches start.sh and winget installs are explicit', 
   assert.ok(script.includes("'Docker.DockerDesktop'"), 'quoted package id');
   assert.ok(script.includes("'--accept-package-agreements'"));
   assert.ok(script.includes('exit $p.ExitCode'), 'returns the elevated exit code');
+});
+
+test('platform: every bring-your-own tool has a winget install and an upgrade', () => {
+  assert.deepEqual(WINGET_IDS, {
+    docker: 'Docker.DockerDesktop',
+    ollama: 'Ollama.Ollama',
+    freellmapi: 'TashfeenAhmed.FreeLLMAPI',
+    codex: 'OpenAI.Codex',
+    claude: 'Anthropic.Claude',
+  });
+
+  const upgrade = wingetUpgradeArgs('TashfeenAhmed.FreeLLMAPI');
+  assert.equal(upgrade[0], 'upgrade', 'an installed package is upgraded, not reinstalled');
+  assert.deepEqual(upgrade.slice(1, 4), ['--id', 'TashfeenAhmed.FreeLLMAPI', '--exact']);
+  assert.ok(upgrade.includes('--include-unknown'), 'an unknown installed version still upgrades');
+  assert.ok(upgrade.includes('--silent'));
+
+  const script = elevatedWingetScript('winget.exe', 'OpenAI.Codex', wingetUpgradeArgs('OpenAI.Codex'));
+  assert.ok(script.includes("'upgrade'"), 'the elevated retry upgrades, not installs');
+  assert.ok(script.includes("'OpenAI.Codex'"));
 });
 
 test('platform: local and Claude loops complete and record steps', async (t) => {
@@ -555,6 +575,8 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
     `docker phase ${runtime.json.docker.phase}`);
   assert.equal(typeof runtime.json.ollama.installed, 'boolean');
   assert.equal(typeof runtime.json.ollama.running, 'boolean');
+  assert.deepEqual(runtime.json.tools?.items?.map((item) => item.key).sort(), ['claude', 'codex', 'freellmapi', 'ollama'],
+    'runtime lists the installable tools');
 
   const workspace = await fetchJson(`${base}/api/workspaces`, {
     method: 'POST',

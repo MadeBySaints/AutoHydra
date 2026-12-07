@@ -288,7 +288,7 @@
   </section>
 
   <section class="card" style="margin-bottom:14px">
-    <h2>FreeLLMAPI <span class="spacer"></span><span class="tiny muted" id="fl-status"></span><button class="ghost tiny" id="fl-refresh">Refresh models</button></h2>
+    <h2>FreeLLMAPI <span class="spacer"></span><span class="tiny muted" id="fl-status"></span><button class="ghost tiny" id="fl-launch">Launch FreeLLMAPI</button><button class="ghost tiny" id="fl-refresh">Refresh models</button></h2>
     <div class="body">
       <div class="hw-grid" id="fl-hw"><div class="tiny muted">looking for the router…</div></div>
       <div class="row">
@@ -1343,6 +1343,7 @@ function renderFreeLLMAPI() {
   $('fl-note').textContent = d.ok
     ? `${Number(d.count).toLocaleString()} models from ${target} · use sets the OpenAI-compatible route's default · ${(d.detectUrls || []).length} addresses searched when no URL is saved`
     : (d.error || 'FreeLLMAPI is not answering.');
+  if ($('fl-launch')) $('fl-launch').hidden = Boolean(d.ok);
 }
 
 async function refreshFreeLLMAPINow() {
@@ -1423,7 +1424,8 @@ let runtimePollTimer = null;
 const RUNTIME_BUSY = ['checking', 'launching', 'building-image', 'starting-container', 'installing'];
 const runtimeBusy = () => RUNTIME_BUSY.includes(runtimeData?.docker?.phase)
   || runtimeData?.docker?.busy === true
-  || runtimeData?.ollama?.installing === true;
+  || runtimeData?.ollama?.installing === true
+  || Boolean(runtimeData?.tools?.installing);
 
 async function refreshRuntime() {
   try {
@@ -1468,14 +1470,45 @@ function renderRuntime() {
       '<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>'));
   }
 
+  const toolItems = runtimeData?.tools?.items || [];
+  const toolBy = (key) => toolItems.find((tool) => tool.key === key) || null;
+  const toolBusy = runtimeData?.tools?.installing || '';
+  const ollamaTool = toolBy('ollama');
+  const ollamaUpdate = ollamaTool?.installed
+    ? `<button class="ghost tiny" data-rt="ollama-update">${ollamaTool.updateAvailable ? `Update to ${esc(ollamaTool.latest)}` : 'Update'}</button>`
+    : '';
+
   if (o.installing) {
     rows.push(runtimeRow('Ollama', 'warn', 'installing…', 'winget is installing Ollama; Windows may ask for permission.', '<button class="ghost tiny" disabled>installing…</button>'));
   } else if (o.installed === false) {
     rows.push(runtimeRow('Ollama', 'off', 'not installed', 'Local models run on Ollama. Set up installs it with winget.', '<button class="primary tiny" data-rt="ollama-install">Set up Ollama</button>'));
   } else if (o.running) {
-    rows.push(runtimeRow('Ollama', 'on', `running · ${(o.models || []).length} models`, `${o.version ? `Ollama ${o.version}` : 'Ollama'} · ${o.modelsDir || ''}`, '<button class="ghost tiny danger" data-rt="ollama-stop">Stop Ollama</button>'));
+    rows.push(runtimeRow('Ollama', 'on', `running · ${(o.models || []).length} models`, `${o.version ? `Ollama ${o.version}` : 'Ollama'} · ${o.modelsDir || ''}`, `<button class="ghost tiny danger" data-rt="ollama-stop">Stop Ollama</button>${ollamaUpdate}`));
   } else {
-    rows.push(runtimeRow('Ollama', 'off', 'not running', o.error || 'Ollama is installed but not answering on 127.0.0.1:11434.', '<button class="primary tiny" data-rt="ollama-launch">Launch Ollama</button>'));
+    rows.push(runtimeRow('Ollama', 'off', 'not running', o.error || 'Ollama is installed but not answering on 127.0.0.1:11434.', `<button class="primary tiny" data-rt="ollama-launch">Launch Ollama</button>${ollamaUpdate}`));
+  }
+
+  // FreeLLMAPI, Codex CLI and Claude: install and update with winget, and
+  // launch/stop the router without leaving the dashboard.
+  for (const tool of toolItems) {
+    if (tool.key === 'ollama') continue;
+    const busy = toolBusy === tool.key;
+    const buttons = [];
+    if (tool.installed) {
+      if (tool.key === 'freellmapi') {
+        buttons.push(tool.running
+          ? '<button class="ghost tiny danger" data-rt="tool-stop" data-key="freellmapi">Stop</button>'
+          : '<button class="primary tiny" data-rt="tool-launch" data-key="freellmapi">Launch</button>');
+      }
+      if (runtimeData?.tools?.winget) {
+        buttons.push(`<button class="ghost tiny" data-rt="tool-install" data-key="${esc(tool.key)}"${busy ? ' disabled' : ''}>${busy ? 'working…' : (tool.updateAvailable ? `Update to ${esc(tool.latest)}` : 'Update')}</button>`);
+      }
+    } else if (runtimeData?.tools?.winget) {
+      buttons.push(`<button class="primary tiny" data-rt="tool-install" data-key="${esc(tool.key)}"${busy ? ' disabled' : ''}>${busy ? 'installing…' : `Set up ${esc(tool.name)}`}</button>`);
+    }
+    const status = busy ? 'working…' : tool.running ? 'running' : (tool.installed ? (tool.updateAvailable ? `update ${tool.latest} available` : 'installed') : 'not installed');
+    const meta = [tool.version ? `v${tool.version}` : '', tool.note].filter(Boolean).join(' · ');
+    rows.push(runtimeRow(tool.name, tool.running ? 'on' : (tool.installed ? 'warn' : 'off'), status, meta, buttons.join('')));
   }
 
   box.innerHTML = rows.join('');
@@ -1484,6 +1517,41 @@ function renderRuntime() {
 
 async function runtimeAction(button) {
   const kind = button.dataset.rt;
+  if (kind === 'tool-install' || kind === 'tool-launch' || kind === 'tool-stop' || kind === 'ollama-update') {
+    const key = kind === 'ollama-update' ? 'ollama' : button.dataset.key;
+    const tool = (runtimeData?.tools?.items || []).find((item) => item.key === key) || {};
+    const name = tool.name || key;
+    const ask = kind === 'tool-install'
+      ? `${tool.installed ? 'Update' : 'Install'} ${name} with winget? Windows may ask for permission.`
+      : kind === 'tool-stop' ? `Stop ${name}? The OpenAI-compatible route stops answering until you launch it again.` : '';
+    if (ask && !confirm(ask)) return;
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = kind === 'tool-install' ? (tool.installed ? 'updating…' : 'installing…') : 'working…';
+    try {
+      if (kind === 'tool-install') {
+        const result = await api('/api/runtime/tools/install', { method: 'POST', body: JSON.stringify({ key }) });
+        const after = (result.tools?.items || []).find((item) => item.key === key);
+        toast(result.updated
+          ? `${name} updated${after?.version ? ' to ' + after.version : ''}.`
+          : `${name} is installed${after?.version ? ' (' + after.version + ')' : ''}.`);
+      } else {
+        await api(`/api/runtime/tools/${kind === 'tool-launch' ? 'launch' : 'stop'}`, { method: 'POST', body: JSON.stringify({ key }) });
+        toast(kind === 'tool-launch' ? `${name} is running.` : `${name} stopped.`);
+      }
+      await refreshOllama();
+      await refreshFreeLLMAPI();
+      await refreshProviders();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
+      await refreshRuntime();
+      await refreshState();
+    }
+    return;
+  }
   const prompts = {
     'docker-install': 'Install Docker Desktop with winget?\n\nDocker Desktop needs WSL 2 or Hyper-V. Windows asks for permission and the download can take several minutes.',
     'ollama-install': 'Install Ollama with winget?\n\nWindows may ask for permission.',
@@ -2446,6 +2514,23 @@ $('tg-test').addEventListener('click', async () => {
   } catch (error) { toast(error.message); }
 });
 $('fl-refresh').addEventListener('click', refreshFreeLLMAPINow);
+$('fl-launch').addEventListener('click', async () => {
+  const button = $('fl-launch');
+  button.disabled = true;
+  button.textContent = 'starting…';
+  try {
+    await api('/api/runtime/tools/launch', { method: 'POST', body: JSON.stringify({ key: 'freellmapi' }) });
+    toast('FreeLLMAPI is running.');
+    await refreshFreeLLMAPI();
+    await refreshProviders();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Launch FreeLLMAPI';
+    await refreshRuntime();
+  }
+});
 $('fl-save-base').addEventListener('click', () => saveFreeLLMAPI('baseUrl'));
 $('fl-save-key').addEventListener('click', () => saveFreeLLMAPI('key'));
 $('fl-search').addEventListener('input', () => { freellmapiFilter = $('fl-search').value; renderFreeLLMAPI(); });
