@@ -282,8 +282,13 @@ This rule does **not** license deleting user data or anything outside the repo: 
 
 The owner wants to *see* a run, so every non-trivial run is mirrored on its board before, during
 and after the work. The AutoHydra board is on <https://boardhydra.com> (board id
-`0d09b4a77b9c2a0fc7f932d4`, lists **To Do / Doing / Review / Done**, labels *Priority, Idea,
-Blocked, release, docs*).
+`0d09b4a77b9c2a0fc7f932d4`, lists **To Do → Doing → Review → Waiting on you → Blocked → Done**,
+labels *Priority, Idea, Blocked, release, docs, needs owner, shipped, agent*).
+- Automations do the bookkeeping, so never hand-fix what a rule already covers: *Completed → Done*
+  moves a completed card and clears labels; *Done means complete* ticks `dueComplete` (and the
+  checklist) for anything dragged into Done; *Reopen → back to start* sends an un-completed card to
+  To Do; *Commit pinned → shipped* tags a card when a `bh-` commit pins to it. *Waiting on you* is for
+  what only the owner can do (looking at the UI, deciding something) — say so in the card.
 
 - The board is the run's memory, not a receipt. Open a card for each deliverable **before** starting
   it (one card = one shippable step, a `desc` saying what done means, and a `checklists` list of the
