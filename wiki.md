@@ -592,9 +592,11 @@ The owner tracks each run on the **AutoHydra** board at <https://boardhydra.com>
 pushed commits pin themselves). It is a reporting surface only: nothing in `platform/` talks to
 it, and no board key or token is stored in this repository (rule **R16** in `agents.md`).
 
-Layout: lists **To Do → Doing → Review → Done**; labels *Priority* (#ff5d6c), *Idea* (#b265ff),
-*Blocked* (#ff9a3a), *release* (#4fd27a) and *docs* (#3f9bff). Cards carry a `desc` that says what
-done means, so a card can be judged without the chat log.
+Layout, in order: **To Do → Doing → Review → Waiting on you → Blocked → Done**. Labels: *Priority*
+(#ff5d6c), *Idea* (#b265ff), *Blocked* (#ff9a3a), *release* (#4fd27a), *docs* (#3f9bff), *needs
+owner*, *shipped* (purple) and *agent* (green). Cards carry a `desc` that says what done means, so a
+card can be judged without the chat log. *Waiting on you* holds what only the owner can do (open the
+app, make a decision); *Blocked* holds work that cannot proceed yet.
 
 **Card tags.** BoardHydra derives a card's tag as `bh-` + the last 8 characters of the card id —
 the app computes `'bh-' + id.slice(-8)`, so it is not a separate stored field; it is shown in the
@@ -630,4 +632,19 @@ between runs as the project's working memory.
 **Look and automations.** `PATCH /api/boards/:id` takes `desc`, `background` and `chipStyle` (accent
 colours are bought in the Shop — an unlockless colour answers 403 "unlock that board color in the
 Shop first"). `GET /api/boards/:id/automations` lists the rules with `trigger`, `actions`, `enabled`,
-`runCount` and `lastRunAt`; the board currently has only *Completed → Done*.
+`runCount` and `lastRunAt`.
+
+Four rules are active (2026-12-07). Two came from the owner and two from the agent side:
+
+| Rule | Trigger | Actions |
+| --- | --- | --- |
+| Completed → Done | `card_completed` | `move_to_list` Done (top), `remove_all_labels` |
+| Done means complete | `card_moved` into Done | `mark_complete`, `complete_checklist` |
+| Reopen → back to start | `card_uncompleted` | `move_to_list` To Do |
+| Commit pinned → shipped | `commit_pinned` | `add_label` *shipped* |
+
+`POST /api/boards/:id/automations` takes `{name, trigger:{type,…}, actions:[…], enabled}` and answers
+`400 {error:"unknown trigger"}` for a name it does not know — the quick-start buttons in the
+Automation tab are the safe way to discover new ones. Rules a rule triggers only run when the rule
+opts into chaining, and the UI caps chains at three steps, so *Done means complete* does not re-fire
+*Completed → Done*.
