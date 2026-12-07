@@ -139,6 +139,20 @@ export async function detectCompatibleBase(store, { force = false } = {}) {
   return compatibleBase(store);
 }
 
+/** The base URL the port search settled on (empty before the first search). */
+export function detectedCompatible() {
+  return { base: detectedBase, at: detectedAt };
+}
+
+/** Which FreeLLMAPI deployment a base URL points at, for the dashboard. */
+export function compatibleTarget(baseUrl) {
+  const base = String(baseUrl || '').toLowerCase();
+  if (base.includes(':31415')) return 'desktop';
+  if (base.includes(':3001')) return 'server';
+  if (base.includes('api.freellmapi.ai')) return 'hosted';
+  return 'custom';
+}
+
 async function fetchJson(url, { headers = {}, timeout = 4000 } = {}) {
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeout) });
   const text = await res.text();
@@ -218,6 +232,61 @@ export async function listModels(provider, { store, baseUrl } = {}) {
   }
 
   throw new Error(`Unknown provider: ${provider}`);
+}
+
+/**
+ * The Models tab's FreeLLMAPI section: which router answered, where the base
+ * URL came from, and every model it lists. It reads the same /v1/models as the
+ * compatible route, so a custom gateway (LM Studio, vLLM) appears here too.
+ * `source` is saved | env | detected | default. Never returns the key.
+ */
+export async function freellmapiInfo(store, { refresh = false } = {}) {
+  const saved = String(store?.data?.settings?.compatible?.baseUrl || '').trim();
+  const baseUrl = await detectCompatibleBase(store, { force: refresh });
+  const probe = detectedCompatible();
+  const key = compatibleKey(store);
+  const info = {
+    baseUrl,
+    target: compatibleTarget(baseUrl),
+    source: saved ? 'saved' : COMPATIBLE_ENV_BASE ? 'env' : (probe.base && probe.base === baseUrl ? 'detected' : 'default'),
+    hasKey: !!key.key,
+    keySource: key.source,
+    detectUrls: COMPATIBLE_DETECT_URLS,
+    models: [],
+    count: 0,
+    ok: false,
+    updatedAt: new Date().toISOString(),
+  };
+  const started = Date.now();
+  try {
+    const got = await fetchJson(`${baseUrl}/models`, {
+      headers: key.key ? { authorization: `Bearer ${key.key}` } : {},
+      timeout: 6000,
+    });
+    info.latencyMs = Date.now() - started;
+    if (!got.ok) {
+      info.error = got.status === 401
+        ? `The router answered 401 at ${baseUrl} — save its key below.`
+        : `The router answered ${got.status} at ${baseUrl}.`;
+      return info;
+    }
+    const rows = Array.isArray(got.json?.data) ? got.json.data : [];
+    const seen = new Set();
+    for (const row of rows) {
+      const id = String(row?.id || '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      info.models.push({ id, owner: String(row.owned_by || '') });
+    }
+    info.models.sort((a, b) => a.owner.localeCompare(b.owner) || a.id.localeCompare(b.id));
+    info.count = info.models.length;
+    info.ok = info.count > 0;
+    if (!info.ok) info.error = 'The router answered but listed no models.';
+  } catch {
+    info.latencyMs = Date.now() - started;
+    info.error = `Nothing answered at ${baseUrl}. Is the router running?`;
+  }
+  return info;
 }
 
 /** Lightweight status for the dashboard; never returns key values. */

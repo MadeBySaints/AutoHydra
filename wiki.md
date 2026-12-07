@@ -277,6 +277,15 @@ the boot path starts the search so the first `/api/providers` call already has a
 `providerStatus` reports the detected URL as `compatible.baseUrl`, which is what the Models card
 shows; a saved URL or `COMPATIBLE_BASE_URL` always wins over detection.
 
+The Models tab has a dedicated **FreeLLMAPI** card backed by `GET /api/freellmapi` and
+`POST /api/freellmapi/refresh`, both served by `freellmapiInfo()` in `providers.mjs`. It reports the
+URL that answered (`source` = `saved` / `env` / `detected` / `default`), which deployment it is
+(`target` = `desktop` on 31415, `server` on 3001, `hosted`, or `custom`), key presence without the
+key, the latency, and every `{id, owner}` pair from `/v1/models`, grouped by owner and filtered
+client-side by `freellmapiFilter`. Its URL and key fields post to the same
+`POST /api/providers/compatible` route, so there is still one stored base URL and one key;
+**use** on a row sets the default route to `compatible` with that model.
+
 `ollama.mjs` lists models and hardware, recommends a model for the GPU/VRAM, pulls with progress,
 and can restart the Ollama server with a different `modelsDir` / `contextLength` (it kills the
 tray app's server, which the UI warns about). Restart is refused while a local-model run is active.
@@ -355,9 +364,10 @@ renders `questionBlock()` — option buttons plus a free-text box — and both c
 posts to `/api/runs/:id/answer`. A run with delivered files shows `outboxBlock()` — name, size,
 note and a download link to `/api/files/:runId/outbox/:file`. The **Models** tab holds the whole
 model story: the Endpoints card (`#providers`, key fields for Claude, OpenRouter and
-OpenAI-compatible plus its base URL), the local model advisor with the library browser, the Ollama
-runtime card and the Default model card, whose model field is a dropdown (`#o-model`) of the route's
-models. The Options tab keeps the Telegram card (token, enable,
+OpenAI-compatible plus its base URL), the FreeLLMAPI card (`#fl-hw` router status, `#fl-base` /
+`#fl-key` for the URL and key, `#fl-search` + `#fl-list` for the model catalog rendered by
+`renderFreeLLMAPI()`), the local model advisor with the library browser, the Ollama runtime card and
+the Default model card, whose model field is a dropdown (`#o-model`) of the route's models. The Options tab keeps the Telegram card (token, enable,
 paired chat ids,
 send test), which renders from `state.telegram`. Native additions belong in this file, using its
 existing helpers.
