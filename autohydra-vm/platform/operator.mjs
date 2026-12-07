@@ -21,6 +21,7 @@ export function buildSystemPrompt({
   instructions = '',
   connectorSummary = '',
   memory = '',
+  session = '',
 } = {}) {
   const lines = [
     'You are an autonomous agent working on the user\'s local computer. You act only through the tools you are given.',
@@ -75,6 +76,15 @@ export function buildSystemPrompt({
 
   if (memory && String(memory).trim()) {
     lines.push('', 'Your memory from earlier runs (keep it current with remember):', String(memory).trim());
+  }
+
+  if (session && String(session).trim()) {
+    lines.push(
+      '',
+      'Your earlier runs as this agent (oldest first: goal, outcome, tools used, one-line result).',
+      'Continue from where you left off instead of starting over; do not repeat work that already succeeded.',
+      String(session).trim(),
+    );
   }
 
   if (instructions && String(instructions).trim()) {
@@ -619,11 +629,12 @@ export async function runAgent({
   extraTools = [],
   connectorSummary = '',
   memory = '',
+  session = '',
 }) {
   const base = String(baseUrl || '').replace(/\/$/, '');
   if (!base) throw new Error('No model endpoint configured.');
   if (!model) throw new Error('No model selected for this agent.');
-  const systemPrompt = buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory });
+  const systemPrompt = buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session });
   const tools = [...toolsFor(scope), ...extraTools];
   const shared = { baseUrl: base, model, goal, execute, record, run, maxSteps, systemPrompt, tools, effort };
 
