@@ -216,6 +216,10 @@ alternatives list keeps at least one model available to download.
   one-line result, the last six runs. The next run sees that list and picks up where the last one
   stopped instead of starting over. **clear session** in the agent window resets it; it is a
   summary, not a saved transcript.
+- The **Skills** tab sets which tool packs each agent is given: `terminal`, `files`, `browser`,
+  `desktop`, `ask`, `memory`, `deliver` and `connectors`. The list lives on the agent
+  (`agent.skills`, catalog order, no field means all of them), the run is given only those tools,
+  and `makeExecutor()` refuses a tool from a station that is off. Chat never gets tools.
 
 ### Connectors
 

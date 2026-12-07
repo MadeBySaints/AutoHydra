@@ -112,6 +112,26 @@ Scopes:
 | **Machine** | Your host. Shell commands and writes outside the workspace pause the run for Approve/Deny |
 | **Legacy VM** | Tasks without an agent: the desktop VM only |
 
+### Skills: choose what each agent can do
+
+The **Skills** tab gives every agent its own set of stations. Each skill hands the agent one kind of
+power for its runs, and you switch each one on or off per agent:
+
+| Skill | What the agent gets |
+| --- | --- |
+| **Terminal** | Shell commands — the workspace sandbox, the host with approval, or the VM desktop |
+| **Files** | List, read, write and replace files in `/workspace` and its read-only context folders |
+| **Browser** | Open a URL in the desktop browser |
+| **Mouse and keyboard** | Click, type, press keys, wait and take screenshots |
+| **Ask the user** | Pause a run to ask one question with a few concrete options |
+| **Memory** | Keep durable notes it reads at the start of every run |
+| **Outbox** | Hand finished files to the run's OUTBOX |
+| **Connections** | The read-only tools from the services you connected |
+
+A skill that is off is not offered to the model, and a call to one of its tools is refused mid-run,
+so switching a station off really removes the power. Agents start with every skill on; an agent with
+none can still think and answer. The **skills** button on an agent card jumps straight to it.
+
 ### Choose a model
 
 ![Model endpoints: local, Claude, OpenRouter, any OpenAI-compatible server, Codex](docs/screenshots/models.png)

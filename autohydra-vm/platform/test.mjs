@@ -20,6 +20,7 @@ import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
 import { WINGET_IDS, createProgress, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
+import { normalizeSkills, SKILLS } from './operator.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GB = 1024 ** 3;
@@ -94,6 +95,13 @@ test('platform: Ollama model discovery uses tags and falls back to /v1/models', 
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('platform: agent skills are a known, ordered subset', () => {
+  assert.deepEqual(normalizeSkills(undefined), SKILLS.map((skill) => skill.id), 'an agent with no choice keeps every skill');
+  assert.deepEqual(normalizeSkills(['files', 'files', 'nonsense']), ['files'], 'unknown and duplicate ids are dropped');
+  assert.deepEqual(normalizeSkills([]), [], 'switching every skill off is allowed');
+  assert.equal(SKILLS.every((skill) => skill.id && skill.name && skill.blurb), true, 'every skill is described');
 });
 
 test('platform: a StarNet backup yields its agent sections', () => {
@@ -503,6 +511,7 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
 
   let modelCalls = 0;
   const modelPrompts = [];
+  const modelToolSets = [];
   const modelServer = await listen(async (req, res) => {
     const pathName = new URL(req.url, 'http://127.0.0.1').pathname;
     if (req.method !== 'POST') {
@@ -518,6 +527,7 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
     const json = JSON.parse(raw);
     modelCalls++;
     modelPrompts.push(String((json.messages && json.messages[0] && json.messages[0].content) || ''));
+    modelToolSets.push((json.tools || []).map((tool) => tool.function && tool.function.name));
     const seenTool = (json.messages || []).some((m) => m.role === 'tool');
     if (!seenTool) {
       res.end(JSON.stringify({
@@ -779,6 +789,61 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
       && prompt.includes('It claimed success without checking the output.')),
     'the lesson is in the next run prompt',
   );
+
+  // That run calls shell on a machine-scope agent, so it waits for approval and
+  // holds the queue slot: settle it before starting another run.
+  const heldRun = await fetchJson(`${base}/api/runs/${learningRun.json.run_id}`);
+  if (heldRun.json.run && heldRun.json.run.status === 'waiting_approval') {
+    await fetchJson(`${base}/api/runs/${learningRun.json.run_id}/approval`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ approve: true, all: true }),
+    });
+  }
+  await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${learningRun.json.run_id}`);
+    return got.json.run && ['completed', 'failed', 'cancelled', 'capped'].includes(got.json.run.status)
+      ? got.json.run
+      : null;
+  }, 15000, 'learning run settles');
+
+  // Skills: an agent is handed only the tool packs it was granted.
+  const gated = await fetchJson(base + '/api/agents/' + chatAgentId, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ skills: ['ask', 'nonsense'] }),
+  });
+  assert.equal(gated.status, 200, JSON.stringify(gated.json));
+  assert.deepEqual(gated.json.agent.skills, ['ask'], 'only known skills are stored');
+  const skillCatalog = await fetchJson(base + '/api/state');
+  assert.ok((skillCatalog.json.skills || []).some((skill) => skill.id === 'files'), 'the skill catalog is served');
+
+  const skillTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'skills test', goal: 'Say hi.', agentId: chatAgentId }),
+  });
+  assert.equal(skillTask.status, 201, JSON.stringify(skillTask.json));
+  const skillRun = await fetchJson(`${base}/api/tasks/${skillTask.json.task.id}/run`, { method: 'POST' });
+  assert.equal(skillRun.status, 202, JSON.stringify(skillRun.json));
+  let skillRunState = null;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const got = await fetchJson(`${base}/api/runs/${skillRun.json.run_id}`);
+    skillRunState = got.json.run;
+    if (skillRunState && ['completed', 'failed', 'cancelled', 'capped'].includes(skillRunState.status)) break;
+    await sleep(150);
+  }
+  assert.ok(skillRunState, 'the skills run exists');
+  assert.equal(skillRunState.status, 'completed', JSON.stringify(skillRunState.steps) + ' / ' + skillRunState.error);
+  assert.deepEqual(modelToolSets.at(-1), ['ask_user'], 'a closed skill station offers no tools');
+  assert.match(modelPrompts.at(-1), /Skills you were given: Ask the user\./, 'the agent is told which skills it has');
+
+  const noSkills = await fetchJson(base + '/api/agents/' + chatAgentId, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ skills: [] }),
+  });
+  assert.deepEqual(noSkills.json.agent.skills, [], 'an agent can be given no tools at all');
 
   // Codex detection (the CLI is installed on this machine).
   const providers = await fetchJson(`${base}/api/providers`);

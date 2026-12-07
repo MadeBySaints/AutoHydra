@@ -38,7 +38,7 @@ import {
   listModels,
   providerStatus,
 } from './providers.mjs';
-import { runAgent, Cancelled } from './operator.mjs';
+import { runAgent, Cancelled, SKILLS, hasSkill, normalizeSkills, skillForTool } from './operator.mjs';
 import { runCodex } from './codex.mjs';
 import * as WS from './workspaces.mjs';
 import { createVault } from './vault.mjs';
@@ -672,6 +672,7 @@ function validAgent(body, existing = {}) {
     throw Object.assign(new Error('That workspace does not exist.'), { status: 400 });
   }
 
+  const skills = normalizeSkills(body.skills ?? existing.skills);
   const instructions = String(body.instructions ?? existing.instructions ?? '').slice(0, 12000);
   const memory = String(body.memory ?? existing.memory ?? '').slice(0, 8000);
   const dailyTokens = clamp(body.dailyTokens ?? existing.dailyTokens ?? 0, 0, 500000000);
@@ -679,7 +680,7 @@ function validAgent(body, existing = {}) {
   const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? 12, 1, 40);
   const effort = validEffort(body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
 
-  return { name, provider, model, baseUrl, scope, workspaceId, instructions, memory, contextTokens, maxSteps, effort, dailyTokens };
+  return { name, provider, model, baseUrl, scope, workspaceId, instructions, memory, contextTokens, maxSteps, effort, dailyTokens, skills };
 }
 
 /**
@@ -962,6 +963,7 @@ function resolveConfig(task) {
     memory: agent?.memory || '',
     session: sessionText(agent),
     learning: preferencesText(agent),
+    skills: normalizeSkills(agent?.skills),
     dailyTokens: Number(agent?.dailyTokens) || 0,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     contextTokens: agent?.contextTokens || 32768,
@@ -1092,6 +1094,16 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
     checkLeash(run);
     if (run.cancelRequested) throw new Cancelled();
     const handler = handlers.get(name);
+    // Skills are the agent's stations: a tool from a closed one is refused even
+    // if the model calls it, so switching a skill off really removes the power.
+    const station = skillForTool(name) || (handler ? 'connectors' : '');
+    if (station && !hasSkill(cfg.skills, station)) {
+      const label = (SKILLS.find((skill) => skill.id === station) || {}).name || station;
+      return {
+        ok: false,
+        error: `This agent's ${label} skill is switched off, so ${name} is unavailable. Ask the user to enable it under Skills.`,
+      };
+    }
     if (handler) {
       try {
         if (handler.requiresApproval) {
@@ -1567,6 +1579,7 @@ function launchRun(run, task, cfg) {
           memory: cfg.memory,
           session: cfg.session,
           learning: cfg.learning,
+          skills: cfg.skills,
           effort: cfg.effort,
           contextTokens: cfg.contextTokens,
           extraTools: runtime.defs,
@@ -1871,6 +1884,7 @@ async function handle(req, res) {
       vm: vmHealth,
       telegram: telegram.status(),
       profiles: AGENT_PROFILES,
+      skills: SKILLS,
       agents: store.data.agents.map((agent) => ({ ...agent, spendTokensToday: agentTokensToday(agent.id) })),
       workspaces: store.data.workspaces,
       tasks: store.data.tasks,
