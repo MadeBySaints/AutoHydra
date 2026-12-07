@@ -629,9 +629,17 @@ so a run that closes its cards leaves the board looking untouched. Close or arch
 owner says so. The **To Do** list doubles as the backlog of known next steps, so the board survives
 between runs as the project's working memory.
 
-**Look and automations.** `PATCH /api/boards/:id` takes `desc`, `background` and `chipStyle` (accent
-colours are bought in the Shop — an unlockless colour answers 403 "unlock that board color in the
-Shop first"). `GET /api/boards/:id/automations` lists the rules with `trigger`, `actions`, `enabled`,
+**Look and automations.** `PATCH /api/boards/:id` takes `desc`, `background`, `accent` and
+`chipStyle`. The board was styled on 2026-12-07: accent `#29f0ff`, background `scales` (Hydra scales),
+chip style `spectrum`; lists are `carbon` (To Do), `ember` (Doing), `aurora` (Review), `sakura`
+(Waiting on you), `obsidian` (Blocked) and `gold` (Done). The owner's own panel and top bar use
+*Hydra scales* with a `#5ee0ff` open-arrow.
+
+Gotchas learnt setting it: `accent` has to be one of the board's own swatches — an arbitrary hex
+answers `403 unlock that board color in the Shop first`; a list style is the bare name (`ember`) and
+`ls-ember` is `403 unknown style`; and the account-wide chrome is not board state — the top bar is
+`PUT /api/me/topbar`, the chip is `POST /api/me/equip`, and the sidebar/arrow live behind the panel
+dialog. `GET /api/boards/:id/automations` lists the rules with `trigger`, `actions`, `enabled`,
 `runCount` and `lastRunAt`.
 
 Four rules are active (2026-12-07). Two came from the owner and two from the agent side:
