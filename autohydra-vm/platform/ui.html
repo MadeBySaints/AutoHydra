@@ -160,6 +160,7 @@
   .progress>i{display:block;height:100%;background:var(--accent);transition:width .3s}
   .progress.indeterminate>i{width:32%;animation:sweep 1.5s ease-in-out infinite;transition:none}
   @keyframes sweep{0%{transform:translateX(-110%)}100%{transform:translateX(330%)}}
+  @media (prefers-reduced-motion: reduce){.progress.indeterminate>i{animation:none;width:100%;opacity:.35}}
   .profile-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
   .profile-card{display:flex;flex-direction:column;gap:8px;text-align:left;background:#0d1017;border:1px solid var(--line);border-radius:10px;padding:11px;cursor:pointer;color:var(--text);font:inherit}
   .profile-card:hover{border-color:#3a4a6b;background:#10151f}
@@ -1480,7 +1481,12 @@ const RUNTIME_BUSY = ['checking', 'launching', 'building-image', 'starting-conta
 const runtimeBusy = () => RUNTIME_BUSY.includes(runtimeData?.docker?.phase)
   || runtimeData?.docker?.busy === true
   || runtimeData?.ollama?.installing === true
-  || Boolean(runtimeData?.tools?.installing);
+  || Boolean(runtimeData?.tools?.installing)
+  // A published progress object is proof a job is still running, even if its
+  // phase string is one the list above does not name.
+  || Boolean(runtimeData?.docker?.progress)
+  || Boolean(runtimeData?.ollama?.progress)
+  || Boolean(runtimeData?.tools?.progress);
 
 async function refreshRuntime() {
   try {
@@ -1490,7 +1496,9 @@ async function refreshRuntime() {
   }
   renderRuntime();
   clearTimeout(runtimePollTimer);
-  if (runtimeBusy()) runtimePollTimer = setTimeout(refreshRuntime, 2500);
+  // A bar with a percentage on it wants a tighter clock than a Docker boot does.
+  const moving = Boolean(runtimeData?.tools?.progress || runtimeData?.docker?.progress || runtimeData?.ollama?.progress);
+  if (runtimeBusy()) runtimePollTimer = setTimeout(refreshRuntime, moving ? 1500 : 2500);
 }
 
 function runtimeRow(name, dot, status, meta, buttons) {
@@ -1500,25 +1508,35 @@ function runtimeRow(name, dot, status, meta, buttons) {
 }
 
 const RUNTIME_STAGES = {
-  checking: 'checking winget…',
+  checking: 'checking…',
   downloading: 'downloading',
   installing: 'installing',
   verifying: 'checking the installed version…',
   elevated: 'waiting for the Windows permission prompt…',
+  starting: 'starting Ollama…',
+  launching: 'waiting for Docker Desktop…',
+  'building-image': 'building the desktop image…',
+  'starting-container': 'starting the desktop container…',
 };
+
+const RUNTIME_VERBS = { installing: 'installing', updating: 'updating', working: 'working' };
 
 // A winget install prints nothing the user can read, so the card draws its own
 // bar: winget's percentage when it prints one, otherwise an indeterminate bar
 // with the elapsed time, so a long download never looks stalled.
 function runtimeProgressRow(p) {
-  const verb = p.action === 'installing' ? 'Installing' : 'Updating';
+  const verb = RUNTIME_VERBS[p.action] || 'working';
   const known = p.percent !== null && p.percent !== undefined && Number.isFinite(Number(p.percent));
   const size = p.total ? `${fmtGB(p.done)} / ${fmtGB(p.total)}` : '';
   const detail = [RUNTIME_STAGES[p.stage] || 'working…', known ? `${Number(p.percent)}%` : '', size].filter(Boolean).join(' · ');
   const elapsedAt = Date.parse(p.startedAt || '');
   const elapsed = Number.isFinite(elapsedAt) ? `${Math.max(0, Math.round((Date.now() - elapsedAt) / 1000))}s` : '';
-  return `<div class="provider"><div class="prow"><span class="dot warn"></span><span class="pname">${esc(p.name || p.key || 'tool')}</span><span class="pmeta">${esc(`${verb.toLowerCase()} · ${detail}`)}</span><span class="spacer"></span><span class="tiny muted">${esc(elapsed)}</span></div>`
-    + `<div class="progress${known ? '' : ' indeterminate'}"><i style="width:${known ? Math.max(2, Math.min(100, Number(p.percent))) : 32}%"></i></div></div>`;
+  const label = `${p.name || p.key || 'tool'} ${verb}${RUNTIME_STAGES[p.stage] ? `, ${RUNTIME_STAGES[p.stage]}` : ''}`;
+  const aria = known
+    ? ` role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(Number(p.percent))}"`
+    : ' role="progressbar"';
+  return `<div class="provider"><div class="prow"><span class="dot warn"></span><span class="pname">${esc(p.name || p.key || 'tool')}</span><span class="pmeta">${esc(`${verb} · ${detail}`)}</span><span class="spacer"></span><span class="tiny muted">${esc(elapsed)}</span></div>`
+    + `<div class="progress${known ? '' : ' indeterminate'}"${aria} aria-label="${esc(label)}"><i style="width:${known ? Math.max(2, Math.min(100, Number(p.percent))) : 32}%"></i></div></div>`;
 }
 
 function renderRuntime() {
@@ -1554,6 +1572,12 @@ function renderRuntime() {
       `<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>${dockerUpdate}`));
   }
 
+  // Docker's own install and update run the same winget job as the tools, and a
+  // launch is a long wait too: one bar covers all of them.
+  const dockerProgress = runtimeData?.docker?.progress
+    || (working ? { name: 'Docker', action: 'working', stage: phase, percent: null, startedAt: d.since || d.updatedAt } : null);
+  if (dockerProgress) rows.push(runtimeProgressRow(dockerProgress));
+
   const toolItems = runtimeData?.tools?.items || [];
   if (runtimeData?.tools?.progress) rows.push(runtimeProgressRow(runtimeData.tools.progress));
   const toolBy = (key) => toolItems.find((tool) => tool.key === key) || null;
@@ -1574,6 +1598,9 @@ function renderRuntime() {
   } else {
     rows.push(runtimeRow('Ollama', ollamaBusy ? 'warn' : 'off', ollamaBusy ? 'updating…' : 'not running', o.error || 'Ollama is installed but not answering on 127.0.0.1:11434.', ollamaBusy ? '<button class="ghost tiny" disabled>updating…</button>' : `<button class="primary tiny" data-rt="ollama-launch">Launch Ollama</button>${ollamaUpdate}`));
   }
+
+  // "Set up Ollama" runs its own winget install, so it publishes the same bar.
+  if (runtimeData?.ollama?.progress) rows.push(runtimeProgressRow(runtimeData.ollama.progress));
 
   // FreeLLMAPI, Codex CLI and Claude: install and update with winget, and
   // launch/stop the router without leaving the dashboard.
@@ -1602,6 +1629,16 @@ function renderRuntime() {
             : (tool.updateKnown ? 'up to date' : 'installed');
     const meta = [tool.version ? `v${tool.version}` : '', tool.note].filter(Boolean).join(' · ');
     rows.push(runtimeRow(tool.name, tool.running ? 'on' : (tool.installed ? 'warn' : 'off'), status, meta, buttons.join('')));
+  }
+
+  // An update leaves a line behind: a toast is gone in seconds, and the row it
+  // returns to only says "up to date".
+  const last = runtimeData?.tools?.last;
+  if (last) {
+    const line = last.ok
+      ? (last.changed ? `${last.name} updated ${last.from} → ${last.to}` : `${last.name} is already current${last.to ? ` (${last.to})` : ''}`)
+      : `${last.name} did not update: ${last.detail || 'winget reported no change'}`;
+    rows.push(`<div class="pmeta" id="rt-last" style="margin:2px 0 0 14px">${esc(line)}</div>`);
   }
 
   box.innerHTML = rows.join('');

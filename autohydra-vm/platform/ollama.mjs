@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { WINGET_IDS, wingetInstallWithRetry } from './runtime.mjs';
+import { WINGET_IDS, createProgress, wingetInstallWithRetry } from './runtime.mjs';
 
 const exec = promisify(execFile);
 const GB = 1024 ** 3;
@@ -401,6 +401,9 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
   let pullState = null;
   let pullRunning = false;
   let installing = false;
+  // The same progress shape the tools manager publishes, so "Set up Ollama" shows
+  // the bar too instead of a single static "installing" line.
+  let progress = null;
   let exeCache = { at: 0, value: '' };
 
   async function installedExe({ refresh = false } = {}) {
@@ -459,6 +462,7 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
       exePath: exe,
       installable: process.platform === 'win32',
       installing,
+      progress: progress ? { ...progress } : null,
       version: ver.version,
       baseUrl: OLLAMA_BASE,
       modelsDir: dir,
@@ -605,19 +609,30 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
       throw httpError(400, 'Automatic install is Windows-only. Install Ollama from ollama.com, then press Launch Ollama.');
     }
     installing = true;
+    const tracker = createProgress({ key: 'ollama', name: 'Ollama', action: 'installing' });
+    progress = tracker.job;
     try {
       log('installing ollama with winget');
       const result = await wingetInstallWithRetry(WINGET_IDS.ollama, {
         log,
-        verify: async () => Boolean(await installedExe({ refresh: true })),
+        onChunk: tracker.onChunk,
+        onStage: tracker.setStage,
+        verify: async () => {
+          tracker.setStage('verifying');
+          return Boolean(await installedExe({ refresh: true }));
+        },
       });
       const exe = await installedExe({ refresh: true });
       if (!exe) {
         throw httpError(502, `Ollama is still not on this computer: ${result.detail}. Install it from ollama.com, then press Launch Ollama.`);
       }
+      // winget is done, but the first start still takes a moment; say so instead
+      // of dropping the bar while `ollama serve` comes up.
+      tracker.setStage('starting');
       return await start();
     } finally {
       installing = false;
+      progress = null;
     }
   }
 
