@@ -300,10 +300,17 @@ labels *Priority, Idea, Blocked, release, docs, needs owner, shipped, agent*).
   reads as untouched (that is what happened to the 0.3.0 cards on first pass); never set it unless
   the owner asks.
 - The board is the owner's, so personalise it when it helps: `PATCH /api/boards/:id` takes `desc`,
-  `background` and `chipStyle` (accent colours are a Shop unlock — a 403 saying so is not a bug), and
-  `GET /api/boards/:id/automations` lists the rules (`Completed → Done`: trigger `card_completed`,
-  actions `move_to_list` + `remove_all_labels`). Add a rule only when it removes work, and read the
-  automation list before assuming one does not exist.
+  `background`, `accent` and `chipStyle` (accent must be one of the board's own swatches — a 403
+  saying "unlock that board color in the Shop first" is not a bug), a list style is `PATCH
+  /api/lists/:id {style:"ember"}` with the bare name, and `GET /api/boards/:id/automations` lists the
+  rules (`Completed → Done`: trigger `card_completed`, actions `move_to_list` + `remove_all_labels`).
+  Add a rule only when it removes work, and read the automation list before assuming one does not
+  exist.
+- The look is set for this board (neon-cyan accent, *Hydra scales* background and panel, *spectrum*
+  chip, a style per list). In the UI, colours and backgrounds live under **Settings**, a list's style
+  under its **...** menu, the chip under the brush beside the board name, and the top bar / boards
+  panel under the two paintbrushes. Leave them alone unless the owner asks for a change; they are
+  account-wide for the chrome, not per board.
 - Keep a **To Do** backlog of the known next steps — blockers, deferred verification, the follow-up
   the owner did not ask for yet — so a later run starts from the board instead of rediscovering
   them. The card is the thing the owner reads; update it before you update the docs.
