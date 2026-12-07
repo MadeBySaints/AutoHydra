@@ -291,6 +291,14 @@ export function upgradeLanded(previousVersion, now) {
 }
 
 /**
+ * Is there a newer winget build? `winget list` prints an available version only
+ * when there is one, so an installed row without `latest` is already current.
+ */
+export function hasWingetUpdate(row) {
+  return Boolean(row?.version && row.latest && row.latest !== row.version);
+}
+
+/**
  * Upgrade, then ask `verify()` whether the new version is really there; retry
  * once elevated. Same rule as installs: the probe answers, not the exit code.
  */
@@ -347,6 +355,7 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
     const cli = await findDockerCli();
     const daemon = cli ? await daemonUp(cli) : false;
     const container = daemon ? await containerStatus(cli) : { exists: false, running: false };
+    const registryRow = (await toolRegistry())[WINGET_IDS.docker] || {};
     return {
       platform: process.platform,
       installed: Boolean(cli),
@@ -358,6 +367,9 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
       image: IMAGE,
       port: CONTAINER_PORT,
       wingetId: WINGET_IDS.docker,
+      version: registryRow.version || '',
+      latest: registryRow.latest || '',
+      updateAvailable: hasWingetUpdate(registryRow),
       installable: process.platform === 'win32',
       logFile,
     };
@@ -499,6 +511,45 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
     return status({ fresh: true });
   }
 
+  /** Upgrade Docker Desktop in place with winget. Only called from the dashboard button. */
+  function update() {
+    if (job) return status({ fresh: true });
+    if (process.platform !== 'win32') {
+      throw Object.assign(new Error('Automatic update is Windows-only. Update Docker Desktop from its own window.'), { status: 400 });
+    }
+    setPhase('updating', 'Checking Docker Desktop with winget…');
+    job = (async () => {
+      try {
+        const before = (await toolRegistry({ fresh: true }))[WINGET_IDS.docker] || {};
+        if (!hasWingetUpdate(before)) {
+          setPhase('installed', `Docker Desktop is up to date${before.version ? ` (${before.version})` : ''}.`);
+          return;
+        }
+        setPhase('updating', 'Updating Docker Desktop with winget…');
+        const result = await wingetUpgradeWithRetry(WINGET_IDS.docker, {
+          log,
+          verify: async () => {
+            const now = ((await toolRegistry({ fresh: true }))[WINGET_IDS.docker] || {}).version || '';
+            return Boolean(now) && now !== (before.version || '');
+          },
+        });
+        cached.at = 0;
+        if (result.installed) {
+          setPhase('installed', 'Docker Desktop is updated. Restart Docker Desktop so the new build runs.');
+        } else {
+          const message = `Docker Desktop is still on ${before.version || 'its old version'}: ${result.detail || 'winget reported no update'}`;
+          setPhase('error', message, message);
+        }
+      } catch (error) {
+        setPhase('error', error.message, error.message);
+      }
+    })().finally(() => {
+      job = null;
+      cached.at = 0;
+    });
+    return status({ fresh: true });
+  }
+
   /** Called once on platform boot; never installs anything without the user. */
   function autoStart() {
     if (!autostart) return;
@@ -508,7 +559,7 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
     if (typeof timer.unref === 'function') timer.unref();
   }
 
-  return { status, launch, install, autoStart, logFile };
+  return { status, launch, install, update, autoStart, logFile };
 }
 
 /* ------------------------------ other tools ------------------------------ */
@@ -565,12 +616,27 @@ async function toolRegistry({ fresh = false } = {}) {
 // Cached like the registry: probing a CLI costs a process start.
 let commandCache = { at: 0, value: new Map() };
 
+/** The absolute path of a CLI on PATH, or '' when it is not installed there. */
+async function commandExe(name) {
+  const found = await runCommand('where.exe', [name], 5000);
+  return String(found.stdout || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line && exists(line)) || '';
+}
+
+/** Is an app with this process name running? An app package cannot be replaced while it is. */
+async function appRunning(name) {
+  const script = `$p = Get-Process -Name ${psQuote(name)} -ErrorAction SilentlyContinue; if ($p) { 'running' }`;
+  const got = await runCommand('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], 15000);
+  return got.stdout.trim() === 'running';
+}
+
 async function commandVersion(name) {
   if (Date.now() - commandCache.at > TOOL_REGISTRY_TTL) commandCache = { at: Date.now(), value: new Map() };
   if (commandCache.value.has(name)) return commandCache.value.get(name);
   let version = '';
-  const found = await runCommand('where.exe', [name], 5000);
-  const exe = String(found.stdout || '').split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+  const exe = await commandExe(name);
   if (exe) {
     const got = await runCommand(exe, ['--version'], 8000);
     const text = String(got.stdout || got.stderr || '').trim().split(/\r?\n/)[0] || '';
@@ -583,8 +649,11 @@ async function commandVersion(name) {
 const TOOL_DEFS = [
   { key: 'ollama', name: 'Ollama', wingetId: WINGET_IDS.ollama, note: 'local models' },
   { key: 'freellmapi', name: 'FreeLLMAPI', wingetId: WINGET_IDS.freellmapi, note: 'router on 127.0.0.1:31415' },
-  { key: 'codex', name: 'Codex CLI', wingetId: WINGET_IDS.codex, command: 'codex', note: 'the Codex route runs this CLI' },
-  { key: 'claude', name: 'Claude', wingetId: WINGET_IDS.claude, note: 'the Claude route itself needs an API key' },
+  // Codex ships its own installer, so winget usually has no row for it and the
+  // CLI's own `codex update` is the only updater that knows the build.
+  { key: 'codex', name: 'Codex CLI', wingetId: WINGET_IDS.codex, command: 'codex', selfUpdate: ['update'], note: 'the Codex route runs this CLI' },
+  // Claude is an app package: Windows refuses to replace it while it is open.
+  { key: 'claude', name: 'Claude', wingetId: WINGET_IDS.claude, processName: 'Claude', note: 'the Claude route itself needs an API key' },
 ];
 
 /**
@@ -631,7 +700,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
         installed,
         version,
         latest: row.latest || '',
-        updateAvailable: Boolean(row.latest && row.version && row.latest !== row.version),
+        updateAvailable: hasWingetUpdate(row),
         running: isOllama ? Boolean(ollamaState?.running) : (def.key === 'freellmapi' && running),
         exePath,
         installable: process.platform === 'win32',
@@ -645,7 +714,12 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
 
   const item = async (key) => (await probe()).find((tool) => tool.key === key) || null;
 
-  /** Install a missing package, or upgrade an installed one, then re-probe. */
+  /**
+   * Install a missing package, or update an installed one, then re-probe. An
+   * installed package with nothing newer in winget is reported as current
+   * without running winget, and a CLI winget does not track (Codex) updates
+   * through its own `update`.
+   */
   async function install(key) {
     const def = TOOL_DEFS.find((tool) => tool.key === key);
     if (!def) throw Object.assign(new Error(`Unknown tool: ${key || '(none)'}.`), { status: 404 });
@@ -658,6 +732,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       const before = await item(key);
       const wasInstalled = Boolean(before?.installed);
       const previousVersion = String(before?.version || '');
+      const row = (await toolRegistry({ fresh: true }))[def.wingetId] || {};
       // Both caches are dropped before every re-probe: `winget list` and a CLI
       // version are exactly what the upgrade changed.
       const recheck = async () => {
@@ -665,10 +740,57 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
         commandCache = { at: 0, value: new Map() };
         return item(key);
       };
+      const registryVersion = async () => ((await toolRegistry({ fresh: true }))[def.wingetId] || {}).version || '';
+
+      // winget only knows what it installed. When the CLI came from its own
+      // installer there is no row to upgrade, so ask the CLI.
+      if (wasInstalled && !row.version && def.selfUpdate) {
+        const exe = await commandExe(def.command);
+        if (!exe) {
+          throw Object.assign(new Error(`${def.name} is not on PATH. Install it again from its own site, then press Update.`), { status: 400 });
+        }
+        log(`updating ${key} with ${def.command} ${def.selfUpdate.join(' ')} (${exe})`);
+        const got = await runCommand(exe, def.selfUpdate, 10 * 60 * 1000);
+        const after = await recheck();
+        onChanged();
+        if (got.code !== 0) {
+          const detail = lastLine(got.stderr || got.stdout) || `\`${def.command} ${def.selfUpdate[0]}\` exited with ${got.code}`;
+          throw Object.assign(new Error(`${def.name} did not update: ${detail}.`), { status: 502 });
+        }
+        const updated = Boolean(after?.version) && after.version !== previousVersion;
+        return {
+          installed: true,
+          updated,
+          // `codex update` on the newest build reinstalls the same version.
+          current: !updated && Boolean(after?.version),
+          version: String(after?.version || ''),
+          detail: lastLine(got.stdout) || 'already the latest version',
+          tools: await status(),
+        };
+      }
+
+      // An installed row with no available version is already the latest
+      // build, and running winget would report that no-op as a failure.
+      if (wasInstalled && row.version && !hasWingetUpdate(row)) {
+        return { installed: true, updated: false, current: true, detail: 'already the latest version', tools: await status() };
+      }
+
+      // An app package cannot be replaced while its app runs and winget still
+      // exits 0, so say it before trying instead of guessing afterwards.
+      if (wasInstalled && def.processName && await appRunning(def.processName)) {
+        throw Object.assign(
+          new Error(`${def.name} is open. Quit it from its window, then press Update again — Windows cannot replace a running app.`),
+          { status: 409 },
+        );
+      }
+
+      // The winget registry is what an upgrade changes; a running app can keep
+      // reporting its old build until it restarts (Ollama does).
+      const beforeWinget = row.version || '';
       const verify = async () => {
-        const now = await recheck();
-        if (!now?.installed) return false;
-        return wasInstalled ? upgradeLanded(previousVersion, now) : true;
+        const now = await registryVersion();
+        if (!now) return false;
+        return beforeWinget ? now !== beforeWinget : true;
       };
       log(`${wasInstalled ? 'updating' : 'installing'} ${key} with winget (${def.wingetId})`);
       const result = wasInstalled
@@ -682,7 +804,11 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
           { status: 502 },
         );
       }
-      if (wasInstalled && !upgradeLanded(previousVersion, after)) {
+      const finalWinget = wasInstalled ? await registryVersion() : '';
+      const landed = wasInstalled
+        ? (beforeWinget ? finalWinget !== beforeWinget : upgradeLanded(previousVersion, after))
+        : true;
+      if (!landed) {
         throw Object.assign(
           new Error(`${def.name} is still on ${previousVersion || 'its old version'}: ${result.detail || 'winget reported no upgrade'}. Update it from its own app, then press Update again.`),
           { status: 502 },
@@ -690,7 +816,8 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       }
       return {
         installed: true,
-        updated: wasInstalled && Boolean(after.version) && after.version !== previousVersion,
+        updated: wasInstalled && (beforeWinget ? finalWinget !== beforeWinget : Boolean(after.version) && after.version !== previousVersion),
+        version: finalWinget || String(after.version || ''),
         detail: result.detail,
         tools: await status(),
       };

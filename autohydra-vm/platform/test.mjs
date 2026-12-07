@@ -18,7 +18,7 @@ import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
-import { WINGET_IDS, dockerRunArgs, elevatedWingetScript, upgradeLanded, wingetInstallArgs, wingetUpgradeArgs } from './runtime.mjs';
+import { WINGET_IDS, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, upgradeLanded, wingetInstallArgs, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -162,6 +162,13 @@ test('platform: an upgrade counts as done only when the version moves', () => {
   assert.equal(upgradeLanded('0.16.34', { version: '0.16.40', latest: '0.16.67' }), false);
   assert.equal(upgradeLanded('', { version: '1.0.0' }), true);
   assert.equal(upgradeLanded('1.0.0', null), false);
+});
+
+test('platform: an installed package with nothing newer is not updated again', () => {
+  assert.equal(hasWingetUpdate({ version: '0.40.18', latest: '0.40.21' }), true);
+  assert.equal(hasWingetUpdate({ version: '0.40.21', latest: '0.40.21' }), false);
+  assert.equal(hasWingetUpdate({ version: '4.101.0', latest: '' }), false, 'winget prints no available version when it is current');
+  assert.equal(hasWingetUpdate({}), false, 'a CLI winget does not track has no row');
 });
 
 test('platform: boot sweeps run files no run references', async (t) => {

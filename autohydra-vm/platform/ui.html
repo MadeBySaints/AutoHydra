@@ -1474,7 +1474,7 @@ async function telegramAction(body, message) {
 
 let runtimeData = null;
 let runtimePollTimer = null;
-const RUNTIME_BUSY = ['checking', 'launching', 'building-image', 'starting-container', 'installing'];
+const RUNTIME_BUSY = ['checking', 'launching', 'building-image', 'starting-container', 'updating', 'installing'];
 const runtimeBusy = () => RUNTIME_BUSY.includes(runtimeData?.docker?.phase)
   || runtimeData?.docker?.busy === true
   || runtimeData?.ollama?.installing === true
@@ -1506,6 +1506,10 @@ function renderRuntime() {
   const working = RUNTIME_BUSY.includes(phase);
   const rows = [];
 
+  const dockerUpdate = d.installed && !working
+    ? `<button class="ghost tiny" data-rt="docker-update">${d.updateAvailable && d.latest ? `Update to ${esc(d.latest)}` : 'Update Docker'}</button>`
+    : '';
+
   if (!d.installed) {
     rows.push(runtimeRow('Docker', phase === 'installing' ? 'warn' : 'off',
       phase === 'installing' ? 'installing Docker Desktop…' : 'not installed',
@@ -1514,13 +1518,14 @@ function renderRuntime() {
   } else if (working) {
     rows.push(runtimeRow('Docker', 'warn', d.message || 'starting…', d.error || '', '<button class="ghost tiny" disabled>working…</button>'));
   } else if (d.daemon && d.container?.running) {
-    rows.push(runtimeRow('Docker', 'on', 'running', `container ${d.containerName || 'autohydra-vm'} · Docker Desktop ready`, ''));
+    rows.push(runtimeRow('Docker', 'on', d.updateAvailable ? `update ${d.latest} available` : 'running',
+      `container ${d.containerName || 'autohydra-vm'} · Docker Desktop ${d.version ? 'v' + esc(d.version) : 'ready'}`, dockerUpdate));
   } else if (d.daemon) {
-    rows.push(runtimeRow('Docker', 'warn', 'container stopped', d.message || d.error || 'Docker is ready, but the desktop container is not running.', '<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>'));
+    rows.push(runtimeRow('Docker', 'warn', 'container stopped', d.message || d.error || 'Docker is ready, but the desktop container is not running.', `<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>${dockerUpdate}`));
   } else {
     rows.push(runtimeRow('Docker', d.error ? 'warn' : 'off', d.error ? 'not ready' : (d.phase === 'installed' ? 'installed' : 'not running'),
       d.message || d.error || 'Docker Desktop is installed but not running. Launch starts it and the container.',
-      '<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>'));
+      `<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>${dockerUpdate}`));
   }
 
   const toolItems = runtimeData?.tools?.items || [];
@@ -1570,27 +1575,31 @@ function renderRuntime() {
 
 async function runtimeAction(button) {
   const kind = button.dataset.rt;
-  if (kind === 'tool-install' || kind === 'tool-launch' || kind === 'tool-stop' || kind === 'ollama-update') {
+  // The Ollama row's Update button is the same action as every other tool's.
+  const toolAction = kind === 'ollama-update' ? 'tool-install' : kind;
+  if (toolAction === 'tool-install' || toolAction === 'tool-launch' || toolAction === 'tool-stop') {
     const key = kind === 'ollama-update' ? 'ollama' : button.dataset.key;
     const tool = (runtimeData?.tools?.items || []).find((item) => item.key === key) || {};
     const name = tool.name || key;
-    const ask = kind === 'tool-install'
+    const ask = toolAction === 'tool-install'
       ? `${tool.installed ? 'Update' : 'Install'} ${name} with winget? Windows may ask for permission.`
-      : kind === 'tool-stop' ? `Stop ${name}? The OpenAI-compatible route stops answering until you launch it again.` : '';
+      : toolAction === 'tool-stop' ? `Stop ${name}? The OpenAI-compatible route stops answering until you launch it again.` : '';
     if (ask && !confirm(ask)) return;
     const label = button.textContent;
     button.disabled = true;
-    button.textContent = kind === 'tool-install' ? (tool.installed ? 'updating…' : 'installing…') : 'working…';
+    button.textContent = toolAction === 'tool-install' ? (tool.installed ? 'updating…' : 'installing…') : 'working…';
     try {
-      if (kind === 'tool-install') {
+      if (toolAction === 'tool-install') {
         const result = await api('/api/runtime/tools/install', { method: 'POST', body: JSON.stringify({ key }) });
-        const after = (result.tools?.items || []).find((item) => item.key === key);
-        toast(result.updated
-          ? `${name} updated${after?.version ? ' to ' + after.version : ''}.`
-          : `${name} is installed${after?.version ? ' (' + after.version + ')' : ''}.`);
+        const shown = result.version || (result.tools?.items || []).find((item) => item.key === key)?.version;
+        toast(result.current
+          ? `${name} is already on the latest version${shown ? ' (' + shown + ')' : ''}.`
+          : result.updated
+            ? `${name} updated${shown ? ' to ' + shown : ''}.`
+            : `${name} is installed${shown ? ' (' + shown + ')' : ''}.`);
       } else {
-        await api(`/api/runtime/tools/${kind === 'tool-launch' ? 'launch' : 'stop'}`, { method: 'POST', body: JSON.stringify({ key }) });
-        toast(kind === 'tool-launch' ? `${name} is running.` : `${name} stopped.`);
+        await api(`/api/runtime/tools/${toolAction === 'tool-launch' ? 'launch' : 'stop'}`, { method: 'POST', body: JSON.stringify({ key }) });
+        toast(toolAction === 'tool-launch' ? `${name} is running.` : `${name} stopped.`);
       }
       await refreshOllama();
       await refreshFreeLLMAPI();
@@ -1607,6 +1616,7 @@ async function runtimeAction(button) {
   }
   const prompts = {
     'docker-install': 'Install Docker Desktop with winget?\n\nDocker Desktop needs WSL 2 or Hyper-V. Windows asks for permission and the download can take several minutes.',
+    'docker-update': 'Update Docker Desktop with winget?\n\nDocker Desktop restarts, so the desktop VM is unavailable until it is ready again. Windows may ask for permission.',
     'ollama-install': 'Install Ollama with winget?\n\nWindows may ask for permission.',
     'ollama-stop': 'Stop Ollama? Local-model runs fail until you launch it again.',
   };
@@ -1623,6 +1633,10 @@ async function runtimeAction(button) {
       const result = await api('/api/runtime/docker/install', { method: 'POST' });
       runtimeData = { ...(runtimeData || {}), docker: result.docker };
       toast('Installing Docker Desktop with winget. Approve the Windows permission prompt if it appears.');
+    } else if (kind === 'docker-update') {
+      const result = await api('/api/runtime/docker/update', { method: 'POST' });
+      runtimeData = { ...(runtimeData || {}), docker: result.docker };
+      toast(result.docker?.message || 'Updating Docker Desktop with winget. Approve the Windows permission prompt if it appears.');
     } else if (kind === 'ollama-launch') {
       await api('/api/runtime/ollama/launch', { method: 'POST' });
       toast('Ollama is running.');
