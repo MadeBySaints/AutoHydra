@@ -289,9 +289,16 @@ Blocked, release, docs*).
   it (one card = one shippable step, a `desc` saying what done means, and a `checklists` list of the
   steps), move it to **Doing** when you start, to **Review** once it builds and its check passes,
   and to **Done** when it is merged/installed — as the work happens, not in one batch at the end.
-- A finished card moves to **Done** and stays **open**. `closed: true` *archives* it: the board then
-  returns no cards and reads as if nothing was tracked (that is what happened to the 0.3.0 cards on
-  first pass). Never close or archive a card unless the owner asks.
+- Finishing a card is the **Mark complete** button: `PATCH /api/cards/:id {dueComplete: true}`. The
+  owner's **Completed → Done** automation then moves it to **Done** and clears its labels, so a done
+  card stays visible. `closed: true` is something else — it *archives* the card and the board then
+  reads as untouched (that is what happened to the 0.3.0 cards on first pass); never set it unless
+  the owner asks.
+- The board is the owner's, so personalise it when it helps: `PATCH /api/boards/:id` takes `desc`,
+  `background` and `chipStyle` (accent colours are a Shop unlock — a 403 saying so is not a bug), and
+  `GET /api/boards/:id/automations` lists the rules (`Completed → Done`: trigger `card_completed`,
+  actions `move_to_list` + `remove_all_labels`). Add a rule only when it removes work, and read the
+  automation list before assuming one does not exist.
 - Keep a **To Do** backlog of the known next steps — blockers, deferred verification, the follow-up
   the owner did not ask for yet — so a later run starts from the board instead of rediscovering
   them. The card is the thing the owner reads; update it before you update the docs.
@@ -301,7 +308,7 @@ Blocked, release, docs*).
 - Reads: `GET /api/v1/boards` and `GET /api/v1/me` with `Authorization: Bearer <key>`. Writes are
   not all on the public API yet, so create/update through the signed-in browser tab
   (`POST /api/boards/:id/cards {name, idList, desc, checklists}`, `PATCH /api/cards/:id {idList,
-  closed, idLabels, desc, checklists}`, lists and labels under `/api/boards/:id/lists|labels`).
+  dueComplete, idLabels, desc, checklists}`, lists and labels under `/api/boards/:id/lists|labels`).
   `GET /api/boards/:id` omits closed cards; `/api/boards/:id/archive` lists them. Re-read the board
   after writing and act on what came back.
 - The API key lives with the owner and in the browser session: never commit it, never print it, and
