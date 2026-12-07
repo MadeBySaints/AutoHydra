@@ -2,7 +2,7 @@
 
 Technical reference for this codebase. For the map see `index.md`; for the rules see
 `agents.md`; for user-facing docs see `README.md` and `autohydra-vm/README.md`.
-Last reviewed **2026-12-07** (app 0.2.0).
+Last reviewed **2026-12-07** (app 0.3.0).
 
 ## 1. Shape of the system
 
@@ -523,7 +523,7 @@ run; re-run rather than trusting them.
   `GET /health`. A 404 on the other one is expected.
 - **Install folder is not the product name.** The NSIS install lands in
   `%LOCALAPPDATA%\Programs\autohydra-desktop` (from package `name`), while shortcuts and the Apps
-  entry say "AutoHydra 0.2.0".
+  entry say "AutoHydra 0.3.0".
 - **Two shortcuts, two targets.** The Desktop shortcut from `make-shortcut.ps1` (and
   `build-desktop.cmd`) points at the portable `dist\AutoHydra.exe`, not the installed copy. Running
   the build repoints it. Prefer the Start Menu shortcut when testing the installed build.
@@ -575,3 +575,32 @@ after merge; only `main` and branches with open work should exist.
 This file, `index.md` and `agents.md` are the project's memory (rule **R1** in `agents.md`).
 When you change a mechanism, endpoint, schema, env var or workaround described above, update the
 matching section here in the same run, then check that `index.md` still points at the right place.
+
+## 11. Work tracking — BoardHydra
+
+The owner tracks each run on the **AutoHydra** board at <https://boardhydra.com> (board id
+`0d09b4a77b9c2a0fc7f932d4`, in the *BoardHydra Team* workspace, connected to this GitHub repo, so
+pushed commits pin themselves). It is a reporting surface only: nothing in `platform/` talks to
+it, and no board key or token is stored in this repository (rule **R16** in `agents.md`).
+
+Layout: lists **To Do → Doing → Review → Done**; labels *Priority* (#ff5d6c), *Idea* (#b265ff),
+*Blocked* (#ff9a3a), *release* (#4fd27a) and *docs* (#3f9bff). Cards carry a `desc` that says what
+done means, so a card can be judged without the chat log.
+
+**Card tags.** BoardHydra derives a card's tag as `bh-` + the last 8 characters of the card id —
+the app computes `'bh-' + id.slice(-8)`, so it is not a separate stored field; it is shown in the
+card's GitHub section. A commit whose message mentions the tag is pinned to that card, which is why
+commit messages list the tags they finish.
+
+**API.** Reads: `GET /api/v1/boards`, `GET /api/v1/me` with `Authorization: Bearer <bh_live_…>`.
+Writes are only partly public: `POST /api/v1/boards/:id/lists` and `…/labels` exist, but cards are
+not exposed there yet. Use the signed-in browser session for the rest — `GET /api/boards/:id`
+returns `{board, lists, labels, cards, fields, members, …}`, `POST /api/boards/:id/cards
+{name, idList, desc}`, `POST /api/boards/:id/lists {name}`, `POST /api/boards/:id/labels
+{name, color}`, and `PATCH /api/cards/:id {idList | idLabels | closed | pinned | name | desc}`.
+The owner said the public API is being expanded after 2026-12-08; move writes onto it when it
+lands and keep the browser for whatever it still does not cover.
+
+**Loop.** Create the run's cards up front, keep the working one in **Doing**, move it to **Review**
+once the test or build passes, complete it in **Done** after the merge and install, and put each
+card's `bh-` tag into the commit that finishes it.
