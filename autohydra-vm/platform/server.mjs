@@ -152,6 +152,106 @@ for (const run of store.data.runs || []) {
 }
 store.save();
 
+/* ------------------------------- run files -------------------------------- */
+
+// Runs are capped at 50, but the files they leave behind are not: a dropped run
+// keeps its folder, and a re-run can leave screenshots no step lists. This sweep
+// keeps only what a live run still references, and never touches a file younger
+// than the grace window, because an active run may still be writing it.
+const RUN_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+const RUN_SWEEP_GRACE_MS = 10 * 60 * 1000;
+
+function fileAge(target) {
+  try {
+    return fs.statSync(target).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+function sweepRunDir(dir, keepShots, keepOutbox, cutoff) {
+  let removed = 0;
+  const drop = (file) => {
+    const age = fileAge(file);
+    if (!age || age > cutoff) return 0;
+    try {
+      fs.rmSync(file, { force: true });
+      return 1;
+    } catch {
+      return 0;
+    }
+  };
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== 'outbox') continue; // only the OUTBOX folder is ours
+      let files = [];
+      try {
+        files = fs.readdirSync(full);
+      } catch {
+        continue;
+      }
+      for (const file of files) {
+        if (keepOutbox.has(file)) continue;
+        removed += drop(path.join(full, file));
+      }
+      try {
+        if (!fs.readdirSync(full).length) fs.rmdirSync(full);
+      } catch {
+        /* left for the next sweep */
+      }
+      continue;
+    }
+    if (!entry.name.toLowerCase().endsWith('.png')) continue;
+    if (keepShots.has(entry.name)) continue;
+    removed += drop(full);
+  }
+  return removed;
+}
+
+/** Delete run folders nothing references, and screenshots/outbox copies no run lists. */
+function pruneRunFiles({ grace = RUN_SWEEP_GRACE_MS } = {}) {
+  const cutoff = Date.now() - grace;
+  const live = new Map((store.data.runs || []).map((run) => [run.id, run]));
+  let folders = 0;
+  let files = 0;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(runsDir, { withFileTypes: true });
+  } catch {
+    return { folders, files };
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(runsDir, entry.name);
+    const run = live.get(entry.name);
+    if (!run) {
+      // A run is in the store from the moment it is created, so a folder whose id
+      // is gone can only be left over from a run that fell out of the window.
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+        folders += 1;
+      } catch {
+        /* busy or already gone */
+      }
+      continue;
+    }
+    const keepShots = new Set((run.steps || []).map((step) => step.screenshot).filter(Boolean));
+    const keepOutbox = new Set((run.outbox || []).map((item) => item.file).filter(Boolean));
+    files += sweepRunDir(dir, keepShots, keepOutbox, cutoff);
+  }
+  if (folders || files) log(`pruned ${folders} orphaned run folder(s) and ${files} unreferenced run file(s)`);
+  return { folders, files };
+}
+
+pruneRunFiles();
+
 /* ------------------------------- VM client ------------------------------- */
 
 async function vmFetch(pathname, init = {}, timeout = 120000) {
@@ -2374,5 +2474,7 @@ http
     log(`workspaces ${DEFAULT_WORKSPACES}`);
     docker.autoStart();
     telegram.autoStart();
+    const sweep = setInterval(() => pruneRunFiles(), RUN_SWEEP_INTERVAL_MS);
+    if (typeof sweep.unref === 'function') sweep.unref();
     if (recovered) log(`marked ${recovered} interrupted run(s) as failed`);
   });
