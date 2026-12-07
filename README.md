@@ -1,61 +1,235 @@
 # AutoHydra
 
-AutoHydra is a local Linux desktop in Docker plus a small automation platform for agents,
-workspaces and durable runs. The desktop is a real XFCE session at 1440×900 with Chromium,
-a terminal and normal desktop apps; agents drive it with screenshots, mouse, keyboard and a
-shell.
+A real Linux desktop in Docker that agents can see and drive — with a local dashboard to run them.
 
-Current release: **0.3.0** (`autohydra-vm/desktop/dist/AutoHydra-Setup-0.3.0.exe`).
+![The AutoHydra dashboard: Runtime, the desktop preview, workspaces, agents and runs](docs/screenshots/dashboard.png)
 
-## Layout
+AutoHydra is two things in one window:
 
-- `autohydra-vm/` — the desktop container, control API, MCP server, platform and Electron app.
-- `build-desktop.cmd` — builds the portable `AutoHydra.exe` and refreshes the shortcut.
+- **A desktop** — Debian + XFCE at 1440×900 inside the `autohydra-vm` container, with Chromium, a
+  terminal and normal desktop apps. You watch it; an agent (or you) drives it with screenshots,
+  mouse, keyboard and shell commands.
+- **A place to run agents** — agents with their own instructions, model and scope, durable runs
+  with a step-by-step log, approvals, a scheduler, workspaces and read-only connectors.
 
-## Run
+It runs entirely on your machine, binds every service to `127.0.0.1`, and needs no account. Models
+come from local **Ollama**, your own **Claude** or **OpenRouter** key, any **OpenAI-compatible**
+endpoint (FreeLLMAPI, LM Studio, vLLM) or the **Codex** CLI.
+
+---
+
+## Requirements
+
+| | |
+| --- | --- |
+| OS | Windows 10/11 (the packaged app and the winget buttons are Windows-first; the platform itself is Node and runs elsewhere) |
+| Docker | Docker Desktop — needed for the desktop VM and workspace-scope shell |
+| Node | Node 20+ (for running from source; the installer ships its own runtime) |
+| Disk | ~3 GB for the desktop image, plus whatever models you download |
+| Optional | [Ollama](https://ollama.com) for local models; an API key for Claude/OpenRouter; the Codex CLI |
+
+## Install
+
+### Build the app (recommended)
 
 ```bat
-AutoHydra.cmd
-```
-
-or start the service tree directly:
-
-```bash
-bash autohydra-vm/start.sh
-```
-
-The dashboard is at <http://127.0.0.1:8791>; the desktop viewer is at
-<http://127.0.0.1:8790> and starts noVNC on first open. Full documentation, API and build
-details are in [`autohydra-vm/README.md`](autohydra-vm/README.md).
-
-## Build
-
-```bat
+git clone https://github.com/MadeBySaints/AutoHydra.git
+cd AutoHydra
 build-desktop.cmd
 ```
 
-The portable executable is written to `autohydra-vm/desktop/dist/AutoHydra.exe`, and a per-user
-installer to `autohydra-vm/desktop/dist/AutoHydra-Setup-<version>.exe` (installs under
-`%LOCALAPPDATA%\Programs\autohydra-desktop` with Desktop and Start Menu shortcuts, and appears
-in Settings → Apps as AutoHydra `<version>`). Packaged state lives in `%APPDATA%\AutoHydra\data`;
-workspaces live in `Documents\AutoHydra\workspaces`.
+That produces a portable `autohydra-vm\desktop\dist\AutoHydra.exe` and a per-user installer
+`autohydra-vm\desktop\dist\AutoHydra-Setup-<version>.exe`. Run the installer (or it silently with
+`/S`); it installs under `%LOCALAPPDATA%\Programs\autohydra-desktop`, adds Desktop and Start Menu
+shortcuts, and appears in **Settings → Apps**. Builds are unsigned, so Windows SmartScreen may ask
+you to confirm — choose *More info → Run anyway*.
 
-## What's in 0.3.0
+The packaged app keeps its state in `%APPDATA%\AutoHydra\data` and starts the VM control API and the
+dashboard on loopback for you.
 
-- **Agent sessions.** Every finished run leaves the agent a session — the goal, outcome, tools and
-  one-line result of its last six runs — which is injected into its next run, so a restarted agent
-  continues instead of starting over. **clear session** in the agent window resets it.
-- **StarNet station backups import.** A station export's roster (22 agents in the author's
-  backups) now arrives with its model and provider mapped to an AutoHydra route.
-- **Run-file sweep.** Screenshots and OUTBOX copies no run lists, and folders for runs that fell
-  out of the 50-run history, are deleted at boot and hourly instead of accumulating.
+### Run from source
 
-## StarNet backups
+```bash
+bash autohydra-vm/start.sh          # desktop VM + control API + dashboard
+bash autohydra-vm/start.sh --no-vm  # dashboard only, no Docker (keeps RAM/VRAM for a local model)
+```
 
-AutoHydra does not ship or run StarNet. It can read a StarNet export: paste the backup under
-**Profiles → Import from StarNet**, press **Read agents**, and **use** one to open the New agent
-form with its name, model and provider. A station backup (`starnet-station-*.json`) carries the
-roster only — StarNet keeps system prompts out of it — so those agents arrive with their role as
-instructions and are marked **role only**; an agent roster file carries the full prompts. The
-reader only extracts agents and writes nothing, saving is the normal Save button, and a file with
-no agents says so instead of guessing.
+Then open:
+
+- **Dashboard** — <http://127.0.0.1:8791>
+- **Desktop viewer** — <http://127.0.0.1:8790> (starts noVNC the first time you open it)
+
+The first run builds the image, which takes a few minutes.
+
+> On Windows, `AutoHydra.cmd` in the project root starts the packaged build if it exists and the
+> development build otherwise.
+
+---
+
+## First run: the guided walkthrough
+
+The first time the dashboard opens, a six-step guide walks you through the app and points at the tab
+for each step.
+
+![The first-run guide pointing at the Runtime card](docs/screenshots/guide.png)
+
+1. **Bring up the desktop** — the **Runtime** card sets up the machine. *Set up Docker* and
+   *Set up Ollama* run winget; *Launch Docker* starts the container; *Restart VM* bounces it. Every
+   job shows a progress bar, its stage and a clock, so a long install never looks stuck.
+2. **Pick a model** — the **Models** tab.
+3. **Create an agent** — the **Profiles** tab has starters.
+4. **Run a task** — *New task* on the dashboard.
+5. **Everything else** — workspaces, connectors, Telegram, the CLI.
+
+Finish or skip the guide and it stops opening by itself. The **guide** button in the header brings
+it back.
+
+---
+
+## Using AutoHydra
+
+### The dashboard
+
+The left column is your setup: **Runtime** (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude — with
+*Set up*, *Update*, *Launch* and *Restart VM* buttons), a live preview of the desktop, your
+workspaces and agents, the *New task* form and scheduled tasks. The right column is **Runs**: every
+run streams its steps there, with screenshots, approvals and delivered files.
+
+### Create an agent
+
+![Twenty built-in agent profiles](docs/screenshots/profiles.png)
+
+An agent is a **name**, **instructions**, a **model** and a **scope**. The **Profiles** tab ships
+twenty ready-made agents — inbox organizer, video game developer, QA tester, DevOps engineer, data
+analyst, technical writer, code reviewer, release manager and more. Click one to see its details and
+*use* it to fill the New agent form; nothing is saved until you press **Save**.
+
+Scopes:
+
+| Scope | What the agent can touch |
+| --- | --- |
+| **Workspace** | File tools and shell inside one folder you choose, plus read-only context folders |
+| **Machine** | Your host. Shell commands and writes outside the workspace pause the run for Approve/Deny |
+| **Legacy VM** | Tasks without an agent: the desktop VM only |
+
+### Choose a model
+
+![Model endpoints: local, Claude, OpenRouter, any OpenAI-compatible server, Codex](docs/screenshots/models.png)
+
+Open **Models** and pick where the thinking happens:
+
+- **Local LLM (Ollama)** — free and private. The advisor reads your CPU, RAM and GPU, recommends a
+  model that fits, and can download it for you.
+- **Claude** / **OpenRouter** — paste your own key.
+- **OpenAI-compatible** — a base URL (and optional key) for FreeLLMAPI, LM Studio, vLLM or anything
+  that speaks `/v1`. With no URL saved it finds the FreeLLMAPI desktop app on port 31415 by itself.
+- **Codex** — uses your installed Codex CLI after `codex login`.
+
+Keys are stored locally (see [Security](#security-and-privacy)) and are never sent anywhere except
+the provider you configured.
+
+### Run a task, watch it work
+
+1. Pick the agent, describe the goal, press **Create task**.
+2. The run appears under **Runs** with a live step log. GUI steps include screenshots.
+3. If the agent needs permission, the run waits on an *Approve / Deny* prompt in the detail panel.
+4. Results and files it chooses to keep land in the run's **OUTBOX** and can be downloaded.
+
+Tasks can be scheduled (*Repeat every N minutes*), queued one at a time to protect VRAM, and
+cancelled while queued or running.
+
+### Chat with an agent
+
+Every agent has a **chat**: one conversation per agent, talk only. Nothing it says there runs
+anything — use a task for that. A workspace has its own **chat** too, where every invited agent
+answers in turn with its own model.
+
+### Workspaces
+
+A workspace is a real folder on your machine. Agents assigned to it see it as `/workspace` (writable)
+plus any read-only context folders you add. Files outside it are out of reach.
+
+### Connectors
+
+**Connectors** adds read-only access to GitHub, Linear, Jira/Confluence, Notion, Gmail, Google
+Calendar, Google Drive, OneDrive, RSS/Atom, Postgres and MCP servers. Credentials are encrypted at
+rest, never returned by the API, and the built-in connectors have no write tools.
+
+### Telegram
+
+Pair a bot you own in **Options** and a run can message your phone. AutoHydra only polls outbound —
+there is no webhook and no inbound port.
+
+### One-shot runs from a terminal
+
+```bash
+./hydra -p "Summarise yesterday's errors in the app log" --agent "DevOps" --minutes 240
+./hydra -p "check the build" --route local --model qwen3:4b --tokens 200000 --yes --json
+```
+
+`hydra` is a thin client of the running dashboard (port 8791). `--minutes` and `--tokens` form a
+**Night Shift leash**: a hard stop condition checked between steps.
+
+---
+
+## Where your data lives
+
+| Path | What |
+| --- | --- |
+| `%APPDATA%\AutoHydra\data` | Packaged app store: `platform.json`, `secrets.json`, encrypted connections |
+| `Documents\AutoHydra\workspaces` | Packaged app's default workspaces |
+| `autohydra-vm/platform/data` | The same files when running from source (gitignored) |
+| `autohydra-vm/platform/data/runs/<id>` | Screenshots and OUTBOX files per run, swept automatically |
+| Docker `autohydra-vm-home` volume | The desktop's home directory; survives restarts |
+
+## Security and privacy
+
+- **Loopback only.** Every service binds `127.0.0.1`, and the local APIs are unauthenticated by
+  design. Do not expose these ports to a network or a tunnel.
+- **Docker is convenience isolation, not a security boundary.** The container shares your kernel,
+  and Chromium runs with `--no-sandbox` because the container cannot support the setuid sandbox.
+- **Machine scope is real host access.** Approvals are a guard, not a sandbox — read a command before
+  approving it.
+- **Keys stay local.** Provider keys live in `platform/data/secrets.json` (gitignored) or in
+  environment variables (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `COMPATIBLE_API_KEY`); connector
+  credentials are AES-256-GCM encrypted in `connections.enc`. Nothing in this repository contains a
+  key, and the platform store is never committed.
+- **Unsigned builds.** The installer and executable are unsigned on purpose.
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| Docker won't start from the Runtime card | Let it open Docker Desktop once by hand so it can finish WSL 2 setup, then press *Launch Docker* |
+| Desktop is black or missing | Press **Restart VM**. A restart clears the stale X lock inside the container |
+| Ollama shows *not running* | Press *Launch Ollama*, or *Set up Ollama* if it is not installed |
+| An update says *quit the app first* | Claude cannot be upgraded while it runs — quit it and press Update again |
+| Dashboard unreachable | Is port 8791 in use? Start with `PLATFORM_PORT=8792 bash autohydra-vm/start.sh --no-vm` and open that port |
+| A run seems stuck | Open it in **Runs**: it may be waiting on an approval |
+
+## Development
+
+```bash
+node --test autohydra-vm/platform/test.mjs   # offline suite: fake VM, fake models, no spend
+node autohydra-vm/smoke.mjs                  # live smoke: drives the real VM (not read-only)
+```
+
+Build the desktop app with `npm run dist` inside `autohydra-vm/desktop` (portable + installer) or
+`npm run pack` (unpacked). The dashboard is a single file, `autohydra-vm/platform/ui.html`, with no
+build step.
+
+If you use an MCP client, copy `.agents/mcp.example.json` to `.agents/mcp.json` and point it at your
+clone — the real file stays untracked.
+
+## Documentation
+
+- [`index.md`](index.md) — where everything lives and which commands to run
+- [`wiki.md`](wiki.md) — how the pieces work: APIs, data files, guards and quirks
+- [`agents.md`](agents.md) — the rulebook for coding agents working in this repo
+- [`autohydra-vm/README.md`](autohydra-vm/README.md) — the container, control API, MCP tools and the
+  full platform reference
+
+## License
+
+No license has been chosen yet, so the default applies: all rights reserved. If you would like to
+use, modify or redistribute AutoHydra, open an issue and ask.

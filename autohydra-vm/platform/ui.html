@@ -141,6 +141,13 @@
   .modal-card .head h3{margin:0;font-size:14px}
   .modal-card .body{padding:14px 16px}
   .modal-actions{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line);position:sticky;bottom:0;background:var(--panel)}
+  .guide-card{width:min(600px,100%)}
+  .guide-card .body p{margin:0 0 8px}
+  .guide-card .body ul{margin:4px 0 0;padding-left:17px;color:var(--muted);font-size:12px}
+  .guide-card .body li{margin:3px 0}
+  .guide-dots{display:inline-flex;gap:5px;align-items:center;margin-right:4px}
+  .guide-dots i{width:7px;height:7px;border-radius:50%;background:#2a3242}
+  .guide-dots i.on{background:var(--accent)}
   .hw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:0 0 10px}
   .hw{background:#0d1017;border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-width:0}
   .hw .k{font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--dim)}
@@ -196,6 +203,7 @@
     <label><input type="checkbox" id="serialize" /> one at a time</label>
   </span>
   <span class="spacer"></span>
+  <button class="ghost tiny" id="guide-open" title="Show the first-run guide">guide</button>
   <a class="muted tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">open desktop ↗</a>
 </header>
 
@@ -518,6 +526,24 @@
     <div class="modal-actions">
       <button id="profile-modal-cancel">Cancel</button>
       <button class="primary" id="profile-modal-use">Use this profile</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="guide" hidden>
+  <div class="modal-card guide-card" role="dialog" aria-modal="true" aria-labelledby="guide-title">
+    <div class="head">
+      <h3 id="guide-title">Welcome to AutoHydra</h3>
+      <span class="spacer"></span>
+      <span class="guide-dots" id="guide-dots"></span>
+      <button class="ghost" id="guide-close" title="Close the guide">✕</button>
+    </div>
+    <div class="body" id="guide-body"></div>
+    <div class="modal-actions">
+      <button class="ghost" id="guide-skip">skip the guide</button>
+      <span class="spacer"></span>
+      <button id="guide-back">back</button>
+      <button class="primary" id="guide-next">next</button>
     </div>
   </div>
 </div>
@@ -1004,6 +1030,8 @@ async function decideApproval(approved) {
 async function refreshState() {
   try {
     state = await api('/api/state');
+    // The guide opens once per install, and only while it is not finished.
+    if (!guideShown && state?.settings?.onboarding?.done !== true) { guideShown = true; openGuide(0); }
     renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram();
   } catch (e) {
     $('vm-text').textContent = 'platform unreachable';
@@ -2232,6 +2260,72 @@ function closeModal() {
   pendingImport = null;
 }
 
+/* -------------------------------- guide --------------------------------- */
+
+const GUIDE_STEPS = [
+  {
+    title: 'Welcome · a desktop your agents can drive',
+    view: 'dashboard',
+    body: 'AutoHydra gives you a real Linux desktop in Docker plus agents that use it: they take screenshots, click, type and run shell commands, and every action shows up in the dashboard as a run. This short guide points at each tab. You can close it at any time and reopen it with <b>guide</b> in the header.',
+  },
+  {
+    title: '1 · Bring up the desktop',
+    view: 'dashboard',
+    body: 'The <b>Runtime</b> card on the Dashboard sets the machine up for you: <b>Set up Docker</b> and <b>Set up Ollama</b> run winget, <b>Launch Docker</b> starts the container, and <b>Restart VM</b> bounces it. Every job shows a progress bar, its current stage and a clock, so a long winget install never looks stalled.',
+  },
+  {
+    title: '2 · Pick the model',
+    view: 'models',
+    body: 'One agent, one model. <b>Models</b> holds every route: Ollama models on this machine, Claude with your own key, OpenRouter, any OpenAI-compatible endpoint such as FreeLLMAPI, and the Codex CLI. Nothing leaves the machine until you add a key, and the Ollama advisor suggests a model that fits your GPU.',
+  },
+  {
+    title: '3 · Create an agent',
+    view: 'profiles',
+    body: 'An agent is a name, instructions, a model and a scope (machine or one workspace). <b>Profiles</b> has ready-made starters — email triage, game testing, docs, audio — and clicking one fills the form. Nothing is written until you press <b>Save</b>.',
+  },
+  {
+    title: '4 · Run a task',
+    view: 'dashboard',
+    body: 'Under <b>New task</b>, pick the agent, describe the goal and press <b>Create task</b>. Runs stream into the right column: steps, screenshots, approvals and the OUTBOX. Autonomy is yours — read-only, ask before changes, or full auto per task.',
+  },
+  {
+    title: '5 · Everything else',
+    view: 'options',
+    body: 'Workspaces scope an agent to a folder. <b>Connectors</b> adds read-only services (GitHub, Gmail) and their tokens are encrypted at rest. <b>Options</b> has the default model, Telegram on your phone, and the one-shot CLI: <b>hydra -p "your goal"</b> runs a single task without the dashboard.',
+  },
+];
+
+let guideStep = 0;
+let guideShown = false;
+
+function renderGuide() {
+  const step = GUIDE_STEPS[guideStep] || GUIDE_STEPS[0];
+  $('guide-title').textContent = step.title;
+  $('guide-dots').innerHTML = GUIDE_STEPS.map((_, i) => `<i class="${i === guideStep ? 'on' : ''}"></i>`).join('');
+  const jump = step.view && step.view !== 'dashboard'
+    ? `<div style="margin-top:10px"><button class="ghost tiny" data-guide-view="${esc(step.view)}">open ${esc(step.view)} →</button></div>`
+    : '';
+  $('guide-body').innerHTML = `<p>${step.body}</p>${jump}`;
+  $('guide-back').disabled = guideStep === 0;
+  $('guide-next').textContent = guideStep === GUIDE_STEPS.length - 1 ? 'finish' : 'next';
+}
+
+function openGuide(step = 0) {
+  guideStep = Math.max(0, Math.min(GUIDE_STEPS.length - 1, Number(step) || 0));
+  renderGuide();
+  $('guide').hidden = false;
+}
+
+// Finishing, skipping and closing all settle the setting, so the guide stops
+// opening by itself. The header button still opens it on demand.
+async function finishGuide() {
+  $('guide').hidden = true;
+  try {
+    const res = await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ onboarding: { done: true } }) });
+    if (state) state.settings = res.settings;
+  } catch (error) { toast(error.message); }
+}
+
 function sessionBlock(agent) {
   const entries = Array.isArray(agent?.session?.entries) ? agent.session.entries : [];
   if (!entries.length) {
@@ -2689,6 +2783,7 @@ $('dir-list').addEventListener('dblclick', (e) => { const btn = e.target.closest
 $('dir-modal').addEventListener('click', (e) => { if (e.target === $('dir-modal')) closeDirPicker(''); });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  if (!$('guide').hidden) { void finishGuide(); return; }
   if (!$('dir-modal').hidden) { closeDirPicker(''); return; }
   if (!$('profile-modal').hidden) { closeProfileModal(); return; }
   if (!$('modal').hidden) closeModal();
@@ -2787,6 +2882,22 @@ setInterval(() => {
   if (!img) return;
   img.src = `${vmBase}/screenshot.png?width=560&t=${Date.now()}`;
 }, 4000);
+
+$('guide-open').addEventListener('click', () => openGuide(0));
+$('guide-close').addEventListener('click', () => { void finishGuide(); });
+$('guide-skip').addEventListener('click', () => { void finishGuide(); });
+$('guide-back').addEventListener('click', () => { if (guideStep > 0) { guideStep--; renderGuide(); } });
+$('guide-next').addEventListener('click', () => {
+  if (guideStep >= GUIDE_STEPS.length - 1) { void finishGuide(); return; }
+  guideStep++;
+  renderGuide();
+});
+$('guide-body').addEventListener('click', (event) => {
+  const jump = event.target.closest('[data-guide-view]');
+  if (!jump) return;
+  setView(jump.dataset.guideView);
+  $('guide').hidden = true;
+});
 
 refreshState(); refreshProviders(); refreshOllama(); refreshFreeLLMAPI(); refreshRuntime();
 refreshConnectors();

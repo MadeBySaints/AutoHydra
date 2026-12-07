@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "autohydra-vm": {
+      "command": "node",
+      "args": [
+        "C:/path/to/AutoHydra/autohydra-vm/mcp/server.mjs"
+      ]
+    }
+  }
+}
