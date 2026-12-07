@@ -47,6 +47,7 @@ import { createOllamaManager } from './ollama.mjs';
 import { createTelegramManager } from './telegram.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
 import { createDockerManager, createToolsManager } from './runtime.mjs';
+import { parseStarNetBackup } from './starnet-import.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -59,6 +60,10 @@ const EFFORTS = ['auto', 'low', 'medium', 'high'];
 const DELIVER_MAX_BYTES = 25 * 1024 * 1024;
 const LEASH_MAX_MINUTES = 720;
 const LEASH_MAX_TOKENS = 500000000;
+// Session continuity: each agent carries the outcome of its last few runs.
+const SESSION_ENTRIES = 6;
+const SESSION_MAX_CHARS = 4000;
+const SESSION_NOTE_MAX = 600;
 
 const store = createStore(DATA);
 const runsDir = path.join(DATA, 'runs');
@@ -107,6 +112,14 @@ if (!String(store.data.settings.defaultModel || '').trim() && store.data.setting
   store.data.settings.defaultModel = PROVIDERS[store.data.settings.defaultRoute].defaultModel;
 }
 store.data.agents = Array.isArray(store.data.agents) ? store.data.agents : [];
+for (const agent of store.data.agents) {
+  const session = agent.session && typeof agent.session === 'object' ? agent.session : {};
+  agent.session = {
+    entries: Array.isArray(session.entries) ? session.entries.slice(-SESSION_ENTRIES) : [],
+    runs: Math.max(0, Number(session.runs) || 0),
+    updatedAt: String(session.updatedAt || ''),
+  };
+}
 store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
 store.data.connections = Array.isArray(store.data.connections) ? store.data.connections : [];
@@ -533,6 +546,46 @@ function validAgent(body, existing = {}) {
   return { name, provider, model, baseUrl, scope, workspaceId, instructions, memory, contextTokens, maxSteps, effort, dailyTokens };
 }
 
+/**
+ * What an agent should remember about its own earlier runs: goal, outcome,
+ * tools used and a one-line result, oldest first, capped so a long-lived agent
+ * cannot push its instructions out of the prompt.
+ */
+function sessionText(agent) {
+  const entries = Array.isArray(agent?.session?.entries) ? agent.session.entries : [];
+  if (!entries.length) return '';
+  const lines = entries.map((entry) => {
+    const tools = Array.isArray(entry.tools) && entry.tools.length ? ` [${entry.tools.join(', ')}]` : '';
+    const outbox = Array.isArray(entry.outbox) && entry.outbox.length ? ` (delivered ${entry.outbox.join(', ')})` : '';
+    return `- ${entry.goal || 'run'} → ${entry.status || 'ended'}${tools}${entry.summary ? `: ${entry.summary}` : ''}${outbox}`;
+  });
+  return lines.join('\n').slice(-SESSION_MAX_CHARS);
+}
+
+/** Record a finished run on its agent, so the next run continues from it. */
+function updateAgentSession(run) {
+  const agent = run.agentId ? agentById(run.agentId) : null;
+  if (!agent) return;
+  const session = agent.session && typeof agent.session === 'object' ? agent.session : {};
+  const entries = Array.isArray(session.entries) ? session.entries.slice() : [];
+  const tools = [...new Set(run.steps
+    .filter((step) => step.type === 'tool' && step.tool)
+    .map((step) => step.tool))].slice(0, 8);
+  entries.push({
+    at: run.endedAt || now(),
+    goal: String(run.goal || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+    status: run.status,
+    summary: String(run.output || run.error || '').replace(/\s+/g, ' ').trim().slice(0, SESSION_NOTE_MAX),
+    tools,
+    outbox: (run.outbox || []).map((file) => file.name).slice(0, 5),
+  });
+  agent.session = {
+    entries: entries.slice(-SESSION_ENTRIES),
+    runs: (Number(session.runs) || 0) + 1,
+    updatedAt: now(),
+  };
+}
+
 function resolveConfig(task) {
   const agent = task.agentId ? agentById(task.agentId) : null;
   if (task.agentId && !agent) {
@@ -565,6 +618,7 @@ function resolveConfig(task) {
     workspace,
     instructions: agent?.instructions || '',
     memory: agent?.memory || '',
+    session: sessionText(agent),
     dailyTokens: Number(agent?.dailyTokens) || 0,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     contextTokens: agent?.contextTokens || 32768,
@@ -1168,6 +1222,7 @@ function launchRun(run, task, cfg) {
           workspace: cfg.workspace,
           instructions: cfg.instructions,
           memory: cfg.memory,
+          session: cfg.session,
           effort: cfg.effort,
           contextTokens: cfg.contextTokens,
           extraTools: runtime.defs,
@@ -1204,6 +1259,7 @@ function finishRun(run) {
   run.pendingApproval = null;
   run.pendingQuestion = null;
   run.endedAt = now();
+  updateAgentSession(run);
   activeRuns.delete(run.id);
   // A one-shot task exists only for the run `hydra -p` started; drop it so the
   // dashboard does not fill with CLI leftovers.
@@ -1901,6 +1957,19 @@ async function handle(req, res) {
 
   /* -------------------------------- agents ------------------------------- */
 
+  // Reads a StarNet backup and returns the agents it contains. It writes
+  // nothing: the dashboard prefills the New agent form, and saving still goes
+  // through POST /api/agents.
+  if (req.method === 'POST' && pathname === '/api/import/starnet') {
+    const body = await readJson(req);
+    try {
+      sendJson(res, 200, { ok: true, ...parseStarNetBackup(body.backup ?? body) });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
   // Profiles are a read-only catalog. They are never turned into agents here:
   // creating an agent stays an explicit POST /api/agents from the dashboard.
   if (req.method === 'GET' && pathname === '/api/profiles') {
@@ -1950,6 +2019,20 @@ async function handle(req, res) {
       store.save();
       return sendJson(res, 200, { ok: true });
     }
+  }
+
+  // A session is what the agent carries between runs; clearing it forgets the
+  // earlier runs without touching its instructions or memory.
+  const sessionMatch = pathname.match(/^\/api\/agents\/([^/]+)\/session$/);
+  if (sessionMatch) {
+    const agent = agentById(sessionMatch[1]);
+    if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
+    if (req.method === 'DELETE') {
+      agent.session = { entries: [], runs: 0, updatedAt: now() };
+      store.save();
+      return sendJson(res, 200, { ok: true, agent });
+    }
+    return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
   }
 
   /* --------------------------------- chat --------------------------------- */

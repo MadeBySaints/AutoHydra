@@ -18,7 +18,8 @@ import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
-import { WINGET_IDS, dockerRunArgs, elevatedWingetScript, wingetInstallArgs, wingetUpgradeArgs } from './runtime.mjs';
+import { WINGET_IDS, dockerRunArgs, elevatedWingetScript, upgradeLanded, wingetInstallArgs, wingetUpgradeArgs } from './runtime.mjs';
+import { parseStarNetBackup } from './starnet-import.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GB = 1024 ** 3;
@@ -93,6 +94,46 @@ test('platform: Ollama model discovery uses tags and falls back to /v1/models', 
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('platform: a StarNet backup yields its agent sections', () => {
+  const backup = JSON.stringify({
+    version: 3,
+    station: {
+      name: 'hunsis-station',
+      agents: [
+        { id: 'a1', name: 'Researcher', systemPrompt: 'You research things carefully.', model: 'llama3.1:8b', tools: ['web'] },
+        { id: 'a2', title: 'Scribe', persona: 'You write terse notes.', model: 'qwen3:8b' },
+      ],
+    },
+    runs: [{ name: 'not an agent', messages: [{ role: 'user', content: 'ignore me' }] }],
+  });
+  const found = parseStarNetBackup(backup);
+  assert.equal(found.count, 2);
+  assert.deepEqual(found.agents.map((a) => a.name), ['Researcher', 'Scribe']);
+  assert.match(found.agents[0].instructions, /research things/);
+  assert.equal(found.agents[0].model, 'llama3.1:8b');
+  assert.equal(found.agents[1].model, 'qwen3:8b');
+});
+
+test('platform: a StarNet backup can be JSONL, and an agent-less one is refused', () => {
+  const jsonl = [
+    JSON.stringify({ name: 'Alpha', instructions: 'Do alpha work reliably.' }),
+    JSON.stringify({ name: 'Beta', prompt: 'Do beta work reliably.' }),
+  ].join('\n');
+  assert.equal(parseStarNetBackup(jsonl).count, 2);
+  assert.throws(() => parseStarNetBackup('{"settings":{"theme":"dark"}}'), /No agent definitions/);
+  assert.throws(() => parseStarNetBackup('definitely not json'), /not JSON/);
+  assert.throws(() => parseStarNetBackup('   '), /Paste a StarNet/);
+});
+
+test('platform: an upgrade counts as done only when the version moves', () => {
+  assert.equal(upgradeLanded('0.16.34', { version: '0.16.34', latest: '0.16.67' }), false);
+  assert.equal(upgradeLanded('0.16.34', { version: '0.16.67', latest: '0.16.67' }), true);
+  assert.equal(upgradeLanded('0.16.34', { version: '0.16.40', latest: '' }), true);
+  assert.equal(upgradeLanded('0.16.34', { version: '0.16.40', latest: '0.16.67' }), false);
+  assert.equal(upgradeLanded('', { version: '1.0.0' }), true);
+  assert.equal(upgradeLanded('1.0.0', null), false);
 });
 
 test('platform: OpenRouter is a route and sends the saved key as a bearer token', async () => {
@@ -765,6 +806,72 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
   const storedAgent = memState.json.agents.find((a) => a.id === memAgent.json.agent.id);
   assert.ok(storedAgent.memory.includes('ships on Fridays'), storedAgent.memory);
   assert.ok(modelBodies.some((b) => String(b.messages?.[0]?.content || '').includes('Prefers terse answers.')), 'memory reached the system prompt');
+
+  // Session continuity: each finished run is carried into the agent's next run.
+  const sessionAgent = await fetchJson(`${base}/api/agents`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'session agent',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      scope: 'workspace',
+      workspaceId: workspace.json.workspace.id,
+      maxSteps: 4,
+    }),
+  });
+  assert.equal(sessionAgent.status, 201, JSON.stringify(sessionAgent.json));
+  const sessionTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'session task', goal: 'SESSION CHECK', agentId: sessionAgent.json.agent.id }),
+  });
+  modelBodies.length = 0;
+  const sessionFirst = await fetchJson(`${base}/api/tasks/${sessionTask.json.task.id}/run`, { method: 'POST' });
+  const sessionFirstDone = await waitFor(async () => {
+    const got = (await fetchJson(`${base}/api/runs/${sessionFirst.json.run_id}`)).json.run;
+    return got && !['running', 'waiting_approval', 'awaiting_input'].includes(got.status) ? got : null;
+  }, 15000, 'first session run');
+  assert.equal(sessionFirstDone.status, 'completed', JSON.stringify(sessionFirstDone));
+  const afterFirst = (await fetchJson(`${base}/api/state`)).json.agents.find((a) => a.id === sessionAgent.json.agent.id);
+  assert.equal(afterFirst.session.runs, 1, JSON.stringify(afterFirst.session));
+  assert.equal(afterFirst.session.entries.length, 1);
+  assert.ok(afterFirst.session.entries[0].goal.includes('SESSION CHECK'), JSON.stringify(afterFirst.session.entries[0]));
+
+  await fetchJson(`${base}/api/tasks/${sessionTask.json.task.id}/run`, { method: 'POST' });
+  const sessionSecondDone = await waitFor(async () => {
+    const got = (await fetchJson(`${base}/api/state`)).json.agents.find((a) => a.id === sessionAgent.json.agent.id);
+    return got?.session?.runs === 2 ? got : null;
+  }, 15000, 'second session run');
+  assert.equal(sessionSecondDone.session.entries.length, 2);
+  assert.ok(modelBodies.some((b) => {
+    const system = String(b.messages?.find((m) => m.role === 'system')?.content || b.messages?.[0]?.content || '');
+    return system.includes('earlier runs as this agent') && system.includes('SESSION CHECK');
+  }), 'the earlier run reached the next run system prompt');
+
+  const cleared = await fetchJson(`${base}/api/agents/${sessionAgent.json.agent.id}/session`, { method: 'DELETE' });
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.json));
+  assert.equal(cleared.json.agent.session.entries.length, 0);
+  assert.equal(cleared.json.agent.session.runs, 0);
+
+  // A StarNet backup is read into agent definitions and creates nothing.
+  const agentsBeforeImport = (await fetchJson(`${base}/api/state`)).json.agents.length;
+  const imported = await fetchJson(`${base}/api/import/starnet`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ backup: JSON.stringify({ agents: [{ name: 'Imported', systemPrompt: 'You are imported and careful.' }] }) }),
+  });
+  assert.equal(imported.status, 200, JSON.stringify(imported.json));
+  assert.equal(imported.json.count, 1);
+  assert.equal(imported.json.agents[0].name, 'Imported');
+  assert.equal((await fetchJson(`${base}/api/state`)).json.agents.length, agentsBeforeImport, 'import creates no agents');
+  const importEmpty = await fetchJson(`${base}/api/import/starnet`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ backup: '{"settings":{"theme":"dark"}}' }),
+  });
+  assert.equal(importEmpty.status, 400, JSON.stringify(importEmpty.json));
 
   // Briefs: ask_user pauses the run until the user answers.
   const askAgent = await fetchJson(`${base}/api/agents`, {
@@ -1785,6 +1892,12 @@ test('workspace chat: assigned agents join a room chat and answer in turn', asyn
     key: 'sk_ws_chat',
   });
   assert.equal(savedEndpoint.status, 200, JSON.stringify(savedEndpoint.json));
+  const providerState = await fetchJson(base + '/api/providers');
+  assert.equal(
+    providerState.json.providers.compatible.savedBaseUrl,
+    'http://127.0.0.1:' + endpoint.address().port + '/v1',
+    'a saved URL is reported separately from the detected one',
+  );
 
   const room = await send('/api/workspaces', { name: 'room', hostPath: path.join(root, 'room') });
   assert.equal(room.status, 201, JSON.stringify(room.json));
