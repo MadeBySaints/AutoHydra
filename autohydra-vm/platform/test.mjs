@@ -714,6 +714,7 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
   assert.equal(starred.status, 200, JSON.stringify(starred.json));
   assert.equal(starred.json.learning.ratings.star, 1, 'ratings are counted');
   assert.equal(starred.json.learning.last.rating, 'star', 'the last rating is kept for the UI');
+  assert.equal(starred.json.learning.xp, 25, 'a star rating earns experience');
 
   const unknownRating = await fetchJson(base + '/api/agents/' + chatAgentId + '/feedback', {
     method: 'POST',
@@ -729,6 +730,7 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
   });
   assert.equal(puked.status, 200, JSON.stringify(puked.json));
   assert.equal(puked.json.learning.ratings.puke, 1);
+  assert.equal(puked.json.learning.xp, 25, 'a puke rating earns no experience');
   assert.ok(puked.json.reflection, 'puke asks the user a question');
   assert.ok(puked.json.reflection.question.length > 0);
   assert.ok(puked.json.reflection.options.length >= 2, 'prefilled answers are offered');
@@ -751,6 +753,11 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
   assert.equal(answered.json.learning.lessons[0].answer, 'It claimed success without checking the output.');
   assert.ok(answered.json.learning.lessons[0].plan.length > 0, 'every answer produces a plan');
 
+  const preferences = fs.readFileSync(path.join(dataDir, 'preferences.md'), 'utf8');
+  assert.match(preferences, /## chat agent/, 'the preferences file lists each agent');
+  assert.match(preferences, /Level 1 · 25 XP/, 'the preferences file carries the level');
+  assert.match(preferences, /It claimed success without checking the output\./, 'the preferences file carries the lesson');
+
   const afterAnswer = await fetchJson(base + '/api/state');
   const learnedAgent = (afterAnswer.json.agents || []).find((agent) => agent.id === chatAgentId);
   assert.equal(learnedAgent.learning.lessons.length, 1, 'the lesson is persisted');
@@ -768,7 +775,7 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
     return got.json.run && got.json.run.status !== 'running' ? got.json.run : null;
   }, 15000, 'learning run');
   assert.ok(
-    modelPrompts.some((prompt) => /Feedback from the user on earlier work/.test(prompt)
+    modelPrompts.some((prompt) => prompt.includes('What the user asked for on earlier work')
       && prompt.includes('It claimed success without checking the output.')),
     'the lesson is in the next run prompt',
   );

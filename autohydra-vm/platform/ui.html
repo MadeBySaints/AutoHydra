@@ -740,6 +740,7 @@ function renderAgents() {
       <div class="top">
         <span class="name">${esc(a.name)}</span>
         <span class="badge ${esc(a.scope)}">${esc(a.scope)}</span>
+        ${Number(a.learning?.xp) ? `<span class="tag" title="${Number(a.learning.xp)} experience points">lv ${1 + Math.floor(Number(a.learning.xp) / 100)} · ${Number(a.learning.xp)} xp</span>` : ''}
       </div>
       <div class="meta">${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''}${effortTag(a.effort)}${a.workspaceId ? ' · ' + esc(workspaceName(a.workspaceId)) : ''}</div>
       ${a.dailyTokens ? `<div class="meta">today ${Number(a.spendTokensToday || 0).toLocaleString()} / ${Number(a.dailyTokens).toLocaleString()} tokens</div>` : ''}
@@ -1154,10 +1155,12 @@ function rateButtons(agentId, target) {
   const learning = (state?.agents || []).find((a) => a.id === agentId)?.learning;
   const last = learning?.last && learning.last.target === target ? learning.last.rating : '';
   const lessons = (learning?.lessons || []).length;
+  const xp = Number(learning?.xp) || 0;
   const levels = [['star', '⭐', 'Excellent'], ['up', '👍', 'Good'], ['down', '👎', 'Not good'], ['puke', '🤮', 'Terrible']];
   return levels.map(([value, icon, title]) =>
     `<button class="rate-btn${last === value ? ' on' : ''}" data-rate="${value}" data-agent="${esc(agentId)}" data-target="${esc(target)}" title="${title}">${icon}</button>`).join('')
-    + (lessons ? `<span class="tiny muted">${lessons} lesson${lessons === 1 ? '' : 's'} learned</span>` : '');
+    + (lessons ? `<span class="tiny muted">${lessons} lesson${lessons === 1 ? '' : 's'} learned</span>` : '')
+    + (xp ? `<span class="tiny muted">lv ${1 + Math.floor(xp / 100)} · ${xp} xp</span>` : '');
 }
 
 function rateRow(agentId, target, label) {

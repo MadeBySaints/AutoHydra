@@ -82,7 +82,7 @@ export function buildSystemPrompt({
   if (learning && String(learning).trim()) {
     lines.push(
       '',
-      'Feedback from the user on earlier work. Treat it as a correction: do not repeat the mistake it describes.',
+      'Your preferences and the user\'s feedback on earlier work. Apply them: they say what the user wants from you.',
       String(learning).trim(),
     );
   }
