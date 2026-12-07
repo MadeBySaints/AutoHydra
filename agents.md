@@ -248,7 +248,7 @@ edit. A dependency's own `0.2.0` (for example `chromium-pickle-js`) is not ours:
 
 - `node --test autohydra-vm/platform/test.mjs` is hermetic: fake VM, fake OpenAI-compatible model,
   fake Claude, fake OpenRouter, fake OpenAI-compatible endpoint (including port discovery), fake
-  Telegram. Safe to run any time; last known result 25/25.
+  Telegram. Safe to run any time; last known result 26/26.
 - `node autohydra-vm/smoke.mjs` is **live**: it clicks, types, opens Chromium in the VM and writes
   screenshots to `%TEMP%`. Run it only against a VM you are allowed to disturb.
 - A test that only compiles something is not evidence of behavior. Report the distinction.

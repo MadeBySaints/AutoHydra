@@ -198,6 +198,11 @@
 
 <main id="view-dashboard">
   <div class="col">
+    <section class="card" id="store-warn" hidden>
+      <h2>Store recovered</h2>
+      <div class="body" id="store-warn-text"></div>
+    </section>
+
     <section class="card">
     <section class="card">
       <h2>Runtime <span class="spacer"></span><span class="tiny muted" id="rt-note"></span></h2>
@@ -579,6 +584,9 @@ function modelChips(models, selected = '') {
 }
 
 function renderHeader() {
+  const notice = state?.storeNotice || '';
+  $('store-warn').hidden = !notice;
+  $('store-warn-text').textContent = notice;
   const vm = state?.vm || {};
   $('vm-dot').className = 'dot ' + (vm.container_running ? 'on' : (vm.ok ? 'warn' : 'off'));
   $('vm-text').textContent = vm.container_running ? 'VM running' : (vm.ok ? 'VM starting' : 'VM stopped');
