@@ -72,6 +72,9 @@ const LESSON_TEXT_MAX = 600;
 const LESSON_PLAN_MAX = 1200;
 const LEARNING_MAX_CHARS = 3000;
 const FEEDBACK_ANSWER_MAX = 2000;
+// Only good ratings earn experience; one level per 100 XP.
+const XP_BY_RATING = { star: 25, up: 10, down: 0, puke: 0 };
+const XP_PER_LEVEL = 100;
 
 const store = createStore(DATA);
 // store.mjs has already copied an unreadable file aside; this is what the log and the
@@ -139,6 +142,8 @@ for (const agent of store.data.agents) {
   };
   agent.learning = normalizeLearning(agent.learning);
 }
+// The ratings are also written where the owner can read them.
+writePreferences();
 store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
 store.data.connections = Array.isArray(store.data.connections) ? store.data.connections : [];
@@ -329,7 +334,7 @@ function chatFor(agentId) {
 
 function chatSystemPrompt(agent) {
   const workspace = agent.workspaceId ? workspaceById(agent.workspaceId) : null;
-  const feedback = learningText(agent);
+  const feedback = preferencesText(agent);
   return [
     'You are chatting with the user inside AutoHydra. This is a conversation, not a run: no tools are attached and nothing on their computer changes because of what you say here.',
     'Agent name: ' + agent.name,
@@ -728,6 +733,7 @@ function normalizeLearning(input) {
   const pending = learning.pending && typeof learning.pending === 'object' ? learning.pending : null;
   return {
     ratings: Object.fromEntries(RATINGS.map((rating) => [rating, Math.max(0, Number(ratings[rating]) || 0)])),
+    xp: Math.max(0, Number(learning.xp) || 0),
     lessons: (Array.isArray(learning.lessons) ? learning.lessons : [])
       .slice(-LESSON_ENTRIES)
       .map((entry) => ({
@@ -761,17 +767,64 @@ function agentLearning(agent) {
   return agent.learning;
 }
 
-/** The lessons in the form a prompt reads them; empty when the agent is still unrated. */
-function learningText(agent) {
-  const lessons = Array.isArray(agent?.learning?.lessons) ? agent.learning.lessons : [];
-  if (!lessons.length) return '';
-  const lines = lessons.map((lesson) => {
-    const goal = String(lesson.goal || 'earlier work').replace(/\s+/g, ' ').trim().slice(0, 120);
-    const said = String(lesson.answer || '').replace(/\s+/g, ' ').trim();
-    const plan = String(lesson.plan || '').replace(/\s+/g, ' ').trim();
-    return `- ${goal}: the user said "${said}"${plan ? `. What they want instead: ${plan}` : ''}`;
-  });
+function levelFor(xp) {
+  return 1 + Math.floor(Math.max(0, Number(xp) || 0) / XP_PER_LEVEL);
+}
+
+/** The preferences a model is handed with its work; empty while the agent is unrated. */
+function preferencesText(agent) {
+  const learning = agent?.learning || {};
+  const ratings = learning.ratings || {};
+  const lessons = Array.isArray(learning.lessons) ? learning.lessons : [];
+  const xp = Math.max(0, Number(learning.xp) || 0);
+  const lines = [];
+  if (xp > 0) {
+    lines.push(`Experience: level ${levelFor(xp)} (${xp} XP from ${ratings.star || 0} star and ${ratings.up || 0} good ratings).`);
+  }
+  if (lessons.length) {
+    lines.push('What the user asked for on earlier work:');
+    lines.push(...lessons.map((lesson) => {
+      const goal = String(lesson.goal || 'earlier work').replace(/\s+/g, ' ').trim().slice(0, 120);
+      const said = String(lesson.answer || '').replace(/\s+/g, ' ').trim();
+      const plan = String(lesson.plan || '').replace(/\s+/g, ' ').trim();
+      return `- ${goal}: the user said "${said}"${plan ? `. What they want instead: ${plan}` : ''}`;
+    }));
+  }
   return lines.join('\n').slice(-LEARNING_MAX_CHARS);
+}
+
+/** The readable mirror of every agent's ratings, written to `platform/data/preferences.md`. */
+function preferencesMarkdown() {
+  const lines = [
+    '# Agent preferences',
+    '',
+    'Derived from the ratings you give in the dashboard. This file is rewritten after every',
+    'rating, so edits here are replaced — use an agent\'s instructions or memory for anything',
+    'that should stay.',
+    '',
+  ];
+  if (!store.data.agents.length) lines.push('_No agents yet._', '');
+  for (const agent of store.data.agents) {
+    const learning = normalizeLearning(agent.learning);
+    lines.push('## ' + agent.name, '');
+    lines.push(`- Level ${levelFor(learning.xp)} · ${learning.xp} XP (⭐ ${learning.ratings.star} · 👍 ${learning.ratings.up} · 👎 ${learning.ratings.down} · 🤮 ${learning.ratings.puke})`);
+    if (!learning.lessons.length) lines.push('- No feedback yet.');
+    for (const lesson of learning.lessons) {
+      const goal = String(lesson.goal || 'earlier work').replace(/\s+/g, ' ').trim();
+      lines.push(`- ${goal}: ${String(lesson.answer || '').replace(/\s+/g, ' ').trim()}`);
+      if (lesson.plan) lines.push(`  - plan: ${String(lesson.plan).replace(/\s+/g, ' ').trim()}`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+function writePreferences() {
+  try {
+    fs.writeFileSync(path.join(DATA, 'preferences.md'), preferencesMarkdown());
+  } catch (e) {
+    log('preferences: ' + e.message);
+  }
 }
 
 /** The goal and the work a rating points at: a finished run, or the current chat. */
@@ -908,7 +961,7 @@ function resolveConfig(task) {
     instructions: agent?.instructions || '',
     memory: agent?.memory || '',
     session: sessionText(agent),
-    learning: learningText(agent),
+    learning: preferencesText(agent),
     dailyTokens: Number(agent?.dailyTokens) || 0,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     contextTokens: agent?.contextTokens || 32768,
@@ -2417,9 +2470,11 @@ async function handle(req, res) {
     const learning = agentLearning(agent);
     const target = String(body.target || '').slice(0, 120);
     learning.ratings[rating] += 1;
+    learning.xp += XP_BY_RATING[rating] || 0;
     learning.last = { rating, target, at: now() };
     learning.updatedAt = now();
     store.save();
+    writePreferences();
     if (rating !== 'puke') return sendJson(res, 200, { ok: true, agent, learning });
 
     const work = feedbackWork(agent, target);
@@ -2439,6 +2494,7 @@ async function handle(req, res) {
       at: now(),
     };
     store.save();
+    writePreferences();
     return sendJson(res, 200, { ok: true, agent, learning, reflection: learning.pending });
   }
 
@@ -2477,6 +2533,7 @@ async function handle(req, res) {
     learning.last = { rating: 'puke', target: lesson.target, at: lesson.at };
     learning.updatedAt = now();
     store.save();
+    writePreferences();
     return sendJson(res, 200, { ok: true, agent, learning, lesson });
   }
 

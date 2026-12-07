@@ -179,6 +179,7 @@ there is no webhook and no inbound port.
 | `%APPDATA%\AutoHydra\data` | Packaged app store: `platform.json`, `secrets.json`, encrypted connections |
 | `Documents\AutoHydra\workspaces` | Packaged app's default workspaces |
 | `autohydra-vm/platform/data` | The same files when running from source (gitignored) |
+| `…/data/preferences.md` | Generated from your ratings: each agent's level, counts and lessons (also given to the model with its work) |
 | `autohydra-vm/platform/data/runs/<id>` | Screenshots and OUTBOX files per run, swept automatically |
 | Docker `autohydra-vm-home` volume | The desktop's home directory; survives restarts |
 
