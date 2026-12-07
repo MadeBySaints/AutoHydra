@@ -602,5 +602,13 @@ The owner said the public API is being expanded after 2026-12-08; move writes on
 lands and keep the browser for whatever it still does not cover.
 
 **Loop.** Create the run's cards up front, keep the working one in **Doing**, move it to **Review**
-once the test or build passes, complete it in **Done** after the merge and install, and put each
-card's `bh-` tag into the commit that finishes it.
+once the test or build passes, move it to **Done** after the merge and install, and put each card's
+`bh-` tag into the commit that finishes it. `POST /api/boards/:id/cards` and `PATCH /api/cards/:id`
+both take `checklists: [{name, checkItems: [{name, state: 'incomplete'|'complete'}]}]`, so a card can
+carry the steps it is made of instead of a prose description alone.
+
+**Closing a card archives it.** `closed: true` is not "this is done" — the card leaves the board
+(`GET /api/boards/:id` returns no cards for it) and only `/api/boards/:id/archive` still lists it,
+so a run that closes its cards leaves the board looking untouched. Move finished work to the **Done**
+list and leave it open; close or archive only when the owner says so. The **To Do** list doubles as
+the backlog of known next steps, so the board survives between runs as the project's working memory.
