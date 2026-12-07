@@ -23,6 +23,7 @@ export function buildSystemPrompt({
   memory = '',
   session = '',
   learning = '',
+  skills = null,
 } = {}) {
   const lines = [
     'You are an autonomous agent working on the user\'s local computer. You act only through the tools you are given.',
@@ -63,6 +64,21 @@ export function buildSystemPrompt({
       '- shell runs inside the Linux desktop VM. Use it for files, downloads, packages and CLI tools.',
       '- Use open_url, click, type_text and key for GUI work. Coordinates are desktop pixels.',
       '- After a GUI action, take a screenshot so the run log shows the result. You cannot see images yourself, so also verify state with shell when you can.',
+    );
+  }
+
+  if (Array.isArray(skills)) {
+    const open = SKILLS.filter((skill) => skills.includes(skill.id));
+    const shut = SKILLS.filter((skill) => !skills.includes(skill.id));
+    lines.push(
+      '',
+      open.length
+        ? 'Skills you were given: ' + open.map((skill) => skill.name).join(', ') + '.'
+        : 'You were given no skills, so you have no tools at all: answer from what you already know.',
+      shut.length
+        ? 'Not given to you: ' + shut.map((skill) => skill.name).join(', ')
+          + '. If the goal needs one of them, say which and stop; never pretend to use it.'
+        : '',
     );
   }
 
@@ -308,11 +324,92 @@ const DELIVER_TOOL = {
 
 const AGENT_TOOLS = [ASK_USER_TOOL, REMEMBER_TOOL, DELIVER_TOOL];
 
+/**
+ * Skill stations: the tool packs an agent has to be granted, like a desk in a
+ * station. An agent's `skills` array says which stations are open for it. A
+ * closed station's tools are never offered to the model, and a call to one is
+ * refused mid-run even if the model tries anyway.
+ */
+export const SKILLS = [
+  {
+    id: 'terminal',
+    name: 'Terminal',
+    blurb: 'Run shell commands in the workspace sandbox, on the host with approval, or on the VM desktop.',
+    tools: ['shell'],
+  },
+  {
+    id: 'files',
+    name: 'Files',
+    blurb: 'List, read, write and edit files: /workspace and the read-only context folders.',
+    tools: ['list_files', 'read_file', 'write_file', 'replace_in_file'],
+  },
+  {
+    id: 'browser',
+    name: 'Browser',
+    blurb: 'Open a URL in the desktop browser.',
+    tools: ['open_url'],
+  },
+  {
+    id: 'desktop',
+    name: 'Mouse and keyboard',
+    blurb: 'Click, type, press keys, wait and take screenshots of the desktop.',
+    tools: ['click', 'type_text', 'key', 'screenshot', 'wait'],
+  },
+  {
+    id: 'ask',
+    name: 'Ask the user',
+    blurb: 'Pause a run to ask one question with a few concrete options.',
+    tools: ['ask_user'],
+  },
+  {
+    id: 'memory',
+    name: 'Memory',
+    blurb: 'Keep short durable notes it reads at the start of every run.',
+    tools: ['remember'],
+  },
+  {
+    id: 'deliver',
+    name: 'Outbox',
+    blurb: 'Hand finished files to the run OUTBOX so you can open or download them.',
+    tools: ['deliver'],
+  },
+  {
+    id: 'connectors',
+    name: 'Connections',
+    blurb: 'Use the read-only tools from the services you connected.',
+    tools: [],
+  },
+];
+
+export const ALL_SKILLS = SKILLS.map((skill) => skill.id);
+
 export const TOOLS = [SHELL_TOOL, ...FILE_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS];
 
-function toolsFor(scope) {
-  if (scope === 'vm') return [SHELL_TOOL, ...GUI_TOOLS, ...AGENT_TOOLS];
-  return [SHELL_TOOL, ...FILE_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS];
+/**
+ * An agent's skill list, in catalog order. No value at all means every skill,
+ * so agents created before skills existed keep working as they did.
+ */
+export function normalizeSkills(value) {
+  if (value === undefined || value === null) return ALL_SKILLS.slice();
+  const wanted = (Array.isArray(value) ? value : [value])
+    .map((item) => String(item || '').trim().toLowerCase());
+  return ALL_SKILLS.filter((id) => wanted.includes(id));
+}
+
+export function hasSkill(skills, id) {
+  if (!Array.isArray(skills)) return true;
+  return skills.includes(id);
+}
+
+/** The station that owns a tool; connector tools are their own station. */
+export function skillForTool(name) {
+  const hit = SKILLS.find((skill) => skill.tools.includes(name));
+  return hit ? hit.id : '';
+}
+
+function toolsFor(scope, skills = null) {
+  const allowed = scope === 'vm' ? [SHELL_TOOL, ...GUI_TOOLS, ...AGENT_TOOLS] : TOOLS;
+  return allowed.filter((tool) => hasSkill(skills, skillForTool(tool.function.name)));
 }
 
 function addUsage(total, usage) {
@@ -640,12 +737,14 @@ export async function runAgent({
   memory = '',
   session = '',
   learning = '',
+  skills = null,
 }) {
   const base = String(baseUrl || '').replace(/\/$/, '');
   if (!base) throw new Error('No model endpoint configured.');
   if (!model) throw new Error('No model selected for this agent.');
-  const systemPrompt = buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session, learning });
-  const tools = [...toolsFor(scope), ...extraTools];
+  const granted = Array.isArray(skills) ? skills : ALL_SKILLS;
+  const systemPrompt = buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session, learning, skills: granted });
+  const tools = [...toolsFor(scope, granted), ...(hasSkill(granted, 'connectors') ? extraTools : [])];
   const shared = { baseUrl: base, model, goal, execute, record, run, maxSteps, systemPrompt, tools, effort };
 
   if (provider === 'anthropic') {
