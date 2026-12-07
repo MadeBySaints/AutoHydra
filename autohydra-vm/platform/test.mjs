@@ -233,6 +233,79 @@ test('platform: boot sweeps run files no run references', async (t) => {
   assert.equal(fs.existsSync(path.join(runsDir, 'run_gone')), false, 'an orphaned run folder is removed');
 });
 
+test('platform: an unreadable store keeps its bytes, its last good save and its run files', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-store-'));
+  const runsDir = path.join(dataDir, 'runs');
+  const orphan = path.join(runsDir, 'run_orphan', 'shot-1.png');
+  fs.mkdirSync(path.dirname(orphan), { recursive: true });
+  fs.writeFileSync(orphan, 'png');
+  const old = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  fs.utimesSync(orphan, old, old);
+  const badBytes = '{"version": 2, "agents": [ {"name": "half';
+  fs.writeFileSync(path.join(dataDir, 'platform.json'), badBytes);
+  fs.writeFileSync(path.join(dataDir, 'platform.json.prev'), JSON.stringify({
+    version: 2,
+    agents: [{ id: 'agent_prev', name: 'Kept agent', provider: 'local', model: 'm', scope: 'workspace' }],
+    workspaces: [],
+    tasks: [],
+    runs: [],
+  }));
+
+  const vmServer = await listen(async (req, res) => {
+    await body(req);
+    res.end(JSON.stringify({ ok: true, container_running: true, stdout: '', stderr: '', exit_code: 0 }));
+  });
+  const boot = async () => {
+    const port = await freePort();
+    const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+      env: {
+        ...process.env,
+        PLATFORM_PORT: String(port),
+        PLATFORM_DATA: dataDir,
+        PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'ws'),
+        VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+        PLATFORM_DISABLE_SCHEDULER: '1',
+        PLATFORM_DISABLE_TELEGRAM: '1',
+        PLATFORM_AUTOSTART_DOCKER: '0',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stderr.on('data', () => {});
+    const base = `http://127.0.0.1:${port}`;
+    await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+    return { child, base };
+  };
+  const first = await boot();
+  t.after(async () => {
+    first.child.kill();
+    await new Promise((resolve) => vmServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const state = (await fetchJson(`${first.base}/api/state`)).json;
+  assert.equal(state.agents.length, 1, JSON.stringify(state.agents));
+  assert.equal(state.agents[0].name, 'Kept agent', 'the last good save is loaded');
+  assert.match(String(state.storeNotice), /platform\.json/, JSON.stringify(state.storeNotice));
+
+  const kept = fs.readdirSync(dataDir).filter((name) => name.startsWith('platform.json.corrupt-'));
+  assert.equal(kept.length, 1, `the unreadable bytes are kept: ${kept.join(', ')}`);
+  assert.equal(fs.readFileSync(path.join(dataDir, kept[0]), 'utf8'), badBytes);
+  assert.ok(fs.existsSync(orphan), 'a degraded boot does not sweep the run folders');
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(dataDir, 'platform.json'), 'utf8')).agents[0].name,
+    'Kept agent',
+    'the rebuilt store is valid and kept the recovered agent',
+  );
+
+  // A clean boot trusts the store again, so the sweep resumes.
+  first.child.kill();
+  await sleep(400);
+  const second = await boot();
+  t.after(() => second.child.kill());
+  await sleep(500);
+  assert.equal(fs.existsSync(path.join(runsDir, 'run_orphan')), false, 'a clean boot resumes the sweep');
+});
+
 test('platform: OpenRouter is a route and sends the saved key as a bearer token', async () => {
   assert.ok(PROVIDERS.openrouter, 'openrouter is a provider');
   assert.equal(PROVIDERS.openrouter.defaultModel, 'openrouter/auto');
