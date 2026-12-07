@@ -221,7 +221,9 @@ export function runStreaming(file, args, { timeout = 30 * 60 * 1000, onChunk = (
 }
 
 const BYTE_UNITS = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3 };
-const toBytes = (value, unit) => Number(value) * (BYTE_UNITS[String(unit).toLowerCase()] || 1);
+// winget prints `1.24 GB` in English and `1,24 GB` on a localised build.
+const toNumber = (value) => Number(String(value).replace(',', '.'));
+const toBytes = (value, unit) => toNumber(value) * (BYTE_UNITS[String(unit).toLowerCase()] || 1);
 
 /**
  * The percentage and byte counts from winget's download bar, e.g.
@@ -232,7 +234,7 @@ const toBytes = (value, unit) => Number(value) * (BYTE_UNITS[String(unit).toLowe
  */
 export function parseWingetProgress(text) {
   const source = String(text || '');
-  const bars = [...source.matchAll(/([\d.]+)\s*(B|KB|MB|GB)\s*\/\s*([\d.]+)\s*(B|KB|MB|GB)/gi)];
+  const bars = [...source.matchAll(/(\d+(?:[.,]\d+)?)\s*(B|KB|MB|GB)\s*\/\s*(\d+(?:[.,]\d+)?)\s*(B|KB|MB|GB)/gi)];
   const bar = bars[bars.length - 1];
   if (bar) {
     const total = toBytes(bar[3], bar[4]);
@@ -252,6 +254,43 @@ export function wingetStage(text) {
   if (/(starting package install|installing|extracting|uninstalling)/i.test(tail)) return 'installing';
   if (/(downloading|found \S+ \[)/i.test(tail)) return 'downloading';
   return '';
+}
+
+/**
+ * Live progress for the dashboard while a winget job runs. Tools, Docker and
+ * Ollama share this one shape, so the card has a single bar and one rule: the
+ * percentage is winget's own when it prints one, and null otherwise. Elapsed
+ * time and the stage still move, so a long job never looks stalled.
+ */
+export function createProgress({ key = '', name = '', action = 'installing' } = {}) {
+  const startedAt = new Date().toISOString();
+  const job = { key, name, action, stage: 'checking', percent: null, done: 0, total: 0, startedAt, updatedAt: startedAt };
+  const touch = () => { job.updatedAt = new Date().toISOString(); };
+  const setStage = (stage) => {
+    if (!stage || job.stage === stage) return;
+    job.stage = stage;
+    // The download bar is over by now, so a held percentage would read as stuck
+    // at whatever it last printed while Windows verifies or the probe re-reads
+    // the registry. Dropping it turns the bar indeterminate, which is the truth.
+    if (stage === 'elevated' || stage === 'verifying') {
+      job.percent = null;
+      job.done = 0;
+      job.total = 0;
+    }
+    touch();
+  };
+  const onChunk = (text) => {
+    const tail = String(text || '').slice(-400);
+    const bar = parseWingetProgress(tail);
+    if (bar) {
+      job.percent = bar.percent;
+      job.done = bar.done;
+      job.total = bar.total;
+    }
+    setStage(wingetStage(tail));
+    touch();
+  };
+  return { job, setStage, onChunk, setAction: (next) => { job.action = next; }, touch };
 }
 
 function lastLine(text, max = 400) {
@@ -421,8 +460,11 @@ export async function wingetUpgradeWithRetry(id, { verify, timeout = 30 * 60 * 1
 export function createDockerManager({ root, dataDir, log = () => {}, autostart = true } = {}) {
   const logFile = path.join(dataDir, 'docker.log');
   let job = null;
+  // Same shape as the tools manager's, so the card draws one bar for any winget
+  // job: Docker's install and update used to show only a static "installing…".
+  let progress = null;
   let cached = { at: 0, value: null };
-  const state = { phase: 'idle', message: '', error: null, updatedAt: '' };
+  const state = { phase: 'idle', message: '', error: null, updatedAt: '', since: '' };
 
   function appendLog(line) {
     try {
@@ -434,6 +476,9 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
   }
 
   function setPhase(phase, message = '', error = null) {
+    // The card times a launch from when the phase started, not from the last
+    // message, so "starting-container" shows a growing clock and not a freeze.
+    if (state.phase !== phase) state.since = new Date().toISOString();
     state.phase = phase;
     state.message = message;
     state.error = error;
@@ -491,6 +536,8 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
       message: state.message,
       error: state.error,
       updatedAt: state.updatedAt,
+      since: state.since,
+      progress: progress ? { ...progress } : null,
       busy: Boolean(job),
     };
   }
@@ -592,11 +639,18 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
       throw Object.assign(new Error('Automatic install is Windows-only. Install Docker with your package manager, then press Launch Docker.'), { status: 400 });
     }
     setPhase('installing', 'Installing Docker Desktop with winget…');
+    const tracker = createProgress({ key: 'docker', name: 'Docker', action: 'installing' });
+    progress = tracker.job;
     job = (async () => {
       try {
         const result = await wingetInstallWithRetry(WINGET_IDS.docker, {
           log,
-          verify: async () => Boolean(findDockerDesktop()) || Boolean(await findDockerCli()),
+          onChunk: tracker.onChunk,
+          onStage: tracker.setStage,
+          verify: async () => {
+            tracker.setStage('verifying');
+            return Boolean(findDockerDesktop()) || Boolean(await findDockerCli());
+          },
         });
         cached.at = 0;
         if (result.installed) {
@@ -610,6 +664,7 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
       }
     })().finally(() => {
       job = null;
+      progress = null;
       cached.at = 0;
     });
     return status({ fresh: true });
@@ -622,6 +677,8 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
       throw Object.assign(new Error('Automatic update is Windows-only. Update Docker Desktop from its own window.'), { status: 400 });
     }
     setPhase('updating', 'Checking Docker Desktop with winget…');
+    const tracker = createProgress({ key: 'docker', name: 'Docker', action: 'updating' });
+    progress = tracker.job;
     job = (async () => {
       try {
         const before = (await toolRegistry({ fresh: true }))[WINGET_IDS.docker] || {};
@@ -632,7 +689,10 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
         setPhase('updating', 'Updating Docker Desktop with winget…');
         const result = await wingetUpgradeWithRetry(WINGET_IDS.docker, {
           log,
+          onChunk: tracker.onChunk,
+          onStage: tracker.setStage,
           verify: async () => {
+            tracker.setStage('verifying');
             const now = ((await toolRegistry({ fresh: true }))[WINGET_IDS.docker] || {}).version || '';
             return Boolean(now) && now !== (before.version || '');
           },
@@ -649,6 +709,7 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
       }
     })().finally(() => {
       job = null;
+      progress = null;
       cached.at = 0;
     });
     return status({ fresh: true });
@@ -788,6 +849,9 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
   // install prints its own bar, and nothing else would show while it runs.
   let progress = null;
   let lastItems = null;
+  // What the last update did, so the card can say "0.40.20 → 0.40.21" instead of
+  // leaving a toast that disappears as the only record of the work.
+  let last = null;
 
   async function routerUp() {
     try {
@@ -843,10 +907,14 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
     // behind the very job the card is watching.
     const items = !fresh && installing && lastItems ? lastItems : await probe();
     if (!installing) lastItems = items;
-    return { winget, installing, progress: progress ? { ...progress } : null, items };
+    return { winget, installing, progress: progress ? { ...progress } : null, last: last ? { ...last } : null, items };
   }
 
   const item = async (key) => (await probe()).find((tool) => tool.key === key) || null;
+
+  function outcome({ key, name, from = '', to = '', detail = '', ok = true }) {
+    return { key, name, from, to, detail, ok, changed: Boolean(to) && to !== from, at: new Date().toISOString() };
+  }
 
   /**
    * Install a missing package, or update an installed one, then re-probe. An
@@ -863,46 +931,20 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
     }
     installing = key;
     // The card polls this while winget runs; without it an update looks stalled.
-    const startedAt = new Date().toISOString();
-    const job = {
-      key,
-      name: def.name,
-      action: 'installing',
-      stage: 'checking',
-      percent: null,
-      done: 0,
-      total: 0,
-      startedAt,
-      updatedAt: startedAt,
-    };
-    progress = job;
-    const setStage = (stage) => {
-      if (!stage || job.stage === stage) return;
-      job.stage = stage;
-      job.updatedAt = new Date().toISOString();
-    };
-    // winget's own bar is the only real percentage there is. An install that
-    // prints none keeps percent null, and the card shows an indeterminate bar
-    // rather than a made-up number.
-    const onChunk = (text) => {
-      const tail = String(text || '').slice(-400);
-      const bar = parseWingetProgress(tail);
-      if (bar) {
-        job.percent = bar.percent;
-        job.done = bar.done;
-        job.total = bar.total;
-      }
-      setStage(wingetStage(tail));
-      job.updatedAt = new Date().toISOString();
-    };
+    // Docker and Ollama use the same tracker, so every bar is one shape.
+    const tracker = createProgress({ key, name: def.name });
+    progress = tracker.job;
+    const { setStage, onChunk } = tracker;
+    let fromVersion = '';
     try {
       // The last probe is reused while winget runs: `winget list` in the middle
       // of an upgrade waits on the very job the card is watching.
       if (!lastItems) lastItems = await probe();
       const before = lastItems.find((tool) => tool.key === key) || null;
       const wasInstalled = Boolean(before?.installed);
-      job.action = wasInstalled ? 'updating' : 'installing';
+      tracker.setAction(wasInstalled ? 'updating' : 'installing');
       const previousVersion = String(before?.version || '');
+      fromVersion = previousVersion;
       const row = (await toolRegistry({ fresh: true }))[def.wingetId] || {};
       // Both caches are dropped before every re-probe: `winget list` and a CLI
       // version are exactly what the upgrade changed.
@@ -923,7 +965,9 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
         }
         log(`updating ${key} with ${def.command} ${def.selfUpdate.join(' ')} (${exe})`);
         setStage('installing');
-        const got = await runCommand(exe, def.selfUpdate, 10 * 60 * 1000);
+        // `codex update` prints its own download bar: streaming it is what keeps
+        // the stage and clock moving for the one tool winget does not track.
+        const got = await runStreaming(exe, def.selfUpdate, { timeout: 10 * 60 * 1000, onChunk });
         setStage('verifying');
         const after = await recheck();
         onChanged();
@@ -932,6 +976,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
           throw Object.assign(new Error(`${def.name} did not update: ${detail}.`), { status: 502 });
         }
         const updated = Boolean(after?.version) && after.version !== previousVersion;
+        last = outcome({ key, name: def.name, from: previousVersion, to: String(after?.version || ''), detail: lastLine(got.stdout) || 'already the latest version' });
         return {
           installed: true,
           updated,
@@ -946,6 +991,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       // An installed row with no available version is already the latest
       // build, and running winget would report that no-op as a failure.
       if (wasInstalled && row.version && !hasWingetUpdate(row)) {
+        last = outcome({ key, name: def.name, from: previousVersion, to: previousVersion, detail: 'already the latest version' });
         return { installed: true, updated: false, current: true, detail: 'already the latest version', tools: await status() };
       }
 
@@ -991,6 +1037,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
           { status: 502 },
         );
       }
+      last = outcome({ key, name: def.name, from: previousVersion, to: finalWinget || String(after.version || ''), detail: result.detail });
       return {
         installed: true,
         updated: wasInstalled && (beforeWinget ? finalWinget !== beforeWinget : Boolean(after.version) && after.version !== previousVersion),
@@ -998,6 +1045,11 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
         detail: result.detail,
         tools: await status({ fresh: true }),
       };
+    } catch (error) {
+      // A failed update is part of the same record: the card keeps saying why the
+      // version did not move after the toast is gone.
+      last = outcome({ key, name: def.name, from: fromVersion, to: '', detail: error.message, ok: false });
+      throw error;
     } finally {
       installing = '';
       progress = null;
