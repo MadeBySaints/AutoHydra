@@ -1496,7 +1496,9 @@ async function refreshRuntime() {
   }
   renderRuntime();
   clearTimeout(runtimePollTimer);
-  if (runtimeBusy()) runtimePollTimer = setTimeout(refreshRuntime, 2500);
+  // A bar with a percentage on it wants a tighter clock than a Docker boot does.
+  const moving = Boolean(runtimeData?.tools?.progress || runtimeData?.docker?.progress || runtimeData?.ollama?.progress);
+  if (runtimeBusy()) runtimePollTimer = setTimeout(refreshRuntime, moving ? 1500 : 2500);
 }
 
 function runtimeRow(name, dot, status, meta, buttons) {
