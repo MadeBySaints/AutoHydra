@@ -283,7 +283,7 @@
   <section class="card" style="margin-top:14px">
     <h2>Import from StarNet <span class="spacer"></span><span class="tiny muted">agent setup backup</span></h2>
     <div class="body">
-      <div class="hint">Paste a StarNet export (JSON or JSONL) or choose the file. AutoHydra reads the agent sections it finds and prefills the New agent form; nothing is saved until you press Save.</div>
+      <div class="hint">Paste a StarNet <strong>station backup</strong> (<code>starnet-station-*.json</code>) or an agent roster file, or choose it below. AutoHydra reads its agents and prefills the New agent form; nothing is saved until you press Save. StarNet leaves system prompts out of a station backup, so those agents arrive with their role only.</div>
       <textarea id="sn-json" rows="4" spellcheck="false" placeholder='{ "agents": [ { "name": "…", "instructions": "…" } ] }'></textarea>
       <div class="inline" style="margin-top:8px">
         <button id="sn-read">Read agents</button>
@@ -639,7 +639,10 @@ async function readStarNetBackup() {
   button.disabled = true;
   try {
     starNetImport = await api('/api/import/starnet', { method: 'POST', body: JSON.stringify({ backup: raw }) });
-    $('sn-note').textContent = `${starNetImport.count} agent${starNetImport.count === 1 ? '' : 's'} found — use one to open the New agent form.`;
+    const missing = (starNetImport.agents || []).filter((agent) => agent.missingPrompt).length;
+    $('sn-note').textContent = `${starNetImport.count} agent${starNetImport.count === 1 ? '' : 's'} found`
+      + (missing ? ` · ${missing} without a system prompt (StarNet exports the role only)` : '')
+      + ' — use one to open the New agent form.';
   } catch (error) {
     starNetImport = null;
     $('sn-note').textContent = error.message;
@@ -656,7 +659,7 @@ function renderStarNetImport() {
   list.innerHTML = rows.map((agent, index) => `
     <div class="cand">
       <span class="m">${esc(agent.name)}</span>
-      <span class="tiny muted">${esc(agent.model || 'no model')}</span>
+      <span class="tiny muted">${esc([agent.provider || '', agent.model || 'no model'].filter(Boolean).join(' · '))}${agent.missingPrompt ? ' · role only' : ''}</span>
       <span class="spacer"></span>
       <button class="ghost tiny" data-sn-use="${index}">use</button>
     </div>`).join('');
@@ -2174,7 +2177,7 @@ function renderAgentForm(id) {
       ? pendingImport
       : (state?.profiles || []).find((p) => p.id === modalProfile) || null;
   const a = (state?.agents || []).find((x) => x.id === id) || {
-    name: profile?.name || '', instructions: profile?.instructions || '', provider: defaultRoute, model: profile?.model || defaultModel,
+    name: profile?.name || '', instructions: profile?.instructions || '', provider: profile?.provider || defaultRoute, model: profile?.model || defaultModel,
     effort: profile?.effort || settings.defaultEffort || 'auto',
     scope: profile?.scope || 'workspace', workspaceId: (state?.workspaces || [])[0]?.id || '',
     contextTokens: profile?.contextTokens || 32768, maxSteps: profile?.maxSteps || 12,
@@ -2182,7 +2185,7 @@ function renderAgentForm(id) {
   };
   const profileNote = profile
     ? `<div class="hint" style="margin:0 0 10px">Prefilled from ${modalProfile === IMPORT_PROFILE_ID
-      ? 'a StarNet export (<strong>' + esc(profile.name) + '</strong>)'
+      ? 'a StarNet export (<strong>' + esc(profile.name) + '</strong>)' + (profile.missingPrompt ? ' — the backup kept its role only, so write the instructions before saving' : '')
       : 'the <strong>' + esc(profile.name) + '</strong> profile'}. Nothing is created until you press Save.</div>`
     : '';
   const wsOptions = (state?.workspaces || []).map((w) => `<option value="${esc(w.id)}" ${w.id === a.workspaceId ? 'selected' : ''}>${esc(w.name)}</option>`).join('');

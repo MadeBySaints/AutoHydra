@@ -144,10 +144,13 @@ created on boot: the dashboard lists them under **Agent profiles**, and **use** 
 the New agent form (name, instructions, scope, effort, context size, step budget). Nothing is
 written to `platform.json` until you press Save. Edit the file to add your own.
 
-The same tab has **Import from StarNet**: paste a StarNet export (JSON or JSONL) or choose the
-file, press **Read agents**, then **use** one to open the New agent form with its name, instructions
-and model. Only agent sections are read (`agents`, `crew`, `staff`, … keys); nothing is imported
-until you press Save, and AutoHydra never runs or connects to StarNet.
+The same tab has **Import from StarNet**: paste a StarNet **station backup**
+(`starnet-station-*.json`) or an agent roster file, or choose it, press **Read agents**, then **use**
+one to open the New agent form with its name, model and provider. A station backup carries only the
+roster — StarNet keeps the system prompts out of it — so those agents arrive with their role as the
+instructions and are marked **role only**; write the rest before saving. An agent roster file does
+carry the full prompts. Nothing is imported until you press Save, and AutoHydra never runs or
+connects to StarNet.
 
 ### Workspace chat
 
@@ -395,7 +398,12 @@ for saved keys before it reaches the run log.
 
 Data lives in `platform/data/` (gitignored): `platform.json`, `secrets.json`,
 `connections.enc` (encrypted connector credentials), `ollama.log` (server output after a
-restart), and `runs/` for screenshots. Default workspaces live in `autohydra-vm/workspaces/` (also gitignored).
+restart), and `runs/` for screenshots and delivered files. Default workspaces live in
+`autohydra-vm/workspaces/` (also gitignored).
+
+Run files are cleaned up for you: on boot and hourly the platform deletes `runs/<id>/` folders for
+runs that fell out of the 50-run history, plus any screenshot or delivered file the run no longer
+lists. Files younger than ten minutes are left alone, so an active run is never disturbed.
 
 Offline tests (fake VM, fake local model, fake Claude — no spend):
 
