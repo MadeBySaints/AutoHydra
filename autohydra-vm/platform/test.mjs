@@ -18,7 +18,7 @@ import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
-import { WINGET_IDS, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, resolveUpdate, upgradeLanded, wingetInstallArgs, wingetUpgradeArgs } from './runtime.mjs';
+import { WINGET_IDS, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -185,6 +185,29 @@ test('platform: an update is offered only when a newer build is known', () => {
   // Nothing can say (no winget, no source row): neither a button nor "current".
   assert.deepEqual(resolveUpdate({ row: {}, installedVersion: '1.0.0' }),
     { available: false, latest: '', known: false });
+});
+
+test('platform: a winget install reports the progress it prints', async () => {
+  // winget redraws one bar with carriage returns; the last pair is where it is.
+  const parsed = parseWingetProgress('  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒\r  512 MB / 1.24 GB\r');
+  assert.ok(parsed, 'a download bar is read');
+  assert.equal(parsed.percent, 40, `percent ${parsed.percent}`);
+  assert.equal(parsed.total, 1.24 * GB);
+  // Output that is not a bar must never become a made-up percentage.
+  assert.equal(parseWingetProgress('Successfully installed'), null);
+  assert.equal(wingetStage('Downloading https://example.test/OllamaSetup.exe'), 'downloading');
+  assert.equal(wingetStage('Starting package install...'), 'installing');
+  assert.equal(wingetStage('Successfully verified installer hash'), 'verifying');
+
+  // The card needs the chunks while the command runs, not after it ends.
+  const chunks = [];
+  const got = await runStreaming(process.execPath, ['-e', "process.stdout.write('  1.0 MB / 2.0 MB')"], {
+    timeout: 20000,
+    onChunk: (text) => chunks.push(text),
+  });
+  assert.equal(got.code, 0, got.stderr);
+  assert.match(chunks.join(''), /2\.0 MB/, 'output arrived while the command ran');
+  assert.equal(parseWingetProgress(chunks.join('')).percent, 50);
 });
 
 test('platform: boot sweeps run files no run references', async (t) => {
@@ -811,6 +834,7 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
   assert.equal(typeof runtime.json.ollama.running, 'boolean');
   assert.deepEqual(runtime.json.tools?.items?.map((item) => item.key).sort(), ['claude', 'codex', 'freellmapi', 'ollama'],
     'runtime lists the installable tools');
+  assert.equal(runtime.json.tools.progress, null, 'no install is running, so there is no progress');
 
   const workspace = await fetchJson(`${base}/api/workspaces`, {
     method: 'POST',

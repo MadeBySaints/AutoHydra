@@ -175,6 +175,85 @@ export function runCommand(file, args, timeout = 30000) {
   });
 }
 
+/**
+ * Run a command and read its output as it arrives. A winget install can take
+ * minutes and prints its own bar, so the caller gets the chunks while the tool
+ * is still running. The result has the same shape as runCommand.
+ */
+export function runStreaming(file, args, { timeout = 30 * 60 * 1000, onChunk = () => {} } = {}) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let timer = null;
+    const child = spawn(file, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const finish = (code, fallback = '') => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve({ code, stdout, stderr: stderr || fallback });
+    };
+    timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        /* already gone */
+      }
+    }, timeout);
+    const read = (which) => (chunk) => {
+      const text = String(chunk);
+      if (which === 'stdout') {
+        if (stdout.length < 1024 * 1024) stdout += text;
+      } else if (stderr.length < 1024 * 1024) {
+        stderr += text;
+      }
+      try {
+        onChunk(text, which);
+      } catch {
+        /* a progress callback must never break the job */
+      }
+    };
+    child.stdout.on('data', read('stdout'));
+    child.stderr.on('data', read('stderr'));
+    child.on('error', (error) => finish(1, error.message));
+    child.on('close', (code) => finish(typeof code === 'number' ? code : 1));
+  });
+}
+
+const BYTE_UNITS = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3 };
+const toBytes = (value, unit) => Number(value) * (BYTE_UNITS[String(unit).toLowerCase()] || 1);
+
+/**
+ * The percentage and byte counts from winget's download bar, e.g.
+ * `  512 MB / 1.24 GB`. winget redraws one line, so the last pair in the chunk
+ * is the current position. Returns null for output that is not a bar: a made-up
+ * percentage would be worse than none, and the card then shows an indeterminate
+ * bar instead.
+ */
+export function parseWingetProgress(text) {
+  const source = String(text || '');
+  const bars = [...source.matchAll(/([\d.]+)\s*(B|KB|MB|GB)\s*\/\s*([\d.]+)\s*(B|KB|MB|GB)/gi)];
+  const bar = bars[bars.length - 1];
+  if (bar) {
+    const total = toBytes(bar[3], bar[4]);
+    const done = toBytes(bar[1], bar[2]);
+    if (total > 0 && done >= 0) {
+      return { percent: Math.max(0, Math.min(100, Math.round((done / total) * 100))), done, total };
+    }
+  }
+  const percent = [...source.matchAll(/(\d{1,3})\s*%/g)].pop();
+  return percent ? { percent: Math.min(100, Number(percent[1])), done: 0, total: 0 } : null;
+}
+
+/** Which part of a winget run this output belongs to, or '' when it says nothing. */
+export function wingetStage(text) {
+  const tail = String(text || '').slice(-400);
+  if (/(verifying|verified .*hash|hash mismatch)/i.test(tail)) return 'verifying';
+  if (/(starting package install|installing|extracting|uninstalling)/i.test(tail)) return 'installing';
+  if (/(downloading|found \S+ \[)/i.test(tail)) return 'downloading';
+  return '';
+}
+
 function lastLine(text, max = 400) {
   const lines = String(text || '')
     .split(/\r?\n/)
@@ -198,7 +277,7 @@ export function elevatedWingetScript(winget, id, argv = wingetInstallArgs(id)) {
  * winget without elevation. Never throws on a failed install: callers verify
  * the real post-install state, because winget's exit code is not that state.
  */
-export async function wingetInstall(id, { timeout = 30 * 60 * 1000, log = () => {} } = {}) {
+export async function wingetInstall(id, { timeout = 30 * 60 * 1000, log = () => {}, onChunk = null } = {}) {
   const winget = await findWinget();
   if (!winget) {
     throw Object.assign(
@@ -207,7 +286,9 @@ export async function wingetInstall(id, { timeout = 30 * 60 * 1000, log = () => 
     );
   }
   log(`winget install ${id}`);
-  const got = await runCommand(winget, wingetInstallArgs(id), timeout);
+  const got = onChunk
+    ? await runStreaming(winget, wingetInstallArgs(id), { timeout, onChunk })
+    : await runCommand(winget, wingetInstallArgs(id), timeout);
   return { code: got.code, detail: lastLine(got.stderr || got.stdout), elevated: false };
 }
 
@@ -225,7 +306,7 @@ export async function wingetInstallElevated(id, { timeout = 30 * 60 * 1000, log 
 }
 
 /** Refresh an installed package with winget. Never throws on a failed upgrade. */
-export async function wingetUpgrade(id, { timeout = 30 * 60 * 1000, log = () => {} } = {}) {
+export async function wingetUpgrade(id, { timeout = 30 * 60 * 1000, log = () => {}, onChunk = null } = {}) {
   const winget = await findWinget();
   if (!winget) {
     throw Object.assign(
@@ -234,7 +315,9 @@ export async function wingetUpgrade(id, { timeout = 30 * 60 * 1000, log = () => 
     );
   }
   log(`winget upgrade ${id}`);
-  const got = await runCommand(winget, wingetUpgradeArgs(id), timeout);
+  const got = onChunk
+    ? await runStreaming(winget, wingetUpgradeArgs(id), { timeout, onChunk })
+    : await runCommand(winget, wingetUpgradeArgs(id), timeout);
   return { code: got.code, detail: lastLine(got.stderr || got.stdout), elevated: false };
 }
 
@@ -264,13 +347,14 @@ function describeAttempt(result) {
  * report failure after installing (or success without it), so the answer is the
  * probe, never the exit code.
  */
-export async function wingetInstallWithRetry(id, { verify, timeout = 30 * 60 * 1000, log = () => {} } = {}) {
+export async function wingetInstallWithRetry(id, { verify, timeout = 30 * 60 * 1000, log = () => {}, onChunk = null, onStage = () => {} } = {}) {
   const attempts = [];
-  const first = await wingetInstall(id, { timeout, log });
+  const first = await wingetInstall(id, { timeout, log, onChunk });
   attempts.push(first);
   if (await verify()) return { installed: true, attempts, detail: '' };
 
   log(`winget ${id} left nothing installed (exit ${first.code}); retrying elevated`);
+  onStage('elevated');
   const second = await wingetInstallElevated(id, { timeout, log });
   attempts.push(second);
   if (await verify()) return { installed: true, attempts, detail: '' };
@@ -319,13 +403,14 @@ export function resolveUpdate({ row = {}, installedVersion = '', sourceLatest = 
  * Upgrade, then ask `verify()` whether the new version is really there; retry
  * once elevated. Same rule as installs: the probe answers, not the exit code.
  */
-export async function wingetUpgradeWithRetry(id, { verify, timeout = 30 * 60 * 1000, log = () => {} } = {}) {
+export async function wingetUpgradeWithRetry(id, { verify, timeout = 30 * 60 * 1000, log = () => {}, onChunk = null, onStage = () => {} } = {}) {
   const attempts = [];
-  const first = await wingetUpgrade(id, { timeout, log });
+  const first = await wingetUpgrade(id, { timeout, log, onChunk });
   attempts.push(first);
   if (await verify()) return { installed: true, attempts, detail: '' };
 
   log(`winget upgrade ${id} did not land (exit ${first.code}); retrying elevated`);
+  onStage('elevated');
   const second = await wingetUpgradeElevated(id, { timeout, log });
   attempts.push(second);
   if (await verify()) return { installed: true, attempts, detail: '' };
@@ -699,6 +784,10 @@ const TOOL_DEFS = [
  */
 export function createToolsManager({ log = () => {}, ollamaInfo = null, onChanged = () => {} } = {}) {
   let installing = '';
+  // Live progress for the dashboard, cleared the moment the job ends. A winget
+  // install prints its own bar, and nothing else would show while it runs.
+  let progress = null;
+  let lastItems = null;
 
   async function routerUp() {
     try {
@@ -748,8 +837,13 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
     }));
   }
 
-  async function status() {
-    return { winget: Boolean(await findWinget()), installing, items: await probe() };
+  async function status({ fresh = false } = {}) {
+    const winget = Boolean(await findWinget());
+    // Reuse the last probe while an install runs: `winget list` would queue
+    // behind the very job the card is watching.
+    const items = !fresh && installing && lastItems ? lastItems : await probe();
+    if (!installing) lastItems = items;
+    return { winget, installing, progress: progress ? { ...progress } : null, items };
   }
 
   const item = async (key) => (await probe()).find((tool) => tool.key === key) || null;
@@ -768,9 +862,46 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       throw Object.assign(new Error('Automatic install and update are Windows-only.'), { status: 400 });
     }
     installing = key;
+    // The card polls this while winget runs; without it an update looks stalled.
+    const startedAt = new Date().toISOString();
+    const job = {
+      key,
+      name: def.name,
+      action: 'installing',
+      stage: 'checking',
+      percent: null,
+      done: 0,
+      total: 0,
+      startedAt,
+      updatedAt: startedAt,
+    };
+    progress = job;
+    const setStage = (stage) => {
+      if (!stage || job.stage === stage) return;
+      job.stage = stage;
+      job.updatedAt = new Date().toISOString();
+    };
+    // winget's own bar is the only real percentage there is. An install that
+    // prints none keeps percent null, and the card shows an indeterminate bar
+    // rather than a made-up number.
+    const onChunk = (text) => {
+      const tail = String(text || '').slice(-400);
+      const bar = parseWingetProgress(tail);
+      if (bar) {
+        job.percent = bar.percent;
+        job.done = bar.done;
+        job.total = bar.total;
+      }
+      setStage(wingetStage(tail));
+      job.updatedAt = new Date().toISOString();
+    };
     try {
-      const before = await item(key);
+      // The last probe is reused while winget runs: `winget list` in the middle
+      // of an upgrade waits on the very job the card is watching.
+      if (!lastItems) lastItems = await probe();
+      const before = lastItems.find((tool) => tool.key === key) || null;
       const wasInstalled = Boolean(before?.installed);
+      job.action = wasInstalled ? 'updating' : 'installing';
       const previousVersion = String(before?.version || '');
       const row = (await toolRegistry({ fresh: true }))[def.wingetId] || {};
       // Both caches are dropped before every re-probe: `winget list` and a CLI
@@ -791,7 +922,9 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
           throw Object.assign(new Error(`${def.name} is not on PATH. Install it again from its own site, then press Update.`), { status: 400 });
         }
         log(`updating ${key} with ${def.command} ${def.selfUpdate.join(' ')} (${exe})`);
+        setStage('installing');
         const got = await runCommand(exe, def.selfUpdate, 10 * 60 * 1000);
+        setStage('verifying');
         const after = await recheck();
         onChanged();
         if (got.code !== 0) {
@@ -806,7 +939,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
           current: !updated && Boolean(after?.version),
           version: String(after?.version || ''),
           detail: lastLine(got.stdout) || 'already the latest version',
-          tools: await status(),
+          tools: await status({ fresh: true }),
         };
       }
 
@@ -829,14 +962,17 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       // reporting its old build until it restarts (Ollama does).
       const beforeWinget = row.version || '';
       const verify = async () => {
+        setStage('verifying');
         const now = await registryVersion();
         if (!now) return false;
         return beforeWinget ? now !== beforeWinget : true;
       };
       log(`${wasInstalled ? 'updating' : 'installing'} ${key} with winget (${def.wingetId})`);
+      setStage('downloading');
       const result = wasInstalled
-        ? await wingetUpgradeWithRetry(def.wingetId, { log, verify })
-        : await wingetInstallWithRetry(def.wingetId, { log, verify });
+        ? await wingetUpgradeWithRetry(def.wingetId, { log, verify, onChunk, onStage: setStage })
+        : await wingetInstallWithRetry(def.wingetId, { log, verify, onChunk, onStage: setStage });
+      setStage('verifying');
       const after = await recheck();
       onChanged();
       if (!after?.installed) {
@@ -860,10 +996,11 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
         updated: wasInstalled && (beforeWinget ? finalWinget !== beforeWinget : Boolean(after.version) && after.version !== previousVersion),
         version: finalWinget || String(after.version || ''),
         detail: result.detail,
-        tools: await status(),
+        tools: await status({ fresh: true }),
       };
     } finally {
       installing = '';
+      progress = null;
     }
   }
 
