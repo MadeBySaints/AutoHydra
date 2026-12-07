@@ -502,6 +502,7 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
   });
 
   let modelCalls = 0;
+  const modelPrompts = [];
   const modelServer = await listen(async (req, res) => {
     const pathName = new URL(req.url, 'http://127.0.0.1').pathname;
     if (req.method !== 'POST') {
@@ -516,6 +517,7 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
     const raw = await body(req);
     const json = JSON.parse(raw);
     modelCalls++;
+    modelPrompts.push(String((json.messages && json.messages[0] && json.messages[0].content) || ''));
     const seenTool = (json.messages || []).some((m) => m.role === 'tool');
     if (!seenTool) {
       res.end(JSON.stringify({
@@ -701,6 +703,75 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
     body: JSON.stringify({ message: 'hi' }),
   });
   assert.equal(missingChat.status, 404, 'chat for an unknown agent is a 404');
+
+  // Learning: four ratings; puke asks one question and any answer comes back as
+  // a plan, never as work.
+  const starred = await fetchJson(base + '/api/agents/' + chatAgentId + '/feedback', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ rating: 'star', target: 'chat' }),
+  });
+  assert.equal(starred.status, 200, JSON.stringify(starred.json));
+  assert.equal(starred.json.learning.ratings.star, 1, 'ratings are counted');
+  assert.equal(starred.json.learning.last.rating, 'star', 'the last rating is kept for the UI');
+
+  const unknownRating = await fetchJson(base + '/api/agents/' + chatAgentId + '/feedback', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ rating: 'meh' }),
+  });
+  assert.equal(unknownRating.status, 400, 'only the four levels are accepted');
+
+  const puked = await fetchJson(base + '/api/agents/' + chatAgentId + '/feedback', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ rating: 'puke', target: 'chat' }),
+  });
+  assert.equal(puked.status, 200, JSON.stringify(puked.json));
+  assert.equal(puked.json.learning.ratings.puke, 1);
+  assert.ok(puked.json.reflection, 'puke asks the user a question');
+  assert.ok(puked.json.reflection.question.length > 0);
+  assert.ok(puked.json.reflection.options.length >= 2, 'prefilled answers are offered');
+
+  const noReason = await fetchJson(base + '/api/agents/' + chatAgentId + '/feedback/answer', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ answer: '   ' }),
+  });
+  assert.equal(noReason.status, 400, 'an empty reason is rejected');
+
+  const answered = await fetchJson(base + '/api/agents/' + chatAgentId + '/feedback/answer', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ answer: 'It claimed success without checking the output.' }),
+  });
+  assert.equal(answered.status, 200, JSON.stringify(answered.json));
+  assert.equal(answered.json.learning.pending, null, 'the follow-up is settled');
+  assert.equal(answered.json.learning.lessons.length, 1);
+  assert.equal(answered.json.learning.lessons[0].answer, 'It claimed success without checking the output.');
+  assert.ok(answered.json.learning.lessons[0].plan.length > 0, 'every answer produces a plan');
+
+  const afterAnswer = await fetchJson(base + '/api/state');
+  const learnedAgent = (afterAnswer.json.agents || []).find((agent) => agent.id === chatAgentId);
+  assert.equal(learnedAgent.learning.lessons.length, 1, 'the lesson is persisted');
+
+  const learningTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'learning test', goal: 'Say hi.', agentId: chatAgentId }),
+  });
+  assert.equal(learningTask.status, 201, JSON.stringify(learningTask.json));
+  const learningRun = await fetchJson(`${base}/api/tasks/${learningTask.json.task.id}/run`, { method: 'POST' });
+  assert.equal(learningRun.status, 202, JSON.stringify(learningRun.json));
+  await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${learningRun.json.run_id}`);
+    return got.json.run && got.json.run.status !== 'running' ? got.json.run : null;
+  }, 15000, 'learning run');
+  assert.ok(
+    modelPrompts.some((prompt) => /Feedback from the user on earlier work/.test(prompt)
+      && prompt.includes('It claimed success without checking the output.')),
+    'the lesson is in the next run prompt',
+  );
 
   // Codex detection (the CLI is installed on this machine).
   const providers = await fetchJson(`${base}/api/providers`);

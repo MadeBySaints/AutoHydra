@@ -64,6 +64,14 @@ const LEASH_MAX_TOKENS = 500000000;
 const SESSION_ENTRIES = 6;
 const SESSION_MAX_CHARS = 4000;
 const SESSION_NOTE_MAX = 600;
+// Learning: the owner's verdict on finished work, and what they said a bad one
+// should have been instead. Lessons ride in the next run's prompt.
+const RATINGS = ['star', 'up', 'down', 'puke'];
+const LESSON_ENTRIES = 10;
+const LESSON_TEXT_MAX = 600;
+const LESSON_PLAN_MAX = 1200;
+const LEARNING_MAX_CHARS = 3000;
+const FEEDBACK_ANSWER_MAX = 2000;
 
 const store = createStore(DATA);
 // store.mjs has already copied an unreadable file aside; this is what the log and the
@@ -129,6 +137,7 @@ for (const agent of store.data.agents) {
     runs: Math.max(0, Number(session.runs) || 0),
     updatedAt: String(session.updatedAt || ''),
   };
+  agent.learning = normalizeLearning(agent.learning);
 }
 store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
@@ -320,6 +329,7 @@ function chatFor(agentId) {
 
 function chatSystemPrompt(agent) {
   const workspace = agent.workspaceId ? workspaceById(agent.workspaceId) : null;
+  const feedback = learningText(agent);
   return [
     'You are chatting with the user inside AutoHydra. This is a conversation, not a run: no tools are attached and nothing on their computer changes because of what you say here.',
     'Agent name: ' + agent.name,
@@ -327,6 +337,7 @@ function chatSystemPrompt(agent) {
       ? 'workspace ' + (workspace ? workspace.name : '(missing)')
       : 'this machine') + '.',
     agent.instructions ? 'Your standing instructions:\n' + agent.instructions : '',
+    feedback ? 'Feedback from the user on earlier work (apply it):\n' + feedback : '',
     'Answer in plain text. Be concrete, and keep it short unless the user asks for depth.',
   ].filter(Boolean).join('\n\n');
 }
@@ -706,6 +717,164 @@ function updateAgentSession(run) {
   };
 }
 
+/* -------------------------------- learning ------------------------------ */
+
+// What an agent learned from the owner's verdict on its work. The four ratings
+// are only counted; a puke rating asks one follow-up question, and the answer
+// becomes a lesson plus a plan the owner can start — never an automatic change.
+function normalizeLearning(input) {
+  const learning = input && typeof input === 'object' ? input : {};
+  const ratings = learning.ratings && typeof learning.ratings === 'object' ? learning.ratings : {};
+  const pending = learning.pending && typeof learning.pending === 'object' ? learning.pending : null;
+  return {
+    ratings: Object.fromEntries(RATINGS.map((rating) => [rating, Math.max(0, Number(ratings[rating]) || 0)])),
+    lessons: (Array.isArray(learning.lessons) ? learning.lessons : [])
+      .slice(-LESSON_ENTRIES)
+      .map((entry) => ({
+        at: String(entry?.at || ''),
+        rating: RATINGS.includes(entry?.rating) ? entry.rating : 'puke',
+        target: String(entry?.target || ''),
+        goal: String(entry?.goal || '').slice(0, 160),
+        answer: String(entry?.answer || '').slice(0, LESSON_TEXT_MAX),
+        plan: String(entry?.plan || '').slice(0, LESSON_PLAN_MAX),
+      })),
+    last: learning.last && RATINGS.includes(learning.last.rating)
+      ? { rating: learning.last.rating, target: String(learning.last.target || ''), at: String(learning.last.at || '') }
+      : null,
+    pending: pending && pending.question
+      ? {
+        id: String(pending.id || ''),
+        question: String(pending.question).slice(0, 300),
+        options: (Array.isArray(pending.options) ? pending.options : []).map(String).slice(0, 4),
+        target: String(pending.target || ''),
+        goal: String(pending.goal || '').slice(0, 160),
+        at: String(pending.at || ''),
+      }
+      : null,
+    updatedAt: String(learning.updatedAt || ''),
+  };
+}
+
+function agentLearning(agent) {
+  if (!agent) return normalizeLearning(null);
+  agent.learning = normalizeLearning(agent.learning);
+  return agent.learning;
+}
+
+/** The lessons in the form a prompt reads them; empty when the agent is still unrated. */
+function learningText(agent) {
+  const lessons = Array.isArray(agent?.learning?.lessons) ? agent.learning.lessons : [];
+  if (!lessons.length) return '';
+  const lines = lessons.map((lesson) => {
+    const goal = String(lesson.goal || 'earlier work').replace(/\s+/g, ' ').trim().slice(0, 120);
+    const said = String(lesson.answer || '').replace(/\s+/g, ' ').trim();
+    const plan = String(lesson.plan || '').replace(/\s+/g, ' ').trim();
+    return `- ${goal}: the user said "${said}"${plan ? `. What they want instead: ${plan}` : ''}`;
+  });
+  return lines.join('\n').slice(-LEARNING_MAX_CHARS);
+}
+
+/** The goal and the work a rating points at: a finished run, or the current chat. */
+function feedbackWork(agent, target) {
+  const runMatch = /^run:(.+)$/.exec(String(target || ''));
+  if (runMatch) {
+    const run = runById(runMatch[1]);
+    if (run && run.agentId === agent.id) {
+      const tools = [...new Set(run.steps
+        .filter((step) => step.type === 'tool' && step.tool)
+        .map((step) => step.tool))].slice(0, 8);
+      return {
+        goal: String(run.goal || '').replace(/\s+/g, ' ').trim().slice(0, 400),
+        summary: [run.output || run.error || '', tools.length ? 'tools used: ' + tools.join(', ') : '']
+          .filter(Boolean).join('\n\n').slice(0, 2000),
+      };
+    }
+  }
+  const chat = (store.data.chats || []).find((entry) => entry.agentId === agent.id);
+  const messages = Array.isArray(chat?.messages) ? chat.messages.slice(-6) : [];
+  const asks = [...messages].reverse().find((entry) => entry.role === 'user');
+  return {
+    goal: String(asks?.content || '').replace(/\s+/g, ' ').trim().slice(0, 400),
+    summary: messages.map((entry) => `${entry.role === 'user' ? 'user' : 'agent'}: ${entry.content}`)
+      .join('\n\n').slice(-2000),
+  };
+}
+
+function reflectionFallback(goal) {
+  const what = String(goal || 'the work').replace(/\s+/g, ' ').trim().slice(0, 120);
+  return {
+    question: `"${what}" missed. What would have made it right?`,
+    options: [
+      'The result was wrong — I expected something different.',
+      'It did too much, or changed things without asking me first.',
+      'It was sloppy: wrong details, or it never finished.',
+      'It took too long and burned too many tokens.',
+    ],
+  };
+}
+
+/** Models answer with JSON most of the time; anything else falls back to the list above. */
+function parseReflection(text, goal) {
+  const fallback = reflectionFallback(goal);
+  const raw = String(text || '');
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) return fallback;
+  try {
+    const json = JSON.parse(raw.slice(start, end + 1));
+    const question = String(json.question || '').trim().slice(0, 300);
+    const options = (Array.isArray(json.options) ? json.options : [])
+      .map((option) => String(option).trim().slice(0, 200))
+      .filter(Boolean)
+      .slice(0, 4);
+    if (!question || options.length < 2) return fallback;
+    return { question, options };
+  } catch {
+    return fallback;
+  }
+}
+
+const REFLECTION_SYSTEM = [
+  'An agent you run did work the user rated as terrible. You are asking them what would have made it right.',
+  'Reply with JSON only — no prose, no markdown: {"question":"...","options":["...","...","..."]}',
+  'Ask one short question about the outcome they expected, and offer three or four concrete answers they can pick, each under 90 characters and specific to this work.',
+  'Do not apologise at length, do not write a plan yet, and never claim anything has been changed.',
+].join('\n\n');
+
+const PLAN_SYSTEM = [
+  'You turn the user\'s feedback on a bad result into a short plan for the same agent.',
+  'You cannot act: no tools are attached and nothing you write is executed.',
+  'Reply in plain text: at most six numbered steps that would fix what the user asked for.',
+  'Do not start the work, do not claim anything is done, and do not ask for another rating.',
+].join('\n\n');
+
+function reflectionPrompt(work) {
+  return [
+    'Goal: ' + (work.goal || '(unknown)'),
+    work.summary ? 'What the agent did:\n' + work.summary : '',
+    'Write the question and its prefilled answers now.',
+  ].filter(Boolean).join('\n\n');
+}
+
+function planPrompt(pending, answer) {
+  return [
+    'Goal: ' + (pending.goal || '(the work just rated)'),
+    'What went wrong, in the user\'s words: ' + answer,
+    'Write the new plan.',
+  ].join('\n\n');
+}
+
+/** Used when the model cannot write a plan: still a plan, still not executed. */
+function fallbackPlan(pending, answer) {
+  return [
+    'Plan (not started):',
+    '1. Restate the goal: ' + (pending.goal || 'the work just rated'),
+    '2. Correct what the user named: ' + answer,
+    '3. Check the result against that correction before reporting back.',
+    'Nothing has been run or changed — say when to start.',
+  ].join('\n');
+}
+
 function resolveConfig(task) {
   const agent = task.agentId ? agentById(task.agentId) : null;
   if (task.agentId && !agent) {
@@ -739,6 +908,7 @@ function resolveConfig(task) {
     instructions: agent?.instructions || '',
     memory: agent?.memory || '',
     session: sessionText(agent),
+    learning: learningText(agent),
     dailyTokens: Number(agent?.dailyTokens) || 0,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     contextTokens: agent?.contextTokens || 32768,
@@ -1343,6 +1513,7 @@ function launchRun(run, task, cfg) {
           instructions: cfg.instructions,
           memory: cfg.memory,
           session: cfg.session,
+          learning: cfg.learning,
           effort: cfg.effort,
           contextTokens: cfg.contextTokens,
           extraTools: runtime.defs,
@@ -2227,6 +2398,86 @@ async function handle(req, res) {
     }
 
     return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+  }
+
+  /* -------------------------------- learning ------------------------------- */
+
+  // A rating is the owner's verdict on finished work. Only puke asks a follow-up:
+  // the agent's own model writes the question and its prefilled answers.
+  const feedbackMatch = pathname.match(/^\/api\/agents\/([^/]+)\/feedback$/);
+  if (feedbackMatch) {
+    const agent = agentById(feedbackMatch[1]);
+    if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+    const body = await readJson(req);
+    const rating = String(body.rating || '').trim();
+    if (!RATINGS.includes(rating)) {
+      return sendJson(res, 400, { ok: false, error: '`rating` must be star, up, down or puke.' });
+    }
+    const learning = agentLearning(agent);
+    const target = String(body.target || '').slice(0, 120);
+    learning.ratings[rating] += 1;
+    learning.last = { rating, target, at: now() };
+    learning.updatedAt = now();
+    store.save();
+    if (rating !== 'puke') return sendJson(res, 200, { ok: true, agent, learning });
+
+    const work = feedbackWork(agent, target);
+    let reflection = reflectionFallback(work.goal);
+    try {
+      const reply = await chatCompletion(agent, [{ role: 'user', content: reflectionPrompt(work) }], REFLECTION_SYSTEM);
+      reflection = parseReflection(reply.text, work.goal);
+    } catch {
+      // A model that cannot answer still leaves the owner a usable question.
+    }
+    learning.pending = {
+      id: newId('fb'),
+      question: reflection.question,
+      options: reflection.options,
+      target,
+      goal: String(work.goal || '').slice(0, 160),
+      at: now(),
+    };
+    store.save();
+    return sendJson(res, 200, { ok: true, agent, learning, reflection: learning.pending });
+  }
+
+  // The owner's answer always produces a plan; nothing is started by it.
+  const feedbackAnswerMatch = pathname.match(/^\/api\/agents\/([^/]+)\/feedback\/answer$/);
+  if (feedbackAnswerMatch) {
+    const agent = agentById(feedbackAnswerMatch[1]);
+    if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+    const body = await readJson(req);
+    const answer = String(body.answer || '').trim();
+    if (!answer) return sendJson(res, 400, { ok: false, error: 'Pick an answer or describe what went wrong.' });
+    if (answer.length > FEEDBACK_ANSWER_MAX) {
+      return sendJson(res, 400, { ok: false, error: 'Answers are limited to ' + FEEDBACK_ANSWER_MAX + ' characters.' });
+    }
+    const learning = agentLearning(agent);
+    const pending = learning.pending || { target: '', goal: '' };
+    const lesson = {
+      at: now(),
+      rating: 'puke',
+      target: pending.target || '',
+      goal: pending.goal || '',
+      answer: answer.slice(0, LESSON_TEXT_MAX),
+      plan: '',
+    };
+    try {
+      const reply = await chatCompletion(agent, [{ role: 'user', content: planPrompt(pending, answer) }], PLAN_SYSTEM);
+      const plan = String(reply.text || '').trim();
+      if (plan) lesson.plan = plan.slice(0, LESSON_PLAN_MAX);
+    } catch {
+      // The template below still gives the owner a plan.
+    }
+    if (!lesson.plan) lesson.plan = fallbackPlan(pending, answer);
+    learning.lessons = [...learning.lessons, lesson].slice(-LESSON_ENTRIES);
+    learning.pending = null;
+    learning.last = { rating: 'puke', target: lesson.target, at: lesson.at };
+    learning.updatedAt = now();
+    store.save();
+    return sendJson(res, 200, { ok: true, agent, learning, lesson });
   }
 
   /* --------------------------- workspace group chat -------------------------- */
