@@ -12,3 +12,6 @@ AutoHydra.lnk
 asar-list.txt
 
 .freebuff/
+
+# Personal MCP registration (absolute path); copy mcp.example.json and edit it
+.agents/mcp.json

@@ -133,6 +133,12 @@ for (const agent of store.data.agents) {
 store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
 store.data.connections = Array.isArray(store.data.connections) ? store.data.connections : [];
+// The first-run guide is a setting, not UI memory: once the user finishes or skips it,
+// `done` keeps it from opening again on the next launch.
+store.data.settings.onboarding = {
+  done: Boolean(store.data.settings.onboarding && store.data.settings.onboarding.done),
+};
+
 store.data.settings.telegram = {
   enabled: Boolean(store.data.settings.telegram && store.data.settings.telegram.enabled),
   chatIds: Array.isArray(store.data.settings.telegram?.chatIds)
@@ -1665,6 +1671,12 @@ async function handle(req, res) {
   if (req.method === 'PATCH' && pathname === '/api/settings') {
     const body = await readJson(req);
     if (body.serializeRuns !== undefined) store.data.settings.serializeRuns = Boolean(body.serializeRuns);
+
+    if (body.onboarding !== undefined) {
+      const done = body.onboarding && body.onboarding.done;
+      if (typeof done !== 'boolean') return sendJson(res, 400, { ok: false, error: 'onboarding.done must be true or false.' });
+      store.data.settings.onboarding = { done };
+    }
 
     if (body.defaultRoute !== undefined || body.defaultModel !== undefined || body.defaultEffort !== undefined) {
       const current = store.data.settings;

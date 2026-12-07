@@ -3,7 +3,7 @@
     "autohydra-vm": {
       "command": "node",
       "args": [
-        "C:/Users/hunsi/Desktop/AutoHydra/autohydra-vm/mcp/server.mjs"
+        "C:/path/to/AutoHydra/autohydra-vm/mcp/server.mjs"
       ]
     }
   }

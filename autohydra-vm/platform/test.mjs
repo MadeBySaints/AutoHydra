@@ -1192,6 +1192,23 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
   });
   assert.equal(settingsBack.json.settings.serializeRuns, true);
 
+  // The first-run guide is persisted: finishing it keeps it from reopening, and
+  // the flag is validated rather than coerced.
+  assert.equal(settingsBack.json.settings.onboarding.done, false);
+  const guideDone = await fetchJson(`${base}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ onboarding: { done: true } }),
+  });
+  assert.equal(guideDone.status, 200, JSON.stringify(guideDone.json));
+  assert.equal(guideDone.json.settings.onboarding.done, true);
+  const badGuide = await fetchJson(`${base}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ onboarding: { done: 'yes' } }),
+  });
+  assert.equal(badGuide.status, 400, JSON.stringify(badGuide.json));
+
   // Defaults: new agents and agentless tasks inherit route/model/effort.
   const defaults = await fetchJson(`${base}/api/settings`, {
     method: 'PATCH',
