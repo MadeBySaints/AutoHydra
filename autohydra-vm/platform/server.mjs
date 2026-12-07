@@ -33,6 +33,7 @@ import {
   compatibleBase,
   compatibleKey,
   detectCompatibleBase,
+  freellmapiInfo,
   resetCompatibleDetection,
   listModels,
   providerStatus,
@@ -1661,6 +1662,27 @@ async function handle(req, res) {
     store.saveSecrets();
     statusCache = { at: 0, value: null };
     sendJson(res, 200, { ok: true, hasKey: !!anthropicKey(store).key, source: anthropicKey(store).source });
+    return;
+  }
+
+  /* ------------------------------- freellmapi ------------------------------ */
+
+  if (req.method === 'GET' && pathname === '/api/freellmapi') {
+    try {
+      sendJson(res, 200, { ok: true, ...(await freellmapiInfo(store, { refresh: url.searchParams.get('refresh') === '1' })) });
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/freellmapi/refresh') {
+    statusCache = { at: 0, value: null };
+    try {
+      sendJson(res, 200, { ok: true, ...(await freellmapiInfo(store, { refresh: true })) });
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: error.message });
+    }
     return;
   }
 
