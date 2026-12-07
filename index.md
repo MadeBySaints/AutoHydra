@@ -6,7 +6,7 @@ Entry point for anyone (human or agent) working in this folder.
 - **`agents.md`** — the rulebook: hard boundaries, conventions, verification duties.
 - **`wiki.md`** — how the system works: architecture, APIs, data files, quirks.
 
-App version **0.2.0**. Docs last reviewed **2026-12-06**.
+App version **0.2.0**. Docs last reviewed **2026-12-07**.
 
 ## What this is
 
@@ -20,7 +20,7 @@ services bind to loopback only and have no authentication.
 | Path | What it is | Active? |
 | --- | --- | --- |
 | `autohydra-vm/` | Everything that ships: container, control API, MCP server, platform, tests, Electron shell | yes |
-| `autohydra-vm/platform/` | Control plane on 8791 — agents (persisted chat, memory, daily token budget), workspaces, tasks, runs with briefs/approvals/OUTBOX, connectors, provider routes (local, Claude, OpenRouter, any OpenAI-compatible BYO endpoint such as FreeLLMAPI, Codex), Models tab (endpoints, Ollama library browser), Telegram phone channel (BYO bot, outbound poller), one-shot CLI `cli.mjs` (`hydra -p`) with the Night Shift leash, host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
+| `autohydra-vm/platform/` | Control plane on 8791 — agents (persisted chat, memory, daily token budget), workspaces, tasks, runs with briefs/approvals/OUTBOX, connectors, provider routes (local, Claude, OpenRouter, any OpenAI-compatible BYO endpoint such as FreeLLMAPI, Codex), Models tab (endpoints, FreeLLMAPI card, Ollama library browser), Telegram phone channel (BYO bot, outbound poller), one-shot CLI `cli.mjs` (`hydra -p`) with the Night Shift leash, host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
 | `autohydra-vm/server/` | VM control API on 8790 — `docker exec` wrappers, screenshots, viewer page | yes |
 | `autohydra-vm/mcp/` | MCP server exposing `vm_*` tools; thin client of the 8790 API | yes |
 | `autohydra-vm/desktop/` | Electron shell, packaging config, shortcuts, `build/icon.ico` + `icon.png`; `dist/` holds the built exe + installer | yes |
@@ -40,7 +40,7 @@ services bind to loopback only and have no authentication.
 | 8790 | `autohydra-vm/server/server.mjs` | VM control API + viewer. Health check is `GET /health`. |
 | 6080 | noVNC inside the container | Only after the viewer page has started `x11vnc`/`websockify` once. |
 | 11434 | Ollama (external) | Started separately; the app manages a child `ollama serve` only via restart. |
-| 31415 | FreeLLMAPI desktop app (external) | Its OpenAI-compatible router. The platform finds it automatically when no base URL is saved (`COMPATIBLE_DETECT_URLS`). |
+| 31415 | FreeLLMAPI desktop app (external) | Its OpenAI-compatible router. The platform finds it automatically when no base URL is saved (`COMPATIBLE_DETECT_URLS`) and shows it in the Models tab's FreeLLMAPI card. |
 | 53682 | OAuth loopback callback | Drive/OneDrive authorization only. |
 
 Docker objects: container `autohydra-vm`, image `autohydra-vm:latest`, volume `autohydra-vm-home`.
@@ -77,6 +77,7 @@ Produces `autohydra-vm/desktop/dist/AutoHydra.exe` (portable) and
 | Add or edit a built-in agent profile | `autohydra-vm/platform/profiles.mjs` |
 | Change agent prompts, tool loops, provider calls | `autohydra-vm/platform/operator.mjs`, `codex.mjs` |
 | Provider routes, keys, model lists (OpenRouter, OpenAI-compatible) | `autohydra-vm/platform/providers.mjs` + `/api/providers*` in `server.mjs` |
+| FreeLLMAPI card (router discovery, model catalog) | `providers.mjs` (`freellmapiInfo`, `compatibleTarget`) + `/api/freellmapi*` in `server.mjs`, `ui.html` `renderFreeLLMAPI()` |
 | OUTBOX delivery and run file downloads | `server.mjs` `case 'deliver'` + `/api/files/:runId/outbox`, `ui.html` `outboxBlock()` |
 | Telegram commands, pairing, notifications | `autohydra-vm/platform/telegram.mjs` + `/api/telegram` routes in `server.mjs` |
 | One-shot CLI runs and the Night Shift leash | `autohydra-vm/platform/cli.mjs`, `POST /api/runs` and the leash helpers in `server.mjs` |

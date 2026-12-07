@@ -119,6 +119,12 @@ be logged, echoed or defaulted to a shared key.
   401 counts as found. A saved URL or `COMPATIBLE_BASE_URL` always wins; clearing the URL resets the
   cache so the search runs again.
 
+- The Models tab's **FreeLLMAPI** card is a view over that same route: `GET /api/freellmapi` /
+  `POST /api/freellmapi/refresh` (`freellmapiInfo()`) report the base URL, its source, the deployment
+  (`compatibleTarget()`), key presence and every `{id, owner}` from `/v1/models`. Its URL and key
+  fields post to `POST /api/providers/compatible`. Never add a second stored URL, key or detection
+  cache for it, and never print the key.
+
 - An agent is `name + instructions + provider + model + scope (+ workspaceId)`. Workspace scope
   **requires** a workspace; both scopes require a model unless the provider is `codex`.
 - Instructions are capped at 12,000 characters, `contextTokens` 4096–131072, `maxSteps` 1–40.
