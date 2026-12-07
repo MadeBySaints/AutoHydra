@@ -1917,6 +1917,19 @@ test('compatible: finds the FreeLLMAPI desktop app without a saved base URL', as
   assert.ok(providers.json.providers.compatible.models.includes('desk-a'), 'the detected endpoint lists models');
   assert.equal(providers.json.defaults.compatible.baseUrl, liveBase, 'state defaults use the detected base');
 
+  // The dedicated FreeLLMAPI section reads the same router and its models.
+  const fl = await fetchJson(base + '/api/freellmapi');
+  assert.equal(fl.status, 200, JSON.stringify(fl.json));
+  assert.equal(fl.json.baseUrl, liveBase, 'the section shows the router that answered');
+  assert.equal(fl.json.source, 'detected', 'the URL was found, not saved');
+  assert.equal(fl.json.target, 'custom', 'a test port is a custom endpoint');
+  assert.equal(fl.json.ok, true, JSON.stringify(fl.json));
+  assert.equal(fl.json.count, 2);
+  assert.deepEqual(fl.json.models.map((m) => m.id).sort(), ['auto', 'desk-a']);
+  const refreshed = await fetchJson(base + '/api/freellmapi/refresh', { method: 'POST' });
+  assert.equal(refreshed.status, 200, JSON.stringify(refreshed.json));
+  assert.equal(refreshed.json.count, 2, 'refresh lists the models again');
+
   // The route works end to end with nothing saved: detect once, then chat.
   const agent = await fetchJson(base + '/api/agents', {
     method: 'POST',

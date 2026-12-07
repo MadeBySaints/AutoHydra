@@ -288,6 +288,26 @@
   </section>
 
   <section class="card" style="margin-bottom:14px">
+    <h2>FreeLLMAPI <span class="spacer"></span><span class="tiny muted" id="fl-status"></span><button class="ghost tiny" id="fl-refresh">Refresh models</button></h2>
+    <div class="body">
+      <div class="hw-grid" id="fl-hw"><div class="tiny muted">looking for the router…</div></div>
+      <div class="row">
+        <div class="field" style="flex:2"><label for="fl-base">Router URL</label>
+          <div class="inline"><input id="fl-base" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:31415/v1" /><button id="fl-save-base">Set URL</button></div>
+        </div>
+        <div class="field" style="flex:1"><label for="fl-key">Router key <span class="tiny muted">(optional)</span></label>
+          <div class="inline"><input id="fl-key" type="password" autocomplete="off" placeholder="sk_…" /><button id="fl-save-key">Save</button></div>
+        </div>
+      </div>
+      <div class="inline" style="margin:8px 0 0">
+        <input id="fl-search" placeholder="Filter its models — provider or model name…" spellcheck="false" autocomplete="off" />
+      </div>
+      <div id="fl-list"></div>
+      <div class="hint" id="fl-note" style="margin:8px 0 0"></div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-bottom:14px">
     <h2>Local model advisor <span class="spacer"></span><span class="tiny muted" id="adv-updated"></span><button class="ghost tiny" id="adv-refresh">Refresh models</button></h2>
     <div class="body">
       <div class="hw-grid" id="adv-hw"><div class="tiny muted">reading this machine…</div></div>
@@ -1259,6 +1279,111 @@ async function refreshOptionModels() {
   }
 }
 
+/* ------------------------------- freellmapi ------------------------------ */
+
+const FLE_TARGET_LABELS = {
+  desktop: 'FreeLLMAPI desktop app',
+  server: 'FreeLLMAPI server',
+  hosted: 'hosted FreeLLMAPI',
+  custom: 'custom endpoint',
+};
+const FLE_SOURCE_LABELS = {
+  saved: 'URL saved here',
+  env: 'URL from the environment',
+  detected: 'URL found automatically',
+  default: 'default address, nothing answered',
+};
+let freellmapiData = null;
+let freellmapiFilter = '';
+
+async function refreshFreeLLMAPI() {
+  try {
+    freellmapiData = await api('/api/freellmapi');
+  } catch (error) {
+    freellmapiData = { ok: false, error: error.message };
+  }
+  renderFreeLLMAPI();
+}
+
+function renderFreeLLMAPI() {
+  const status = $('fl-status');
+  const grid = $('fl-hw');
+  if (!status || !grid) return;
+  const d = freellmapiData;
+  if (!d) { grid.innerHTML = '<div class="tiny muted">looking for the router…</div>'; return; }
+  const target = FLE_TARGET_LABELS[d.target] || 'endpoint';
+  status.textContent = d.ok ? `${Number(d.count).toLocaleString()} models` : (d.baseUrl ? 'not answering' : 'not found');
+  grid.innerHTML = `
+    <div class="hw"><div class="k">Router</div><div class="v">${esc(d.ok ? target : 'not answering')}</div><div class="tiny muted">${esc(FLE_SOURCE_LABELS[d.source] || '')}</div></div>
+    <div class="hw"><div class="k">Address</div><div class="v">${esc(d.baseUrl || 'nothing detected')}</div><div class="tiny muted">${d.hasKey ? `key saved${d.keySource === 'env' ? ' (env)' : ''}` : 'no key — local routers often need none'}</div></div>
+    <div class="hw"><div class="k">Models</div><div class="v">${d.ok ? Number(d.count).toLocaleString() : '—'}</div><div class="tiny muted">${d.latencyMs ? `answered in ${d.latencyMs} ms` : (d.error ? 'no answer' : '')}</div></div>`;
+
+  const base = $('fl-base');
+  if (base && document.activeElement !== base) base.value = d.baseUrl || '';
+
+  const needle = freellmapiFilter.trim().toLowerCase();
+  const models = (d.models || []).filter((m) => !needle || `${m.id} ${m.owner}`.toLowerCase().includes(needle));
+  const groups = new Map();
+  for (const model of models) {
+    const owner = model.owner || 'other';
+    if (!groups.has(owner)) groups.set(owner, []);
+    groups.get(owner).push(model);
+  }
+  const rows = [...groups.entries()].map(([owner, list]) => `
+    <div class="adv-group">${esc(owner)} · ${list.length}</div>
+    ${list.map((model) => `
+    <div class="cand">
+      <span class="m">${esc(model.id)}</span>
+      <span class="spacer"></span>
+      <button class="ghost tiny" data-fl-use="${esc(model.id)}">use</button>
+    </div>`).join('')}`).join('');
+  $('fl-list').innerHTML = models.length
+    ? `<div style="max-height:340px;overflow:auto">${rows}</div>`
+    : `<div class="tiny muted" style="padding:6px 0">${d.error ? esc(d.error) : (needle ? 'no model matches that filter' : 'the router listed no models')}</div>`;
+  $('fl-note').textContent = d.ok
+    ? `${Number(d.count).toLocaleString()} models from ${target} · use sets the OpenAI-compatible route's default · ${(d.detectUrls || []).length} addresses searched when no URL is saved`
+    : (d.error || 'FreeLLMAPI is not answering.');
+}
+
+async function refreshFreeLLMAPINow() {
+  const button = $('fl-refresh');
+  button.disabled = true;
+  try {
+    freellmapiData = await api('/api/freellmapi/refresh', { method: 'POST' });
+    renderFreeLLMAPI();
+    await refreshProviders();
+    toast(freellmapiData.ok ? `${freellmapiData.count} models found.` : (freellmapiData.error || 'No models found.'));
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function saveFreeLLMAPI(field) {
+  const value = field === 'baseUrl' ? $('fl-base').value.trim() : $('fl-key').value.trim();
+  try {
+    await api('/api/providers/compatible', { method: 'POST', body: JSON.stringify(field === 'baseUrl' ? { baseUrl: value } : { key: value }) });
+    if (field === 'key') $('fl-key').value = '';
+    toast(field === 'baseUrl'
+      ? (value ? 'Router URL saved.' : 'Router URL cleared — searching the known ports again.')
+      : 'Router key saved.');
+    await refreshProviders();
+    await refreshFreeLLMAPI();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function useFreeLLMAPIModel(model) {
+  if (!model) return;
+  $('o-route').value = 'compatible';
+  syncOptionsModels(true, model);
+  optionsDirty = true;
+  await saveOptions();
+  toast(`${model} is now the default for the OpenAI-compatible route.`);
+}
+
 /* ------------------------------- telegram ------------------------------- */
 
 function renderTelegram() {
@@ -1702,7 +1827,7 @@ function setView(view) {
   $('view-connectors').hidden = view !== 'connectors';
   if (view === 'profiles') renderProfiles();
   if (view === 'dashboard') refreshRuntime();
-  if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshProviders(); }
+  if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
   if (view === 'connectors') refreshConnectors();
 }
 
@@ -2320,6 +2445,14 @@ $('tg-test').addEventListener('click', async () => {
     toast(`Test sent to ${res.sent} chat${res.sent === 1 ? '' : 's'}.`);
   } catch (error) { toast(error.message); }
 });
+$('fl-refresh').addEventListener('click', refreshFreeLLMAPINow);
+$('fl-save-base').addEventListener('click', () => saveFreeLLMAPI('baseUrl'));
+$('fl-save-key').addEventListener('click', () => saveFreeLLMAPI('key'));
+$('fl-search').addEventListener('input', () => { freellmapiFilter = $('fl-search').value; renderFreeLLMAPI(); });
+$('fl-list').addEventListener('click', (event) => {
+  const use = event.target.closest('[data-fl-use]');
+  if (use) void useFreeLLMAPIModel(use.dataset.flUse);
+});
 $('adv-refresh').addEventListener('click', refreshOllamaNow);
 $('adv-rec').addEventListener('click', advisorAction);
 $('adv-list').addEventListener('click', advisorAction);
@@ -2349,7 +2482,7 @@ setInterval(() => {
   img.src = `${vmBase}/screenshot.png?width=560&t=${Date.now()}`;
 }, 4000);
 
-refreshState(); refreshProviders(); refreshOllama(); refreshRuntime();
+refreshState(); refreshProviders(); refreshOllama(); refreshFreeLLMAPI(); refreshRuntime();
 refreshConnectors();
 window.addEventListener('focus', () => { if (!$('view-connectors').hidden) refreshConnectors(); });
 $('screen').src = `${vmBase}/screenshot.png?width=560&t=${Date.now()}`;
