@@ -20,17 +20,14 @@ services bind to loopback only and have no authentication.
 | Path | What it is | Active? |
 | --- | --- | --- |
 | `autohydra-vm/` | Everything that ships: container, control API, MCP server, platform, tests, Electron shell | yes |
-| `autohydra-vm/platform/` | Control plane on 8791 — agents (persisted chat, memory, daily token budget), workspaces, tasks, runs with briefs/approvals/OUTBOX, connectors, provider routes (local, Claude, OpenRouter, any OpenAI-compatible BYO endpoint such as FreeLLMAPI, Codex), Models tab (endpoints, FreeLLMAPI card, Ollama library browser), Telegram phone channel (BYO bot, outbound poller), one-shot CLI `cli.mjs` (`hydra -p`) with the Night Shift leash, host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
+| `autohydra-vm/platform/` | Control plane on 8791 — agents (persisted chat, memory, per-agent session, daily token budget), workspaces, tasks, runs with briefs/approvals/OUTBOX, connectors, provider routes (local, Claude, OpenRouter, any OpenAI-compatible BYO endpoint such as FreeLLMAPI, Codex), Models tab (endpoints, FreeLLMAPI card, Ollama library browser), Telegram phone channel (BYO bot, outbound poller), one-shot CLI `cli.mjs` (`hydra -p`) with the Night Shift leash, host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
 | `autohydra-vm/server/` | VM control API on 8790 — `docker exec` wrappers, screenshots, viewer page | yes |
 | `autohydra-vm/mcp/` | MCP server exposing `vm_*` tools; thin client of the 8790 API | yes |
 | `autohydra-vm/desktop/` | Electron shell, packaging config, shortcuts, `build/icon.ico` + `icon.png`; `dist/` holds the built exe + installer | yes |
-| `integrations/starnet/` | External StarNet MCP server, Freebuff bridge, legacy scripts — **not part of AutoHydra** | separate contract |
-| `scripts/` | One-time rename/migration helpers | archive |
 | `backups/pre-rename-20261205-152509/` | ~62 MB pre-rename rollback archive | archive |
 | `.agents/mcp.json` | Registers `autohydra-vm` and `starnet` MCP servers (absolute paths) | yes |
 | `AutoHydra.cmd`, `build-desktop.cmd` | Launcher and build/installer script | yes |
 | `hydra`, `hydra.cmd` | One-shot CLI: `hydra -p "<goal>"` runs one task without the dashboard (wraps `platform/cli.mjs`) | yes |
-| `handoff.md` | State note from the rename; useful history, not a rulebook | reference |
 
 ## Ports and services
 
@@ -54,8 +51,6 @@ bash autohydra-vm/start.sh --no-vm      # platform only (no Docker desktop)
 
 node --test autohydra-vm/platform/test.mjs   # offline platform suite (fake VM/model/Claude)
 node autohydra-vm/smoke.mjs                  # live MCP + GUI smoke (drives the VM, not read-only)
-node --test integrations/starnet/starnet-mcp/test.mjs
-node --test integrations/starnet/freebuff-bridge/test.mjs
 ```
 
 Build and install (from the project root):
@@ -77,7 +72,9 @@ Produces `autohydra-vm/desktop/dist/AutoHydra.exe` (portable) and
 | Add or edit a built-in agent profile | `autohydra-vm/platform/profiles.mjs` |
 | Change agent prompts, tool loops, provider calls | `autohydra-vm/platform/operator.mjs`, `codex.mjs` |
 | Provider routes, keys, model lists (OpenRouter, OpenAI-compatible) | `autohydra-vm/platform/providers.mjs` + `/api/providers*` in `server.mjs` |
-| FreeLLMAPI card (router discovery, model catalog) | `providers.mjs` (`freellmapiInfo`, `compatibleTarget`) + `/api/freellmapi*` in `server.mjs`, `ui.html` `renderFreeLLMAPI()` |
+| FreeLLMAPI card (read-only router status and model catalog; the endpoint is edited under Endpoints) | `providers.mjs` (`freellmapiInfo`, `compatibleTarget`, `savedCompatibleBase`) + `/api/freellmapi*` in `server.mjs`, `ui.html` `renderFreeLLMAPI()` |
+| Per-agent session (what the next run inherits, and clearing it) | `server.mjs` (`sessionText`, `updateAgentSession`, `DELETE /api/agents/:id/session`), `ui.html` `sessionBlock()` |
+| StarNet backup import (agent sections → New agent form) | `autohydra-vm/platform/starnet-import.mjs` + `POST /api/import/starnet`, `ui.html` `readStarNetBackup()` |
 | OUTBOX delivery and run file downloads | `server.mjs` `case 'deliver'` + `/api/files/:runId/outbox`, `ui.html` `outboxBlock()` |
 | Telegram commands, pairing, notifications | `autohydra-vm/platform/telegram.mjs` + `/api/telegram` routes in `server.mjs` |
 | One-shot CLI runs and the Night Shift leash | `autohydra-vm/platform/cli.mjs`, `POST /api/runs` and the leash helpers in `server.mjs` |
@@ -103,7 +100,8 @@ The canonical, numbered set is in **`agents.md`**. The ones worth repeating here
   A stale map is worse than no map.
 - Never print, commit or copy `.env` files, `platform/data/`, `vault.key.safe`,
   `secrets.json`, `connections.enc`, or any API key.
-- Never rename `integrations/starnet/` `STARNET_*` variables, `starnet_*` tools or StarNet URLs.
+- StarNet is only an import: the backup reader writes nothing, and saving an agent still goes
+  through `POST /api/agents`.
 - Keep every new service on `127.0.0.1`; the platform and VM APIs are unauthenticated.
 - Verify with a real exit status and report what was not checked.
 - Do not launch the packaged GUI or drive the user's mouse/keyboard unless asked.

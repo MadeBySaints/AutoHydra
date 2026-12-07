@@ -8,10 +8,7 @@ shell.
 ## Layout
 
 - `autohydra-vm/` — the desktop container, control API, MCP server, platform and Electron app.
-- `integrations/starnet/` — the external StarNet bridge and its legacy notes. This is not part
-  of AutoHydra and keeps its `STARNET_*` API names.
 - `build-desktop.cmd` — builds the portable `AutoHydra.exe` and refreshes the shortcut.
-- `scripts/` — one-time migration and rename helpers.
 
 ## Run
 
@@ -41,8 +38,9 @@ installer to `autohydra-vm/desktop/dist/AutoHydra-Setup-<version>.exe` (installs
 in Settings → Apps as AutoHydra `<version>`). Packaged state lives in `%APPDATA%\AutoHydra\data`;
 workspaces live in `Documents\AutoHydra\workspaces`.
 
-## StarNet integration
+## StarNet backups
 
-The StarNet MCP server and Freebuff bridge were moved to `integrations/starnet/` during the
-AutoHydra rename. Their API names, environment variables and tool names are unchanged because
-they belong to the external StarNet app. See `integrations/starnet/README.md`.
+AutoHydra does not ship or run StarNet. It can read a StarNet export: paste the backup under
+**Profiles → Import from StarNet**, press **Read agents**, and **use** one to open the New agent
+form with its name, instructions and model. The reader only extracts agent sections and writes
+nothing; saving is the normal Save button. A file with no agents says so instead of guessing.
