@@ -66,6 +66,16 @@ const SESSION_MAX_CHARS = 4000;
 const SESSION_NOTE_MAX = 600;
 
 const store = createStore(DATA);
+// store.mjs has already copied an unreadable file aside; this is what the log and the
+// dashboard say about it. A degraded store also means the run-file sweep must not run.
+const storeRecovery = store.recovered.length
+  ? store.recovered
+      .map(
+        (entry) =>
+          `${entry.file} kept as ${entry.kept || 'an unreadable file'}${entry.restoredFrom ? `, ${entry.restoredFrom} loaded` : ''}`,
+      )
+      .join('; ')
+  : '';
 const runsDir = path.join(DATA, 'runs');
 fs.mkdirSync(runsDir, { recursive: true });
 const vault = createVault(DATA, process.env.PLATFORM_VAULT_KEY || '');
@@ -250,7 +260,11 @@ function pruneRunFiles({ grace = RUN_SWEEP_GRACE_MS } = {}) {
   return { folders, files };
 }
 
-pruneRunFiles();
+if (storeRecovery) {
+  log(`store unreadable: ${storeRecovery}; the run-file sweep is skipped this session`);
+} else {
+  pruneRunFiles();
+}
 
 /* ------------------------------- VM client ------------------------------- */
 
@@ -1621,6 +1635,9 @@ async function handle(req, res) {
       activeRunIds: [...activeRuns.keys()],
       queueCount: queue.length,
       settings: store.data.settings,
+      storeNotice: storeRecovery
+        ? `${storeRecovery}; the run files were left alone until the next clean boot.`
+        : null,
       vm: vmHealth,
       telegram: telegram.status(),
       profiles: AGENT_PROFILES,
@@ -2474,7 +2491,9 @@ http
     log(`workspaces ${DEFAULT_WORKSPACES}`);
     docker.autoStart();
     telegram.autoStart();
-    const sweep = setInterval(() => pruneRunFiles(), RUN_SWEEP_INTERVAL_MS);
+    const sweep = setInterval(() => {
+      if (!storeRecovery) pruneRunFiles();
+    }, RUN_SWEEP_INTERVAL_MS);
     if (typeof sweep.unref === 'function') sweep.unref();
     if (recovered) log(`marked ${recovered} interrupted run(s) as failed`);
   });
