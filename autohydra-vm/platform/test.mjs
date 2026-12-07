@@ -18,7 +18,7 @@ import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
-import { WINGET_IDS, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, upgradeLanded, wingetInstallArgs, wingetUpgradeArgs } from './runtime.mjs';
+import { WINGET_IDS, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, resolveUpdate, upgradeLanded, wingetInstallArgs, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -169,6 +169,22 @@ test('platform: an installed package with nothing newer is not updated again', (
   assert.equal(hasWingetUpdate({ version: '0.40.21', latest: '0.40.21' }), false);
   assert.equal(hasWingetUpdate({ version: '4.101.0', latest: '' }), false, 'winget prints no available version when it is current');
   assert.equal(hasWingetUpdate({}), false, 'a CLI winget does not track has no row');
+});
+
+test('platform: an update is offered only when a newer build is known', () => {
+  // The winget row answers for the packages winget installed.
+  assert.deepEqual(resolveUpdate({ row: { version: '0.40.18', latest: '0.40.21' } }),
+    { available: true, latest: '0.40.21', known: true });
+  assert.deepEqual(resolveUpdate({ row: { version: '4.101.0', latest: '' } }),
+    { available: false, latest: '', known: true });
+  // A CLI that installed itself has no row, so the source's version answers.
+  assert.deepEqual(resolveUpdate({ row: {}, installedVersion: '0.174.0', sourceLatest: '0.174.0' }),
+    { available: false, latest: '0.174.0', known: true });
+  assert.deepEqual(resolveUpdate({ row: {}, installedVersion: '0.170.0', sourceLatest: '0.174.0' }),
+    { available: true, latest: '0.174.0', known: true });
+  // Nothing can say (no winget, no source row): neither a button nor "current".
+  assert.deepEqual(resolveUpdate({ row: {}, installedVersion: '1.0.0' }),
+    { available: false, latest: '', known: false });
 });
 
 test('platform: boot sweeps run files no run references', async (t) => {

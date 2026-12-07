@@ -299,6 +299,23 @@ export function hasWingetUpdate(row) {
 }
 
 /**
+ * What the dashboard should offer for an installed tool. A winget row answers
+ * for the packages winget installed; a CLI that installed itself (Codex) has
+ * no row, so the version the winget source offers is compared with the CLI's
+ * own. `known: false` means neither could say, so no button is shown and the
+ * row is not called current either.
+ */
+export function resolveUpdate({ row = {}, installedVersion = '', sourceLatest = '' } = {}) {
+  if (row.version) {
+    return { available: hasWingetUpdate(row), latest: row.latest || '', known: true };
+  }
+  if (sourceLatest && installedVersion) {
+    return { available: sourceLatest !== installedVersion, latest: sourceLatest, known: true };
+  }
+  return { available: false, latest: '', known: false };
+}
+
+/**
  * Upgrade, then ask `verify()` whether the new version is really there; retry
  * once elevated. Same rule as installs: the probe answers, not the exit code.
  */
@@ -356,6 +373,7 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
     const daemon = cli ? await daemonUp(cli) : false;
     const container = daemon ? await containerStatus(cli) : { exists: false, running: false };
     const registryRow = (await toolRegistry())[WINGET_IDS.docker] || {};
+    const update = resolveUpdate({ row: registryRow });
     return {
       platform: process.platform,
       installed: Boolean(cli),
@@ -368,8 +386,9 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
       port: CONTAINER_PORT,
       wingetId: WINGET_IDS.docker,
       version: registryRow.version || '',
-      latest: registryRow.latest || '',
-      updateAvailable: hasWingetUpdate(registryRow),
+      latest: update.latest,
+      updateAvailable: update.available,
+      updateKnown: update.known,
       installable: process.platform === 'win32',
       logFile,
     };
@@ -521,7 +540,7 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
     job = (async () => {
       try {
         const before = (await toolRegistry({ fresh: true }))[WINGET_IDS.docker] || {};
-        if (!hasWingetUpdate(before)) {
+        if (!resolveUpdate({ row: before }).available) {
           setPhase('installed', `Docker Desktop is up to date${before.version ? ` (${before.version})` : ''}.`);
           return;
         }
@@ -612,6 +631,22 @@ async function toolRegistry({ fresh = false } = {}) {
   return toolRegistryCache.value;
 }
 
+// The latest build the winget source offers for an id, installed here or not:
+// the only cheap way to know whether a self-updated CLI (Codex) is behind.
+// Cached like `winget list`, because `winget show` costs a source refresh.
+const latestCache = new Map();
+
+async function wingetLatest(id) {
+  const hit = latestCache.get(id);
+  if (hit && Date.now() - hit.at < TOOL_REGISTRY_TTL) return hit.version;
+  const winget = await findWinget();
+  if (!winget) return '';
+  const got = await runCommand(winget, ['show', '--id', id, '--exact', '--accept-source-agreements'], 60000);
+  const version = got.code === 0 ? (String(got.stdout || '').match(/^Version:\s*(\S+)/m)?.[1] || '') : '';
+  latestCache.set(id, { at: Date.now(), version });
+  return version;
+}
+
 // A CLI can be installed outside winget (Codex often is), so PATH is asked too.
 // Cached like the registry: probing a CLI costs a process start.
 let commandCache = { at: 0, value: new Map() };
@@ -686,7 +721,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       .map(async (def) => {
         cliVersions[def.key] = await commandVersion(def.command);
       }));
-    return TOOL_DEFS.map((def) => {
+    return Promise.all(TOOL_DEFS.map(async (def) => {
       const row = registry[def.wingetId] || {};
       const isOllama = def.key === 'ollama';
       const exePath = def.key === 'freellmapi' ? findFreeLLMAPI() : '';
@@ -695,17 +730,22 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
         ? Boolean(ollamaState?.installed || row.version)
         : Boolean(row.version || exePath || cli);
       const version = (isOllama ? ollamaState?.version : '') || row.version || cli || '';
+      // winget has no row for a CLI installed by its own installer, so the
+      // version the winget source offers is what tells whether it is behind.
+      const sourceLatest = !row.version && def.selfUpdate && installed ? await wingetLatest(def.wingetId) : '';
+      const update = resolveUpdate({ row, installedVersion: version, sourceLatest });
       return {
         ...def,
         installed,
         version,
-        latest: row.latest || '',
-        updateAvailable: hasWingetUpdate(row),
+        latest: update.latest,
+        updateAvailable: update.available,
+        updateKnown: update.known,
         running: isOllama ? Boolean(ollamaState?.running) : (def.key === 'freellmapi' && running),
         exePath,
         installable: process.platform === 'win32',
       };
-    });
+    }));
   }
 
   async function status() {
@@ -738,6 +778,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       const recheck = async () => {
         toolRegistryCache = { at: 0, value: null };
         commandCache = { at: 0, value: new Map() };
+        latestCache.clear();
         return item(key);
       };
       const registryVersion = async () => ((await toolRegistry({ fresh: true }))[def.wingetId] || {}).version || '';
