@@ -29,8 +29,8 @@ them accurate. Never describe work as done in these files before it is verified.
 3. `wiki.md` for the subsystem you are touching, especially "Known quirks".
 
 This folder is a git repository (`MadeBySaints/AutoHydra`, private). `main` holds the baseline
-import; feature work goes on branches. Runtime data, build output, `backups/` and every `.env`
-are gitignored — never force-add them. Still read the code: the history starts at the import, so
+import; feature work goes on branches. Runtime data, build output and every `.env` are gitignored —
+never force-add them. Still read the code: the history starts at the import, so
 `git log` explains changes made after it, not the design.
 
 ## R3 — Never expose secrets
@@ -152,6 +152,11 @@ be logged, echoed or defaulted to a shared key.
   input — `validAgent()` never accepts it from a client, and
   `DELETE /api/agents/:id/session` is the only way to clear it. Keep it bounded (6 entries,
   4000 characters) so it can never crowd out the agent's instructions.
+- Run files live in `platform/data/runs/<runId>/` (`shot-N.png` and `outbox/`). `pruneRunFiles()`
+  runs at boot and hourly: it deletes a folder whose run is no longer in the store (runs are capped
+  at 50) and any screenshot or outbox copy that run does not list, with a 10-minute grace so an
+  active run's fresh files are never touched. Never widen it past `runs/<runId>/` into
+  `platform/data` or a user's own folders.
 - The Telegram channel (`telegram.mjs`) is bring-your-own too: token from `TELEGRAM_BOT_TOKEN` or
   `secrets.json`, paired `settings.telegram.chatIds` as its only authorization, and `notify()`
   must never throw into a run. Never widen it to unpaired chats or add a webhook.
@@ -262,12 +267,11 @@ What is worth keeping lives in exactly three places: **`wiki.md`** for how it wo
 **`index.md`** for where it lived, **`agents.md`** for the rule it taught. Git history holds the
 old bytes. A leftover copy in the working tree is not memory, it is clutter.
 
-`dist/`, `node_modules/`, `backups/` and `desktop/logs/` are regenerable or disposable and are
-gitignored; never commit them, and rebuild rather than archiving build output.
+`dist/`, `node_modules/` and `desktop/logs/` are regenerable or disposable and are gitignored;
+never commit them, and rebuild rather than archiving build output.
 
 This rule does **not** license deleting user data or anything outside the repo: platform data in
-`platform/data/`, `%APPDATA%\AutoHydra`, workspaces, and `backups/pre-rename-*` (the only snapshot
-from before git existed) go only on an explicit request.
+`platform/data/`, `%APPDATA%\AutoHydra` and workspaces go only on an explicit request.
 
 ## Checklist before replying
 

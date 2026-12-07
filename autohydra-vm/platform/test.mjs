@@ -116,6 +116,34 @@ test('platform: a StarNet backup yields its agent sections', () => {
   assert.equal(found.agents[1].model, 'qwen3:8b');
 });
 
+test('platform: a StarNet station backup yields its roster, not its settings', () => {
+  const backup = JSON.stringify({
+    starnetExport: 1,
+    exportedAt: 1733000000000,
+    app: 'StarNet',
+    sections: {
+      settings: { theme: 'dark' },
+      budget: { perDay: 5 },
+      roster: [
+        { agentId: 'a1', name: 'SAINTS', model: 'gpt-6.2-sol', provider: 'codex', role: 'Purpose: orchestrate the station.', hasSystem: true },
+        { agentId: 'a2', name: 'QUEUE-MANAGER', model: 'gpt-oss:20b', provider: 'ollama', role: 'Holds you to what you said', hasSystem: true },
+      ],
+      dossier: { block: 'The Commander prefers short answers.' },
+      connectors: [{ id: 'gh', label: 'GitHub', transport: 'http' }],
+    },
+  });
+  const found = parseStarNetBackup(backup);
+  assert.equal(found.format, 'station');
+  assert.equal(found.count, 2);
+  assert.deepEqual(found.agents.map((a) => a.name), ['SAINTS', 'QUEUE-MANAGER']);
+  assert.equal(found.agents[0].provider, 'codex');
+  assert.equal(found.agents[1].provider, 'local');
+  assert.equal(found.agents[1].model, 'gpt-oss:20b');
+  assert.match(found.agents[1].instructions, /Holds you to what you said/);
+  assert.equal(found.agents[0].missingPrompt, true, 'the prompt is marked as absent');
+  assert.ok(!found.agents.some((a) => /Commander|GitHub/.test(a.name)), 'dossier and connectors are not agents');
+});
+
 test('platform: a StarNet backup can be JSONL, and an agent-less one is refused', () => {
   const jsonl = [
     JSON.stringify({ name: 'Alpha', instructions: 'Do alpha work reliably.' }),
@@ -134,6 +162,75 @@ test('platform: an upgrade counts as done only when the version moves', () => {
   assert.equal(upgradeLanded('0.16.34', { version: '0.16.40', latest: '0.16.67' }), false);
   assert.equal(upgradeLanded('', { version: '1.0.0' }), true);
   assert.equal(upgradeLanded('1.0.0', null), false);
+});
+
+test('platform: boot sweeps run files no run references', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-prune-'));
+  const runsDir = path.join(dataDir, 'runs');
+  const old = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  const make = (rel) => {
+    const full = path.join(runsDir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, 'png');
+    fs.utimesSync(full, old, old);
+    return full;
+  };
+  const liveShot = make('run_live/shot-1.png');
+  const staleShot = make('run_live/shot-9.png');
+  const keepOutbox = make('run_live/outbox/keep.txt');
+  const staleOutbox = make('run_live/outbox/stale.txt');
+  make('run_gone/shot-1.png');
+  make('run_gone/outbox/old.txt');
+  fs.writeFileSync(path.join(dataDir, 'platform.json'), JSON.stringify({
+    version: 2,
+    settings: {},
+    agents: [], workspaces: [], tasks: [], connections: [], chats: [], workspaceChats: [],
+    runs: [{
+      id: 'run_live',
+      taskId: '',
+      taskName: 'live',
+      goal: 'a finished run',
+      provider: 'local',
+      model: 'm',
+      status: 'completed',
+      startedAt: old.toISOString(),
+      endedAt: old.toISOString(),
+      steps: [{ type: 'tool', tool: 'screenshot', screenshot: 'shot-1.png' }],
+      outbox: [{ file: 'keep.txt', name: 'keep.txt' }],
+    }],
+  }, null, 2));
+
+  const vmServer = await listen(async (req, res) => {
+    await body(req);
+    res.end(JSON.stringify({ ok: true, container_running: true, stdout: '', stderr: '', exit_code: 0 }));
+  });
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'ws'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_DISABLE_TELEGRAM: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => vmServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await waitFor(async () => (await fetchJson(`http://127.0.0.1:${platformPort}/api/state`)).status === 200, 15000, 'platform boot');
+
+  assert.ok(fs.existsSync(liveShot), 'a referenced screenshot stays');
+  assert.ok(fs.existsSync(keepOutbox), 'a listed outbox file stays');
+  assert.equal(fs.existsSync(staleShot), false, 'an unreferenced screenshot is removed');
+  assert.equal(fs.existsSync(staleOutbox), false, 'an unlisted outbox file is removed');
+  assert.equal(fs.existsSync(path.join(runsDir, 'run_gone')), false, 'an orphaned run folder is removed');
 });
 
 test('platform: OpenRouter is a route and sends the saved key as a bearer token', async () => {

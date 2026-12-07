@@ -20,12 +20,11 @@ services bind to loopback only and have no authentication.
 | Path | What it is | Active? |
 | --- | --- | --- |
 | `autohydra-vm/` | Everything that ships: container, control API, MCP server, platform, tests, Electron shell | yes |
-| `autohydra-vm/platform/` | Control plane on 8791 — agents (persisted chat, memory, per-agent session, daily token budget), workspaces, tasks, runs with briefs/approvals/OUTBOX, connectors, provider routes (local, Claude, OpenRouter, any OpenAI-compatible BYO endpoint such as FreeLLMAPI, Codex), Models tab (endpoints, FreeLLMAPI card, Ollama library browser), Telegram phone channel (BYO bot, outbound poller), one-shot CLI `cli.mjs` (`hydra -p`) with the Night Shift leash, host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
+| `autohydra-vm/platform/` | Control plane on 8791 — agents (persisted chat, memory, per-agent session, daily token budget), workspaces, tasks, runs with briefs/approvals/OUTBOX and a run-file sweeper, connectors, provider routes (local, Claude, OpenRouter, any OpenAI-compatible BYO endpoint such as FreeLLMAPI, Codex), Models tab (endpoints, FreeLLMAPI card, Ollama library browser), Telegram phone channel (BYO bot, outbound poller), one-shot CLI `cli.mjs` (`hydra -p`) with the Night Shift leash, host runtime (Docker/container), Ollama manager, dashboard `ui.html` | yes |
 | `autohydra-vm/server/` | VM control API on 8790 — `docker exec` wrappers, screenshots, viewer page | yes |
 | `autohydra-vm/mcp/` | MCP server exposing `vm_*` tools; thin client of the 8790 API | yes |
 | `autohydra-vm/desktop/` | Electron shell, packaging config, shortcuts, `build/icon.ico` + `icon.png`; `dist/` holds the built exe + installer | yes |
-| `backups/pre-rename-20261205-152509/` | ~62 MB pre-rename rollback archive | archive |
-| `.agents/mcp.json` | Registers `autohydra-vm` and `starnet` MCP servers (absolute paths) | yes |
+| `.agents/mcp.json` | Registers the `autohydra-vm` MCP server (absolute path) | yes |
 | `AutoHydra.cmd`, `build-desktop.cmd` | Launcher and build/installer script | yes |
 | `hydra`, `hydra.cmd` | One-shot CLI: `hydra -p "<goal>"` runs one task without the dashboard (wraps `platform/cli.mjs`) | yes |
 
@@ -74,7 +73,8 @@ Produces `autohydra-vm/desktop/dist/AutoHydra.exe` (portable) and
 | Provider routes, keys, model lists (OpenRouter, OpenAI-compatible) | `autohydra-vm/platform/providers.mjs` + `/api/providers*` in `server.mjs` |
 | FreeLLMAPI card (read-only router status and model catalog; the endpoint is edited under Endpoints) | `providers.mjs` (`freellmapiInfo`, `compatibleTarget`, `savedCompatibleBase`) + `/api/freellmapi*` in `server.mjs`, `ui.html` `renderFreeLLMAPI()` |
 | Per-agent session (what the next run inherits, and clearing it) | `server.mjs` (`sessionText`, `updateAgentSession`, `DELETE /api/agents/:id/session`), `ui.html` `sessionBlock()` |
-| StarNet backup import (agent sections → New agent form) | `autohydra-vm/platform/starnet-import.mjs` + `POST /api/import/starnet`, `ui.html` `readStarNetBackup()` |
+| StarNet backup import (station roster or agent file → New agent form) | `autohydra-vm/platform/starnet-import.mjs` + `POST /api/import/starnet`, `ui.html` `readStarNetBackup()` |
+| Run files (screenshots, OUTBOX copies, orphaned run folders) | `server.mjs` `pruneRunFiles()` / `sweepRunDir()` |
 | OUTBOX delivery and run file downloads | `server.mjs` `case 'deliver'` + `/api/files/:runId/outbox`, `ui.html` `outboxBlock()` |
 | Telegram commands, pairing, notifications | `autohydra-vm/platform/telegram.mjs` + `/api/telegram` routes in `server.mjs` |
 | One-shot CLI runs and the Night Shift leash | `autohydra-vm/platform/cli.mjs`, `POST /api/runs` and the leash helpers in `server.mjs` |
@@ -106,7 +106,7 @@ The canonical, numbered set is in **`agents.md`**. The ones worth repeating here
 - Verify with a real exit status and report what was not checked.
 - Do not launch the packaged GUI or drive the user's mouse/keyboard unless asked.
 - Keep runtime data out of the repo: `autohydra-vm/platform/data/`,
-  `autohydra-vm/workspaces/`, `autohydra-vm/desktop/dist/`, `backups/` are gitignored.
+  `autohydra-vm/workspaces/`, `autohydra-vm/desktop/dist/` are gitignored.
 - Delete what a change supersedes: old installers, old installs, `win-unpacked/`, `.old` copies
   and dead scripts go in the same run (R15). Git history and these three docs are the archive.
 
