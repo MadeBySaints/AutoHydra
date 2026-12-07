@@ -10,10 +10,8 @@ workspaces with read-only reference directories, durable runs with a step log, a
 and a choice of model — local Ollama, Claude, or Codex. The desktop itself needs no account;
 the cloud providers are optional.
 
-> **Name:** AutoHydra is the product name. All application identifiers are now
-> `autohydra-vm` (folder, image, container, volume), the `autohydra_vm` MCP server and the
-> `vm_*` tools. The external StarNet integration lives separately under `integrations/starnet/`
-> and intentionally keeps its `STARNET_*` API names.
+> **Name:** AutoHydra is the product name. All application identifiers are `autohydra-vm`
+> (folder, image, container, volume), the `autohydra_vm` MCP server and the `vm_*` tools.
 
 ```
 ┌─ your Windows machine ─────────────────────────────┐
@@ -141,11 +139,15 @@ any number of `/context/<name>` read-only directories.
 
 `platform/profiles.mjs` ships a catalog of 20 ready-made agents — inbox organizer, video game
 developer, sound engineer, data analyst, DevOps, technical writer, code reviewer, release manager,
-security auditor, API designer, UX writer, meeting scribe and more.`platform/profiles.mjs` ships a catalog of ready-made agents — inbox organizer, video game
-developer, sound engineer, data analyst, DevOps, technical writer and more. They are **not**
+security auditor, API designer, UX writer, meeting scribe and more. They are **not**
 created on boot: the dashboard lists them under **Agent profiles**, and **use** copies one into
 the New agent form (name, instructions, scope, effort, context size, step budget). Nothing is
 written to `platform.json` until you press Save. Edit the file to add your own.
+
+The same tab has **Import from StarNet**: paste a StarNet export (JSON or JSONL) or choose the
+file, press **Read agents**, then **use** one to open the New agent form with its name, instructions
+and model. Only agent sections are read (`agents`, `crew`, `staff`, … keys); nothing is imported
+until you press Save, and AutoHydra never runs or connects to StarNet.
 
 ### Workspace chat
 
@@ -207,6 +209,10 @@ alternatives list keeps at least one model available to download.
 - Create an agent, pick a route/model and effort, then choose a scope and workspace.
 - Tasks pick an agent. The agent's model and scope apply at run time, so editing an agent
   changes its next run.
+- Every finished run is recorded on the agent as its **session** — goal, outcome, tools used, a
+  one-line result, the last six runs. The next run sees that list and picks up where the last one
+  stopped instead of starting over. **clear session** in the agent window resets it; it is a
+  summary, not a saved transcript.
 
 ### Connectors
 
@@ -291,14 +297,16 @@ Everything about models lives in one place:
 
 - **Endpoints** — one card per route. Local LLM, Claude and OpenRouter keep their key fields;
   **OpenAI-compatible** adds a base URL and a key, so a FreeLLMAPI router, LM Studio or a vLLM
-  box becomes a normal route that agents and tasks can pick. With no URL saved it finds the
-  FreeLLMAPI desktop app by itself (`http://127.0.0.1:31415/v1`), then the self-hosted server
-  (`http://127.0.0.1:3001/v1`); `https://api.freellmapi.ai/v1` is for the hosted service.
+  box becomes a normal route that agents and tasks can pick. The field shows the URL you saved and
+  uses the detected one only as its placeholder; **auto** clears it, and the port search runs again.
+  With no URL saved it finds the FreeLLMAPI desktop app by itself
+  (`http://127.0.0.1:31415/v1`), then the self-hosted server (`http://127.0.0.1:3001/v1`);
+  `https://api.freellmapi.ai/v1` is for the hosted service.
 - **FreeLLMAPI** — one card for the router: where it answered (the desktop app on 31415, the
   self-hosted server on 3001, the hosted service or a custom URL), whether a key is saved, how long
   it took, and every model it lists, grouped by upstream provider with a filter. **use** makes a
-  model the OpenAI-compatible default; the URL and key fields save to the same setting the
-  Endpoints card uses.
+  model the OpenAI-compatible default. The address and key are edited once, in the Endpoints card;
+  **edit it there** jumps to that field.
 - **Local model advisor** — this machine’s CPU/RAM/GPU, a recommendation, every installed model,
   and a searchable **library** of downloadable Ollama models with fit badges and sizes. The filter
   box narrows it; the tag box pulls any model by name (`llama3.1:8b`, a fine-tune, a quant).
@@ -313,7 +321,8 @@ installed model appears under Installed immediately and can be picked as a defau
 
 The Dashboard's **Runtime** card handles the programs around the routes. **Set up** installs a
 missing package with winget; **Update** refreshes an installed one (`winget upgrade`) and says when
-a newer version exists. It covers Ollama, FreeLLMAPI, the Codex CLI and the Claude app, and shows
+a newer version exists. An update only counts when the installed version actually changes — a
+winget run that leaves the old build says so instead of claiming success. It covers Ollama, FreeLLMAPI, the Codex CLI and the Claude app, and shows
 the installed version of each. FreeLLMAPI also gets **Launch** and **Stop** there — and on the
 Models tab's FreeLLMAPI card — so the router can come up without leaving the dashboard. Nothing is
 installed, upgraded or launched unless you press the button, and AutoHydra stays unsigned.
@@ -369,6 +378,8 @@ for saved keys before it reaches the run log.
 | GET | `/api/profiles` | read-only agent profile catalog (creates nothing) |
 | GET/POST | `/api/agents` | list / create |
 | PATCH/DELETE | `/api/agents/:id` | edit / remove |
+| DELETE | `/api/agents/:id/session` | forget the runs the agent carries into its next run |
+| POST | `/api/import/starnet` | `{backup}` — read a StarNet export and return its agent definitions (writes nothing) |
 | GET/POST | `/api/tasks` | list / create |
 | PATCH/DELETE | `/api/tasks/:id` | edit / remove |
 | POST | `/api/tasks/:id/run` | queue or start a run |

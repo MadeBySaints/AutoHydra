@@ -279,6 +279,18 @@ export async function wingetInstallWithRetry(id, { verify, timeout = 30 * 60 * 1
 }
 
 /**
+ * Did an upgrade actually change the installed version? An upgrade is not
+ * "still installed" — winget can exit 0 and leave the old build in place, so
+ * the answer has to be a different version, and the latest one when known.
+ */
+export function upgradeLanded(previousVersion, now) {
+  if (!now || !now.version) return false;
+  if (!previousVersion) return true;
+  if (now.version === previousVersion) return false;
+  return now.latest ? now.version === now.latest : true;
+}
+
+/**
  * Upgrade, then ask `verify()` whether the new version is really there; retry
  * once elevated. Same rule as installs: the probe answers, not the exit code.
  */
@@ -644,13 +656,25 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
     installing = key;
     try {
       const before = await item(key);
-      const verify = async () => Boolean((await item(key))?.installed);
-      log(`${before?.installed ? 'updating' : 'installing'} ${key} with winget (${def.wingetId})`);
-      const result = before?.installed
+      const wasInstalled = Boolean(before?.installed);
+      const previousVersion = String(before?.version || '');
+      // Both caches are dropped before every re-probe: `winget list` and a CLI
+      // version are exactly what the upgrade changed.
+      const recheck = async () => {
+        toolRegistryCache = { at: 0, value: null };
+        commandCache = { at: 0, value: new Map() };
+        return item(key);
+      };
+      const verify = async () => {
+        const now = await recheck();
+        if (!now?.installed) return false;
+        return wasInstalled ? upgradeLanded(previousVersion, now) : true;
+      };
+      log(`${wasInstalled ? 'updating' : 'installing'} ${key} with winget (${def.wingetId})`);
+      const result = wasInstalled
         ? await wingetUpgradeWithRetry(def.wingetId, { log, verify })
         : await wingetInstallWithRetry(def.wingetId, { log, verify });
-      toolRegistryCache = { at: 0, value: null };
-      const after = await item(key);
+      const after = await recheck();
       onChanged();
       if (!after?.installed) {
         throw Object.assign(
@@ -658,9 +682,15 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
           { status: 502 },
         );
       }
+      if (wasInstalled && !upgradeLanded(previousVersion, after)) {
+        throw Object.assign(
+          new Error(`${def.name} is still on ${previousVersion || 'its old version'}: ${result.detail || 'winget reported no upgrade'}. Update it from its own app, then press Update again.`),
+          { status: 502 },
+        );
+      }
       return {
         installed: true,
-        updated: Boolean(before?.installed && after.version && after.version !== before.version),
+        updated: wasInstalled && Boolean(after.version) && after.version !== previousVersion,
         detail: result.detail,
         tools: await status(),
       };
