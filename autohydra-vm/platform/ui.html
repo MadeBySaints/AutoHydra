@@ -279,6 +279,20 @@
     </div>
     <div class="profile-grid" id="profiles"><div class="empty">loading…</div></div>
   </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Import from StarNet <span class="spacer"></span><span class="tiny muted">agent setup backup</span></h2>
+    <div class="body">
+      <div class="hint">Paste a StarNet export (JSON or JSONL) or choose the file. AutoHydra reads the agent sections it finds and prefills the New agent form; nothing is saved until you press Save.</div>
+      <textarea id="sn-json" rows="4" spellcheck="false" placeholder='{ "agents": [ { "name": "…", "instructions": "…" } ] }'></textarea>
+      <div class="inline" style="margin-top:8px">
+        <button id="sn-read">Read agents</button>
+        <input id="sn-file" type="file" accept=".json,.jsonl,application/json,text/plain" style="max-width:260px" />
+      </div>
+      <div class="hint" id="sn-note"></div>
+      <div id="sn-list"></div>
+    </div>
+  </section>
 </main>
 
 <main id="view-models" class="options" hidden>
@@ -291,14 +305,8 @@
     <h2>FreeLLMAPI <span class="spacer"></span><span class="tiny muted" id="fl-status"></span><button class="ghost tiny" id="fl-launch">Launch FreeLLMAPI</button><button class="ghost tiny" id="fl-refresh">Refresh models</button></h2>
     <div class="body">
       <div class="hw-grid" id="fl-hw"><div class="tiny muted">looking for the router…</div></div>
-      <div class="row">
-        <div class="field" style="flex:2"><label for="fl-base">Router URL</label>
-          <div class="inline"><input id="fl-base" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:31415/v1" /><button id="fl-save-base">Set URL</button></div>
-        </div>
-        <div class="field" style="flex:1"><label for="fl-key">Router key <span class="tiny muted">(optional)</span></label>
-          <div class="inline"><input id="fl-key" type="password" autocomplete="off" placeholder="sk_…" /><button id="fl-save-key">Save</button></div>
-        </div>
-      </div>
+      <div class="pmeta" id="fl-addr" style="margin-top:8px">—</div>
+      <div class="hint">One endpoint for every OpenAI-compatible router: the URL and key live in the OpenAI-compatible card above. <button class="ghost tiny" id="fl-edit">edit it there</button></div>
       <div class="inline" style="margin:8px 0 0">
         <input id="fl-search" placeholder="Filter its models — provider or model name…" spellcheck="false" autocomplete="off" />
       </div>
@@ -618,6 +626,49 @@ function renderProfiles() {
     </button>`).join('') : '<div class="empty">no profile matches that filter</div>';
 }
 
+/* --------------------------- StarNet import ---------------------------- */
+
+const IMPORT_PROFILE_ID = '__import';
+let pendingImport = null;
+let starNetImport = null;
+
+async function readStarNetBackup() {
+  const raw = $('sn-json').value.trim();
+  if (!raw) { toast('Paste a StarNet export first.'); return; }
+  const button = $('sn-read');
+  button.disabled = true;
+  try {
+    starNetImport = await api('/api/import/starnet', { method: 'POST', body: JSON.stringify({ backup: raw }) });
+    $('sn-note').textContent = `${starNetImport.count} agent${starNetImport.count === 1 ? '' : 's'} found — use one to open the New agent form.`;
+  } catch (error) {
+    starNetImport = null;
+    $('sn-note').textContent = error.message;
+  } finally {
+    button.disabled = false;
+    renderStarNetImport();
+  }
+}
+
+function renderStarNetImport() {
+  const list = $('sn-list');
+  if (!list) return;
+  const rows = starNetImport?.agents || [];
+  list.innerHTML = rows.map((agent, index) => `
+    <div class="cand">
+      <span class="m">${esc(agent.name)}</span>
+      <span class="tiny muted">${esc(agent.model || 'no model')}</span>
+      <span class="spacer"></span>
+      <button class="ghost tiny" data-sn-use="${index}">use</button>
+    </div>`).join('');
+}
+
+function useImportedAgent(index) {
+  const agent = starNetImport?.agents?.[index];
+  if (!agent) return;
+  pendingImport = agent;
+  openModal('agent', null, IMPORT_PROFILE_ID);
+}
+
 function renderAgents() {
   const list = state?.agents || [];
   if (!list.length) { $('agents').innerHTML = '<div class="empty">no agents yet — create a workspace, then an agent</div>'; return; }
@@ -735,9 +786,11 @@ function renderProviders() {
     <div class="provider">
       <div class="prow"><span class="dot ${compatible.ok ? 'on' : (compatible.hasKey ? 'warn' : 'off')}"></span><span class="pname">OpenAI-compatible</span><span class="pmeta">your key</span><span class="spacer"></span><button class="ghost tiny" data-test="compatible">test</button></div>
       <div class="pmeta">${compatible.hasKey ? `key saved${compatible.keySource === 'env' ? ' (env)' : ''} · ${(compatible.models || []).length} models` : 'no key yet — local servers often need none'}${compatible.error ? ' · ' + esc(compatible.error) : ''}</div>
+      <div class="pmeta">${(compatible.savedBaseUrl ? 'saved: <code>' + esc(compatible.savedBaseUrl) + '</code>' : 'no URL saved — the port search decides') + ' · in use: <code>' + esc(compatible.baseUrl || '—') + '</code>'}</div>
       <div class="inline">
-        <input id="compatible-base" value="${esc(compatible.baseUrl || '')}" placeholder="http://127.0.0.1:31415/v1" spellcheck="false" autocomplete="off" />
+        <input id="compatible-base" value="${esc(compatible.savedBaseUrl || '')}" placeholder="${esc(compatible.baseUrl || 'http://127.0.0.1:31415/v1')}" spellcheck="false" autocomplete="off" />
         <button data-act="save-compatible-base">Set URL</button>
+        <button class="ghost tiny" data-act="clear-compatible-base" title="Forget the saved URL and search the known ports again">auto</button>
       </div>
       <div class="inline">
         <input id="compatible-key" type="password" placeholder="${compatible.hasKey ? 'replace key…' : 'sk_live_…'}" autocomplete="off" />
@@ -1318,8 +1371,12 @@ function renderFreeLLMAPI() {
     <div class="hw"><div class="k">Address</div><div class="v">${esc(d.baseUrl || 'nothing detected')}</div><div class="tiny muted">${d.hasKey ? `key saved${d.keySource === 'env' ? ' (env)' : ''}` : 'no key — local routers often need none'}</div></div>
     <div class="hw"><div class="k">Models</div><div class="v">${d.ok ? Number(d.count).toLocaleString() : '—'}</div><div class="tiny muted">${d.latencyMs ? `answered in ${d.latencyMs} ms` : (d.error ? 'no answer' : '')}</div></div>`;
 
-  const base = $('fl-base');
-  if (base && document.activeElement !== base) base.value = d.baseUrl || '';
+  const addr = $('fl-addr');
+  if (addr) {
+    addr.innerHTML = (d.baseUrl ? '<code>' + esc(d.baseUrl) + '</code>' : 'no address yet')
+      + ' · ' + esc(FLE_SOURCE_LABELS[d.source] || '')
+      + ' · ' + (d.hasKey ? 'key saved' : 'no key (local routers often need none)');
+  }
 
   const needle = freellmapiFilter.trim().toLowerCase();
   const models = (d.models || []).filter((m) => !needle || `${m.id} ${m.owner}`.toLowerCase().includes(needle));
@@ -1358,21 +1415,6 @@ async function refreshFreeLLMAPINow() {
     toast(error.message);
   } finally {
     button.disabled = false;
-  }
-}
-
-async function saveFreeLLMAPI(field) {
-  const value = field === 'baseUrl' ? $('fl-base').value.trim() : $('fl-key').value.trim();
-  try {
-    await api('/api/providers/compatible', { method: 'POST', body: JSON.stringify(field === 'baseUrl' ? { baseUrl: value } : { key: value }) });
-    if (field === 'key') $('fl-key').value = '';
-    toast(field === 'baseUrl'
-      ? (value ? 'Router URL saved.' : 'Router URL cleared — searching the known ports again.')
-      : 'Router key saved.');
-    await refreshProviders();
-    await refreshFreeLLMAPI();
-  } catch (error) {
-    toast(error.message);
   }
 }
 
@@ -2073,6 +2115,22 @@ function closeModal() {
   modalKind = null;
   modalId = null;
   modalProfile = null;
+  pendingImport = null;
+}
+
+function sessionBlock(agent) {
+  const entries = Array.isArray(agent?.session?.entries) ? agent.session.entries : [];
+  if (!entries.length) {
+    return '<div class="field"><label>Session</label><div class="pmeta">No finished runs yet. Each run\'s goal and outcome is carried into the next run.</div></div>';
+  }
+  const lines = entries.map((entry) => {
+    const tools = entry.tools?.length ? ' [' + entry.tools.join(', ') + ']' : '';
+    return `- ${entry.goal || 'run'} → ${entry.status || 'ended'}${tools}${entry.summary ? ': ' + entry.summary : ''}`;
+  }).join('\n');
+  return `<div class="field"><label>Session <span class="tiny muted">(${Number(agent.session.runs) || entries.length} runs · carried into the next run)</span></label>
+    <pre class="pmeta" style="white-space:pre-wrap;max-height:130px;overflow:auto">${esc(lines)}</pre>
+    <div class="inline"><button class="ghost tiny" data-act="clear-session">clear session</button></div>
+  </div>`;
 }
 
 function openProfileModal(id) {
@@ -2111,16 +2169,21 @@ function renderAgentForm(id) {
   const settings = state?.settings || {};
   const defaultRoute = settings.defaultRoute || 'local';
   const defaultModel = settings.defaultModel || providers?.defaults?.[defaultRoute]?.model || 'qwen3:4b';
-  const profile = id ? null : (state?.profiles || []).find((p) => p.id === modalProfile) || null;
+  const profile = id ? null
+    : modalProfile === IMPORT_PROFILE_ID
+      ? pendingImport
+      : (state?.profiles || []).find((p) => p.id === modalProfile) || null;
   const a = (state?.agents || []).find((x) => x.id === id) || {
-    name: profile?.name || '', instructions: profile?.instructions || '', provider: defaultRoute, model: defaultModel,
+    name: profile?.name || '', instructions: profile?.instructions || '', provider: defaultRoute, model: profile?.model || defaultModel,
     effort: profile?.effort || settings.defaultEffort || 'auto',
     scope: profile?.scope || 'workspace', workspaceId: (state?.workspaces || [])[0]?.id || '',
     contextTokens: profile?.contextTokens || 32768, maxSteps: profile?.maxSteps || 12,
     memory: '', dailyTokens: 0,
   };
   const profileNote = profile
-    ? `<div class="hint" style="margin:0 0 10px">Prefilled from the <strong>${esc(profile.name)}</strong> profile. Nothing is created until you press Save.</div>`
+    ? `<div class="hint" style="margin:0 0 10px">Prefilled from ${modalProfile === IMPORT_PROFILE_ID
+      ? 'a StarNet export (<strong>' + esc(profile.name) + '</strong>)'
+      : 'the <strong>' + esc(profile.name) + '</strong> profile'}. Nothing is created until you press Save.</div>`
     : '';
   const wsOptions = (state?.workspaces || []).map((w) => `<option value="${esc(w.id)}" ${w.id === a.workspaceId ? 'selected' : ''}>${esc(w.name)}</option>`).join('');
   $('modal-body').innerHTML = `${profileNote}
@@ -2153,6 +2216,7 @@ function renderAgentForm(id) {
       <div class="field"><label for="a-budget">Daily tokens</label><input id="a-budget" type="number" min="0" step="1000" value="${Number(a.dailyTokens) || 0}" /></div>
     </div>
     <div class="field"><label for="a-memory">Memory <span class="tiny muted">(carried into every run; the agent can append with <code>remember</code>)</span></label><textarea id="a-memory" rows="3" placeholder="Durable facts this agent should keep between runs…">${esc(a.memory || '')}</textarea></div>
+    ${sessionBlock(a)}
     <div class="hint">Daily tokens 0 means no cap. A run is refused once the agent has spent its budget for the day.</div>
     <div class="hint" id="a-note"></div>
     <div class="hint">Workspace agents edit only /workspace and read their read-only context dirs. Machine agents see the whole host, but every shell command and write outside /workspace pauses for approval.</div>`;
@@ -2337,6 +2401,18 @@ async function saveModal() {
   } catch (e) { toast(e.message); }
 }
 
+async function clearSession() {
+  if (!modalId) return;
+  try {
+    await api(`/api/agents/${modalId}/session`, { method: 'DELETE' });
+    toast('Session cleared.');
+    await refreshState();
+    renderAgentForm(modalId);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
 /* ------------------------------- actions -------------------------------- */
 
 async function providerAction(event) {
@@ -2370,6 +2446,16 @@ async function providerAction(event) {
       const res = await api('/api/providers/compatible', { method: 'POST', body: JSON.stringify({ baseUrl: $('compatible-base').value.trim() }) });
       toast(res.compatible?.models?.length ? `${res.compatible.models.length} models found.` : 'Endpoint URL saved.');
       await refreshProviders();
+    } catch (e) { toast(e.message); }
+    return;
+  }
+  const baseClear = event.target.closest('button[data-act="clear-compatible-base"]');
+  if (baseClear) {
+    try {
+      await api('/api/providers/compatible', { method: 'POST', body: JSON.stringify({ baseUrl: '' }) });
+      toast('URL cleared — searching the known ports again.');
+      await refreshProviders();
+      await refreshFreeLLMAPI();
     } catch (e) { toast(e.message); }
     return;
   }
@@ -2408,6 +2494,9 @@ document.addEventListener('click', (event) => {
 
   const profileCard = event.target.closest('[data-profile-open]');
   if (profileCard) { openProfileModal(profileCard.dataset.profileOpen); return; }
+
+  const snUse = event.target.closest('[data-sn-use]');
+  if (snUse) { useImportedAgent(Number(snUse.dataset.snUse)); return; }
 
   const agentBtn = event.target.closest('[data-agent-act]');
   if (agentBtn) {
@@ -2451,11 +2540,25 @@ $('f-agent').addEventListener('change', syncTaskModelFields);
 $('f-provider').addEventListener('change', applyProviderDefaults);
 $('new-agent').addEventListener('click', () => openModal('agent'));
 $('profile-filter').addEventListener('input', renderProfiles);
+$('sn-read').addEventListener('click', readStarNetBackup);
+$('sn-file').addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  if (file.size > 1024 * 1024) { toast('That file is larger than 1 MB — paste just the agent section.'); return; }
+  try {
+    $('sn-json').value = await file.text();
+    await readStarNetBackup();
+  } catch (error) { toast(error.message); }
+});
 $('new-workspace').addEventListener('click', () => openModal('workspace'));
 $('modal-close').addEventListener('click', closeModal);
 $('modal-cancel').addEventListener('click', closeModal);
 $('modal-save').addEventListener('click', saveModal);
-$('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
+$('modal').addEventListener('click', (e) => {
+  const clear = e.target.closest('button[data-act="clear-session"]');
+  if (clear) { void clearSession(); return; }
+  if (e.target === $('modal')) closeModal();
+});
 $('profile-modal-close').addEventListener('click', closeProfileModal);
 $('profile-modal-cancel').addEventListener('click', closeProfileModal);
 $('profile-modal-use').addEventListener('click', useProfileFromModal);
@@ -2531,8 +2634,12 @@ $('fl-launch').addEventListener('click', async () => {
     await refreshRuntime();
   }
 });
-$('fl-save-base').addEventListener('click', () => saveFreeLLMAPI('baseUrl'));
-$('fl-save-key').addEventListener('click', () => saveFreeLLMAPI('key'));
+$('fl-edit').addEventListener('click', () => {
+  const input = $('compatible-base');
+  if (!input) return;
+  input.scrollIntoView({ block: 'center' });
+  input.focus();
+});
 $('fl-search').addEventListener('input', () => { freellmapiFilter = $('fl-search').value; renderFreeLLMAPI(); });
 $('fl-list').addEventListener('click', (event) => {
   const use = event.target.closest('[data-fl-use]');

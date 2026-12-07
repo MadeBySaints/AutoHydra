@@ -27,7 +27,6 @@ them accurate. Never describe work as done in these files before it is verified.
 2. The specific module you are about to change; for platform work also skim the migration block
    at the top of `autohydra-vm/platform/server.mjs` (it defines the live store shape).
 3. `wiki.md` for the subsystem you are touching, especially "Known quirks".
-4. `handoff.md` only for historical state from the rename — it is not authoritative.
 
 This folder is a git repository (`MadeBySaints/AutoHydra`, private). `main` holds the baseline
 import; feature work goes on branches. Runtime data, build output, `backups/` and every `.env`
@@ -46,15 +45,18 @@ Never print, echo, cat, log, commit or copy:
 Ask the user to paste a key only into the UI or a local file, never into chat. When a test needs
 credentials and none are present, report the check as skipped, not passed.
 
-## R4 — The StarNet contract is frozen
+## R4 — StarNet is an import, not an integration
 
-`integrations/starnet/` is a separate, external product that happens to live here.
+AutoHydra does not ship, run or wrap StarNet. The MCP server, bridge and scripts were removed from
+this repository, and `.agents/mcp.json` registers only `autohydra-vm`.
 
-- Do not rename `STARNET_*` environment variables, `starnet_*` tool names or StarNet URLs.
-- Do not "modernize" its scripts, formatting or paths as part of AutoHydra work.
-- Do not start it from `autohydra-vm/start.sh` or wire it into the platform.
-- `.agents/mcp.json` keeps two entries: `starnet` and `autohydra-vm`. Both paths are absolute;
-  if the folder moves, update both and rerun `autohydra-vm/desktop/make-shortcut.ps1`.
+- The only StarNet surface is `POST /api/import/starnet` (`platform/starnet-import.mjs`): it reads
+  an exported backup and returns the agent definitions it finds. It is **read-only** — never
+  create, seed or "activate" an agent from a backup. The dashboard prefills the New agent form and
+  saving still goes through `POST /api/agents`.
+- Keep the parser tolerant of shapes (JSON, JSONL, agents nested under `agents`/`crew`/`staff`)
+  but never invent a scope, model or workspace the backup does not state.
+- Do not add a StarNet dependency, `STARNET_*` variable or network call back into the platform.
 
 ## R5 — Loopback only, no auth
 
@@ -144,6 +146,12 @@ be logged, echoed or defaulted to a shared key.
 - An agent has `memory` (≤8000 chars, injected into every run's system prompt, appended by the
   `remember` tool) and `dailyTokens` (0 = no cap, enforced in `startRun()` with HTTP 429). Both are
   agent state: never edit them from a connector or a chat reply.
+- An agent also carries a **session**: the goal, outcome, tools and one-line result of its last six
+  runs (`agent.session {entries, runs, updatedAt}`). `updateAgentSession()` writes it in
+  `finishRun()` and `sessionText()` injects it into the next run's system prompt. It is state, not
+  input — `validAgent()` never accepts it from a client, and
+  `DELETE /api/agents/:id/session` is the only way to clear it. Keep it bounded (6 entries,
+  4000 characters) so it can never crowd out the agent's instructions.
 - The Telegram channel (`telegram.mjs`) is bring-your-own too: token from `TELEGRAM_BOT_TOKEN` or
   `secrets.json`, paired `settings.telegram.chatIds` as its only authorization, and `notify()`
   must never throw into a run. Never widen it to unpaired chats or add a webhook.
@@ -219,6 +227,10 @@ Bump all of them together, or the app and the MCP handshake disagree:
   Only FreeLLMAPI has launch/stop there (`/api/runtime/tools/launch|stop`, exe from
   `findFreeLLMAPI()`, port 31415); Ollama keeps its own manager. `winget list` is parsed once and
   cached 60 s — do not call it per request.
+- An **upgrade is not "still installed"**: `upgradeLanded()` demands a different installed version
+  (and the latest one when winget reports it), and the tool action fails with 502 when the version
+  did not move. Never report an update from winget's exit code, and never call an unchanged
+  version updated.
 - The desktop is not a security boundary (shared kernel, `--no-sandbox` Chromium, network
   access). Say so rather than implying isolation.
 
@@ -226,18 +238,16 @@ Bump all of them together, or the app and the MCP handshake disagree:
 
 - `node --test autohydra-vm/platform/test.mjs` is hermetic: fake VM, fake OpenAI-compatible model,
   fake Claude, fake OpenRouter, fake OpenAI-compatible endpoint (including port discovery), fake
-  Telegram. Safe to run any time; last known result 19/19.
+  Telegram. Safe to run any time; last known result 23/23.
 - `node autohydra-vm/smoke.mjs` is **live**: it clicks, types, opens Chromium in the VM and writes
   screenshots to `%TEMP%`. Run it only against a VM you are allowed to disturb.
-- StarNet suites are separate: `integrations/starnet/starnet-mcp/test.mjs` and
-  `integrations/starnet/freebuff-bridge/test.mjs`.
 - A test that only compiles something is not evidence of behavior. Report the distinction.
 
 ## R14 — Smallest sufficient change
 
 Do the asked work completely, and nothing around it: no unrequested refactors, reformatting,
 renames, new dependencies, extra endpoints or "while I was here" cleanups. If a change would
-alter an external contract (API shape, tool names, file layout, packaged paths, `STARNET_*`),
+alter an external contract (API shape, tool names, file layout, packaged paths),
 stop and surface it instead of doing it quietly.
 
 ## R15 — No legacy files; git history and the three docs are the archive
@@ -262,7 +272,7 @@ from before git existed) go only on an explicit request.
 ## Checklist before replying
 
 - [ ] Did I read `index.md`, this file and the module I changed?
-- [ ] Did I keep secrets, loopback-only and the StarNet contract intact?
+- [ ] Did I keep secrets and loopback-only intact, and the StarNet import read-only?
 - [ ] Did I verify with a real exit status, and note what I could not check?
 - [ ] Did I bump all four version locations if the version changed?
 - [ ] **Did I update `index.md`, `agents.md` and `wiki.md` where this run made them stale?**

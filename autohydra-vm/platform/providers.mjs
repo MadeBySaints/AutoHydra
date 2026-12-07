@@ -103,9 +103,14 @@ const COMPATIBLE_DETECT_TTL = 20000;
 let detectedBase = '';
 let detectedAt = 0;
 
+/** The URL the user saved, with no detection fallback (empty when none). */
+export function savedCompatibleBase(store) {
+  return String(store?.data?.settings?.compatible?.baseUrl || '').trim().replace(/\/$/, '');
+}
+
 /** Base URL for the OpenAI-compatible route: saved, env, detected, then default. */
 export function compatibleBase(store) {
-  const saved = String(store?.data?.settings?.compatible?.baseUrl || '').trim();
+  const saved = savedCompatibleBase(store);
   return (saved || COMPATIBLE_ENV_BASE || detectedBase || COMPATIBLE_BASE).replace(/\/$/, '');
 }
 
@@ -311,6 +316,7 @@ export async function providerStatus(store) {
     compatible: {
       ok: false,
       baseUrl: COMPATIBLE_BASE,
+      savedBaseUrl: savedCompatibleBase(store),
       defaultModel: COMPATIBLE_DEFAULT_MODEL,
       hasKey: false,
       keySource: null,

@@ -2,7 +2,7 @@
 
 Technical reference for this codebase. For the map see `index.md`; for the rules see
 `agents.md`; for user-facing docs see `README.md` and `autohydra-vm/README.md`.
-Last reviewed **2026-12-06** (app 0.1.0).
+Last reviewed **2026-12-07** (app 0.2.0).
 
 ## 1. Shape of the system
 
@@ -17,7 +17,6 @@ Windows host                                   Docker container "autohydra-vm"
 └──────────────────────────────────────────┘
           ▲
    .agents/mcp.json → autohydra-vm/mcp/server.mjs (vm_* tools → :8790)
-                    → integrations/starnet/starnet-mcp/server.mjs (separate product)
 ```
 
 Three host processes matter: the **VM control API** (8790), the **platform** (8791) and, when
@@ -77,7 +76,7 @@ already active, and `pumpQueue()` starts it when the previous one settles. This 
 | Entity | Fields that matter |
 | --- | --- |
 | `settings` | `serializeRuns`, `defaultRoute`, `defaultModel`, `defaultEffort`, `ollama { modelsDir, contextLength }`, `compatible { baseUrl }`, `telegram { enabled, chatIds[] }` |
-| `agent` | `id`, `name`, `provider`, `model`, `baseUrl`, `scope` (`workspace`\|`machine`), `workspaceId`, `instructions` (≤12k), `contextTokens` (4096–131072), `maxSteps` (1–40), `effort`, timestamps |
+| `agent` | `id`, `name`, `provider`, `model`, `baseUrl`, `scope` (`workspace`\|`machine`), `workspaceId`, `instructions` (≤12k), `memory` (≤8k), `session {entries, runs, updatedAt}` (last 6 runs), `contextTokens` (4096–131072), `maxSteps` (1–40), `effort`, `dailyTokens`, timestamps |
 | `workspace` | `id`, `name`, `hostPath`, `readOnlyDirs[]` (`{name, slug, hostPath}`) |
 | `task` | `id`, `name`, `goal` (≤12k, required), `agentId`, `provider`, `model`, `baseUrl`, `everyMinutes` (0–1440), `enabled`, `maxSteps`, `effort`, `lastRunAt` |
 | `chat` | `agentId`, `messages[]` (`{role, content, at}`, last 40 kept), `updatedAt` |
@@ -106,8 +105,7 @@ the run ends `capped` with `run.error = "Night Shift leash reached …"`. The cl
 
 `AGENT_PROFILES` is a static array of 20 ready-made starting points (inbox organizer, game
 developer, sound engineer, data analyst, code reviewer, release manager, security auditor, API
-designer, UX writer, meeting scribe, …).`AGENT_PROFILES` is a static array of ready-made starting points (inbox organizer, game
-developer, sound engineer, data analyst, …). It is exposed as `profiles` in `GET /api/state` and
+designer, UX writer, meeting scribe, …). It is exposed as `profiles` in `GET /api/state` and
 at `GET /api/profiles`, and it is **never** written to the store. The dashboard's Agent profiles
 card renders it; **use** calls `openModal('agent', null, id)` and `renderAgentForm()` copies
 `name`, `instructions`, `scope`, `effort`, `contextTokens` and `maxSteps` into the New agent form.
@@ -152,6 +150,12 @@ so they describe method and must not restate scope rules.
 - Memory: an agent carries `memory` (max 8000 chars), returned by `resolveConfig()` and injected
   into the system prompt as "Your memory from earlier runs". The `remember` tool appends one dated
   line, capped, and saves; it fails on an agentless (legacy VM) run.
+- Session: `agent.session {entries, runs, updatedAt}` keeps the last six runs — goal, status, tools
+  used, a 600-character result and any delivered files — written by `updateAgentSession()` in
+  `finishRun()` and rendered by `sessionText()` into the next run's system prompt under "Your earlier
+  runs as this agent". It is capped at 4000 characters, is not client-writable (`validAgent()` never
+  returns it), and `DELETE /api/agents/:id/session` is the only reset. It is continuity, not resume: a
+  run interrupted by a restart is still `failed`.
 - Budget: `agent.dailyTokens` (0 = no cap) is compared against `agentTokensToday()` — the sum of
   `usage.total_tokens` of that agent's runs started today — inside `startRun()`. At or above the
   cap the run is refused with HTTP 429 and never created. `/api/state` adds `spendTokensToday` to
@@ -274,17 +278,20 @@ FreeLLMAPI ships two local ports and the desktop app is not the documented one: 
 500 — a 401 still proves a router is listening, only the key is missing. The winner is cached 20 s,
 `POST /api/providers/compatible {baseUrl}` resets the cache (clearing the URL searches again), and
 the boot path starts the search so the first `/api/providers` call already has an answer.
-`providerStatus` reports the detected URL as `compatible.baseUrl`, which is what the Models card
-shows; a saved URL or `COMPATIBLE_BASE_URL` always wins over detection.
+`providerStatus` reports the resolved URL as `compatible.baseUrl` and the user's own value as
+`compatible.savedBaseUrl` (`savedCompatibleBase()`); a saved URL or `COMPATIBLE_BASE_URL` always
+wins over detection. The Endpoints card edits **savedBaseUrl** only, with a placeholder showing what
+is actually in use and an **auto** button that clears it — so a detected URL can never be saved by
+accident and silently switch detection off.
 
 The Models tab has a dedicated **FreeLLMAPI** card backed by `GET /api/freellmapi` and
 `POST /api/freellmapi/refresh`, both served by `freellmapiInfo()` in `providers.mjs`. It reports the
 URL that answered (`source` = `saved` / `env` / `detected` / `default`), which deployment it is
 (`target` = `desktop` on 31415, `server` on 3001, `hosted`, or `custom`), key presence without the
 key, the latency, and every `{id, owner}` pair from `/v1/models`, grouped by owner and filtered
-client-side by `freellmapiFilter`. Its URL and key fields post to the same
-`POST /api/providers/compatible` route, so there is still one stored base URL and one key;
-**use** on a row sets the default route to `compatible` with that model.
+client-side by `freellmapiFilter`. The card is **read-only**: the address and key live in the
+Endpoints card, so there is one saved URL, one key and one detection cache, and `#fl-edit` only
+focuses that field. **use** on a row sets the default route to `compatible` with that model.
 
 ### Tools (`runtime.mjs`)
 
@@ -299,7 +306,10 @@ while the previous answer is served); FreeLLMAPI also counts as installed when
 
 `install(key)` upgrades when the package is already there and installs when it is not
 (`wingetUpgradeWithRetry` / `wingetInstallWithRetry`: run, re-probe the real state, retry once
-elevated), then returns `{ installed, updated, detail, tools }`. `launch('freellmapi')` spawns the
+elevated), then returns `{ installed, updated, detail, tools }`. An upgrade is judged by
+`upgradeLanded()` — a different installed version, and the latest one when winget reports it — so a
+no-op upgrade returns 502 instead of "updated". Both caches (the `winget list` registry and the CLI
+version) are dropped before every re-probe. `launch('freellmapi')` spawns the
 app detached and waits up to 40 s for the port; `stop('freellmapi')` ends `FreeLLMAPI` by process
 name and waits for the port to close. Nothing runs on boot. Routes:
 `POST /api/runtime/tools/install|launch|stop` with `{key}`, and `GET /api/runtime` now carries
@@ -344,7 +354,8 @@ Launch and install run as one background job; the response is the current status
 while `phase` is `checking`, `launching`, `building-image`, `starting-container` or `installing`.
 `GET /api/runtime` caches the docker probe for 3 s so a polling dashboard does not spawn a docker
 CLI process every second. Docker Desktop is found at `C:\Program Files\Docker\Docker\Docker Desktop.exe`
-(or `DOCKER_EXE`); winget at `%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe`. `wingetInstallWithRetry()`
+(or `DOCKER_EXE`); winget through `findWinget()`, which probes the app-execution alias with
+`winget --version` because the alias is invisible to `existsSync`. `wingetInstallWithRetry()`
 runs winget once, then asks the caller's `verify()` whether the program is actually there; if not it
 retries through `powershell.exe -Command "Start-Process ... -Verb RunAs -Wait -PassThru"`, which
 raises the Windows UAC prompt (Docker Desktop needs an administrator install). Success and the card's
@@ -356,7 +367,8 @@ and `PLATFORM_NO_VM` is not `1`; the platform suite disables it.
 
 ### Dashboard (`ui.html`)
 
-Single HTML file, no build step, five tabs (Dashboard, Models, Profiles, Options, Connectors).Single HTML file, no build step, four tabs (Dashboard, Profiles, Options, Connectors). Polls `/api/state`
+Single HTML file, no build step, five tabs (Dashboard, Models, Profiles, Options, Connectors).
+Polls `/api/state`
 every 2 s, `/api/providers` every 15 s, the selected run every 1.5 s, and the VM thumbnail every
 4 s, and `/api/runtime` every 15 s (every 2.5 s while Docker or an install is busy). Writes go through `api()`; all interpolated text goes through `esc()`. The New agent modal is
 `renderAgentForm()`; save is `saveModal()`. Its Model field is a `<select>` filled by
@@ -367,7 +379,10 @@ the Models tab uses the same select pattern: `syncOptionsModels()` fills `#o-mod
 route's models, with no chip list underneath. The Profiles tab is a card grid over the same read-only
 `state.profiles` (filter `#profile-filter`, cards carry `data-profile-open`); clicking a card opens
 `#profile-modal` with the summary, tags, starter goals and defaults, and **Use this profile** calls
-`openModal('agent', null, id)`. Nothing is written until Save. Each agent card also has a **chat**
+`openModal('agent', null, id)`. Nothing is written until Save. The same tab's **Import from StarNet**
+card (`#sn-json` paste or `#sn-file`, `#sn-read`, `#sn-list`) posts to `/api/import/starnet` and
+opens the New agent form with an agent the backup contained (`useImportedAgent()`); it writes
+nothing either. Each agent card also has a **chat**
 button (`openChat()`) that opens `#chat-modal`, a dedicated window for that agent's persisted
 conversation: bubbles render through `renderChat()`, Enter sends (`sendChat()`), Shift+Enter adds a
 line, and **clear** calls `DELETE /api/agents/:id/chat`.
@@ -378,14 +393,15 @@ Every workspace card has the same **chat** button (`openWorkspaceChat()`), which
 (`sendWorkspaceChat()`) posts the message and waits for every invited agent to answer.
 **clear** calls `DELETE /api/workspaces/:id/chat` and keeps the invite list. An individual
 agent chat and a workspace chat are separate stores, so one never changes the other. The agent modal also carries the **Memory**
-textarea and **Daily tokens** cap; a card with a cap shows `today N / cap`. A run waiting on a brief
+textarea, a read-only **Session** block (`sessionBlock()`: the last runs plus **clear session**) and
+the **Daily tokens** cap; a card with a cap shows `today N / cap`. A run waiting on a brief
 renders `questionBlock()` — option buttons plus a free-text box — and both call `answerRun()`, which
 posts to `/api/runs/:id/answer`. A run with delivered files shows `outboxBlock()` — name, size,
 note and a download link to `/api/files/:runId/outbox/:file`. The **Models** tab holds the whole
 model story: the Endpoints card (`#providers`, key fields for Claude, OpenRouter and
-OpenAI-compatible plus its base URL), the FreeLLMAPI card (`#fl-hw` router status, `#fl-base` /
-`#fl-key` for the URL and key, `#fl-search` + `#fl-list` for the model catalog rendered by
-`renderFreeLLMAPI()`), the local model advisor with the library browser, the Ollama runtime card and
+OpenAI-compatible plus its base URL), the FreeLLMAPI card (`#fl-hw` router status, `#fl-addr` read-only
+address, `#fl-search` + `#fl-list` for the model catalog rendered by `renderFreeLLMAPI()`, `#fl-edit`
+which focuses the Endpoints field), the local model advisor with the library browser, the Ollama runtime card and
 the Default model card, whose model field is a dropdown (`#o-model`) of the route's models. The
 Dashboard's Runtime card (`renderRuntime()`) also lists FreeLLMAPI, Codex CLI and Claude from
 `runtimeData.tools.items`, with **Set up** for a missing package, **Update** when winget reports a
@@ -418,30 +434,36 @@ Packaging (`package.json` `build`): `asar` with `main.mjs`, `preload.cjs`, `pack
 targets `portable` + `nsis`; NSIS is per-user, one-click, creates Desktop + Start Menu shortcuts
 named "AutoHydra", `runAfterFinish: false`, `deleteAppDataOnUninstall: false`.
 
-## 5. StarNet integration — `integrations/starnet/`
+## 5. StarNet import — `platform/starnet-import.mjs`
 
-Separate product: `starnet-mcp/` (MCP server, `starnet_*` tools), `freebuff-bridge/` (CUSTOM
-provider bridge), `agent-scripts/` (legacy operator scripts), `ZERO-COST-VERDICT.md`. Its
-`STARNET_*` env vars, tool names and URLs are an external contract — see `agents.md` R4. It is not
-started by `start.sh` and shares no state with the platform.
+AutoHydra does not ship or run StarNet any more; a StarNet backup is an import source only.
+`POST /api/import/starnet {backup}` takes the file text (or an already-parsed object), accepts JSON
+and JSONL, and walks it for agent definitions: a `name`-like field plus an
+`instructions`/`systemPrompt`/`prompt`/`persona`/`description` field, or a short prompt when the
+object sits under an `agents`/`crew`/`staff`/`members` key. It skips `messages`, `runs`, `history`,
+`logs`, `usage` and similar, dedupes by name+prompt, and caps the answer at 50 agents and 12 000
+characters of instructions each. The reply is
+`{ ok, format, count, agents: [{ name, instructions, model }] }`; a file with no agents is a 400 that
+says so. Nothing is stored — the Profiles tab's **Import from StarNet** card prefills the New agent
+form, and saving still goes through `POST /api/agents`.
 
 ## 6. Tests
 
 | Suite | Command | Kind | Last known |
 | --- | --- | --- | --- |
-| Platform | `node --test autohydra-vm/platform/test.mjs` | hermetic (fake VM, fake model, fake Claude, fake Telegram) | 14/14 |
+| Platform | `node --test autohydra-vm/platform/test.mjs` | hermetic (fake VM, fake model, fake Claude, fake Telegram) | 23/23 |
 | Live smoke | `node autohydra-vm/smoke.mjs` | **live**, drives the VM and Chromium, writes `%TEMP%\autohydra-vm-smoke*.png` | 8/8 |
-| StarNet MCP | `node --test integrations/starnet/starnet-mcp/test.mjs` | hermetic | 10/10 |
-| Freebuff bridge | `node --test integrations/starnet/freebuff-bridge/test.mjs` | hermetic | 8/8 |
 
 The platform suite covers the profile catalog (listed, complete, creates no agents), workspace
 confinement (including traversal and read-only context), approval gating for machine scope, run
-serialization and settings/default inheritance. It also covers agent memory and `remember`, the
-brief pause/answer round trip, the daily token refusal, OUTBOX delivery and its download route
-(including an unlisted name and a traversal attempt), the OpenRouter bearer token, and the Telegram
-channel end to end (pairing, `/tasks`, `/run`, an approval, a brief answered by plain text, and an
-unpaired chat being ignored). Counts above are from the 2026-12-06 run; re-run rather than trusting
-them.
+serialization and settings/default inheritance. It also covers agent memory and `remember`, session
+continuity (the first run's outcome reaches the next run's system prompt, and the session can be
+cleared), the brief pause/answer round trip, the daily token refusal, OUTBOX delivery and its
+download route (including an unlisted name and a traversal attempt), the OpenRouter bearer token, the
+StarNet backup parser (nested JSON, JSONL, agent-less), the saved-vs-detected compatible URL, the
+upgrade verdict, and the Telegram channel end to end (pairing, `/tasks`, `/run`, an approval, a brief
+answered by plain text, and an unpaired chat being ignored). Counts above are from the 2026-12-07
+run; re-run rather than trusting them.
 
 ## 7. Environment variables
 
@@ -472,7 +494,6 @@ them.
 | `VM_CONTAINER`, `VM_API_PORT`, `VM_NOVNC_URL` | VM control API | `autohydra-vm`, `8790`, `http://127.0.0.1:6080` |
 | `AUTOHYDRA_ROOT` | desktop shell (dev) | `../..` from `desktop/` |
 
-`STARNET_*` belongs to `integrations/starnet/` and is documented there.
 
 ## 8. Known quirks and traps
 
@@ -501,7 +522,11 @@ them.
   Codex is VM-only by design, not a bug.
 - **Approval timeout kills the run.** After 10 minutes an approval request is denied and the run
   continues/finishes with a denial, rather than hanging forever.
-- **Restart recovery.** In-flight runs always become `failed` on restart; there is no resume.
+- **Restart recovery.** In-flight runs always become `failed` on restart; there is no resume. An
+  agent's session still tells the next run what the interrupted one was doing.
+- **A session is a summary, not a transcript.** The next run sees the last six runs' goal, outcome,
+  tools and result line; the step log stays on the run. Editing an agent does not clear its session —
+  only `DELETE /api/agents/:id/session` does.
 - **The run card is re-rendered every 1.5 s.** Anything a person types into it (the brief answer
   box) has to live in module state and be restored after the rebuild, or the poll wipes it.
 - **Desktop is not a security boundary.** Shared kernel, `--no-sandbox` Chromium, network access.
