@@ -623,6 +623,21 @@ async function api(path, options = {}) {
   return json;
 }
 
+/**
+ * Close a dialog when the backdrop is clicked — but only when the press started
+ * on the backdrop. A drag that begins inside the dialog (selecting text in a
+ * field, for example) and ends outside it must keep the dialog and its work.
+ */
+function closeOnBackdrop(element, close) {
+  let pressedOnBackdrop = false;
+  element.addEventListener('mousedown', (event) => { pressedOnBackdrop = event.target === element; });
+  element.addEventListener('click', (event) => {
+    const backdropClick = pressedOnBackdrop && event.target === element;
+    pressedOnBackdrop = false;
+    if (backdropClick) close();
+  });
+}
+
 const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
 const fmtDuration = (a, b) => {
   if (!a) return '';
@@ -1157,7 +1172,7 @@ $('chat-send').addEventListener('click', sendChat);
 $('chat-input').addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendChat(); }
 });
-$('chat-modal').addEventListener('click', (event) => { if (event.target === $('chat-modal')) closeChat(); });
+closeOnBackdrop($('chat-modal'), closeChat);
 
 /* -------------------------------- ratings -------------------------------- */
 
@@ -1269,7 +1284,7 @@ $('feedback-send').addEventListener('click', () => submitFeedback($('feedback-ot
 $('feedback-other').addEventListener('keydown', (event) => {
   if (event.key === 'Enter') { event.preventDefault(); submitFeedback($('feedback-other').value); }
 });
-$('feedback-modal').addEventListener('click', (event) => { if (event.target === $('feedback-modal')) closeFeedback(); });
+closeOnBackdrop($('feedback-modal'), closeFeedback);
 document.addEventListener('click', (event) => {
   const rate = event.target.closest('[data-rate]');
   if (rate) { sendRating(rate.dataset.rate, rate.dataset.agent, rate.dataset.target); return; }
@@ -1390,10 +1405,7 @@ $('ws-chat-invites').addEventListener('change', (event) => {
 $('ws-chat-input').addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendWorkspaceChat(); }
 });
-$('ws-chat-modal').addEventListener('click', (event) => {
-  if (event.target === $('ws-chat-modal')) closeWorkspaceChat();
-});
-$('chat-modal').addEventListener('click', (event) => { if (event.target === $('chat-modal')) closeChat(); });
+closeOnBackdrop($('ws-chat-modal'), closeWorkspaceChat);
 
 async function refreshProviders() {
   try {
@@ -2999,13 +3011,13 @@ $('modal-cancel').addEventListener('click', closeModal);
 $('modal-save').addEventListener('click', saveModal);
 $('modal').addEventListener('click', (e) => {
   const clear = e.target.closest('button[data-act="clear-session"]');
-  if (clear) { void clearSession(); return; }
-  if (e.target === $('modal')) closeModal();
+  if (clear) void clearSession();
 });
+closeOnBackdrop($('modal'), closeModal);
 $('profile-modal-close').addEventListener('click', closeProfileModal);
 $('profile-modal-cancel').addEventListener('click', closeProfileModal);
 $('profile-modal-use').addEventListener('click', useProfileFromModal);
-$('profile-modal').addEventListener('click', (e) => { if (e.target === $('profile-modal')) closeProfileModal(); });
+closeOnBackdrop($('profile-modal'), closeProfileModal);
 $('dir-close').addEventListener('click', () => closeDirPicker(''));
 $('dir-cancel').addEventListener('click', () => closeDirPicker(''));
 $('dir-use').addEventListener('click', () => closeDirPicker(dirCurrent));
@@ -3015,7 +3027,7 @@ $('dir-path').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.pr
 $('dir-roots').addEventListener('click', (e) => { const btn = e.target.closest('[data-dir-root]'); if (btn) loadDirListing(btn.dataset.dirRoot); });
 $('dir-list').addEventListener('click', (e) => { const btn = e.target.closest('[data-dir-open]'); if (btn) loadDirListing(btn.dataset.dirOpen); });
 $('dir-list').addEventListener('dblclick', (e) => { const btn = e.target.closest('[data-dir-open]'); if (btn) closeDirPicker(btn.dataset.dirOpen); });
-$('dir-modal').addEventListener('click', (e) => { if (e.target === $('dir-modal')) closeDirPicker(''); });
+closeOnBackdrop($('dir-modal'), () => closeDirPicker(''));
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!$('guide').hidden) { void finishGuide(); return; }
