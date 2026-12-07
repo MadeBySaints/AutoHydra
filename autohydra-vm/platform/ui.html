@@ -158,6 +158,8 @@
   .fit.too-large{color:#ffb3b3;border-color:#4a2a31;background:#2a1418}
   .progress{height:7px;border-radius:99px;background:#0b0e15;border:1px solid var(--line);overflow:hidden;margin-top:6px}
   .progress>i{display:block;height:100%;background:var(--accent);transition:width .3s}
+  .progress.indeterminate>i{width:32%;animation:sweep 1.5s ease-in-out infinite;transition:none}
+  @keyframes sweep{0%{transform:translateX(-110%)}100%{transform:translateX(330%)}}
   .profile-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
   .profile-card{display:flex;flex-direction:column;gap:8px;text-align:left;background:#0d1017;border:1px solid var(--line);border-radius:10px;padding:11px;cursor:pointer;color:var(--text);font:inherit}
   .profile-card:hover{border-color:#3a4a6b;background:#10151f}
@@ -1497,6 +1499,28 @@ function runtimeRow(name, dot, status, meta, buttons) {
     + '</div>';
 }
 
+const RUNTIME_STAGES = {
+  checking: 'checking winget…',
+  downloading: 'downloading',
+  installing: 'installing',
+  verifying: 'checking the installed version…',
+  elevated: 'waiting for the Windows permission prompt…',
+};
+
+// A winget install prints nothing the user can read, so the card draws its own
+// bar: winget's percentage when it prints one, otherwise an indeterminate bar
+// with the elapsed time, so a long download never looks stalled.
+function runtimeProgressRow(p) {
+  const verb = p.action === 'installing' ? 'Installing' : 'Updating';
+  const known = p.percent !== null && p.percent !== undefined && Number.isFinite(Number(p.percent));
+  const size = p.total ? `${fmtGB(p.done)} / ${fmtGB(p.total)}` : '';
+  const detail = [RUNTIME_STAGES[p.stage] || 'working…', known ? `${Number(p.percent)}%` : '', size].filter(Boolean).join(' · ');
+  const elapsedAt = Date.parse(p.startedAt || '');
+  const elapsed = Number.isFinite(elapsedAt) ? `${Math.max(0, Math.round((Date.now() - elapsedAt) / 1000))}s` : '';
+  return `<div class="provider"><div class="prow"><span class="dot warn"></span><span class="pname">${esc(p.name || p.key || 'tool')}</span><span class="pmeta">${esc(`${verb.toLowerCase()} · ${detail}`)}</span><span class="spacer"></span><span class="tiny muted">${esc(elapsed)}</span></div>`
+    + `<div class="progress${known ? '' : ' indeterminate'}"><i style="width:${known ? Math.max(2, Math.min(100, Number(p.percent))) : 32}%"></i></div></div>`;
+}
+
 function renderRuntime() {
   const box = $('runtime');
   if (!box) return;
@@ -1531,10 +1555,12 @@ function renderRuntime() {
   }
 
   const toolItems = runtimeData?.tools?.items || [];
+  if (runtimeData?.tools?.progress) rows.push(runtimeProgressRow(runtimeData.tools.progress));
   const toolBy = (key) => toolItems.find((tool) => tool.key === key) || null;
   const toolBusy = runtimeData?.tools?.installing || '';
   const ollamaTool = toolBy('ollama');
-  const ollamaUpdate = ollamaTool?.updateAvailable && ollamaTool.latest
+  const ollamaBusy = toolBusy === 'ollama';
+  const ollamaUpdate = ollamaTool?.updateAvailable && ollamaTool.latest && !ollamaBusy
     ? `<button class="ghost tiny" data-rt="ollama-update">Update to ${esc(ollamaTool.latest)}</button>`
     : '';
   const ollamaCurrent = ollamaTool?.updateKnown === true && !ollamaTool.updateAvailable;
@@ -1544,9 +1570,9 @@ function renderRuntime() {
   } else if (o.installed === false) {
     rows.push(runtimeRow('Ollama', 'off', 'not installed', 'Local models run on Ollama. Set up installs it with winget.', '<button class="primary tiny" data-rt="ollama-install">Set up Ollama</button>'));
   } else if (o.running) {
-    rows.push(runtimeRow('Ollama', 'on', `running · ${(o.models || []).length} models`, [o.version ? `Ollama ${o.version}` : 'Ollama', ollamaCurrent ? 'up to date' : '', o.modelsDir || ''].filter(Boolean).join(' · '), `<button class="ghost tiny danger" data-rt="ollama-stop">Stop Ollama</button>${ollamaUpdate}`));
+    rows.push(runtimeRow('Ollama', ollamaBusy ? 'warn' : 'on', ollamaBusy ? 'updating…' : `running · ${(o.models || []).length} models`, [o.version ? `Ollama ${o.version}` : 'Ollama', ollamaCurrent ? 'up to date' : '', o.modelsDir || ''].filter(Boolean).join(' · '), ollamaBusy ? '<button class="ghost tiny" disabled>updating…</button>' : `<button class="ghost tiny danger" data-rt="ollama-stop">Stop Ollama</button>${ollamaUpdate}`));
   } else {
-    rows.push(runtimeRow('Ollama', 'off', 'not running', o.error || 'Ollama is installed but not answering on 127.0.0.1:11434.', `<button class="primary tiny" data-rt="ollama-launch">Launch Ollama</button>${ollamaUpdate}`));
+    rows.push(runtimeRow('Ollama', ollamaBusy ? 'warn' : 'off', ollamaBusy ? 'updating…' : 'not running', o.error || 'Ollama is installed but not answering on 127.0.0.1:11434.', ollamaBusy ? '<button class="ghost tiny" disabled>updating…</button>' : `<button class="primary tiny" data-rt="ollama-launch">Launch Ollama</button>${ollamaUpdate}`));
   }
 
   // FreeLLMAPI, Codex CLI and Claude: install and update with winget, and
@@ -1597,6 +1623,9 @@ async function runtimeAction(button) {
     const label = button.textContent;
     button.disabled = true;
     button.textContent = toolAction === 'tool-install' ? (tool.installed ? 'updating…' : 'installing…') : 'working…';
+    // The request answers only when winget is done, so the card polls itself
+    // while it runs: that is what draws the progress bar.
+    const ticker = toolAction === 'tool-install' ? setInterval(() => { void refreshRuntime(); }, 1500) : null;
     try {
       if (toolAction === 'tool-install') {
         const result = await api('/api/runtime/tools/install', { method: 'POST', body: JSON.stringify({ key }) });
@@ -1616,6 +1645,7 @@ async function runtimeAction(button) {
     } catch (error) {
       toast(error.message);
     } finally {
+      if (ticker) clearInterval(ticker);
       button.disabled = false;
       button.textContent = label;
       await refreshRuntime();
@@ -1633,6 +1663,10 @@ async function runtimeAction(button) {
   const label = button.textContent;
   button.disabled = true;
   button.textContent = kind.endsWith('install') ? 'installing…' : 'working…';
+  // docker install/update also answers only when winget is done.
+  const ticker = kind === 'docker-install' || kind === 'docker-update'
+    ? setInterval(() => { void refreshRuntime(); }, 1500)
+    : null;
   try {
     if (kind === 'docker-launch') {
       const result = await api('/api/runtime/docker/launch', { method: 'POST' });
@@ -1665,6 +1699,7 @@ async function runtimeAction(button) {
   } catch (error) {
     toast(error.message);
   } finally {
+    if (ticker) clearInterval(ticker);
     button.disabled = false;
     button.textContent = label;
     await refreshRuntime();
