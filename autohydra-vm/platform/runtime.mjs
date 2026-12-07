@@ -715,6 +715,46 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
     return status({ fresh: true });
   }
 
+  /**
+   * Restart the desktop container with `docker restart` — the normal cycle, and
+   * the only way to bring the desktop back without touching the home volume.
+   * `entrypoint.sh` clears the stale X lock, so the desktop reappears on its own.
+   * Only called from the dashboard button.
+   */
+  function restart() {
+    if (job) return status({ fresh: true });
+    job = (async () => {
+      try {
+        const cli = await findDockerCli();
+        if (!cli) {
+          setPhase('needs-install', 'Docker is not installed.');
+          return;
+        }
+        if (!(await daemonUp(cli))) {
+          throw new Error('Docker Desktop is not running. Press Launch Docker; it starts Docker and the container together.');
+        }
+        if (!(await containerStatus(cli)).exists) {
+          throw new Error(`The ${CONTAINER} container does not exist yet. Press Launch Docker to create it.`);
+        }
+        setPhase('restarting', `Restarting the ${CONTAINER} container…`);
+        const got = await runCommand(cli, ['restart', CONTAINER], 180000);
+        if (got.code !== 0) {
+          throw new Error(`Could not restart the ${CONTAINER} container: ${lastLine(got.stderr)}`);
+        }
+        cached.at = 0;
+        appendLog(`container ${CONTAINER} restarted`);
+        // The container is up again; the desktop inside it still has to start.
+        setPhase('ready', 'The desktop VM restarted. The desktop takes a few seconds to come back.');
+      } catch (error) {
+        setPhase('error', error.message, error.message);
+      }
+    })().finally(() => {
+      job = null;
+      cached.at = 0;
+    });
+    return status({ fresh: true });
+  }
+
   /** Called once on platform boot; never installs anything without the user. */
   function autoStart() {
     if (!autostart) return;
