@@ -231,5 +231,6 @@ clone — the real file stays untracked.
 
 ## License
 
-No license has been chosen yet, so the default applies: all rights reserved. If you would like to
-use, modify or redistribute AutoHydra, open an issue and ask.
+AutoHydra is released under the [MIT License](LICENSE) © 2026 MadeBySaints. You are free to
+use, modify and redistribute it, including commercially, provided the copyright notice and
+this permission notice stay with it. The software comes with no warranty.
