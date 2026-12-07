@@ -468,6 +468,15 @@ capped at 50 agents and 12 000 characters each; a file with no agents is a 400 t
 1 MB) — use the station backup or the roster file. Nothing is stored: the Profiles tab's **Import
 from StarNet** card prefills the New agent form, and saving still goes through `POST /api/agents`.
 
+Checked against the owner's real files on 2026-12-07: the two `starnet-station-*.json` backups each
+return 22 roster agents (providers `codex`/`local`/`openrouter`, every one `missingPrompt`), and the
+live `agent.roster.json` returns 4 agents (SPECTER, STRATEGIST, WEB DESIGNER, CONTENT MANAGER) with
+prompts of 6.9k–7.3k characters and provider `ollama` → `local`. One of those, SPECTER, was then
+created for real (workspace scope, `local`/`qwen3:4b`, `dailyTokens` 200k) and a one-shot run took a
+screenshot: `run_4eb7545ef1cb` completed, `spendTokensToday` 8901, `runs/run_4eb7545ef1cb/shot-1.png`
+109 KB, and the agent's `session.entries` got its goal, `status: completed`, tools `["screenshot"]`
+and a one-line summary — the import → agent → run → session path works end to end.
+
 ## 6. Tests
 
 | Suite | Command | Kind | Last known |
@@ -607,8 +616,18 @@ once the test or build passes, move it to **Done** after the merge and install, 
 both take `checklists: [{name, checkItems: [{name, state: 'incomplete'|'complete'}]}]`, so a card can
 carry the steps it is made of instead of a prose description alone.
 
-**Closing a card archives it.** `closed: true` is not "this is done" — the card leaves the board
+**Finishing a card.** The **Mark complete** button is `PATCH /api/cards/:id {dueComplete: true}`
+(`dueComplete`, not `closed`). The board's rule **Completed → Done** (trigger `card_completed`,
+actions `move_to_list` → Done and `remove_all_labels`) then moves the card and clears its labels, so
+a finished card stays visible in **Done**.
+
+**Closing a card archives it.** `closed: true` is not "this is done": the card leaves the board
 (`GET /api/boards/:id` returns no cards for it) and only `/api/boards/:id/archive` still lists it,
-so a run that closes its cards leaves the board looking untouched. Move finished work to the **Done**
-list and leave it open; close or archive only when the owner says so. The **To Do** list doubles as
-the backlog of known next steps, so the board survives between runs as the project's working memory.
+so a run that closes its cards leaves the board looking untouched. Close or archive only when the
+owner says so. The **To Do** list doubles as the backlog of known next steps, so the board survives
+between runs as the project's working memory.
+
+**Look and automations.** `PATCH /api/boards/:id` takes `desc`, `background` and `chipStyle` (accent
+colours are bought in the Shop — an unlockless colour answers 403 "unlock that board color in the
+Shop first"). `GET /api/boards/:id/automations` lists the rules with `trigger`, `actions`, `enabled`,
+`runCount` and `lastRunAt`; the board currently has only *Completed → Done*.
