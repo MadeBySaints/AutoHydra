@@ -156,6 +156,12 @@ so they describe method and must not restate scope rules.
   runs as this agent". It is capped at 4000 characters, is not client-writable (`validAgent()` never
   returns it), and `DELETE /api/agents/:id/session` is the only reset. It is continuity, not resume: a
   run interrupted by a restart is still `failed`.
+- Run files: `platform/data/runs/<runId>/` holds `shot-N.png` (named by step number and listed on
+  `step.screenshot`) and `outbox/` (files listed on `run.outbox`). `pruneRunFiles()` runs once at
+  boot and then hourly: a folder whose id is not in `store.data.runs` is deleted, and inside a live
+  run's folder any `.png` no step lists and any outbox file the run does not list is deleted, both
+  with a ten-minute grace so an active run's fresh files are never touched. That is what keeps the
+  50-run cap from leaving orphaned gigabytes behind; it never walks outside `runs/`.
 - Budget: `agent.dailyTokens` (0 = no cap) is compared against `agentTokensToday()` — the sum of
   `usage.total_tokens` of that agent's runs started today — inside `startRun()`. At or above the
   cap the run is refused with HTTP 429 and never created. `/api/state` adds `spendTokensToday` to
@@ -436,22 +442,37 @@ named "AutoHydra", `runAfterFinish: false`, `deleteAppDataOnUninstall: false`.
 
 ## 5. StarNet import — `platform/starnet-import.mjs`
 
-AutoHydra does not ship or run StarNet any more; a StarNet backup is an import source only.
-`POST /api/import/starnet {backup}` takes the file text (or an already-parsed object), accepts JSON
-and JSONL, and walks it for agent definitions: a `name`-like field plus an
-`instructions`/`systemPrompt`/`prompt`/`persona`/`description` field, or a short prompt when the
-object sits under an `agents`/`crew`/`staff`/`members` key. It skips `messages`, `runs`, `history`,
-`logs`, `usage` and similar, dedupes by name+prompt, and caps the answer at 50 agents and 12 000
-characters of instructions each. The reply is
-`{ ok, format, count, agents: [{ name, instructions, model }] }`; a file with no agents is a 400 that
-says so. Nothing is stored — the Profiles tab's **Import from StarNet** card prefills the New agent
-form, and saving still goes through `POST /api/agents`.
+AutoHydra does not ship or run StarNet any more; a StarNet export is an import source only.
+`POST /api/import/starnet {backup}` takes the file text (or an already-parsed object) and returns the
+agents it holds — never writing anything.
+
+Two shapes carry agents, and they are read differently:
+
+- **Station backup** (`starnet-station-<date>.json`, `{starnetExport: 1, sections: {...}}`): the
+  `sections.roster` rows are `{agentId, name, model, provider, role, hasSystem}`. StarNet never
+  puts a system prompt in these (`hasSystem` only says one exists), so the role text becomes
+  `Role: …` instructions and the agent is flagged `missingPrompt: true` for the dashboard. The rest
+  of `sections` (`dossier`, `connectors`, `settings`, …) is deliberately not walked — those are not
+  agents.
+- **Anything else** (the live `agent.roster.json`, ad-hoc JSON/JSONL): a generic walk for a
+  `name`-like field plus an `instructions`/`systemPrompt`/`prompt`/`persona`/`description` field, or
+  a short prompt under an `agents`/`crew`/`staff`/`members`/`roster` key. It skips `messages`,
+  `runs`, `history`, `logs`, `usage`, `files` and dedupes by name+prompt.
+
+Both map StarNet's provider to a route (`codex` → `codex`, `ollama` → `local`, `anthropic` →
+`anthropic`, `openrouter` → `openrouter`, `openai`/`lmstudio`/`vllm`/`groq` → `compatible`) and
+leave an unknown one blank so the form keeps the user's default. The reply is
+`{ ok, format: 'station'|'json', count, agents: [{ name, instructions, model, provider, missingPrompt }] }`,
+capped at 50 agents and 12 000 characters each; a file with no agents is a 400 that says so. A
+`.starnet-recovery.json` is tens to hundreds of MB and cannot be posted (the API caps a body at
+1 MB) — use the station backup or the roster file. Nothing is stored: the Profiles tab's **Import
+from StarNet** card prefills the New agent form, and saving still goes through `POST /api/agents`.
 
 ## 6. Tests
 
 | Suite | Command | Kind | Last known |
 | --- | --- | --- | --- |
-| Platform | `node --test autohydra-vm/platform/test.mjs` | hermetic (fake VM, fake model, fake Claude, fake Telegram) | 23/23 |
+| Platform | `node --test autohydra-vm/platform/test.mjs` | hermetic (fake VM, fake model, fake Claude, fake Telegram) | 25/25 |
 | Live smoke | `node autohydra-vm/smoke.mjs` | **live**, drives the VM and Chromium, writes `%TEMP%\autohydra-vm-smoke*.png` | 8/8 |
 
 The platform suite covers the profile catalog (listed, complete, creates no agents), workspace
@@ -460,7 +481,8 @@ serialization and settings/default inheritance. It also covers agent memory and 
 continuity (the first run's outcome reaches the next run's system prompt, and the session can be
 cleared), the brief pause/answer round trip, the daily token refusal, OUTBOX delivery and its
 download route (including an unlisted name and a traversal attempt), the OpenRouter bearer token, the
-StarNet backup parser (nested JSON, JSONL, agent-less), the saved-vs-detected compatible URL, the
+StarNet backup parser (station roster, nested JSON, JSONL, agent-less), the boot sweep of
+unreferenced run files, the saved-vs-detected compatible URL, the
 upgrade verdict, and the Telegram channel end to end (pairing, `/tasks`, `/run`, an approval, a brief
 answered by plain text, and an unpaired chat being ignored). Counts above are from the 2026-12-07
 run; re-run rather than trusting them.
@@ -530,15 +552,16 @@ run; re-run rather than trusting them.
 - **The run card is re-rendered every 1.5 s.** Anything a person types into it (the brief answer
   box) has to live in module state and be restored after the rebuild, or the poll wipes it.
 - **Desktop is not a security boundary.** Shared kernel, `--no-sandbox` Chromium, network access.
-- **The old workspace** `C:\Users\hunsi\Desktop\Starnet Test Freebuff` is a fallback copy. Do not
-  launch it; do not delete it without the user asking.
+- **The old workspace** `C:\Users\hunsi\Desktop\Starnet Test Freebuff` was a fallback copy of the
+  StarNet-era tree. It was deleted on request together with the pre-rename backup archive; git
+  history and these three docs are the record.
 
 ## 9. Version control
 
 The repository is `github.com/MadeBySaints/AutoHydra` (private). `main` holds the initial import
 of the 0.1.0 workspace; feature work goes on branches (`feature/agent-profiles` added the profile
 catalog). `.gitignore` excludes `platform/data/`, `workspaces/`, `desktop/dist/`, `desktop/logs/`,
-`backups/`, `node_modules/`, `.freebuff/`, `AutoHydra.lnk` and every `.env`; never `git add -f`
+`node_modules/`, `.freebuff/`, `AutoHydra.lnk` and every `.env`; never `git add -f`
 one of those. `.gitattributes` keeps `*.sh` at LF so the Docker entrypoint survives a fresh
 clone on Windows.
 
