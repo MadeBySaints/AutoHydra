@@ -643,8 +643,10 @@ Four rules are active (2026-12-07). Two came from the owner and two from the age
 | Reopen → back to start | `card_uncompleted` | `move_to_list` To Do |
 | Commit pinned → shipped | `commit_pinned` | `add_label` *shipped* |
 
-`POST /api/boards/:id/automations` takes `{name, trigger:{type,…}, actions:[…], enabled}` and answers
-`400 {error:"unknown trigger"}` for a name it does not know — the quick-start buttons in the
+Deleting a card needs two steps: `DELETE /api/cards/:id` answers `409 "that card isn't archived;
+archive it first (set closed to true)"`, so a throwaway card is `PATCH {closed:true}` and then
+`DELETE`. `POST /api/boards/:id/automations` takes `{name, trigger:{type,…}, actions:[…], enabled}`
+and answers `400 {error:"unknown trigger"}` for a name it does not know — the quick-start buttons in the
 Automation tab are the safe way to discover new ones. Rules a rule triggers only run when the rule
 opts into chaining, and the UI caps chains at three steps, so *Done means complete* does not re-fire
 *Completed → Done*.
