@@ -224,9 +224,6 @@ clone — the real file stays untracked.
 
 ## Documentation
 
-- [`index.md`](index.md) — where everything lives and which commands to run
-- [`wiki.md`](wiki.md) — how the pieces work: APIs, data files, guards and quirks
-- [`agents.md`](agents.md) — the rulebook for coding agents working in this repo
 - [`autohydra-vm/README.md`](autohydra-vm/README.md) — the container, control API, MCP tools and the
   full platform reference
 
