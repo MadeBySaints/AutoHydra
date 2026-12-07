@@ -1965,6 +1965,15 @@ async function handle(req, res) {
     return;
   }
 
+  if (req.method === 'POST' && pathname === '/api/runtime/docker/update') {
+    try {
+      sendJson(res, 202, { ok: true, docker: await docker.update() });
+    } catch (error) {
+      sendJson(res, error.status || 500, { ok: false, error: error.message });
+    }
+    return;
+  }
+
   if (req.method === 'POST' && pathname === '/api/runtime/ollama/launch') {
     try {
       sendJson(res, 200, { ok: true, ollama: await ollama.start() });
