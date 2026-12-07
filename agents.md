@@ -178,14 +178,19 @@ be logged, echoed or defaulted to a shared key.
   `autohydra-vm/platform/profiles.mjs`; it is read-only and only prefills the New agent form.
   Nothing is written to the store until the user presses Save.
 
-## R10 — Versions live in four places
+## R10 — Versions live in five places
 
-Bump all of them together, or the app and the MCP handshake disagree:
+Bump all of them together, or the app, the CLI and the MCP handshake disagree:
 
 1. `autohydra-vm/desktop/package.json` → `version`
 2. `autohydra-vm/desktop/package-lock.json` (root `version` + `packages[""].version`)
 3. `autohydra-vm/platform/package.json` **and** `platform/package-lock.json`
 4. `autohydra-vm/mcp/server.mjs` → `SERVER_INFO.version`
+5. `autohydra-vm/platform/cli.mjs` → `VERSION` (`hydra --version`)
+
+`index.md` and `wiki.md` also print the release number in their header — update them in the same
+edit. A dependency's own `0.2.0` (for example `chromium-pickle-js`) is not ours: only the root and
+`packages[""].version` fields change in the lock files.
 
 ## R11 — Packaging rules
 
@@ -243,7 +248,7 @@ Bump all of them together, or the app and the MCP handshake disagree:
 
 - `node --test autohydra-vm/platform/test.mjs` is hermetic: fake VM, fake OpenAI-compatible model,
   fake Claude, fake OpenRouter, fake OpenAI-compatible endpoint (including port discovery), fake
-  Telegram. Safe to run any time; last known result 23/23.
+  Telegram. Safe to run any time; last known result 25/25.
 - `node autohydra-vm/smoke.mjs` is **live**: it clicks, types, opens Chromium in the VM and writes
   screenshots to `%TEMP%`. Run it only against a VM you are allowed to disturb.
 - A test that only compiles something is not evidence of behavior. Report the distinction.
@@ -273,6 +278,28 @@ never commit them, and rebuild rather than archiving build output.
 This rule does **not** license deleting user data or anything outside the repo: platform data in
 `platform/data/`, `%APPDATA%\AutoHydra` and workspaces go only on an explicit request.
 
+## R16 — Track the work on the project's BoardHydra board
+
+The owner wants to *see* a run, so every non-trivial run is mirrored on its board before, during
+and after the work. The AutoHydra board is on <https://boardhydra.com> (board id
+`0d09b4a77b9c2a0fc7f932d4`, lists **To Do / Doing / Review / Done**, labels *Priority, Idea,
+Blocked, release, docs*).
+
+- Open a card for each deliverable at the start of the run (one card = one shippable step, with a
+  `desc` saying what done means), move it to **Doing** when you start it, **Review** once it builds
+  and its check passes, and mark it complete in **Done** when it is merged/installed.
+- Every card has a tag `bh-` + the last 8 characters of its id. **Put the tags of the cards a commit
+  advances in the commit message** (`Bump 0.3.0 (bh-b53ebcb5, bh-5d0a77cb)`) — BoardHydra pins that
+  commit to the card. One tag per card the commit finishes; do not invent tags.
+- Reads: `GET /api/v1/boards` and `GET /api/v1/me` with `Authorization: Bearer <key>`. Writes are
+  not all on the public API yet, so create/update through the signed-in browser tab
+  (`POST /api/boards/:id/cards {name, idList, desc}`, `PATCH /api/cards/:id`, lists and labels under
+  `/api/boards/:id/lists|labels`). Re-read the board after writing and act on what came back.
+- The API key lives with the owner and in the browser session: never commit it, never print it, and
+  never put it in `ui.html`, the platform store or a log. It does not belong in the repo at all.
+- A card is a report, not a gate: if the board is unreachable, do the work and say so in the final
+  message instead of stalling the release.
+
 ## Checklist before replying
 
 - [ ] Did I read `index.md`, this file and the module I changed?
@@ -281,3 +308,4 @@ This rule does **not** license deleting user data or anything outside the repo: 
 - [ ] Did I bump all four version locations if the version changed?
 - [ ] **Did I update `index.md`, `agents.md` and `wiki.md` where this run made them stale?**
 - [ ] Did I delete whatever this run superseded, instead of leaving it in the tree?
+- [ ] Is every card for this run in the right list, with its `bh-` tag in the commits (R16)?

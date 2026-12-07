@@ -6,7 +6,7 @@ Entry point for anyone (human or agent) working in this folder.
 - **`agents.md`** — the rulebook: hard boundaries, conventions, verification duties.
 - **`wiki.md`** — how the system works: architecture, APIs, data files, quirks.
 
-App version **0.2.0**. Docs last reviewed **2026-12-07**.
+App version **0.3.0**. Docs last reviewed **2026-12-07**.
 
 ## What this is
 
@@ -75,6 +75,7 @@ Produces `autohydra-vm/desktop/dist/AutoHydra.exe` (portable) and
 | Per-agent session (what the next run inherits, and clearing it) | `server.mjs` (`sessionText`, `updateAgentSession`, `DELETE /api/agents/:id/session`), `ui.html` `sessionBlock()` |
 | StarNet backup import (station roster or agent file → New agent form) | `autohydra-vm/platform/starnet-import.mjs` + `POST /api/import/starnet`, `ui.html` `readStarNetBackup()` |
 | Run files (screenshots, OUTBOX copies, orphaned run folders) | `server.mjs` `pruneRunFiles()` / `sweepRunDir()` |
+| Work tracking (lists, labels, cards, `bh-` tags) | <https://boardhydra.com> → **AutoHydra** board; workflow in `agents.md` R16, mechanics in `wiki.md` §11 |
 | OUTBOX delivery and run file downloads | `server.mjs` `case 'deliver'` + `/api/files/:runId/outbox`, `ui.html` `outboxBlock()` |
 | Telegram commands, pairing, notifications | `autohydra-vm/platform/telegram.mjs` + `/api/telegram` routes in `server.mjs` |
 | One-shot CLI runs and the Night Shift leash | `autohydra-vm/platform/cli.mjs`, `POST /api/runs` and the leash helpers in `server.mjs` |
@@ -109,6 +110,8 @@ The canonical, numbered set is in **`agents.md`**. The ones worth repeating here
   `autohydra-vm/workspaces/`, `autohydra-vm/desktop/dist/` are gitignored.
 - Delete what a change supersedes: old installers, old installs, `win-unpacked/`, `.old` copies
   and dead scripts go in the same run (R15). Git history and these three docs are the archive.
+- Mirror non-trivial runs on the project's BoardHydra board, and put each finished card's `bh-`
+  tag in the commit that completes it (R16).
 
 ## Doc maintenance
 
