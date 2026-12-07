@@ -320,12 +320,25 @@ while the previous answer is served); FreeLLMAPI also counts as installed when
 `findFreeLLMAPI()` finds `%LOCALAPPDATA%\Programs\freellmapi-desktop\FreeLLMAPI.exe` (override with
 `FREELLMAPI_EXE`), and `running` means its router answers on 31415 (a 401 counts).
 
-`install(key)` upgrades when the package is already there and installs when it is not
-(`wingetUpgradeWithRetry` / `wingetInstallWithRetry`: run, re-probe the real state, retry once
-elevated), then returns `{ installed, updated, detail, tools }`. An upgrade is judged by
-`upgradeLanded()` — a different installed version, and the latest one when winget reports it — so a
-no-op upgrade returns 502 instead of "updated". Both caches (the `winget list` registry and the CLI
-version) are dropped before every re-probe. `launch('freellmapi')` spawns the
+`install(key)` upgrades when the package is already there and installs when it is not, then returns
+`{ installed, updated, version, detail, tools }`. The fresh `winget list` row for the package picks
+the path:
+
+- **no row at all** — winget never installed it. The Codex CLI comes from OpenAI's own installer, so
+  `codex update` runs (`def.selfUpdate`) and the CLI's own version is compared afterwards. A winget
+  upgrade can only fail there.
+- **a row with no available version** — already the newest build. `hasWingetUpdate()` is false, the
+  answer is `{ current: true }` and winget does not run: it prints an available version only when one
+  exists, so "nothing newer" is not a failure and must not be reported as one.
+- **a running app package** — Windows will not replace Claude while `Claude` runs (`appRunning()`),
+  and winget still exits 0 after that failure. The upgrade is refused with a 409 that says to quit
+  the app, instead of a mystery "still on 6.28899.2.0".
+- **otherwise** `wingetUpgradeWithRetry` / `wingetInstallWithRetry` run, re-probe the real state and
+  retry once elevated. An upgrade is judged by the **winget registry** version moving (a running
+  Ollama server keeps reporting its old build until it restarts), falling back to `upgradeLanded()`
+  when the installed version was unknown, so a no-op upgrade returns 502 instead of "updated".
+
+Both caches (the `winget list` registry and the CLI version) are dropped before every re-probe. `launch('freellmapi')` spawns the
 app detached and waits up to 40 s for the port; `stop('freellmapi')` ends `FreeLLMAPI` by process
 name and waits for the port to close. Nothing runs on boot. Routes:
 `POST /api/runtime/tools/install|launch|stop` with `{key}`, and `GET /api/runtime` now carries
@@ -361,13 +374,17 @@ Docker Desktop and the desktop container are controlled from the dashboard's Run
 
 | Route | Does |
 | --- | --- |
-| `GET /api/runtime` | docker facts (`installed`, `daemon`, `container {exists, running}`, `phase`, `message`, `error`, `logFile`) plus `ollama.info()` |
+| `GET /api/runtime` | docker facts (`installed`, `daemon`, `container {exists, running}`, `version`, `latest`, `updateAvailable`, `phase`, `message`, `error`, `logFile`) plus `ollama.info()` |
 | `POST /api/runtime/docker/launch` | starts Docker Desktop if the daemon is down, waits, then `docker start` or `docker run` / `docker build` |
 | `POST /api/runtime/docker/install` | `winget install Docker.DockerDesktop` (only from the button) |
+| `POST /api/runtime/docker/update` | `winget upgrade Docker.DockerDesktop` behind the button; says it is up to date when winget has nothing newer |
 | `POST /api/runtime/ollama/launch` \| `/stop` \| `/install` | `ollama serve`, stop the server + tray app, `winget install Ollama.Ollama` then start |
 
 Launch and install run as one background job; the response is the current status and the UI polls
-while `phase` is `checking`, `launching`, `building-image`, `starting-container` or `installing`.
+while `phase` is `checking`, `launching`, `building-image`, `starting-container`, `updating` or
+`installing`. `update()` runs the same upgrade as `POST /api/runtime/docker/update`, refuses when
+`hasWingetUpdate()` sees nothing newer (phase `installed`, message "up to date") and otherwise
+reports the moved registry version.
 `GET /api/runtime` caches the docker probe for 3 s so a polling dashboard does not spawn a docker
 CLI process every second. Docker Desktop is found at `C:\Program Files\Docker\Docker\Docker Desktop.exe`
 (or `DOCKER_EXE`); winget through `findWinget()`, which probes the app-execution alias with
@@ -420,9 +437,11 @@ address, `#fl-search` + `#fl-list` for the model catalog rendered by `renderFree
 which focuses the Endpoints field), the local model advisor with the library browser, the Ollama runtime card and
 the Default model card, whose model field is a dropdown (`#o-model`) of the route's models. The
 Dashboard's Runtime card (`renderRuntime()`) also lists FreeLLMAPI, Codex CLI and Claude from
-`runtimeData.tools.items`, with **Set up** for a missing package, **Update** when winget reports a
-newer version (`Update to <version>`), and Launch/Stop for FreeLLMAPI; `runtimeAction()` posts to
-`/api/runtime/tools/*` and re-reads the runtime, provider and Ollama state afterwards. The
+`runtimeData.tools.items`, with **Set up** for a missing package, **Update** for an installed one
+(`Update to <version>` when winget knows of one, and "already on the latest version" when it does
+not), and Launch/Stop for FreeLLMAPI. The Ollama row's Update button posts the same install route,
+and Docker has its own **Update Docker** button (`/api/runtime/docker/update`). `runtimeAction()`
+re-reads the runtime, provider and Ollama state afterwards. The
 FreeLLMAPI card's own **Launch FreeLLMAPI** button (`#fl-launch`) calls the same launch route. The Options tab keeps the Telegram card (token, enable,
 paired chat ids,
 send test), which renders from `state.telegram`. Native additions belong in this file, using its

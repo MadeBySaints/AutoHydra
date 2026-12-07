@@ -237,10 +237,18 @@ edit. A dependency's own `0.2.0` (for example `chromium-pickle-js`) is not ours:
   Only FreeLLMAPI has launch/stop there (`/api/runtime/tools/launch|stop`, exe from
   `findFreeLLMAPI()`, port 31415); Ollama keeps its own manager. `winget list` is parsed once and
   cached 60 s — do not call it per request.
-- An **upgrade is not "still installed"**: `upgradeLanded()` demands a different installed version
-  (and the latest one when winget reports it), and the tool action fails with 502 when the version
-  did not move. Never report an update from winget's exit code, and never call an unchanged
-  version updated.
+- winget only knows what **it** installed. `install()` reads the fresh `winget list` row first: no
+  row means the tool came from its own installer (the Codex CLI does) and only its own updater
+  works — `codex update`, never `winget upgrade OpenAI.Codex`. A row with no available version is
+  already current: answer `{ current: true }`, do not run winget to "confirm" and report the no-op
+  as an error. A running app package (Claude) cannot be replaced — refuse with 409 and say to quit
+  it; winget exits 0 on that failure, so the registry version is the only proof.
+- An **upgrade is not "still installed"**: the **winget registry** version must move (an upgraded
+  Ollama package keeps serving its old build until it restarts — that is not a failed upgrade), or
+  `upgradeLanded()` when the installed version was unknown, and the tool action fails with 502 when
+  it did not. Never report an update from winget's exit code, and never call an unchanged version
+  updated. Docker has the same button (`POST /api/runtime/docker/update`, phase `updating`) and says
+  it is up to date rather than failing when winget has nothing newer.
 - The desktop is not a security boundary (shared kernel, `--no-sandbox` Chromium, network
   access). Say so rather than implying isolation.
 
