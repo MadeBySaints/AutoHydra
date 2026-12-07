@@ -15,3 +15,8 @@ asar-list.txt
 
 # Personal MCP registration (absolute path); copy mcp.example.json and edit it
 .agents/mcp.json
+
+# Local working notes for this machine only (not part of the public repo)
+wiki.md
+index.md
+agents.md
