@@ -358,7 +358,9 @@ async function dispatch(msg) {
       const args = (msg.params && msg.params.arguments) || {};
       const impl = IMPLS[name];
       if (!impl) return toolResult(id, { ok: false, error: `Unknown tool: ${name}` });
-      const value = await impl(args);
+      // A refusal is a tool result the model can read and adapt to, never a
+      // protocol error that aborts the call.
+      const value = await impl(args).catch((e) => ({ ok: false, error: (e && e.message) || String(e) }));
       return toolResult(id, value);
     }
     if (isNotification) return null;
