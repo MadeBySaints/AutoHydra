@@ -2,7 +2,7 @@
 
 A real Linux desktop in Docker that agents can see and drive — with a local dashboard to run them.
 
-![The AutoHydra dashboard: Runtime, the desktop preview, workspaces, agents and runs](docs/screenshots/dashboard.png)
+![The AutoHydra dashboard: Runtime, the desktop preview, workspaces and runs](docs/screenshots/dashboard.png)
 
 AutoHydra is two things in one window:
 
@@ -92,8 +92,12 @@ it back.
 
 The left column is your setup: **Runtime** (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude, OpenCode — with
 *Set up*, *Update*, *Launch* and *Restart VM* buttons), a live preview of the desktop, your
-workspaces and agents, the *New task* form and scheduled tasks. The right column is **Runs**: every
+workspaces, the *New task* form and scheduled tasks. The right column is **Runs**: every
 run streams its steps there, with screenshots, approvals and delivered files.
+
+**Agents** has a tab of its own beside Dashboard: every agent you have made, with its model, scope
+and level, and chat, skills, edit and delete for each. With a lot of agents the dashboard stays
+setup plus tasks, and the list has room to breathe.
 
 ### Create an agent
 
