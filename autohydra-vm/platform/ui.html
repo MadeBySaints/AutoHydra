@@ -2282,12 +2282,21 @@ function renderRuntime() {
     }));
   }
 
+  // Local models and the routers that serve them sit above the line; the models
+  // that live on someone else's servers sit below it.
+  rows.push(rtSection('Frontier models'));
+
   const claudeTool = toolBy('claude');
   const claudeBusy = toolBusy === 'claude';
   if (claudeTool) {
     const anthropic = pr.anthropic || {};
     const buttons = [];
     if (claudeTool.installed) {
+      if (!anthropic.hasKey) {
+        // Not connected: send the owner where the key comes from; the field to
+        // paste it into is Models → Claude.
+        buttons.push('<a class="primary tiny" href="https://platform.claude.com/keys/api-keys" target="_blank" rel="noreferrer" title="Open the Claude API key page, then paste the key under Models">Connect</a>');
+      }
       if (anthropic.hasKey && anthropic.keySource !== 'env') {
         buttons.push('<button class="ghost tiny danger" data-rt="claude-disconnect" title="Delete the saved Anthropic key">Disconnect</button>');
       }
@@ -2310,7 +2319,10 @@ function renderRuntime() {
         rtField('desktop app · api key', 'kind'),
       ],
       buttons: buttons.join(''),
-      extra: barFor('claude') + lastFor('claude'),
+      extra: barFor('claude') + lastFor('claude')
+        + (claudeTool.installed && known && !anthropic.hasKey
+          ? '<div class="pmeta">Create a key on the page Connect opens, then paste it under Models → Claude.</div>'
+          : ''),
     }));
   }
 
@@ -2320,6 +2332,12 @@ function renderRuntime() {
     const codex = pr.codex || {};
     const buttons = [];
     if (codexTool.installed) {
+      if (!codex.loggedIn) {
+        // Codex signs in through its own CLI, so Connect sends the owner to the
+        // sign-in steps and Refresh re-reads `codex login status`.
+        buttons.push('<a class="primary tiny" href="https://developers.openai.com/codex/auth" target="_blank" rel="noreferrer" title="How Codex signs in: ChatGPT sign-in or an OpenAI API key">Connect</a>');
+        buttons.push('<button class="ghost tiny" data-rt="providers-refresh">Refresh</button>');
+      }
       if (codex.loggedIn) buttons.push('<button class="ghost tiny danger" data-rt="codex-disconnect" title="Sign the Codex CLI out of this machine">Disconnect</button>');
       buttons.push(updateButton(codexTool, codexBusy));
     } else {
@@ -2339,7 +2357,10 @@ function renderRuntime() {
         rtField('terminal agent', 'kind'),
       ],
       buttons: buttons.join(''),
-      extra: barFor('codex') + lastFor('codex'),
+      extra: barFor('codex') + lastFor('codex')
+        + (codexTool.installed && known && !codex.loggedIn
+          ? '<div class="pmeta">Codex signs in itself: run <code>codex login</code> in a terminal and pick ChatGPT sign-in, or use an OpenAI API key, then press Refresh.</div>'
+          : ''),
     }));
   }
 
@@ -2375,6 +2396,23 @@ async function runtimeAction(button) {
       button.textContent = label;
       await refreshState();
       renderRuntime();
+    }
+    return;
+  }
+  // A Connect link goes to the browser; Refresh re-reads the CLI's own state.
+  if (kind === 'providers-refresh') {
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = 'refreshing…';
+    try {
+      await refreshProviders();
+      await refreshRuntime();
+      toast('Status refreshed.');
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
     }
     return;
   }
