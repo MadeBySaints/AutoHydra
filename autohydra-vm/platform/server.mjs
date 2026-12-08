@@ -49,6 +49,7 @@ import * as WS from './workspaces.mjs';
 import { createVault } from './vault.mjs';
 import { createConnectorManager, queryPostgres } from './connectors.mjs';
 import { pickVisionModel, visionHint, describeImage, imageMediaType, seesImages } from './vision.mjs';
+import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
 import { createOllamaManager } from './ollama.mjs';
 import { createTelegramManager } from './telegram.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
@@ -2953,6 +2954,27 @@ async function handle(req, res) {
     const body = await readJson(req);
     try {
       sendJson(res, 200, { ok: true, ...parseStarNetBackup(body.backup ?? body) });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // The backup this app writes about its own agents. Every field an agent needs
+  // is in it, so the import below can rebuild one here or on another install.
+  // Neither route writes: the dashboard saves each agent through POST /api/agents.
+  if (req.method === 'GET' && pathname === '/api/export/agents') {
+    sendJson(res, 200, { ok: true, ...agentBackup(store.data.agents, store.data.workspaces) });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/import/agents') {
+    const body = await readJson(req);
+    try {
+      sendJson(res, 200, {
+        ok: true,
+        ...parseAgentBackup(body.backup ?? body, { workspaces: store.data.workspaces }),
+      });
     } catch (error) {
       sendJson(res, error.status || 400, { ok: false, error: error.message });
     }

@@ -21,6 +21,7 @@ import { planRecommendations, probeHardware } from './ollama.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
 import { WINGET_IDS, childEnv, createProgress, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
+import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
 import { normalizeSkills, SKILLS } from './operator.mjs';
 import { describeImage, imageMediaType, pickVisionModel, seesImages, visionHint } from './vision.mjs';
 
@@ -1154,6 +1155,43 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
     }),
   });
   assert.equal(agent.status, 201, JSON.stringify(agent.json));
+
+  // The backup the app writes must import back: export the agent made above,
+  // read the very same file, and save one through the normal agent route.
+  const exportedAgents = await fetchJson(`${base}/api/export/agents`);
+  assert.equal(exportedAgents.status, 200, JSON.stringify(exportedAgents.json));
+  assert.equal(exportedAgents.json.format, 'autohydra-agents');
+  const exportedRow = exportedAgents.json.agents.find((row) => row.name === 'workspace agent');
+  assert.ok(exportedRow, 'the agent made above is in the backup');
+  assert.equal(exportedRow.route, 'local');
+  assert.equal(exportedRow.workspace, 'test project', 'the workspace travels by name');
+  assert.equal(exportedRow.memory, '', 'a backup states an empty memory rather than leaving it out');
+  assert.match(exportedRow.baseUrl, /^http:\/\/127\.0\.0\.1:/, 'a custom endpoint travels with the agent');
+
+  const readBack = await fetchJson(`${base}/api/import/agents`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ backup: { format: 'autohydra-agents', version: 1, agents: [{ ...exportedRow, name: 'imported from backup' }] } }),
+  });
+  assert.equal(readBack.status, 200, JSON.stringify(readBack.json));
+  assert.equal(readBack.json.agents[0].workspaceId, workspace.json.workspace.id, 'the workspace name resolves back to its id');
+  const savedBack = await fetchJson(`${base}/api/agents`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(readBack.json.agents[0]),
+  });
+  assert.equal(savedBack.status, 201, JSON.stringify(savedBack.json));
+  assert.equal(savedBack.json.agent.maxSteps, exportedRow.maxSteps);
+  assert.equal(savedBack.json.agent.contextTokens, exportedRow.contextTokens);
+  assert.equal(savedBack.json.agent.baseUrl, exportedRow.baseUrl, 'the imported agent keeps its endpoint');
+
+  const refused = await fetchJson(`${base}/api/import/agents`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ backup: { agents: [{ ...exportedRow, memory: undefined }] } }),
+  });
+  assert.equal(refused.status, 400, 'a file that leaves a field out is refused');
+  assert.match(refused.json.error, /memory/, 'the refusal names the field');
 
   const task = await fetchJson(`${base}/api/tasks`, {
     method: 'POST',
@@ -3579,6 +3617,58 @@ test('the tour points at things that exist', () => {
   assert.ok(ui.includes("$('guide-open').addEventListener('click', () => openTour(0))"), 'the guide button reopens the tour');
   assert.ok(!ui.includes('GUIDE_STEPS'), 'the old text modal is gone');
 });
+// The backup this app writes is the only shape its importer reads back: every
+// field is stated, so a file that leaves one out is refused by name.
+test('platform: an agent backup round-trips and refuses a field left out', () => {
+  const workspaces = [{ id: 'ws_1', name: 'Crownsworn' }, { id: 'ws_2', name: 'Other' }];
+  const agents = [
+    {
+      id: 'a1', name: 'SCRIBE', provider: 'local', model: 'gemma4:26b', scope: 'workspace',
+      workspaceId: 'ws_1', instructions: 'Ingest cards into canon.', memory: 'the key file lives here',
+      effort: 'auto', contextTokens: 131072, maxSteps: 40, skills: ['files', 'terminal'],
+    },
+    {
+      id: 'a2', name: 'RUNNER', provider: 'codex', model: '', scope: 'machine',
+      instructions: 'Route work.', memory: '', effort: 'low', contextTokens: 8192, maxSteps: 8,
+    },
+  ];
+  const backup = agentBackup(agents, workspaces);
+  assert.equal(backup.format, 'autohydra-agents');
+  assert.equal(backup.version, 1);
+  assert.equal(backup.count, 2);
+  assert.equal(backup.agents[0].workspace, 'Crownsworn', 'the workspace travels by name');
+  assert.equal(backup.agents[1].model, '', 'a delegate carries its own model');
+  assert.equal(backup.agents[1].skills, null, 'an agent with no station list says so');
+
+  const back = parseAgentBackup(JSON.stringify(backup), { workspaces });
+  assert.equal(back.count, 2);
+  assert.equal(back.agents[0].workspaceId, 'ws_1', 'the name resolves back to its id');
+  assert.equal(back.agents[0].provider, 'local', 'route becomes the provider the agent route takes');
+  assert.equal(back.agents[0].memory, 'the key file lives here');
+  assert.equal(back.agents[0].maxSteps, 40);
+  assert.deepEqual(back.agents[0].skills, ['files', 'terminal']);
+  assert.equal(back.agents[1].scope, 'machine');
+
+  const row = backup.agents[0];
+  const refuse = (patch) => parseAgentBackup({ agents: [{ ...row, ...patch }] }, { workspaces });
+  assert.throws(() => refuse({ memory: undefined }), /SCRIBE[^]*memory/, 'an omitted memory is refused by name');
+  assert.throws(() => refuse({ instructions: undefined }), /instructions/, 'an omitted instructions block is refused');
+  assert.equal(refuse({ instructions: '' }).agents[0].instructions, '', 'an agent with no instructions still imports');
+  assert.throws(() => refuse({ route: 'moonbase' }), /unknown route/, 'an unknown route is named');
+  assert.throws(() => refuse({ model: '' }), /model/, 'a hosted route needs a model');
+  assert.throws(() => refuse({ scope: 'workspace', workspace: 'Nowhere' }), /no workspace named/, 'an unknown workspace is refused');
+  assert.throws(() => refuse({ name: '' }), /name/, 'every agent needs a name');
+  assert.throws(() => refuse({ effort: 'galaxy' }), /effort/, 'effort is one of four values');
+  assert.throws(() => refuse({ contextTokens: 2048 }), /contextTokens/, 'context tokens stay inside the range');
+  assert.throws(() => refuse({ maxSteps: 41 }), /maxSteps/, 'tool steps stay inside the range');
+  assert.throws(() => parseAgentBackup({ format: 'starnet', agents: [row] }, { workspaces }), /not an AutoHydra agent backup/, 'another format is named, not guessed');
+  assert.throws(() => parseAgentBackup({ agents: [] }, { workspaces }), /no agents/i, 'an empty backup is refused');
+  assert.throws(() => parseAgentBackup('not json'), /not JSON/, 'a non-JSON paste is refused');
+
+  const warned = parseAgentBackup({ agents: [{ ...row, role: 'extra' }] }, { workspaces });
+  assert.match(warned.warnings.join(' '), /role/, 'a field this build does not use is reported');
+});
+
 // The station only works if the model actually sees: the resolver has to know
 // which families can, fall back locally, and refuse plainly when none can.
 test('platform: vision picks a model that can see, or says why not', () => {
