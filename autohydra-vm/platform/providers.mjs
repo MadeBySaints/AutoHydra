@@ -6,9 +6,12 @@
  *   openrouter Any OpenRouter model, with the user's own OpenRouter key.
  *   codex     Delegates the whole run to the installed Codex CLI (ChatGPT login),
  *             with the VM MCP server attached as its tool surface.
+ *   opencode  Delegates the whole run to the OpenCode CLI (its own sign-in, no
+ *             API key here), VM MCP server attached, bundled by the desktop app.
  */
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { findOpencodeCli } from './runtime.mjs';
 
 const run = promisify(execFile);
 
@@ -66,6 +69,13 @@ export const PROVIDERS = {
     id: 'codex',
     label: 'Codex',
     hint: 'Codex CLI sign-in · no API key',
+    kind: 'delegate',
+    defaultModel: '',
+  },
+  opencode: {
+    id: 'opencode',
+    label: 'OpenCode',
+    hint: 'OpenCode CLI sign-in · no API key',
     kind: 'delegate',
     defaultModel: '',
   },
@@ -232,8 +242,8 @@ export async function listModels(provider, { store, baseUrl } = {}) {
     return [...new Set((got.json?.data || []).map((m) => m.id).filter(Boolean))];
   }
 
-  if (provider === 'codex') {
-    return []; // Codex uses the model from its own config.
+  if (provider === 'codex' || provider === 'opencode') {
+    return []; // Both take the model from their own config.
   }
 
   throw new Error(`Unknown provider: ${provider}`);
@@ -323,6 +333,7 @@ export async function providerStatus(store) {
       models: [],
     },
     codex: { installed: false, version: '', loggedIn: false, loginLabel: '' },
+    opencode: { installed: false, version: '', loggedIn: false, loginLabel: '' },
   };
 
   try {
@@ -376,6 +387,29 @@ export async function providerStatus(store) {
     status.codex.loginLabel = line.replace(/^Logged in using\s*/i, '');
   } catch {
     status.codex.loggedIn = false;
+  }
+
+  // OpenCode is a desktop install with no `opencode` on PATH; its bundled CLI
+  // answers --version and auth list in about 0.15 s each.
+  const opencodeBin = findOpencodeCli();
+  if (opencodeBin) {
+    try {
+      const { stdout } = await run(opencodeBin, ['--version'], { timeout: 8000, windowsHide: true });
+      status.opencode.installed = true;
+      status.opencode.version = String(stdout || '').trim().replace(/^opencode\s+/i, '');
+    } catch {
+      status.opencode.installed = false;
+    }
+  }
+  if (status.opencode.installed) {
+    try {
+      const got = await run(opencodeBin, ['auth', 'list'], { timeout: 8000, windowsHide: true });
+      const line = `${got.stdout || ''}${got.stderr || ''}`.trim().split('\n')[0] || '';
+      status.opencode.loggedIn = /stored|signed in|logged in/i.test(line);
+      status.opencode.loginLabel = line.replace(/^OpenCode\s*/i, '').replace(/\s+stored$/i, '').trim();
+    } catch {
+      status.opencode.loggedIn = false;
+    }
   }
 
   return status;

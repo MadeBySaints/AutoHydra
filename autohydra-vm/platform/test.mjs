@@ -854,6 +854,18 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
   const providers = await fetchJson(`${base}/api/providers`);
   assert.equal(providers.status, 200);
   assert.equal(typeof providers.json.providers.codex.installed, 'boolean');
+
+  // OpenCode is a second delegate route: detected like Codex, and its model is
+  // optional because the CLI uses its own configured default.
+  assert.equal(typeof providers.json.providers.opencode.installed, 'boolean', 'the OpenCode row is probed');
+  assert.equal(providers.json.defaults.opencode.model, '', 'OpenCode supplies its own model');
+  const opencodeAgent = await fetchJson(base + '/api/agents', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'OpenCode runner', provider: 'opencode', scope: 'machine' }),
+  });
+  assert.equal(opencodeAgent.status, 201, JSON.stringify(opencodeAgent.json));
+  assert.equal(opencodeAgent.json.agent.model, '', 'an OpenCode agent may leave the model blank');
   assert.ok(modelCalls >= 2);
   assert.equal(stderr.join('').includes('Error'), false, stderr.join(''));
 });
