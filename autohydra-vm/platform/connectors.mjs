@@ -681,31 +681,37 @@ async function exchangeCode(provider, config, secret, code, verifier) {
 
 /* ------------------------------- Postgres -------------------------------- */
 
-async function pgClient(ctx) {
+async function pgClient(connectionString, ssl = false) {
   let pg;
   try {
     pg = (await import('pg')).default;
   } catch {
     throw new Error('The Postgres driver is not installed in this build (npm install pg under autohydra-vm/platform).');
   }
-  if (!ctx.secret.connectionString) throw new Error('Postgres needs a connection string.');
+  if (!connectionString) throw new Error('Postgres needs a connection string.');
   const client = new pg.Client({
-    connectionString: ctx.secret.connectionString,
-    ssl: ctx.config.ssl === 'require' ? { rejectUnauthorized: false } : false,
+    connectionString,
+    ssl: ssl ? { rejectUnauthorized: false } : false,
     connectionTimeoutMillis: 12000,
   });
   await client.connect();
   return client;
 }
 
-async function pgQuery(ctx, { sql, limit = 50 }) {
+/**
+ * One read-only statement against a connection string. Used by the Postgres
+ * connector and by the Database skill station, so both share the same guard:
+ * the statement must start with a reading verb and runs in a READ ONLY
+ * transaction that is always rolled back.
+ */
+export async function queryPostgres(connectionString, { sql, limit = 50, ssl = false } = {}) {
   const text = String(sql || '').trim().replace(/;+\s*$/, '');
   if (!text) throw new Error('`sql` is required.');
   if (!/^(select|with|show|explain|table|values)\b/i.test(text)) {
     throw new Error('Only read-only queries are allowed (SELECT, WITH, SHOW, EXPLAIN, TABLE, VALUES).');
   }
   if (text.includes(';')) throw new Error('Send one statement at a time.');
-  const client = await pgClient(ctx);
+  const client = await pgClient(connectionString, ssl);
   try {
     await client.query('BEGIN READ ONLY');
     await client.query('SET LOCAL statement_timeout = 15000');
@@ -729,6 +735,11 @@ async function pgQuery(ctx, { sql, limit = 50 }) {
     await client.end().catch(() => {});
   }
 }
+
+const pgQuery = (ctx, args) => queryPostgres(ctx.secret.connectionString, {
+  ...args,
+  ssl: ctx.config.ssl === 'require',
+});
 
 /* --------------------------------- Drive --------------------------------- */
 
