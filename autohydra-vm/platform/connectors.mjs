@@ -397,6 +397,81 @@ function jiraJson(ctx, pathname, query = {}) {
   }, 'Jira');
 }
 
+function boardhydraUrl(ctx, pathname, query = {}) {
+  const base = String(ctx.config.baseUrl || 'https://boardhydra.com').replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(base)) throw new Error('BoardHydra needs a base URL such as https://boardhydra.com.');
+  const url = new URL(`${base}/api/v1${pathname}`);
+  for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== '') url.searchParams.set(key, String(value));
+  return url.toString();
+}
+
+function boardhydraJson(ctx, pathname, query = {}) {
+  return requestJson(boardhydraUrl(ctx, pathname, query), {
+    headers: { accept: 'application/json', authorization: `Bearer ${ctx.secret.apiKey}` },
+  }, 'BoardHydra');
+}
+
+async function boardhydraText(ctx, pathname, query = {}) {
+  const res = await request(boardhydraUrl(ctx, pathname, query), {
+    headers: { accept: 'text/markdown, text/plain', authorization: `Bearer ${ctx.secret.apiKey}` },
+  });
+  const text = await readCapped(res, 200000);
+  if (!res.ok) throw new Error(`BoardHydra failed (${res.status}). ${text.slice(0, 200)}`);
+  return text;
+}
+
+// `GET /boards` answers a bare array; a board name can be given wherever an id is expected.
+const boardhydraBoards = (data) => (Array.isArray(data) ? data : Array.isArray(data?.boards) ? data.boards : []);
+
+async function boardhydraBoard(ctx, value) {
+  const wanted = String(value || '').trim();
+  if (!wanted) throw new Error('Name a board id or a board name.');
+  if (/^[0-9a-f]{24}$/i.test(wanted)) return wanted;
+  const boards = boardhydraBoards(await boardhydraJson(ctx, '/boards'));
+  const lower = wanted.toLowerCase();
+  const match = boards.find((board) => String(board.name || '').toLowerCase() === lower)
+    || boards.find((board) => String(board.name || '').toLowerCase().includes(lower));
+  if (!match) {
+    const names = boards.map((board) => board.name).filter(Boolean).slice(0, 12);
+    throw new Error(`No BoardHydra board matches "${wanted}". Boards on this key: ${names.join(', ') || 'none'}.`);
+  }
+  return match.id;
+}
+
+const boardhydraIndex = (items) => new Map((Array.isArray(items) ? items : []).filter((item) => item && item.id).map((item) => [item.id, item]));
+
+function boardhydraCard(card, maps, { full = false } = {}) {
+  const checkpoint = (card.checklists || []).flatMap((list) => (Array.isArray(list.checkItems) ? list.checkItems : []));
+  const done = checkpoint.filter((item) => item.state === 'complete').length;
+  const row = {
+    id: card.id,
+    name: card.name || '',
+    list: maps.lists.get(card.idList)?.name || '',
+    done: Boolean(card.dueComplete),
+    due: card.due || '',
+    labels: (card.idLabels || []).map((id) => maps.labels.get(id)?.name).filter(Boolean),
+    pinned: Boolean(card.pinned),
+    updated: card.dateLastActivity || '',
+  };
+  const members = (card.idMembers || []).map((id) => maps.members.get(id)?.name || maps.members.get(id)?.email).filter(Boolean);
+  if (members.length) row.members = members;
+  if (checkpoint.length) row.checklist = `${done}/${checkpoint.length}`;
+  if (full) {
+    row.board = card.idBoard || '';
+    row.desc = trimText(String(card.desc || ''), 8000);
+    if (Array.isArray(card.links) && card.links.length) row.links = card.links;
+    if (Array.isArray(card.checklists) && card.checklists.length) {
+      row.checklists = card.checklists.map((list) => ({
+        name: list.name || '',
+        items: (Array.isArray(list.checkItems) ? list.checkItems : []).map((item) => ({ name: item.name || '', done: item.state === 'complete' })),
+      }));
+    }
+  } else {
+    row.desc = trimText(String(card.desc || ''), 240);
+  }
+  return row;
+}
+
 function flattenAdf(node) {
   if (node == null) return '';
   if (typeof node === 'string') return node;
@@ -1033,6 +1108,232 @@ const DRIVERS = {
               title: data.title,
               space: data.space?.key || '',
               text: trimText(stripHtml(data.body?.storage?.value || ''), 30000),
+            };
+          },
+        },
+      ];
+    },
+  },
+
+  boardhydra: {
+    type: 'boardhydra',
+    name: 'BoardHydra',
+    group: 'Work',
+    description: 'Read boards, lists, cards, checklists and notes, the board guide and what changed since a time. Read-only.',
+    fields: [
+      { key: 'apiKey', label: 'API key', secret: true, required: true, placeholder: 'bh_live_…', help: 'BoardHydra → Account → Developer → New key. boards:read is enough: this connector never writes.' },
+      { key: 'baseUrl', label: 'Base URL (optional)', placeholder: 'https://boardhydra.com', help: 'Change only for a self-hosted server, e.g. http://127.0.0.1:8080.' },
+    ],
+    async test(ctx) {
+      const me = await boardhydraJson(ctx, '/me');
+      const user = me.user || me;
+      const boards = boardhydraBoards(await boardhydraJson(ctx, '/boards'));
+      const who = user.name || user.email || 'a BoardHydra user';
+      return `Signed in as ${who} — ${boards.length} board${boards.length === 1 ? '' : 's'} reachable.`;
+    },
+    tools(ctx) {
+      const cardFilters = {
+        board: { type: 'string', description: 'Board id or board name.' },
+        query: { type: 'string', description: 'Text to look for in a card name or description.' },
+        list: { type: 'string', description: 'Only cards in this list (name).' },
+        member: { type: 'string', description: 'Only cards with this member (name or email).' },
+        status: { type: 'string', enum: ['open', 'done', 'all'], description: 'Default open.' },
+        due: { type: 'string', enum: ['overdue', 'today', 'week', 'none'], description: 'Due-date filter. none = cards without a due date.' },
+        limit: { type: 'integer', minimum: 1, maximum: 200 },
+      };
+      return [
+        {
+          name: 'boardhydra_whoami',
+          description: 'Show the BoardHydra account this key belongs to and how many boards it can reach.',
+          parameters: { type: 'object', properties: {} },
+          async run() {
+            const me = await boardhydraJson(ctx, '/me');
+            const user = me.user || me;
+            const boards = boardhydraBoards(await boardhydraJson(ctx, '/boards'));
+            return {
+              user: { id: user.id || '', name: user.name || '', email: user.email || '', username: user.username || '' },
+              boards: boards.length,
+            };
+          },
+        },
+        {
+          name: 'boardhydra_list_boards',
+          description: 'List the boards this key can read, with their ids, descriptions, role and card counts.',
+          parameters: {
+            type: 'object',
+            properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } },
+          },
+          async run(args) {
+            const limit = Math.max(1, Math.min(100, Number(args.limit) || 25));
+            const boards = boardhydraBoards(await boardhydraJson(ctx, '/boards'));
+            return {
+              count: boards.length,
+              boards: boards.slice(0, limit).map((board) => ({
+                id: board.id,
+                name: board.name || '',
+                desc: trimText(String(board.desc || ''), 300),
+                role: board.role || '',
+                team: board.teamName || '',
+                cards: Number(board.cardCount) || 0,
+                starred: Boolean(board.starred),
+              })),
+            };
+          },
+        },
+        {
+          name: 'boardhydra_get_board',
+          description: 'Read one board: its lists, labels, members and every open card with list, due date, labels and checklist progress.',
+          parameters: {
+            type: 'object',
+            properties: {
+              board: { type: 'string', description: 'Board id or board name.' },
+              cards: { type: 'boolean', description: 'Include the cards. Default true.' },
+            },
+            required: ['board'],
+          },
+          async run(args) {
+            const id = await boardhydraBoard(ctx, args.board);
+            const data = await boardhydraJson(ctx, `/boards/${encodeURIComponent(id)}`);
+            const lists = Array.isArray(data.lists) ? data.lists : [];
+            const labels = Array.isArray(data.labels) ? data.labels : [];
+            const members = Array.isArray(data.members) ? data.members : [];
+            const cards = Array.isArray(data.cards) ? data.cards : [];
+            const maps = { lists: boardhydraIndex(lists), labels: boardhydraIndex(labels), members: boardhydraIndex(members) };
+            const board = data.board || {};
+            return {
+              board: {
+                id: board.id || id,
+                name: board.name || '',
+                desc: trimText(String(board.desc || ''), 1000),
+                role: board.role || '',
+                team: board.teamName || '',
+              },
+              lists: lists.map((list, index) => ({
+                id: list.id,
+                name: list.name || '',
+                pos: Number(list.pos) || index + 1,
+                cards: cards.filter((card) => card.idList === list.id).length,
+              })),
+              labels: labels.map((label) => ({ id: label.id, name: label.name || '', color: label.color || '' })),
+              members: members.map((member) => ({ id: member.id || member.userId || '', name: member.name || member.email || '' })),
+              totalCards: cards.length,
+              ...(args.cards === false ? {} : { cards: cards.map((card) => boardhydraCard(card, maps)) }),
+            };
+          },
+        },
+        {
+          name: 'boardhydra_find_cards',
+          description: 'Find cards on a board by text, list, member, done state or due date. Answers compact rows.',
+          parameters: { type: 'object', properties: cardFilters, required: ['board'] },
+          async run(args) {
+            const id = await boardhydraBoard(ctx, args.board);
+            const data = await boardhydraJson(ctx, `/boards/${encodeURIComponent(id)}`);
+            const lists = Array.isArray(data.lists) ? data.lists : [];
+            const labels = Array.isArray(data.labels) ? data.labels : [];
+            const members = Array.isArray(data.members) ? data.members : [];
+            const maps = { lists: boardhydraIndex(lists), labels: boardhydraIndex(labels), members: boardhydraIndex(members) };
+            const query = String(args.query || '').trim().toLowerCase();
+            const wantedList = String(args.list || '').trim().toLowerCase();
+            const wantedMember = String(args.member || '').trim().toLowerCase();
+            const status = ['open', 'done', 'all'].includes(args.status) ? args.status : 'open';
+            const today = new Date();
+            const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+            const weekEnd = startOfDay + 7 * 86400000;
+            const due = ['overdue', 'today', 'week', 'none'].includes(args.due) ? args.due : '';
+            const matches = (Array.isArray(data.cards) ? data.cards : []).filter((card) => {
+              if (status === 'open' && card.dueComplete) return false;
+              if (status === 'done' && !card.dueComplete) return false;
+              if (query && !`${card.name || ''}\n${card.desc || ''}`.toLowerCase().includes(query)) return false;
+              if (wantedList && !String(maps.lists.get(card.idList)?.name || '').toLowerCase().includes(wantedList)) return false;
+              if (wantedMember) {
+                const names = (card.idMembers || []).map((memberId) => `${maps.members.get(memberId)?.name || ''} ${maps.members.get(memberId)?.email || ''}`.toLowerCase());
+                if (!names.some((name) => name.includes(wantedMember))) return false;
+              }
+              const when = card.due ? Date.parse(card.due) : NaN;
+              if (due === 'none' && !Number.isNaN(when)) return false;
+              if (due === 'overdue' && !(when < startOfDay)) return false;
+              if (due === 'today' && !(when >= startOfDay && when < startOfDay + 86400000)) return false;
+              if (due === 'week' && !(when >= startOfDay && when < weekEnd)) return false;
+              return true;
+            });
+            const limit = Math.max(1, Math.min(200, Number(args.limit) || 50));
+            return {
+              board: maps.lists.size ? String(data.board?.name || id) : id,
+              count: matches.length,
+              cards: matches.slice(0, limit).map((card) => boardhydraCard(card, maps)),
+              truncated: matches.length > limit,
+            };
+          },
+        },
+        {
+          name: 'boardhydra_get_card',
+          description: 'Read one card in full: description, due date, checklist items, links and its notes.',
+          parameters: {
+            type: 'object',
+            properties: { card: { type: 'string', description: 'Card id.' } },
+            required: ['card'],
+          },
+          async run(args) {
+            const id = String(args.card || '').trim();
+            if (!id) throw new Error('Name a card id.');
+            const card = await boardhydraJson(ctx, `/cards/${encodeURIComponent(id)}`);
+            const payload = card.card || card;
+            let notes = [];
+            try {
+              const raw = await boardhydraJson(ctx, `/cards/${encodeURIComponent(id)}/notes`);
+              notes = (Array.isArray(raw) ? raw : Array.isArray(raw.notes) ? raw.notes : []).map((note) => ({
+                at: note.date || note.createdAt || '',
+                text: trimText(String(note.body || note.text || ''), 1200),
+              }));
+            } catch {
+              /* notes are optional */
+            }
+            return {
+              card: boardhydraCard(payload, { lists: new Map(), labels: new Map(), members: new Map() }, { full: true }),
+              labelIds: payload.idLabels || [],
+              memberIds: payload.idMembers || [],
+              notes,
+            };
+          },
+        },
+        {
+          name: 'boardhydra_board_guide',
+          description: 'Read the board\'s own Markdown guide: what it is for, its lists and how work moves through it.',
+          parameters: {
+            type: 'object',
+            properties: { board: { type: 'string', description: 'Board id or board name.' } },
+            required: ['board'],
+          },
+          async run(args) {
+            const id = await boardhydraBoard(ctx, args.board);
+            const text = await boardhydraText(ctx, `/boards/${encodeURIComponent(id)}/guide.md`);
+            return { board: id, guide: trimText(text, 30000) };
+          },
+        },
+        {
+          name: 'boardhydra_board_changes',
+          description: 'List the cards and notes that changed on a board since a time, for catching up without re-reading it.',
+          parameters: {
+            type: 'object',
+            properties: {
+              board: { type: 'string', description: 'Board id or board name.' },
+              since: { type: 'string', description: 'ISO time, e.g. 2026-12-01T00:00:00Z. Omit for the API default.' },
+            },
+            required: ['board'],
+          },
+          async run(args) {
+            const id = await boardhydraBoard(ctx, args.board);
+            const data = await boardhydraJson(ctx, `/boards/${encodeURIComponent(id)}/changes`, { since: args.since });
+            return {
+              board: id,
+              since: data.since || String(args.since || ''),
+              cards: (Array.isArray(data.cards) ? data.cards : []).slice(0, 100).map((card) => ({
+                id: card.id,
+                name: card.name || '',
+                closed: Boolean(card.closed),
+                updated: card.dateLastActivity || '',
+              })),
+              notes: (Array.isArray(data.notes) ? data.notes : []).slice(0, 50).map((note) => ({ at: note.date || '', card: note.idCard || '', text: trimText(String(note.body || ''), 400) })),
             };
           },
         },

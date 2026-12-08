@@ -1883,6 +1883,158 @@ test('connectors: API stores a connection and its tool runs in a task', async (t
   assert.equal(deleted.status, 200);
   assert.equal((await fetchJson(`${base}/api/connectors`)).json.connections.length, 0);
 });
+
+test('connectors: BoardHydra reads a board, its cards and its checklist progress', async (t) => {
+  const boardId = '0123456789abcdef01234567';
+  const calls = [];
+  const hydraServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    calls.push({ path: url.pathname, authorization: req.headers.authorization });
+    if (url.pathname === '/api/v1/me') {
+      res.end(JSON.stringify({ user: { id: 'u1', name: 'Sunny', email: 'sunny@example.com' } }));
+      return;
+    }
+    if (url.pathname === '/api/v1/boards') {
+      res.end(JSON.stringify([{ id: boardId, name: 'AutoHydra', desc: 'Ship it', role: 'owner', cardCount: 2, teamName: '' }]));
+      return;
+    }
+    if (url.pathname === `/api/v1/boards/${boardId}`) {
+      res.end(JSON.stringify({
+        board: { id: boardId, name: 'AutoHydra', desc: 'Ship it', role: 'owner' },
+        lists: [{ id: 'list1', name: 'To Do', pos: 1 }, { id: 'list2', name: 'Done', pos: 2 }],
+        labels: [{ id: 'lab1', name: 'release', color: '#29f0ff' }],
+        members: [{ id: 'u1', name: 'Sunny' }],
+        cards: [
+          {
+            id: 'card1', idList: 'list1', name: 'Fix login', desc: 'Users cannot sign in', due: '2026-12-01', dueComplete: false,
+            idLabels: ['lab1'], idMembers: [], pinned: false, dateLastActivity: '2026-12-02T10:00:00Z',
+            checklists: [{ id: 'cl1', name: 'Steps', checkItems: [{ name: 'repro', state: 'complete' }, { name: 'fix', state: 'incomplete' }] }],
+          },
+          {
+            id: 'card2', idList: 'list2', name: 'Ship 0.6', desc: '', due: '', dueComplete: true,
+            idLabels: [], idMembers: ['u1'], pinned: true, dateLastActivity: '2026-12-03T10:00:00Z', checklists: [],
+          },
+        ],
+      }));
+      return;
+    }
+    if (url.pathname === `/api/v1/boards/${boardId}/guide.md`) {
+      res.end('# AutoHydra\n\nTo Do, then Done.');
+      return;
+    }
+    res.writeHead(404);
+    res.end('{}');
+  });
+
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const json = JSON.parse(await body(req));
+    const hasToolResult = (json.messages || []).some((message) => message.role === 'tool');
+    if (!hasToolResult) {
+      res.end(JSON.stringify({
+        choices: [{
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'call_board', type: 'function', function: { name: 'boardhydra_get_board', arguments: JSON.stringify({ board: 'AutoHydra' }) } }],
+          },
+        }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      }));
+      return;
+    }
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'Fix login is still open in To Do.' } }],
+      usage: { prompt_tokens: 20, completion_tokens: 6 },
+    }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-boardhydra-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'workspaces'),
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => hydraServer.close(resolve));
+    await new Promise((resolve) => modelServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${platformPort}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  const catalog = await fetchJson(`${base}/api/connectors`);
+  const entry = catalog.json.catalog.find((item) => item.type === 'boardhydra');
+  assert.ok(entry, 'BoardHydra is in the connector catalog');
+  assert.equal(entry.secret !== undefined ? entry.secret : entry.fields.find((field) => field.key === 'apiKey').secret, true);
+  assert.equal(entry.fields.find((field) => field.key === 'baseUrl').required, false);
+
+  const created = await fetchJson(`${base}/api/connections`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      type: 'boardhydra',
+      name: 'Test BoardHydra',
+      fields: { apiKey: 'bh_live_test', baseUrl: `http://127.0.0.1:${hydraServer.address().port}` },
+    }),
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const connectionId = created.json.connection.id;
+  assert.ok(created.json.connection.tools.includes('boardhydra_get_board'), JSON.stringify(created.json.connection));
+
+  const listed = await fetchJson(`${base}/api/connectors`);
+  assert.equal(JSON.stringify(listed.json).includes('bh_live_test'), false, 'the API key is never returned');
+
+  const tested = await fetchJson(`${base}/api/connections/${connectionId}/test`, { method: 'POST' });
+  assert.equal(tested.status, 200, JSON.stringify(tested.json));
+  assert.match(tested.json.message, /Sunny/);
+  assert.match(tested.json.message, /1 board/);
+
+  const task = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'board task',
+      goal: 'What is still open on the board?',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    }),
+  });
+  assert.equal(task.status, 201, JSON.stringify(task.json));
+  const run = await fetchJson(`${base}/api/tasks/${task.json.task.id}/run`, { method: 'POST' });
+  assert.equal(run.status, 202, JSON.stringify(run.json));
+
+  const done = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${run.json.run_id}`);
+    return got.json.run && !['queued', 'running', 'waiting_approval'].includes(got.json.run.status) ? got.json.run : null;
+  }, 20000, 'boardhydra run');
+  assert.equal(done.status, 'completed', JSON.stringify(done));
+  assert.ok(done.steps.some((step) => step.type === 'tool' && step.tool === 'boardhydra_get_board'), JSON.stringify(done.steps));
+  assert.match(JSON.stringify(done.steps), /Fix login/);
+  assert.match(JSON.stringify(done.steps), /1\/2/);
+  assert.ok(calls.some((call) => call.path === `/api/v1/boards/${boardId}`), 'the board name resolved to its id');
+  assert.ok(calls.every((call) => call.authorization === 'Bearer bh_live_test'), JSON.stringify(calls));
+
+  const deleted = await fetchJson(`${base}/api/connections/${connectionId}`, { method: 'DELETE' });
+  assert.equal(deleted.status, 200);
+});
+
 test('night shift: a run caps itself when its token or time leash is spent', async (t) => {
   const vmServer = await listen(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
