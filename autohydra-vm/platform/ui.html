@@ -329,7 +329,7 @@
   <section class="card" style="margin-top:14px">
     <h2>Import from StarNet <span class="spacer"></span><span class="tiny muted">agent setup backup</span></h2>
     <div class="body">
-      <div class="hint">Paste a StarNet <strong>station backup</strong> (<code>starnet-station-*.json</code>) or an agent roster file, or choose it below. AutoHydra reads its agents and prefills the New agent form; nothing is saved until you press Save. StarNet leaves system prompts out of a station backup, so those agents arrive with their role only.</div>
+      <div class="hint">Paste a StarNet <strong>station backup</strong> (<code>starnet-station-*.json</code>) or an agent roster file, or choose it below. AutoHydra reads its agents and prefills the New agent form; nothing is saved until you press Save, or <strong>Import all</strong> to save every agent it found at once as machine-scope agents. StarNet leaves system prompts out of a station backup, so those agents arrive with their role only.</div>
       <textarea id="sn-json" rows="4" spellcheck="false" placeholder='{ "agents": [ { "name": "…", "instructions": "…" } ] }'></textarea>
       <div class="inline" style="margin-top:8px">
         <button id="sn-read">Read agents</button>
@@ -842,6 +842,8 @@ async function installLibraryProfile(id) {
 const IMPORT_PROFILE_ID = '__import';
 let pendingImport = null;
 let starNetImport = null;
+let starNetImporting = false;
+let starNetImported = 0;
 
 async function readStarNetBackup() {
   const raw = $('sn-json').value.trim();
@@ -850,12 +852,14 @@ async function readStarNetBackup() {
   button.disabled = true;
   try {
     starNetImport = await api('/api/import/starnet', { method: 'POST', body: JSON.stringify({ backup: raw }) });
+    starNetImported = 0;
     const missing = (starNetImport.agents || []).filter((agent) => agent.missingPrompt).length;
     $('sn-note').textContent = `${starNetImport.count} agent${starNetImport.count === 1 ? '' : 's'} found`
       + (missing ? ` · ${missing} without a system prompt (StarNet exports the role only)` : '')
-      + ' — use one to open the New agent form.';
+      + ' — use one to open the New agent form, or import them all.';
   } catch (error) {
     starNetImport = null;
+    starNetImported = 0;
     $('sn-note').textContent = error.message;
   } finally {
     button.disabled = false;
@@ -867,13 +871,60 @@ function renderStarNetImport() {
   const list = $('sn-list');
   if (!list) return;
   const rows = starNetImport?.agents || [];
+  const done = starNetImported > 0;
   list.innerHTML = rows.map((agent, index) => `
     <div class="cand">
       <span class="m">${esc(agent.name)}</span>
       <span class="tiny muted">${esc([agent.provider || '', agent.model || 'no model'].filter(Boolean).join(' · '))}${agent.missingPrompt ? ' · role only' : ''}</span>
       <span class="spacer"></span>
-      <button class="ghost tiny" data-sn-use="${index}">use</button>
-    </div>`).join('');
+      <button class="ghost tiny" data-sn-use="${index}"${done ? ' disabled' : ''}>use</button>
+    </div>`).join('')
+    + (rows.length
+      ? `<div class="inline" style="margin-top:9px">${done
+        ? `<span class="tiny muted">Imported ${starNetImported} of ${rows.length}. Read the file again to import another copy.</span>`
+        : `<button class="primary tiny" data-sn-all="1"${starNetImporting ? ' disabled' : ''}>${starNetImporting ? 'importing…' : `Import all ${rows.length}`}</button><span class="tiny muted">machine scope · the file's route and model where it names them</span>`}</div>`
+      : '');
+}
+
+// The server route stays read-only: every agent is saved through the same
+// POST /api/agents the New agent form uses, with only the fields the backup
+// states — no invented workspace, and the default route when it names none.
+async function importAllStarNetAgents() {
+  const rows = starNetImport?.agents || [];
+  if (!rows.length || starNetImporting || starNetImported) return;
+  const count = `${rows.length} agent${rows.length === 1 ? '' : 's'}`;
+  if (!confirm(`Import all ${count}?\n\nEach one is saved now as a machine-scope agent: the route and model the file names, otherwise your default route. You can edit or delete any of them afterwards.`)) return;
+  starNetImporting = true;
+  renderStarNetImport();
+  let made = 0;
+  const failed = [];
+  try {
+    for (const agent of rows) {
+      try {
+        await api('/api/agents', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: agent.name,
+            instructions: agent.instructions,
+            ...(agent.provider ? { provider: agent.provider } : {}),
+            ...(agent.model ? { model: agent.model } : {}),
+            scope: 'machine',
+          }),
+        });
+        made += 1;
+      } catch (error) {
+        failed.push(`${agent.name}: ${error.message}`);
+      }
+    }
+  } finally {
+    starNetImporting = false;
+  }
+  starNetImported = made;
+  $('sn-note').textContent = `Imported ${made} of ${rows.length}`
+    + (failed.length ? ` · ${failed.length} could not be saved: ${failed.slice(0, 3).join('; ')}${failed.length > 3 ? ' …' : ''}` : '');
+  toast(made ? `${made} agent${made === 1 ? '' : 's'} imported.` : 'Nothing was imported.');
+  renderStarNetImport();
+  await refreshState();
 }
 
 function useImportedAgent(index) {
@@ -3313,6 +3364,9 @@ document.addEventListener('click', (event) => {
 
   const snUse = event.target.closest('[data-sn-use]');
   if (snUse) { useImportedAgent(Number(snUse.dataset.snUse)); return; }
+
+  const snAll = event.target.closest('[data-sn-all]');
+  if (snAll) { void importAllStarNetAgents(); return; }
 
   const agentBtn = event.target.closest('[data-agent-act]');
   if (agentBtn) {
