@@ -2723,6 +2723,173 @@ test('workspace chat: assigned agents join a room chat and answer in turn', asyn
   assert.equal(missing.status, 404, 'a chat for an unknown workspace is a 404');
 });
 
+test('workspace chat: the coordinator may create task cards, and only the coordinator', async (t) => {
+  const asked = [];
+  const endpoint = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'coord-model' }] }));
+      return;
+    }
+    if (!url.pathname.endsWith('/chat/completions')) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    const json = JSON.parse((await body(req)) || '{}');
+    const system = (json.messages || []).filter((m) => m.role === 'system').map((m) => m.content).join('\n');
+    asked.push({ model: json.model, tools: json.tools, system });
+    const toolResults = (json.messages || []).filter((m) => m.role === 'tool');
+    const lastUser = [...(json.messages || [])].reverse().find((m) => m.role === 'user');
+    const goal = String((lastUser && lastUser.content) || '');
+    // One real card for a real agent, one call naming an agent that is not here.
+    if (goal.includes('COORDINATE CHECK') && toolResults.length === 0) {
+      res.end(JSON.stringify({
+        choices: [{
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: [
+              {
+                id: 'call_1',
+                type: 'function',
+                function: {
+                  name: 'create_task',
+                  arguments: JSON.stringify({
+                    agent: 'Architect',
+                    name: 'series arc',
+                    goal: 'Read /workspace/canon and write /workspace/outline/series-arc.md',
+                  }),
+                },
+              },
+              {
+                id: 'call_2',
+                type: 'function',
+                function: {
+                  name: 'create_task',
+                  arguments: JSON.stringify({ agent: 'Nobody', name: 'ghost task', goal: 'should be refused' }),
+                },
+              },
+            ],
+          },
+        }],
+        usage: { prompt_tokens: 3, completion_tokens: 2 },
+      }));
+      return;
+    }
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'created your cards in order' } }],
+      usage: { prompt_tokens: 3, completion_tokens: 2 },
+    }));
+  });
+
+  const vmServer = await listen(async (req, res) => {
+    await body(req);
+    res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: '', stderr: '' }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-coord-'));
+  const root = path.join(dataDir, 'host');
+  fs.mkdirSync(path.join(root, 'room'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'other'), { recursive: true });
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'default-workspaces'),
+      VM_API_URL: 'http://127.0.0.1:' + vmServer.address().port,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+      PLATFORM_MODEL_URL: 'http://127.0.0.1:' + endpoint.address().port + '/v1',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => endpoint.close(resolve));
+    await new Promise((resolve) => vmServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const base = 'http://127.0.0.1:' + platformPort;
+  await waitFor(async () => (await fetchJson(base + '/api/state')).status === 200, 15000, 'platform boot');
+  const send = (pathname, payload, method = 'POST') => fetchJson(base + pathname, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: payload === undefined ? undefined : JSON.stringify(payload),
+  });
+
+  const savedEndpoint = await send('/api/providers/compatible', {
+    baseUrl: 'http://127.0.0.1:' + endpoint.address().port + '/v1',
+    key: 'sk_coord_chat',
+  });
+  assert.equal(savedEndpoint.status, 200, JSON.stringify(savedEndpoint.json));
+
+  const room = await send('/api/workspaces', { name: 'crownsworn', hostPath: path.join(root, 'room') });
+  assert.equal(room.status, 201, JSON.stringify(room.json));
+  const roomId = room.json.workspace.id;
+  const other = await send('/api/workspaces', { name: 'other', hostPath: path.join(root, 'other') });
+  assert.equal(other.status, 201, JSON.stringify(other.json));
+  const otherId = other.json.workspace.id;
+
+  const makeAgent = async (name, workspaceId) => {
+    const made = await send('/api/agents', { name, provider: 'compatible', model: 'coord-model', scope: 'workspace', workspaceId });
+    assert.equal(made.status, 201, JSON.stringify(made.json));
+    return made.json.agent.id;
+  };
+  const architect = await makeAgent('Architect', roomId);
+  const plain = await makeAgent('Plain', roomId);
+  const outsider = await makeAgent('Outside', otherId);
+
+  const fresh = await send('/api/workspaces/' + roomId + '/chat', undefined, 'GET');
+  assert.equal(fresh.json.chat.coordinatorAgentId, '', 'nobody coordinates until the owner says so');
+
+  const invited = await send('/api/workspaces/' + roomId + '/chat', { invitedAgentIds: [architect, plain] }, 'PATCH');
+  assert.equal(invited.status, 200, JSON.stringify(invited.json));
+
+  const notMine = await send('/api/workspaces/' + roomId + '/chat', { coordinatorAgentId: outsider }, 'PATCH');
+  assert.equal(notMine.status, 400, 'an agent from another workspace cannot coordinate');
+  assert.match(notMine.json.error, /not assigned to this workspace/);
+
+  const chosen = await send('/api/workspaces/' + roomId + '/chat', { coordinatorAgentId: architect }, 'PATCH');
+  assert.equal(chosen.status, 200, JSON.stringify(chosen.json));
+  assert.equal(chosen.json.chat.coordinatorAgentId, architect);
+  assert.deepEqual(chosen.json.chat.invitedAgentIds, [architect, plain], 'choosing a coordinator leaves the invites alone');
+
+  const turn = await send('/api/workspaces/' + roomId + '/chat', { message: 'COORDINATE CHECK: plan the chain' });
+  assert.equal(turn.status, 200, JSON.stringify(turn.json));
+  const messages = turn.json.chat.messages;
+  assert.equal(messages.length, 3, 'the user message plus one reply per invited agent');
+  const fromArchitect = messages.find((m) => m.agentName === 'Architect');
+  const fromPlain = messages.find((m) => m.agentName === 'Plain');
+  assert.equal(fromArchitect.content, 'created your cards in order');
+  assert.equal(fromArchitect.createdTasks.length, 1, 'one card was created; the unknown agent was refused');
+  assert.equal(fromArchitect.createdTasks[0].agentName, 'Architect');
+  assert.equal(fromPlain.createdTasks, undefined, 'a normal agent still has nothing to create with');
+
+  const coordinatorAsk = asked.find((hit) => /You are the coordinator/.test(hit.system));
+  assert.ok(coordinatorAsk, 'the coordinator was asked with the coordinator prompt');
+  assert.equal(coordinatorAsk.tools.length, 1, 'the coordinator gets exactly one tool');
+  assert.equal(coordinatorAsk.tools[0].function.name, 'create_task');
+  const plainAsk = asked.find((hit) => /You are: Plain\./.test(hit.system));
+  assert.ok(plainAsk, 'the other agent was asked too');
+  assert.equal(plainAsk.tools, undefined, 'a chat still attaches no tools to anyone else');
+
+  const tasks = await fetchJson(base + '/api/tasks');
+  assert.equal(tasks.json.tasks.length, 1, 'only the named agent got a card');
+  const card = tasks.json.tasks[0];
+  assert.equal(card.name, 'series arc');
+  assert.equal(card.agentId, architect);
+  assert.equal(card.enabled, false, 'a coordinator card is never scheduled');
+  assert.equal(card.everyMinutes, 0);
+  assert.equal(card.provider, 'compatible', 'the card inherits the agent route');
+  assert.match(card.goal, /outline\/series-arc\.md/);
+});
+
 test('compatible: finds the FreeLLMAPI desktop app without a saved base URL', async (t) => {
   const asked = [];
   const router = await listen(async (req, res) => {
