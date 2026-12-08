@@ -190,6 +190,10 @@ test('platform: an update is offered only when a newer build is known', () => {
     { available: false, latest: '0.174.0', known: true });
   assert.deepEqual(resolveUpdate({ row: {}, installedVersion: '0.170.0', sourceLatest: '0.174.0' }),
     { available: true, latest: '0.174.0', known: true });
+  // An install ahead of the source (an OpenCode desktop build) is not an update:
+  // winget's older 2.4.3 must not be offered as an upgrade from 2.4.6.
+  assert.deepEqual(resolveUpdate({ row: {}, installedVersion: '2.4.6', sourceLatest: '2.4.3' }),
+    { available: false, latest: '2.4.3', known: true });
   // Nothing can say (no winget, no source row): neither a button nor "current".
   assert.deepEqual(resolveUpdate({ row: {}, installedVersion: '1.0.0' }),
     { available: false, latest: '', known: false });
