@@ -446,6 +446,26 @@ export async function providerStatus(store) {
   return status;
 }
 
+/**
+ * Sign a delegate out of its own account. Only Codex qualifies: its CLI keeps
+ * the credentials and `codex logout` removes them. Claude has no session — its
+ * saved key is cleared through POST /api/providers/anthropic with an empty key.
+ */
+export async function disconnectProvider(provider) {
+  const name = String(provider || '').trim();
+  if (name !== 'codex') {
+    throw Object.assign(new Error('Only the codex route can be disconnected this way.'), { status: 400 });
+  }
+  try {
+    const got = await run('codex', ['logout'], { timeout: 20000, windowsHide: true });
+    const detail = `${got.stdout || ''}${got.stderr || ''}`.trim().split('\n')[0] || '';
+    return { loggedIn: false, detail };
+  } catch (e) {
+    const detail = String(e.stderr || e.message || 'codex logout failed.').trim().split('\n')[0].slice(0, 200);
+    throw Object.assign(new Error(`Codex did not sign out: ${detail}`), { status: 502 });
+  }
+}
+
 export function maskKey(key) {
   if (!key) return '';
   return key.slice(0, 4) + '…' + key.slice(-4);
