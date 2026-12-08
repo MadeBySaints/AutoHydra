@@ -1614,7 +1614,8 @@ function renderWorkspaceChat(chat) {
     return '<div class="msg ' + role + (m.failed ? ' failed' : '') + '"><div class="msg-role">' + esc(who) + '</div><div class="msg-text">' + esc(m.content) + '</div>'
       + (made.length
         ? '<div class="msg-role">created ' + made.length + ' task' + (made.length === 1 ? '' : 's') + ': '
-          + made.map((entry) => esc(entry.name) + ' → ' + esc(entry.agentName)).join(' · ') + '</div>'
+          + made.map((entry) => esc(entry.name) + ' → ' + esc(entry.agentName)
+            + (Number(entry.everyMinutes) ? ' · every ' + Number(entry.everyMinutes) + ' min' : ' · manual')).join(' · ') + '</div>'
         : '') + '</div>';
   }).join('') : '<div class="tiny muted">Nobody has said anything yet. Invite the agents you want, then ask a question — each one answers in turn with its own model.</div>';
   log.scrollTop = log.scrollHeight;
