@@ -2916,3 +2916,24 @@ test('platform: the profile library fetches, caches and installs a profile', asy
   assert.equal(normalized.effort, 'medium');
   assert.equal(normalized.maxSteps, 12);
 });
+
+test('opencode: a tool_use part names its MCP call site', async () => {
+  const { toolNameOf } = await import('./opencode.mjs');
+  const part = (code) => ({ type: 'tool_use', tool: 'execute', state: { input: { code } } });
+  assert.equal(
+    toolNameOf(part('const r = await tools.autohydra_vm.vm_shell({ command: "echo hi" });')),
+    'autohydra_vm.vm_shell',
+    'dotted form',
+  );
+  assert.equal(
+    toolNameOf(part('const r = await tools["autohydra_vm"].vm_shell({ command: "echo hi" });')),
+    'autohydra_vm.vm_shell',
+    'bracket form with double quotes',
+  );
+  assert.equal(
+    toolNameOf(part("await tools['autohydra_vm']['vm_shell']({});")),
+    'autohydra_vm.vm_shell',
+    'double bracket form',
+  );
+  assert.equal(toolNameOf({ type: 'tool_use', tool: 'read', state: {} }), 'read', 'a plain tool keeps its name');
+});
