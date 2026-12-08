@@ -181,6 +181,17 @@ async function fetchJson(url, { headers = {}, timeout = 4000 } = {}) {
 }
 
 /** Models offered by a provider, for the UI datalist. */
+/**
+ * `opencode models` prints one `provider/model` per line. Keep only those, in
+ * the order the CLI prints them (alphabetical), without duplicates.
+ */
+export function parseOpencodeModels(stdout) {
+  return [...new Set(String(stdout || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /^[a-z0-9._-]+\/[a-z0-9._:-]+$/i.test(line)))];
+}
+
 export async function listModels(provider, { store, baseUrl } = {}) {
   if (provider === 'local') {
     const base = (baseUrl || LOCAL_BASE).replace(/\/$/, '');
@@ -242,8 +253,23 @@ export async function listModels(provider, { store, baseUrl } = {}) {
     return [...new Set((got.json?.data || []).map((m) => m.id).filter(Boolean))];
   }
 
-  if (provider === 'codex' || provider === 'opencode') {
-    return []; // Both take the model from their own config.
+  if (provider === 'codex') {
+    return []; // Codex takes the model from its own config.
+  }
+
+  if (provider === 'opencode') {
+    // The CLI reports its own config and providers as one provider/model per
+    // line, in about 0.1 s. Blank in the UI still means its own default.
+    const bin = process.env.PLATFORM_OPENCODE_BIN || findOpencodeCli();
+    if (!bin) throw new Error('The OpenCode CLI was not found. Install the OpenCode desktop app.');
+    let stdout;
+    try {
+      ({ stdout } = await run(bin, ['models'], { timeout: 15000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }));
+    } catch (e) {
+      const detail = String(e.stderr || e.message || '').trim().split('\n')[0].slice(0, 200);
+      throw new Error(`OpenCode did not list its models: ${detail}`.trim());
+    }
+    return parseOpencodeModels(stdout);
   }
 
   throw new Error(`Unknown provider: ${provider}`);
@@ -333,7 +359,7 @@ export async function providerStatus(store) {
       models: [],
     },
     codex: { installed: false, version: '', loggedIn: false, loginLabel: '' },
-    opencode: { installed: false, version: '', loggedIn: false, loginLabel: '' },
+    opencode: { installed: false, version: '', loggedIn: false, loginLabel: '', models: [] },
   };
 
   try {
@@ -409,6 +435,11 @@ export async function providerStatus(store) {
       status.opencode.loginLabel = line.replace(/^OpenCode\s*/i, '').replace(/\s+stored$/i, '').trim();
     } catch {
       status.opencode.loggedIn = false;
+    }
+    try {
+      status.opencode.models = await listModels('opencode', { store });
+    } catch (e) {
+      status.opencode.error = e.message;
     }
   }
 
