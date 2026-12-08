@@ -16,8 +16,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+
+const execFileAsync = promisify(execFile);
 import { createStore } from './store.mjs';
 import {
   PROVIDERS,
@@ -39,7 +42,7 @@ import {
   providerStatus,
   disconnectProvider,
 } from './providers.mjs';
-import { runAgent, chatToolTurn, Cancelled, SKILLS, hasSkill, normalizeSkills, skillForTool } from './operator.mjs';
+import { runAgent, chatToolTurn, Cancelled, SKILLS, grantedSkills, hasSkill, normalizeSkills, skillForTool } from './operator.mjs';
 import { runCodex } from './codex.mjs';
 import { runOpencode } from './opencode.mjs';
 import * as WS from './workspaces.mjs';
@@ -1120,12 +1123,21 @@ function resolveConfig(task) {
     memory: agent?.memory || '',
     session: sessionText(agent),
     learning: preferencesText(agent),
-    skills: normalizeSkills(agent?.skills),
+    skills: grantedSkills(normalizeSkills(agent?.skills), scopeSkillList(scope)),
     dailyTokens: Number(agent?.dailyTokens) || 0,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     contextTokens: agent?.contextTokens || 32768,
     maxSteps: Number(agent?.maxSteps || task.maxSteps) || 12,
   };
+}
+
+/**
+ * The skills this scope allows, or null when nothing was saved for it. A scope
+ * list narrows every agent in that environment; a missing list restricts nothing.
+ */
+function scopeSkillList(scope) {
+  const saved = (store.data.settings && store.data.settings.skills) || {};
+  return Array.isArray(saved[scope]) ? saved[scope] : null;
 }
 
 function isTaskActiveOrQueued(taskId) {
@@ -1242,6 +1254,74 @@ function telegramCancel() {
   if (handle.kill) handle.kill();
   store.save();
   return { ok: true, taskName: run.taskName };
+}
+
+/** A URL as readable text: HTML is stripped, everything is capped. */
+async function fetchReadable(url) {
+  const res = await fetch(url, {
+    redirect: 'follow',
+    headers: { 'user-agent': 'AutoHydra/0.15 (+local)' },
+    signal: AbortSignal.timeout(25000),
+  });
+  const type = res.headers.get('content-type') || '';
+  const buf = Buffer.from(await res.arrayBuffer());
+  const raw = buf.subarray(0, 2 * 1024 * 1024).toString('utf8');
+  const html = /html|xml/i.test(type) || /^\s*</.test(raw);
+  const text = html
+    ? raw
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/gi, '&')
+      .replace(/\s+/g, ' ')
+      .trim()
+    : raw;
+  return { ok: res.ok, status: res.status, contentType: type, bytes: buf.length, text: trim(text, 20000) };
+}
+
+// Read-only git is free; anything that moves the repository asks first, except
+// inside a workspace, whose writes the owner already approved by assigning it.
+const GIT_READ = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'blame', 'shortlog', 'describe', 'grep']);
+const GIT_WRITE = new Set(['add', 'commit', 'checkout', 'switch', 'restore', 'stash', 'init', 'mv', 'rm']);
+
+async function runGitTool(run, cfg, argv) {
+  const sub = String(argv[0] || '').toLowerCase();
+  if (!sub) return { ok: false, error: '`args` is required, e.g. ["status","--short"].' };
+  if (!GIT_READ.has(sub) && !GIT_WRITE.has(sub)) {
+    return { ok: false, error: `git ${sub} is not offered here; use shell when you really need it.` };
+  }
+  const cwd = cfg.workspace?.hostPath || (cfg.scope === 'machine' ? os.homedir() : '');
+  if (!cwd) return { ok: false, error: 'This agent has no workspace repository to run git in.' };
+  const mutating = GIT_WRITE.has(sub);
+  if (mutating && cfg.scope !== 'workspace') {
+    const risk = classifyAction({ tool: 'git', args: { command: argv.join(' ') } });
+    const decision = await askApproval(run, {
+      kind: risk ? 'risky_git' : 'git',
+      risk: risk || undefined,
+      riskLabel: risk ? riskLabel(risk) : undefined,
+      command: 'git ' + argv.join(' '),
+      cwd,
+    });
+    if (!decision.approved) {
+      return { ok: false, denied: true, error: `The user did not approve this git command. ${decision.reason || ''}`.trim() };
+    }
+  }
+  try {
+    const { stdout, stderr } = await execFileAsync('git', argv, {
+      cwd,
+      timeout: 120000,
+      maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true,
+    });
+    return { ok: true, command: 'git ' + argv.join(' '), stdout: trim(stdout, 20000), stderr: trim(stderr, 4000) };
+  } catch (e) {
+    return { ok: false, command: 'git ' + argv.join(' '), error: trim(String(e.stderr || e.message || 'git failed'), 4000) };
+  }
 }
 
 /* ------------------------------- executor -------------------------------- */
@@ -1491,6 +1571,62 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           fs.writeFileSync(path.join(runDir, file), shot.buffer);
           return { ok: true, screenshot: file, bytes: shot.buffer.length };
         }
+        case 'vm_status': {
+          const health = await vm.health();
+          return cleanResult({ ok: health.ok === true, vm: health });
+        }
+
+        case 'vm_shell': {
+          const command = String(args.command || '').trim();
+          if (!command) return { ok: false, error: '`command` is required.' };
+          return cleanResult(await vm.shell(command, Number(args.timeout_seconds) || undefined));
+        }
+
+        case 'vm_screenshot': {
+          const shot = await vm.screenshot(Number(args.width) || 900);
+          if (!shot.ok) return { ok: false, error: 'Screenshot failed.' };
+          const file = `shot-${run.steps.length + 1}.png`;
+          fs.mkdirSync(runDir, { recursive: true });
+          fs.writeFileSync(path.join(runDir, file), shot.buffer);
+          return { ok: true, screenshot: file, bytes: shot.buffer.length };
+        }
+
+        case 'fetch_url': {
+          const target = String(args.url || '').trim();
+          if (!/^https?:\/\//i.test(target)) return { ok: false, error: '`url` must start with http:// or https://.' };
+          return cleanResult(await fetchReadable(target));
+        }
+
+        case 'git': {
+          const argv = (Array.isArray(args.args) ? args.args : []).map((value) => String(value)).slice(0, 40);
+          return cleanResult(await runGitTool(run, cfg, argv));
+        }
+
+        case 'notify': {
+          const text = String(args.text || '').trim();
+          if (!text) return { ok: false, error: '`text` is required.' };
+          const sent = await telegram.notify(`${cfg.agentName || 'AutoHydra'}: ${text.slice(0, 1200)}`);
+          if (!sent) return { ok: false, error: 'Telegram is not paired or takes no messages right now; the run continues.' };
+          return { ok: true, sent };
+        }
+
+        case 'schedule_task': {
+          if (!cfg.agentId) return { ok: false, error: 'This run has no agent, so there is nobody to leave a card for.' };
+          const asked = Math.round(Number(args.everyMinutes) || 0);
+          const everyMinutes = asked > 0 ? Math.max(COORDINATOR_MIN_MINUTES, Math.min(1440, asked)) : 0;
+          const fields = validTask({
+            name: args.name,
+            goal: args.goal,
+            agentId: cfg.agentId,
+            enabled: everyMinutes > 0,
+            everyMinutes,
+          });
+          const task = { id: newId('task'), ...fields, createdAt: now(), lastRunAt: null };
+          store.data.tasks.unshift(task);
+          store.save();
+          return { ok: true, task: { id: task.id, name: task.name, everyMinutes: task.everyMinutes, enabled: task.enabled } };
+        }
+
         default:
           return { ok: false, error: `Unknown tool: ${name}` };
       }
@@ -1794,6 +1930,11 @@ function launchRun(run, task, cfg) {
             if (entry) entry.kill = () => killTree(pid);
           },
           instructions: cfg.instructions,
+          // OpenCode's own tools are opened or denied by the same skills the
+          // tool-loop routes use, and its working folder is the real workspace
+          // when the agent has one.
+          skills: cfg.skills,
+          workspacePath: cfg.workspace?.hostPath || '',
         });
         run.output = result.output;
         run.usage = result.usage;
@@ -1812,6 +1953,7 @@ function launchRun(run, task, cfg) {
           workspacePath: cfg.workspace?.hostPath || '',
           instructions: cfg.instructions,
           effort: cfg.effort,
+          skills: cfg.skills,
         });
         run.output = result.output;
         run.usage = result.usage;
@@ -2212,6 +2354,7 @@ async function handle(req, res) {
       telegram: telegram.status(),
       profiles: allProfiles(),
       skills: SKILLS,
+      skillScopes: (store.data.settings && store.data.settings.skills) || {},
       agents: store.data.agents.map((agent) => ({ ...agent, spendTokensToday: agentTokensToday(agent.id) })),
       workspaces: store.data.workspaces,
       tasks: store.data.tasks,
@@ -2698,6 +2841,38 @@ async function handle(req, res) {
 
   // Profiles are a read-only catalog. They are never turned into agents here:
   // creating an agent stays an explicit POST /api/agents from the dashboard.
+  // Which stations each environment may offer. A skill switched off here is off
+  // for every agent in that scope; null/(missing) means "no restriction".
+  if (req.method === 'GET' && pathname === '/api/skills') {
+    sendJson(res, 200, {
+      ok: true,
+      skills: SKILLS,
+      scopes: store.data.settings.skills || {},
+    });
+    return;
+  }
+
+  if (req.method === 'PATCH' && pathname === '/api/skills') {
+    const body = await readJson(req);
+    const scope = String(body.scope || '').trim();
+    if (!['machine', 'workspace', 'vm'].includes(scope)) {
+      return sendJson(res, 400, { ok: false, error: '`scope` must be machine, workspace or vm.' });
+    }
+    const skills = { ...(store.data.settings.skills || {}) };
+    if (body.skills === null || body.skills === undefined) {
+      // `null` lifts the scope's restriction entirely.
+      delete skills[scope];
+    } else {
+      skills[scope] = normalizeSkills(body.skills)
+        .filter((id) => !(SKILLS.find((skill) => skill.id === id) || {}).locked);
+    }
+    store.data.settings.skills = skills;
+    store.save();
+    statusCache = { at: 0, value: null };
+    sendJson(res, 200, { ok: true, scopes: store.data.settings.skills });
+    return;
+  }
+
   if (req.method === 'GET' && pathname === '/api/profiles') {
     sendJson(res, 200, { ok: true, profiles: allProfiles() });
     return;

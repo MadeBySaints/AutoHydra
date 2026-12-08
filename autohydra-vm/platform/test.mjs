@@ -857,8 +857,13 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
   }
   assert.ok(skillRunState, 'the skills run exists');
   assert.equal(skillRunState.status, 'completed', JSON.stringify(skillRunState.steps) + ' / ' + skillRunState.error);
-  assert.deepEqual(modelToolSets.at(-1), ['ask_user'], 'a closed skill station offers no tools');
-  assert.match(modelPrompts.at(-1), /Skills you were given: Ask the user\./, 'the agent is told which skills it has');
+  assert.deepEqual(modelToolSets.at(-1), [
+    'vm_status', 'vm_shell', 'vm_screenshot',
+    'open_url', 'click', 'type_text', 'key', 'screenshot', 'wait',
+    'ask_user',
+  ], 'the VM station is always granted, and a closed station offers nothing else');
+  assert.ok(!modelToolSets.at(-1).includes('shell'), 'the host shell stays behind the terminal skill');
+  assert.match(modelPrompts.at(-1), /Skills you were given: Desktop VM, Ask the user\./, 'the agent is told which skills it has, VM included');
 
   const noSkills = await fetchJson(base + '/api/agents/' + chatAgentId, {
     method: 'PATCH',
@@ -866,6 +871,58 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
     body: JSON.stringify({ skills: [] }),
   });
   assert.deepEqual(noSkills.json.agent.skills, [], 'an agent can be given no tools at all');
+
+  // A scope narrows every agent in it on top of the agent's own list, and can
+  // never close the VM station.
+  const scopeAgent = (await fetchJson(base + '/api/state')).json.agents.find((agent) => agent.id === chatAgentId);
+  const scopeName = scopeAgent.scope;
+  const narrowed = await fetchJson(base + '/api/skills', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ scope: scopeName, skills: ['ask'] }),
+  });
+  assert.equal(narrowed.status, 200, JSON.stringify(narrowed.json));
+  assert.deepEqual(narrowed.json.scopes[scopeName], ['ask'], 'the scope keeps the optional stations only');
+  const badScope = await fetchJson(base + '/api/skills', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ scope: 'everything', skills: [] }),
+  });
+  assert.equal(badScope.status, 400, 'an unknown environment is refused');
+
+  await fetchJson(base + '/api/agents/' + chatAgentId, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ skills: ['terminal', 'files', 'ask', 'memory', 'deliver'] }),
+  });
+  const scopedTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'scope test', goal: 'Say hi.', agentId: chatAgentId }),
+  });
+  const scopedRun = await fetchJson(`${base}/api/tasks/${scopedTask.json.task.id}/run`, { method: 'POST' });
+  assert.equal(scopedRun.status, 202, JSON.stringify(scopedRun.json));
+  let scopedState = null;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const got = await fetchJson(`${base}/api/runs/${scopedRun.json.run_id}`);
+    scopedState = got.json.run;
+    if (scopedState && ['completed', 'failed', 'cancelled', 'capped'].includes(scopedState.status)) break;
+    await sleep(150);
+  }
+  assert.equal(scopedState.status, 'completed', JSON.stringify(scopedState.steps));
+  const scopedTools = modelToolSets.at(-1);
+  assert.ok(scopedTools.includes('ask_user'), 'the scope kept ask');
+  assert.ok(scopedTools.includes('vm_shell'), 'the VM station survives a narrow scope');
+  assert.ok(!scopedTools.includes('shell'), 'the terminal skill the scope dropped is not offered');
+  assert.ok(!scopedTools.includes('read_file'), 'the files skill the scope dropped is not offered');
+
+  const lifted = await fetchJson(base + '/api/skills', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ scope: scopeName, skills: null }),
+  });
+  assert.equal(lifted.status, 200, JSON.stringify(lifted.json));
+  assert.equal(lifted.json.scopes[scopeName], undefined, 'null lifts the scope restriction');
 
   // Codex detection (the CLI is installed on this machine).
   const providers = await fetchJson(`${base}/api/providers`);
