@@ -665,7 +665,7 @@ const effortTag = (effort) => (effort && effort !== 'auto' ? ` · ${effort}` : '
 const noModelsText = (route) => route === 'codex'
   ? 'Codex uses its own configured model.'
   : route === 'opencode'
-    ? 'OpenCode uses its own configured model.'
+    ? 'OpenCode has not listed its models yet. Press Refresh models.'
   : route === 'anthropic'
     ? 'No Claude models loaded yet. Add a key or press Refresh models.'
     : route === 'openrouter'
@@ -1611,8 +1611,14 @@ function syncOptionsModels(fillDefault = false, preferred) {
   const wanted = String(preferred !== undefined ? preferred : (fillDefault ? '' : select.value || '')).trim();
   const delegate = route === 'codex' || route === 'opencode';
   const current = delegate ? '' : (wanted || fallback || models[0] || '');
-  if (delegate) {
-    select.innerHTML = `<option value="">${route === 'opencode' ? 'OpenCode default (CLI)' : 'Codex default (CLI)'}</option>`;
+  if (route === 'codex') {
+    select.innerHTML = '<option value="">Codex default (CLI)</option>';
+  } else if (route === 'opencode') {
+    // What `opencode models` reports; blank stays the CLI's own default.
+    const options = wanted && !detected.has(wanted) ? [wanted, ...models] : models.slice();
+    select.innerHTML = '<option value="">OpenCode default (CLI)</option>'
+      + options.map((model) => `<option value="${esc(model)}"${model === wanted ? ' selected' : ''}>${esc(model)}${detected.has(model) ? '' : ' — not listed'}</option>`).join('');
+    if (wanted) select.value = wanted;
   } else if (!models.length && !current) {
     select.innerHTML = '<option value="">' + esc(noModelsText(route)) + '</option>';
   } else {
@@ -1628,7 +1634,7 @@ function syncOptionsModels(fillDefault = false, preferred) {
     openrouter: 'Any OpenRouter model through your own key. Effort is sent as reasoning_effort when the model accepts it; the key is under Endpoints.',
     compatible: 'Any OpenAI-compatible endpoint — FreeLLMAPI, LM Studio, vLLM, Groq — with its own base URL and key. Effort is sent as reasoning_effort when the model accepts it.',
     codex: 'The installed Codex CLI. Model is optional; leave it blank to use the CLI’s configured model. Effort becomes model_reasoning_effort.',
-    opencode: 'The installed OpenCode CLI. Model is optional (e.g. opencode/deepseek-v4.1-flash-free); leave it blank for OpenCode’s own default. Runs last as a VM operator — its shell and file tools are denied.',
+    opencode: 'The installed OpenCode CLI, listing what `opencode models` reports. Leave it blank for OpenCode’s own default. Runs last as a VM operator — its shell and file tools are denied.',
   };
   $('o-note').textContent = notes[route] || '';
 }
@@ -1659,7 +1665,9 @@ async function refreshOptionModels() {
     await refreshProviders();
     const cli = result.codex || result.opencode;
     toast(cli
-      ? (cli.installed ? `${routeLabel(route)} ${cli.version || ''} ${cli.loggedIn ? '· signed in' : '· not signed in'}` : `${routeLabel(route)} CLI not found`)
+      ? (cli.installed
+        ? `${routeLabel(route)} ${cli.version || ''} ${cli.loggedIn ? '· signed in' : '· not signed in'}${cli.models?.length ? ` · ${cli.models.length} models` : ''}`
+        : `${routeLabel(route)} CLI not found`)
       : `${result.count} model${result.count === 1 ? '' : 's'} found`);
   } catch (error) {
     toast(error.message);
@@ -2832,8 +2840,14 @@ function syncAgentModelList(preferred) {
   const detected = new Set(models);
   const current = String(preferred !== undefined ? preferred : select.value || '').trim() || models[0] || '';
 
-  if (provider === 'codex' || provider === 'opencode') {
-    select.innerHTML = `<option value="">${provider === 'opencode' ? 'OpenCode default' : 'Codex default'}</option>`;
+  if (provider === 'codex') {
+    select.innerHTML = '<option value="">Codex default</option>';
+  } else if (provider === 'opencode') {
+    const picked = String(preferred !== undefined ? preferred : '').trim();
+    const options = picked && !detected.has(picked) ? [picked, ...models] : models.slice();
+    select.innerHTML = '<option value="">OpenCode default</option>'
+      + options.map((model) => `<option value="${esc(model)}"${model === picked ? ' selected' : ''}>${esc(model)}${detected.has(model) ? '' : ' — not listed'}</option>`).join('');
+    if (picked) select.value = picked;
   } else if (!models.length && !current) {
     select.innerHTML = '<option value="">no models detected</option>';
   } else {
@@ -3003,7 +3017,9 @@ async function providerAction(event) {
       const res = await api('/api/providers/test', { method: 'POST', body: JSON.stringify({ provider }) });
       const cli = res.codex || res.opencode;
       toast(cli
-        ? (cli.installed ? `${routeLabel(provider)} ${cli.version || ''} ${cli.loggedIn ? '· signed in' : '· not signed in'}` : `${routeLabel(provider)} CLI not found`)
+        ? (cli.installed
+          ? `${routeLabel(provider)} ${cli.version || ''} ${cli.loggedIn ? '· signed in' : '· not signed in'}${cli.models?.length ? ` · ${cli.models.length} models` : ''}`
+          : `${routeLabel(provider)} CLI not found`)
         : `${res.count} model${res.count === 1 ? '' : 's'} found`);
       await refreshProviders();
     } catch (e) { toast(e.message); } finally { test.disabled = false; }
