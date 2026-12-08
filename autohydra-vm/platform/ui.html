@@ -172,6 +172,9 @@
   .profile-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
   .profile-card{display:flex;flex-direction:column;gap:8px;text-align:left;background:#0d1017;border:1px solid var(--line);border-radius:10px;padding:11px;cursor:pointer;color:var(--text);font:inherit}
   .profile-card:hover{border-color:#3a4a6b;background:#10151f}
+  .lib-cats{display:flex;flex-wrap:wrap;gap:6px}
+  button.lib-cat{cursor:pointer;font:inherit}
+  button.lib-cat.on{border-color:#4f7cff;color:var(--text);background:#141c2c}
   .profile-icon{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:#141c2b;border:1px solid #253046;font-size:14px}
   .profile-summary{color:var(--muted);font-size:12px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
   .profile-tags{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
@@ -301,6 +304,14 @@
       <input id="profile-filter" placeholder="Filter: email, game, audio, docs…" spellcheck="false" />
     </div>
     <div class="profile-grid" id="profiles"><div class="empty">loading…</div></div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Profile library <span class="spacer"></span><span class="tiny muted" id="lib-note">downloadable agents</span><button class="ghost tiny" id="lib-refresh">refresh</button></h2>
+    <div class="body" style="padding-bottom:0">
+      <div class="lib-cats" id="lib-cats"></div>
+    </div>
+    <div class="profile-grid" id="lib-grid"><div class="empty">open the library once to load it</div></div>
   </section>
 
   <section class="card" style="margin-top:14px">
@@ -714,6 +725,103 @@ function renderProfiles() {
     </button>`).join('') : '<div class="empty">no profile matches that filter</div>';
 }
 
+/* ---------------------------- profile library --------------------------- */
+// The downloadable catalog lives in its own repository. The dashboard reads it through the
+// platform, which caches the index and one category file at a time on disk, so the view still
+// works from the last fetch when GitHub is unreachable. A download is not an agent: it adds the
+// profile to the catalog above, and using it still opens the New agent form.
+
+let libraryData = { catalog: null, category: null, profiles: [], error: '', stale: false };
+let libraryCategoryId = '';
+
+async function loadLibrary(refresh = false) {
+  if ($('lib-note')) $('lib-note').textContent = 'loading…';
+  try {
+    const catalog = await api(`/api/library${refresh ? '?refresh=1' : ''}`);
+    libraryData.catalog = catalog;
+    libraryData.error = '';
+    const categories = catalog.categories || [];
+    const wanted = categories.some((c) => c.id === libraryCategoryId) ? libraryCategoryId : categories[0]?.id;
+    if (wanted) await loadLibraryCategory(wanted, refresh);
+    else libraryData.profiles = [];
+  } catch (error) {
+    libraryData.catalog = null;
+    libraryData.category = null;
+    libraryData.profiles = [];
+    libraryData.error = error.message;
+  }
+  renderLibrary();
+}
+
+async function loadLibraryCategory(id, refresh = false) {
+  libraryCategoryId = id;
+  try {
+    const res = await api(`/api/library/${encodeURIComponent(id)}${refresh ? '?refresh=1' : ''}`);
+    libraryData.category = res.category || null;
+    libraryData.profiles = res.category?.profiles || [];
+    libraryData.stale = res.stale === true;
+    libraryData.error = '';
+  } catch (error) {
+    libraryData.category = null;
+    libraryData.profiles = [];
+    libraryData.error = error.message;
+  }
+  renderLibrary();
+}
+
+function renderLibrary() {
+  const cats = $('lib-cats');
+  const grid = $('lib-grid');
+  if (!cats || !grid) return;
+  const catalog = libraryData.catalog;
+  if (libraryData.error && !catalog) {
+    if ($('lib-note')) $('lib-note').textContent = 'unreachable';
+    cats.innerHTML = '';
+    grid.innerHTML = `<div class="empty">the profile library could not be loaded — ${esc(libraryData.error)}</div>`;
+    return;
+  }
+  const fetched = catalog?.fetchedAt ? new Date(catalog.fetchedAt).toLocaleDateString() : '';
+  if ($('lib-note')) {
+    $('lib-note').textContent = catalog
+      ? `${Number(catalog.count) || 0} profiles · ${catalog.stale ? 'cached copy · ' : ''}updated ${fetched}`
+      : 'downloadable agents';
+  }
+  cats.innerHTML = (catalog?.categories || []).map((c) => `
+    <button type="button" class="chip lib-cat${c.id === libraryCategoryId ? ' on' : ''}" data-lib-cat="${esc(c.id)}">
+      ${esc(c.icon || '•')} ${esc(c.name)} <span class="tiny muted">${Number(c.count) || 0}</span>
+    </button>`).join('');
+  const installed = new Set((state?.profiles || []).filter((p) => p.installed).map((p) => p.id));
+  const profiles = libraryData.profiles || [];
+  grid.innerHTML = profiles.length ? profiles.map((p) => {
+    const have = installed.has(p.id);
+    return `<div class="profile-card">
+      <div class="prow">
+        <span class="profile-icon">${esc(p.icon || '•')}</span><span class="pname">${esc(p.name)}</span>
+        <span class="spacer" style="flex:1"></span>
+        ${have ? '<span class="tag">installed</span>' : `<button class="ghost tiny" data-lib-install="${esc(p.id)}">download</button>`}
+      </div>
+      <div class="profile-summary">${esc(p.summary)}</div>
+      <div class="profile-tags">
+        ${(p.tags || []).slice(0, 3).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
+        <span class="spacer" style="flex:1"></span>
+        ${have ? `<button class="ghost tiny" data-profile-open="${esc(p.id)}">use →</button>` : `<span class="tiny muted">${esc(p.scope)}</span>`}
+      </div>
+    </div>`;
+  }).join('') : '<div class="empty">no profiles in this category</div>';
+}
+
+async function installLibraryProfile(id) {
+  try {
+    const res = await api('/api/library/install', { method: 'POST', body: JSON.stringify({ id }) });
+    if (state && res.profiles) state.profiles = res.profiles;
+    toast(`${res.profile?.name || 'Profile'} added — open it to create the agent.`);
+    renderProfiles();
+    renderLibrary();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
 /* --------------------------- StarNet import ---------------------------- */
 
 const IMPORT_PROFILE_ID = '__import';
@@ -1086,7 +1194,7 @@ async function refreshState() {
     state = await api('/api/state');
     // The guide opens once per install, and only while it is not finished.
     if (!guideShown && state?.settings?.onboarding?.done !== true) { guideShown = true; openGuide(0); }
-    renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram(); renderSkills();
+    renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram(); renderSkills(); renderLibrary();
   } catch (e) {
     $('vm-text').textContent = 'platform unreachable';
     $('vm-dot').className = 'dot off';
@@ -2317,7 +2425,7 @@ function setView(view) {
   $('view-profiles').hidden = view !== 'profiles';
   $('view-connectors').hidden = view !== 'connectors';
   $('view-skills').hidden = view !== 'skills';
-  if (view === 'profiles') renderProfiles();
+  if (view === 'profiles') { renderProfiles(); if (!libraryData.catalog) void loadLibrary(); else renderLibrary(); }
   if (view === 'dashboard') refreshRuntime();
   if (view === 'skills') renderSkills();
   if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
@@ -2941,6 +3049,12 @@ document.addEventListener('click', (event) => {
   const profileBtn = event.target.closest('[data-profile-use]');
   if (profileBtn) { openModal('agent', null, profileBtn.dataset.profileUse); return; }
 
+  const libCat = event.target.closest('[data-lib-cat]');
+  if (libCat) { void loadLibraryCategory(libCat.dataset.libCat); return; }
+
+  const libInstall = event.target.closest('[data-lib-install]');
+  if (libInstall) { void installLibraryProfile(libInstall.dataset.libInstall); return; }
+
   const profileCard = event.target.closest('[data-profile-open]');
   if (profileCard) { openProfileModal(profileCard.dataset.profileOpen); return; }
 
@@ -2995,6 +3109,7 @@ $('sk-list').addEventListener('click', (event) => {
   if (toggle) toggleSkill(toggle.dataset.skillToggle);
 });
 $('profile-filter').addEventListener('input', renderProfiles);
+$('lib-refresh').addEventListener('click', () => loadLibrary(true));
 $('sn-read').addEventListener('click', readStarNetBackup);
 $('sn-file').addEventListener('change', async (event) => {
   const file = event.target.files?.[0];
