@@ -139,10 +139,12 @@ so switching a station off really removes the power. Agents start with every ski
 none can still think and answer. The **skills** button on an agent card jumps straight to it.
 
 Two stations carry a setting of their own. **Vision** needs no setup: the image is read by the
-agent's own model when it can see, otherwise by the first vision model in Ollama (`llava`,
-`qwen2.5vl`, `moondream`), and if there is none the tool says so instead of guessing. **Database**
-takes one Postgres URL in the card underneath the stations — kept in `secrets.json`, never shown
-back, and only ever used for read-only statements.
+agent's own model when its name says it can see (Claude always; a compatible gateway is not
+assumed to), otherwise by the first vision model in Ollama (`llava`, `qwen2.5vl`, `moondream`),
+and if there is none the tool says so instead of guessing. That fallback asks Ollama only for its
+model names, cached for a minute — never the full status probe. **Database** takes one Postgres
+URL in the card underneath the stations — kept in `secrets.json`, never shown back, and only ever
+used for read-only statements.
 
 ### Download agent profiles
 

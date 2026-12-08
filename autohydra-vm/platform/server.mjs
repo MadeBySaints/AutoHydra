@@ -1676,11 +1676,12 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           } catch (error) {
             return { ok: false, error: error.message };
           }
-          let localModels = [];
-          if (!seesImages(cfg.provider, cfg.model)) {
-            const info = await ollama.info().catch(() => null);
-            localModels = (info?.models || []).map((model) => model.name);
-          }
+          // Only the fallback costs anything, and only one small request: the
+          // agent's own model answers most calls, so the local model names are
+          // fetched (cached) instead of a full Ollama probe on every look.
+          const localModels = seesImages(cfg.provider, cfg.model)
+            ? []
+            : await ollama.models().catch(() => []);
           const pick = pickVisionModel({ provider: cfg.provider, model: cfg.model, localModels });
           if (!pick) return { ok: false, error: visionHint(cfg.provider, cfg.model) };
           const baseUrl = pick.provider === 'anthropic'
