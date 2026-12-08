@@ -263,6 +263,7 @@
                 <option value="openrouter">OpenRouter</option>
                 <option value="compatible">OpenAI-compatible</option>
                 <option value="codex">Codex</option>
+                <option value="opencode">OpenCode</option>
               </select>
             </div>
             <div class="field"><label for="f-model">Model id</label><input id="f-model" list="model-options" placeholder="qwen3:4b" /><datalist id="model-options"></datalist></div>
@@ -416,6 +417,7 @@
             <option value="openrouter">OpenRouter</option>
             <option value="compatible">OpenAI-compatible</option>
             <option value="codex">Codex</option>
+            <option value="opencode">OpenCode</option>
           </select>
         </div>
         <div class="field"><label for="o-model">Model</label><select id="o-model" aria-label="Detected models"></select></div>
@@ -662,6 +664,8 @@ const effortOptions = () => (state?.efforts?.length ? state.efforts : ['auto', '
 const effortTag = (effort) => (effort && effort !== 'auto' ? ` · ${effort}` : '');
 const noModelsText = (route) => route === 'codex'
   ? 'Codex uses its own configured model.'
+  : route === 'opencode'
+    ? 'OpenCode uses its own configured model.'
   : route === 'anthropic'
     ? 'No Claude models loaded yet. Add a key or press Refresh models.'
     : route === 'openrouter'
@@ -960,6 +964,7 @@ function renderProviders() {
   const openrouter = p.openrouter || {};
   const compatible = p.compatible || {};
   const codex = p.codex || {};
+  const opencode = p.opencode || {};
 
   el.innerHTML = `
     <div class="provider">
@@ -1002,6 +1007,11 @@ function renderProviders() {
     <div class="provider">
       <div class="prow"><span class="dot ${codex.installed && codex.loggedIn ? 'on' : (codex.installed ? 'warn' : 'off')}"></span><span class="pname">Codex</span><span class="pmeta">${codex.installed ? esc(codex.version || 'CLI') : 'CLI not found'}</span><span class="spacer"></span><button class="ghost tiny" data-test="codex">test</button></div>
       <div class="pmeta">${codex.installed ? (codex.loggedIn ? `signed in${codex.loginLabel ? ' · ' + esc(codex.loginLabel) : ''}` : 'not signed in — run `codex login`') : 'install the Codex CLI to use it'}</div>
+    </div>
+    <div class="provider">
+      <div class="prow"><span class="dot ${opencode.installed && opencode.loggedIn ? 'on' : (opencode.installed ? 'warn' : 'off')}"></span><span class="pname">OpenCode</span><span class="pmeta">${opencode.installed ? esc(opencode.version || 'CLI') : 'CLI not found'}</span><span class="spacer"></span><button class="ghost tiny" data-test="opencode">test</button></div>
+      <div class="pmeta">${opencode.installed ? (opencode.loggedIn ? `signed in${opencode.loginLabel ? ' · ' + esc(opencode.loginLabel) : ''}` : 'not signed in — open the OpenCode app or run `opencode auth login`') : 'install OpenCode from the Runtime card to use it'}</div>
+      <div class="pmeta">Runs in the VM through the autohydra_vm tools; its own shell and file tools are denied.</div>
     </div>`;
 }
 
@@ -1578,16 +1588,16 @@ async function taskAction(event) {
 function applyProviderDefaults() {
   const provider = $('f-provider').value;
   const d = providers?.defaults?.[provider] || {};
-  $('f-model').placeholder = d.model || (provider === 'codex' ? 'Codex default' : 'model id');
+  $('f-model').placeholder = d.model || (provider === 'codex' ? 'Codex default' : provider === 'opencode' ? 'OpenCode default' : 'model id');
   const models = providers?.providers?.[provider]?.models || [];
   $('model-options').innerHTML = models.map((m) => `<option value="${esc(m)}"></option>`).join('');
-  $('f-model').value = provider === 'codex' ? '' : (d.model || '');
+  $('f-model').value = provider === 'codex' || provider === 'opencode' ? '' : (d.model || '');
 }
 
 /* ------------------------------- options -------------------------------- */
 
 function routeLabel(route) {
-  return { local: 'Local LLM', anthropic: 'Claude', openrouter: 'OpenRouter', compatible: 'OpenAI-compatible', codex: 'Codex' }[route] || route;
+  return { local: 'Local LLM', anthropic: 'Claude', openrouter: 'OpenRouter', compatible: 'OpenAI-compatible', codex: 'Codex', opencode: 'OpenCode' }[route] || route;
 }
 
 function syncOptionsModels(fillDefault = false, preferred) {
@@ -1599,9 +1609,10 @@ function syncOptionsModels(fillDefault = false, preferred) {
   const detected = new Set(models);
   const fallback = d.model || state?.defaults?.[route] || '';
   const wanted = String(preferred !== undefined ? preferred : (fillDefault ? '' : select.value || '')).trim();
-  const current = route === 'codex' ? '' : (wanted || fallback || models[0] || '');
-  if (route === 'codex') {
-    select.innerHTML = '<option value="">Codex default (CLI)</option>';
+  const delegate = route === 'codex' || route === 'opencode';
+  const current = delegate ? '' : (wanted || fallback || models[0] || '');
+  if (delegate) {
+    select.innerHTML = `<option value="">${route === 'opencode' ? 'OpenCode default (CLI)' : 'Codex default (CLI)'}</option>`;
   } else if (!models.length && !current) {
     select.innerHTML = '<option value="">' + esc(noModelsText(route)) + '</option>';
   } else {
@@ -1617,6 +1628,7 @@ function syncOptionsModels(fillDefault = false, preferred) {
     openrouter: 'Any OpenRouter model through your own key. Effort is sent as reasoning_effort when the model accepts it; the key is under Endpoints.',
     compatible: 'Any OpenAI-compatible endpoint — FreeLLMAPI, LM Studio, vLLM, Groq — with its own base URL and key. Effort is sent as reasoning_effort when the model accepts it.',
     codex: 'The installed Codex CLI. Model is optional; leave it blank to use the CLI’s configured model. Effort becomes model_reasoning_effort.',
+    opencode: 'The installed OpenCode CLI. Model is optional (e.g. opencode/deepseek-v4.1-flash-free); leave it blank for OpenCode’s own default. Runs last as a VM operator — its shell and file tools are denied.',
   };
   $('o-note').textContent = notes[route] || '';
 }
@@ -1632,7 +1644,8 @@ function renderOptions(force = false) {
     .join('');
   $('o-effort').value = settings.defaultEffort || 'auto';
   syncOptionsModels(true, settings.defaultModel || '');
-  const model = settings.defaultModel || (settings.defaultRoute === 'codex' ? 'Codex default' : '');
+  const model = settings.defaultModel
+    || (settings.defaultRoute === 'codex' ? 'Codex default' : settings.defaultRoute === 'opencode' ? 'OpenCode default' : '');
   $('o-status').textContent = `Saved: ${routeLabel(settings.defaultRoute)} · ${model} · ${settings.defaultEffort || 'auto'}`;
   optionsDirty = false;
 }
@@ -1644,8 +1657,9 @@ async function refreshOptionModels() {
     const route = $('o-route').value;
     const result = await api('/api/providers/test', { method: 'POST', body: JSON.stringify({ provider: route }) });
     await refreshProviders();
-    toast(route === 'codex'
-      ? (result.codex?.installed ? `Codex ${result.codex.version || ''} ${result.codex.loggedIn ? '· signed in' : '· not signed in'}` : 'Codex CLI not found')
+    const cli = result.codex || result.opencode;
+    toast(cli
+      ? (cli.installed ? `${routeLabel(route)} ${cli.version || ''} ${cli.loggedIn ? '· signed in' : '· not signed in'}` : `${routeLabel(route)} CLI not found`)
       : `${result.count} model${result.count === 1 ? '' : 's'} found`);
   } catch (error) {
     toast(error.message);
@@ -2760,6 +2774,7 @@ function renderAgentForm(id) {
           <option value="openrouter">OpenRouter</option>
           <option value="compatible">OpenAI-compatible</option>
           <option value="codex">Codex</option>
+          <option value="opencode">OpenCode</option>
         </select>
       </div>
       <div class="field"><label for="a-model">Model</label><select id="a-model" aria-label="Detected models"></select></div>
@@ -2796,7 +2811,7 @@ function syncAgentForm(preferred) {
   const ws = $('a-workspace');
   if (!provider || !scope || !ws) return;
   syncAgentModelList(preferred);
-  if (provider === 'codex' && !modalId) $('a-model').value = '';
+  if ((provider === 'codex' || provider === 'opencode') && !modalId) $('a-model').value = '';
   ws.disabled = false;
   $('a-ws-optional').textContent = scope === 'machine' ? '(optional)' : '';
   $('a-context').disabled = provider !== 'local';
@@ -2804,6 +2819,7 @@ function syncAgentForm(preferred) {
   if (provider === 'compatible') note.textContent = 'Runs against the OpenAI-compatible endpoint configured under Models → Endpoints (base URL and key).';
   else if (provider === 'codex' && scope === 'workspace') note.textContent = 'Codex workspace agents run with Codex’s own workspace-write sandbox. The VM tools stay available for GUI work.';
   else if (provider === 'codex') note.textContent = 'Codex machine agents run only the VM desktop; the host sandbox stays read-only.';
+  else if (provider === 'opencode') note.textContent = 'OpenCode agents operate the VM through the autohydra_vm tools; its own shell, edit and fetch tools are denied in every scope.';
   else if (scope === 'workspace') note.textContent = 'Shell commands run in a Docker sandbox with only the workspace mounted writable.';
   else note.textContent = 'Host shell runs in Git Bash. Writes and commands pause for approval; reads do not.';
 }
@@ -2816,8 +2832,8 @@ function syncAgentModelList(preferred) {
   const detected = new Set(models);
   const current = String(preferred !== undefined ? preferred : select.value || '').trim() || models[0] || '';
 
-  if (provider === 'codex') {
-    select.innerHTML = '<option value="">Codex default</option>';
+  if (provider === 'codex' || provider === 'opencode') {
+    select.innerHTML = `<option value="">${provider === 'opencode' ? 'OpenCode default' : 'Codex default'}</option>`;
   } else if (!models.length && !current) {
     select.innerHTML = '<option value="">no models detected</option>';
   } else {
@@ -2985,8 +3001,9 @@ async function providerAction(event) {
     test.disabled = true;
     try {
       const res = await api('/api/providers/test', { method: 'POST', body: JSON.stringify({ provider }) });
-      toast(provider === 'codex'
-        ? (res.codex?.installed ? `Codex ${res.codex.version || ''} ${res.codex.loggedIn ? '· signed in' : '· not signed in'}` : 'Codex CLI not found')
+      const cli = res.codex || res.opencode;
+      toast(cli
+        ? (cli.installed ? `${routeLabel(provider)} ${cli.version || ''} ${cli.loggedIn ? '· signed in' : '· not signed in'}` : `${routeLabel(provider)} CLI not found`)
         : `${res.count} model${res.count === 1 ? '' : 's'} found`);
       await refreshProviders();
     } catch (e) { toast(e.message); } finally { test.disabled = false; }
