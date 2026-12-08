@@ -47,7 +47,8 @@ import { runCodex } from './codex.mjs';
 import { runOpencode } from './opencode.mjs';
 import * as WS from './workspaces.mjs';
 import { createVault } from './vault.mjs';
-import { createConnectorManager } from './connectors.mjs';
+import { createConnectorManager, queryPostgres } from './connectors.mjs';
+import { pickVisionModel, visionHint, describeImage, imageMediaType, seesImages } from './vision.mjs';
 import { createOllamaManager } from './ollama.mjs';
 import { createTelegramManager } from './telegram.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
@@ -1292,6 +1293,59 @@ async function fetchReadable(url) {
 const GIT_READ = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'blame', 'shortlog', 'describe', 'grep']);
 const GIT_WRITE = new Set(['add', 'commit', 'checkout', 'switch', 'restore', 'stash', 'init', 'mv', 'rm']);
 
+const VISION_MAX_BYTES = 8 * 1024 * 1024;
+
+/** The image a `look` call is about: the VM screen, an http(s) URL, or a file. */
+async function readImageSource(cfg, source) {
+  const target = String(source || '').trim();
+  if (target === 'vm') {
+    const shot = await vm.screenshot(1200);
+    if (!shot.ok) throw new Error('Screenshot failed.');
+    return { bytes: shot.buffer, mediaType: 'image/png', label: 'the desktop screen' };
+  }
+  if (/^https?:\/\//i.test(target)) {
+    const res = await fetch(target, { signal: AbortSignal.timeout(20000), redirect: 'follow' });
+    if (!res.ok) throw new Error(`The image URL answered ${res.status}.`);
+    const type = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!/^image\//.test(type)) throw new Error('That URL is not an image.');
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.length > VISION_MAX_BYTES) throw new Error(`The image is too large (${bytes.length} bytes).`);
+    return { bytes, mediaType: type, label: target };
+  }
+  if (isVirtualPath(target)) {
+    if (!cfg.workspace) throw new Error('This agent has no workspace.');
+  } else if (cfg.scope !== 'machine') {
+    throw new Error('Absolute paths require a machine-scope agent.');
+  } else {
+    assertNotSecrets(target);
+  }
+  const resolved = WS.resolveToolPath(cfg.workspace, target, { allowAbsolute: cfg.scope === 'machine' });
+  const stat = await fs.promises.stat(resolved.hostPath);
+  if (!stat.isFile()) throw new Error('That is not a file.');
+  if (stat.size > VISION_MAX_BYTES) throw new Error(`The image is too large (${stat.size} bytes).`);
+  return {
+    bytes: await fs.promises.readFile(resolved.hostPath),
+    mediaType: imageMediaType(resolved.hostPath),
+    label: resolved.virtual || resolved.hostPath,
+  };
+}
+
+/** The saved Postgres URL, with the password reduced to its host and database. */
+function databaseStatus() {
+  const raw = String(store.secrets.postgresUrl || '').trim();
+  if (!raw) return { configured: false, host: '' };
+  try {
+    const parsed = new URL(raw);
+    const db = parsed.pathname.replace(/^\//, '');
+    return {
+      configured: true,
+      host: parsed.hostname + (parsed.port ? `:${parsed.port}` : '') + (db ? `/${db}` : ''),
+    };
+  } catch {
+    return { configured: true, host: '' };
+  }
+}
+
 async function runGitTool(run, cfg, argv) {
   const sub = String(argv[0] || '').toLowerCase();
   if (!sub) return { ok: false, error: '`args` is required, e.g. ["status","--short"].' };
@@ -1611,6 +1665,62 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           const sent = await telegram.notify(`${cfg.agentName || 'AutoHydra'}: ${text.slice(0, 1200)}`);
           if (!sent) return { ok: false, error: 'Telegram is not paired or takes no messages right now; the run continues.' };
           return { ok: true, sent };
+        }
+
+        case 'look': {
+          const target = String(args.source || '').trim();
+          if (!target) return { ok: false, error: '`source` is required.' };
+          let image;
+          try {
+            image = await readImageSource(cfg, target);
+          } catch (error) {
+            return { ok: false, error: error.message };
+          }
+          let localModels = [];
+          if (!seesImages(cfg.provider, cfg.model)) {
+            const info = await ollama.info().catch(() => null);
+            localModels = (info?.models || []).map((model) => model.name);
+          }
+          const pick = pickVisionModel({ provider: cfg.provider, model: cfg.model, localModels });
+          if (!pick) return { ok: false, error: visionHint(cfg.provider, cfg.model) };
+          const baseUrl = pick.provider === 'anthropic'
+            ? ANTHROPIC_BASE
+            : pick.provider === 'openrouter'
+              ? OPENROUTER_BASE
+              : pick.provider === 'compatible' ? compatibleBase(store) : LOCAL_BASE;
+          const key = pick.provider === 'anthropic'
+            ? anthropicKey(store).key
+            : pick.provider === 'openrouter'
+              ? openRouterKey(store).key
+              : pick.provider === 'compatible' ? compatibleKey(store).key : '';
+          try {
+            const words = await describeImage({
+              provider: pick.provider,
+              baseUrl,
+              model: pick.model,
+              key,
+              bytes: image.bytes,
+              mediaType: image.mediaType,
+              question: args.question,
+            });
+            return { ok: true, source: image.label, model: pick.model, seenBy: pick.source, description: words.slice(0, 6000) };
+          } catch (error) {
+            return { ok: false, error: error.message };
+          }
+        }
+
+        case 'sql': {
+          const query = String(args.query || '').trim();
+          if (!query) return { ok: false, error: '`query` is required.' };
+          const connectionString = String(store.secrets.postgresUrl || '').trim();
+          if (!connectionString) {
+            return { ok: false, error: 'No Postgres URL is saved. Add one under Skills → Database.' };
+          }
+          try {
+            return cleanResult(await queryPostgres(connectionString, { sql: query, limit: args.limit }));
+          } catch (error) {
+            return { ok: false, error: error.message };
+          }
         }
 
         case 'schedule_task': {
@@ -2857,7 +2967,27 @@ async function handle(req, res) {
       ok: true,
       skills: SKILLS,
       scopes: store.data.settings.skills || {},
+      database: databaseStatus(),
     });
+    return;
+  }
+
+  // The Database station's one setting: a Postgres URL, kept in secrets.json
+  // and never sent back — this route only reports whether one is saved.
+  if (req.method === 'POST' && pathname === '/api/skills/database') {
+    const body = await readJson(req);
+    const url = String(body.url || '').trim();
+    if (!url) {
+      delete store.secrets.postgresUrl;
+      store.save();
+      return sendJson(res, 200, { ok: true, database: databaseStatus() });
+    }
+    if (!/^postgres(ql)?:\/\//i.test(url) || url.length > 2000) {
+      return sendJson(res, 400, { ok: false, error: '`url` must be a postgres:// or postgresql:// connection string.' });
+    }
+    store.secrets.postgresUrl = url;
+    store.save();
+    sendJson(res, 200, { ok: true, database: databaseStatus() });
     return;
   }
 
