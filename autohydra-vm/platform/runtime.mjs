@@ -42,6 +42,23 @@ export function findFreeLLMAPI() {
   return FLE_PATHS.find(exists) || '';
 }
 
+// OpenCode installs as a desktop app as well as a CLI, and the app bundles the
+// CLI in resources/opencode-cli.exe. A desktop-only install therefore has no
+// `opencode` on PATH yet still answers --version there.
+const OPENCODE_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs', 'ai.opencode.desktop');
+
+/** The bundled OpenCode CLI (a desktop install), or '' when there is none. */
+export function findOpencodeCli() {
+  const configured = String(process.env.OPENCODE_CLI || '').trim();
+  if (configured && exists(configured)) return configured;
+  return [path.join(OPENCODE_DIR, 'resources', 'opencode-cli.exe')].find(exists) || '';
+}
+
+/** The OpenCode desktop app itself, or '' when it is not installed. */
+export function findOpencodeApp() {
+  return [path.join(OPENCODE_DIR, 'OpenCode.exe'), 'C:\\Program Files\\OpenCode\\OpenCode.exe'].find(exists) || '';
+}
+
 // Docker Desktop's installer does not add itself to PATH on every machine, so
 // the known locations are checked before falling back to `where docker`.
 const CLI_PATHS = [
@@ -429,12 +446,29 @@ export function hasWingetUpdate(row) {
  * own. `known: false` means neither could say, so no button is shown and the
  * row is not called current either.
  */
+/** True when `latest` is a strictly newer version than `current`, by number segments. */
+function newerVersion(latest, current) {
+  const parse = (value) => String(value || '').split(/[^0-9]+/).filter(Boolean).map(Number);
+  const a = parse(latest);
+  const b = parse(current);
+  if (!a.length || !b.length) return false;
+  for (let index = 0; index < Math.max(a.length, b.length); index++) {
+    const x = a[index] || 0;
+    const y = b[index] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
 export function resolveUpdate({ row = {}, installedVersion = '', sourceLatest = '' } = {}) {
   if (row.version) {
     return { available: hasWingetUpdate(row), latest: row.latest || '', known: true };
   }
   if (sourceLatest && installedVersion) {
-    return { available: sourceLatest !== installedVersion, latest: sourceLatest, known: true };
+    // A build newer than the source's own is not an update: an OpenCode desktop
+    // install can be ahead of the winget package, and offering that would be a
+    // downgrade. Only a strictly newer version gets a button.
+    return { available: newerVersion(sourceLatest, installedVersion), latest: sourceLatest, known: true };
   }
   return { available: false, latest: '', known: false };
 }
@@ -854,6 +888,19 @@ async function appRunning(name) {
   return got.stdout.trim() === 'running';
 }
 
+/** The version an explicit CLI path reports, cached like the PATH lookup. */
+async function commandVersionAt(exe) {
+  if (!exe) return '';
+  if (Date.now() - commandCache.at > TOOL_REGISTRY_TTL) commandCache = { at: Date.now(), value: new Map() };
+  if (commandCache.value.has(exe)) return commandCache.value.get(exe);
+  let version = '';
+  const got = await runCommand(exe, ['--version'], 8000);
+  const text = String(got.stdout || got.stderr || '').trim().split(/\r?\n/)[0] || '';
+  if (got.code === 0) version = text.match(/\d+\.\d+[^\s]*/)?.[0] || text;
+  commandCache.value.set(exe, version);
+  return version;
+}
+
 async function commandVersion(name) {
   if (Date.now() - commandCache.at > TOOL_REGISTRY_TTL) commandCache = { at: Date.now(), value: new Map() };
   if (commandCache.value.has(name)) return commandCache.value.get(name);
@@ -919,10 +966,14 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       .map(async (def) => {
         cliVersions[def.key] = await commandVersion(def.command);
       }));
+    // A desktop install answers --version from its bundled CLI, not from PATH.
+    if (!cliVersions.opencode) cliVersions.opencode = await commandVersionAt(findOpencodeCli());
     return Promise.all(TOOL_DEFS.map(async (def) => {
       const row = registry[def.wingetId] || {};
       const isOllama = def.key === 'ollama';
-      const exePath = def.key === 'freellmapi' ? findFreeLLMAPI() : '';
+      const exePath = def.key === 'freellmapi' ? findFreeLLMAPI()
+        : def.key === 'opencode' ? (findOpencodeCli() || findOpencodeApp())
+          : '';
       const cli = cliVersions[def.key] || '';
       const installed = isOllama
         ? Boolean(ollamaState?.installed || row.version)
@@ -1006,7 +1057,9 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       if (wasInstalled && !row.version && def.selfUpdate) {
         const exe = await commandExe(def.command);
         if (!exe) {
-          throw Object.assign(new Error(`${def.name} is not on PATH. Install it again from its own site, then press Update.`), { status: 400 });
+          throw Object.assign(new Error(def.key === 'opencode'
+            ? 'OpenCode is the desktop app here, and it updates itself: use its own update menu, then press Launch here.'
+            : `${def.name} is not on PATH. Install it again from its own site, then press Update.`), { status: 400 });
         }
         log(`updating ${key} with ${def.command} ${def.selfUpdate.join(' ')} (${exe})`);
         setStage('installing');
@@ -1111,7 +1164,16 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
     if (!tool?.installed) {
       throw Object.assign(new Error('OpenCode is not installed. Press Set up OpenCode on the Runtime card to install it with winget.'), { status: 400 });
     }
-    const exe = await commandExe('opencode');
+    const app = findOpencodeApp();
+    if (app) {
+      // A desktop install opens its own window; a CLI install gets a console.
+      log(`launching OpenCode (${app})`);
+      const child = spawn(app, [], { detached: true, stdio: 'ignore', windowsHide: false, cwd: os.homedir() });
+      child.on('error', (error) => log(`could not open OpenCode: ${error.message}`));
+      child.unref();
+      return { launched: true, tools: await status() };
+    }
+    const exe = await commandExe('opencode') || findOpencodeCli();
     if (!exe) {
       throw Object.assign(new Error('OpenCode is installed but `opencode` is not on PATH. Open a new terminal, run it once, then press Launch again.'), { status: 400 });
     }
