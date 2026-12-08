@@ -1451,6 +1451,22 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
   });
   assert.equal(badGuide.status, 400, JSON.stringify(badGuide.json));
 
+  // A tour closed part way keeps its place; the step is validated, not coerced.
+  const badStep = await fetchJson(`${base}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ onboarding: { done: false, step: 1.5 } }),
+  });
+  assert.equal(badStep.status, 400, JSON.stringify(badStep.json));
+  const resumed = await fetchJson(`${base}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ onboarding: { done: true, step: 7, tourVersion: 1 } }),
+  });
+  assert.equal(resumed.status, 200, JSON.stringify(resumed.json));
+  assert.equal(resumed.json.settings.onboarding.step, 7);
+  assert.equal(resumed.json.settings.onboarding.tourVersion, 1);
+
   // Defaults: new agents and agentless tasks inherit route/model/effort.
   const defaults = await fetchJson(`${base}/api/settings`, {
     method: 'PATCH',
@@ -3506,4 +3522,31 @@ test('compatible: takes the FreeLLMAPI desktop app\'s unified key automatically'
   assert.deepEqual(compatibleKey(desktop), { key: '', source: null });
   process.env.FREELLMAPI_DB = path.join(dir, 'missing.db');
   assert.equal(freeLLMAPIUnifiedKey(), '');
+});
+// The tour is data, so it can be checked without a browser: every stop must
+// point at something that actually ships in the dashboard.
+test('the tour points at things that exist', () => {
+  const ui = fs.readFileSync(new URL('./ui.html', import.meta.url), 'utf8');
+  const start = ui.indexOf('const TOUR_STEPS = [');
+  assert.ok(start > 0, 'TOUR_STEPS lives in ui.html');
+  const block = ui.slice(start, ui.indexOf('let tourStep = -1;', start));
+  const titles = [...block.matchAll(/title: '/g)].length;
+  assert.equal(titles, 13, 'thirteen stops: welcome, then one per feature area');
+  const targets = [...block.matchAll(/target: '([^']+)'/g)].map((match) => match[1]);
+  const views = [...block.matchAll(/view: '([^']+)'/g)].map((match) => match[1]);
+  assert.equal(targets.length, 12, 'every stop but the welcome points somewhere');
+  for (const target of targets) {
+    for (const part of target.split(' ')) {
+      if (!part.startsWith('#')) continue;
+      const id = part.slice(1);
+      // Static ids are literal; ids the runtime renders (rtSection) appear as a quoted argument.
+      assert.ok(ui.includes('id="' + id + '"') || ui.includes("'" + id + "'"), 'tour target is missing from the page: ' + target);
+    }
+  }
+  for (const view of views) {
+    assert.ok(ui.includes('id="view-' + view + '"'), 'tour stop switches to a tab that does not exist: ' + view);
+  }
+  assert.ok(ui.includes('id="tour-card"') && ui.includes('id="tour-ring"'), 'the tour layer and its spotlight');
+  assert.ok(ui.includes("$('guide-open').addEventListener('click', () => openTour(0))"), 'the guide button reopens the tour');
+  assert.ok(!ui.includes('GUIDE_STEPS'), 'the old text modal is gone');
 });
