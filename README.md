@@ -135,11 +135,11 @@ none can still think and answer. The **skills** button on an agent card jumps st
 ### Download agent profiles
 
 The **Profiles** tab opens with the twenty built-in starters, and under them a **Profile library**:
-80 downloadable agents in ten categories — engineering, product, writing, data, marketing,
-operations, finance, research, creative and personal. Pick a category, press **download** on a card
-and that profile joins your own catalog; press **use →** on it to open the New agent form prefilled.
-Nothing is created until you press **Save**. Downloads stay on your machine, and the catalog is
-cached, so the library still opens from the last fetch when GitHub is unreachable.
+a growing set of downloadable agents in ten categories — engineering, product, writing, data,
+marketing, operations, finance, research, creative and personal. Pick a category, press **download**
+on a card and that profile joins your own catalog; press **use →** on it to open the New agent form
+prefilled. Nothing is created until you press **Save**. Downloads stay on your machine, and the
+catalog is cached, so the library still opens from the last fetch when GitHub is unreachable.
 
 ![The profile library: ten categories of downloadable agents](docs/screenshots/library.png)
 
