@@ -10,7 +10,7 @@ AutoHydra is two things in one window:
   terminal and normal desktop apps. You watch it; an agent (or you) drives it with screenshots,
   mouse, keyboard and shell commands.
 - **A place to run agents** — agents with their own instructions, model and scope, durable runs
-  with a step-by-step log, approvals, a scheduler, workspaces and read-only connectors.
+  with a step-by-step log, approvals, a scheduler, workspaces and connectors.
 
 It runs entirely on your machine, binds every service to `127.0.0.1`, and needs no account. Models
 come from local **Ollama**, your own **Claude** or **OpenRouter** key, any **OpenAI-compatible**
@@ -126,7 +126,7 @@ power for its runs, and you switch each one on or off per agent:
 | **Ask the user** | Pause a run to ask one question with a few concrete options |
 | **Memory** | Keep durable notes it reads at the start of every run |
 | **Outbox** | Hand finished files to the run's OUTBOX |
-| **Connections** | The read-only tools from the services you connected |
+| **Connections** | The tools from the services you connected (BoardHydra can also write, with approval) |
 
 A skill that is off is not offered to the model, and a call to one of its tools is refused mid-run,
 so switching a station off really removes the power. Agents start with every skill on; an agent with
@@ -187,9 +187,10 @@ plus any read-only context folders you add. Files outside it are out of reach.
 
 ### Connectors
 
-**Connectors** adds read-only access to GitHub, Linear, Jira/Confluence, Notion, BoardHydra, Gmail,
+**Connectors** adds access to GitHub, Linear, Jira/Confluence, Notion, BoardHydra, Gmail,
 Google Calendar, Google Drive, OneDrive, RSS/Atom, Postgres and MCP servers. Credentials are encrypted at
-rest, never returned by the API, and the built-in connectors have no write tools.
+rest and never returned by the API. They are read-only except BoardHydra, whose card tools — create,
+move, complete, rewrite, note, upload, new lists and labels — ask for your approval call by call.
 
 ### Telegram
 
