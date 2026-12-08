@@ -1,0 +1,233 @@
+/**
+ * The agent backup this app writes, and the only shape the backup importer
+ * reads back.
+ *
+ * A StarNet backup is a recovery: whatever prompts the export still held, and
+ * nothing else. This is the opposite. Every field an agent needs is in the file
+ * — name, instructions, route, model, scope, workspace, effort, context tokens,
+ * max steps, memory — so an import can rebuild the agent here or on another
+ * install without a question. Skills travel with it when they are set.
+ *
+ * No secrets live in an agent, so the file holds none. Nothing here writes: the
+ * dashboard saves each agent through POST /api/agents.
+ */
+
+export const BACKUP_FORMAT = 'autohydra-agents';
+export const BACKUP_VERSION = 1;
+// The fields an agent cannot be rebuilt without, in the order the docs list them.
+export const BACKUP_FIELDS = [
+  'name', 'instructions', 'route', 'model', 'scope', 'workspace',
+  'effort', 'contextTokens', 'maxSteps', 'memory',
+];
+// Carried when set, never required: an agent's own endpoint and its stations.
+export const BACKUP_EXTRAS = ['baseUrl', 'skills'];
+
+const ROUTES = ['local', 'anthropic', 'openrouter', 'compatible', 'codex', 'opencode'];
+const DELEGATES = ['codex', 'opencode'];
+const SCOPES = ['machine', 'workspace'];
+const EFFORTS = ['auto', 'low', 'medium', 'high'];
+const MAX_AGENTS = 50;
+const MAX_INSTRUCTIONS = 12000;
+const MAX_MEMORY = 8000;
+
+const text = (value) => (typeof value === 'string' ? value.replace(/\r\n/g, '\n').trim() : '');
+
+function fail(message) {
+  return Object.assign(new Error(message), { status: 400 });
+}
+
+/** Workspace names may repeat across folders, so the id wins when it is given. */
+function findWorkspace(value, workspaces) {
+  const wanted = text(value).toLowerCase();
+  if (!wanted) return null;
+  const list = Array.isArray(workspaces) ? workspaces : [];
+  return list.find((w) => text(w.id).toLowerCase() === wanted)
+    || list.find((w) => text(w.name).toLowerCase() === wanted)
+    || null;
+}
+
+function workspaceName(id, workspaces) {
+  if (!id) return '';
+  const found = (Array.isArray(workspaces) ? workspaces : []).find((w) => w.id === id);
+  return found ? text(found.name) : '';
+}
+
+/**
+ * The backup for the agents in this store. `workspace` travels as a name so the
+ * file stays readable; the importer resolves it by name or by id.
+ */
+export function agentBackup(agents = [], workspaces = []) {
+  const rows = (Array.isArray(agents) ? agents : []).map((agent) => ({
+    name: text(agent.name),
+    instructions: text(agent.instructions),
+    route: text(agent.provider) || 'local',
+    model: text(agent.model),
+    scope: text(agent.scope) || 'workspace',
+    workspace: workspaceName(agent.workspaceId, workspaces),
+    effort: text(agent.effort) || 'auto',
+    contextTokens: Number(agent.contextTokens) || 32768,
+    maxSteps: Number(agent.maxSteps) || 12,
+    memory: text(agent.memory),
+    baseUrl: text(agent.baseUrl),
+    skills: Array.isArray(agent.skills) ? agent.skills : null,
+  }));
+  return {
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    exportedAt: new Date().toISOString(),
+    workspaces: (Array.isArray(workspaces) ? workspaces : []).map((w) => ({ name: text(w.name), id: text(w.id) })),
+    count: rows.length,
+    agents: rows,
+  };
+}
+
+function validRow(row, index, workspaces) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) {
+    throw fail(`Agent ${index + 1} is not an object.`);
+  }
+  const who = `Agent ${index + 1}${text(row.name) ? ` (${text(row.name).slice(0, 40)})` : ''}`;
+
+  const name = text(row.name);
+  if (!name) throw fail(`${who}: \`name\` is required.`);
+  if (name.length > 80) throw fail(`${who}: \`name\` is limited to 80 characters.`);
+
+  const route = text(row.route);
+  if (!route) throw fail(`${who}: \`route\` is required (one of ${ROUTES.join(', ')}).`);
+  if (!ROUTES.includes(route)) throw fail(`${who}: unknown route "${route}" — use one of ${ROUTES.join(', ')}.`);
+
+  const model = text(row.model);
+  if (!model && !DELEGATES.includes(route)) {
+    throw fail(`${who}: \`model\` is required for route ${route}.`);
+  }
+
+  const scope = text(row.scope);
+  if (!scope) throw fail(`${who}: \`scope\` is required (machine or workspace).`);
+  if (!SCOPES.includes(scope)) throw fail(`${who}: \`scope\` must be machine or workspace.`);
+
+  let workspaceId = '';
+  if (scope === 'workspace') {
+    const found = findWorkspace(row.workspace, workspaces);
+    if (!text(row.workspace)) throw fail(`${who}: \`workspace\` is required for a workspace-scope agent.`);
+    if (!found) {
+      const names = (Array.isArray(workspaces) ? workspaces : []).map((w) => text(w.name)).filter(Boolean).slice(0, 8);
+      throw fail(`${who}: no workspace named "${text(row.workspace)}". This install has: ${names.length ? names.join(', ') : 'none'}.`);
+    }
+    workspaceId = found.id;
+  }
+
+  const effort = text(row.effort);
+  if (!effort) throw fail(`${who}: \`effort\` is required (auto, low, medium or high).`);
+  if (!EFFORTS.includes(effort)) throw fail(`${who}: \`effort\` must be auto, low, medium or high.`);
+
+  const contextTokens = Number(row.contextTokens);
+  if (row.contextTokens === undefined || row.contextTokens === null || row.contextTokens === '') {
+    throw fail(`${who}: \`contextTokens\` is required (4096 to 131072).`);
+  }
+  if (!Number.isFinite(contextTokens) || contextTokens < 4096 || contextTokens > 131072) {
+    throw fail(`${who}: \`contextTokens\` must be between 4096 and 131072.`);
+  }
+
+  const maxSteps = Number(row.maxSteps);
+  if (row.maxSteps === undefined || row.maxSteps === null || row.maxSteps === '') {
+    throw fail(`${who}: \`maxSteps\` is required (1 to 40).`);
+  }
+  if (!Number.isFinite(maxSteps) || maxSteps < 1 || maxSteps > 40) {
+    throw fail(`${who}: \`maxSteps\` must be between 1 and 40.`);
+  }
+
+  // The field has to be there, but an agent with no instructions is a state the
+  // app allows, so a backup of one must import again.
+  if (row.instructions === undefined || row.instructions === null) {
+    throw fail(`${who}: \`instructions\` is required (use "" for none).`);
+  }
+  const instructions = text(row.instructions);
+  if (instructions.length > MAX_INSTRUCTIONS) {
+    throw fail(`${who}: \`instructions\` is limited to ${MAX_INSTRUCTIONS} characters.`);
+  }
+
+  // Memory may be blank, but the field has to be there: an omitted memory reads
+  // as "this agent had none", and that is a decision the backup must state.
+  if (row.memory === undefined || row.memory === null) throw fail(`${who}: \`memory\` is required (use "" for none).`);
+  const memory = text(row.memory);
+  if (memory.length > MAX_MEMORY) throw fail(`${who}: \`memory\` is limited to ${MAX_MEMORY} characters.`);
+
+  const skills = Array.isArray(row.skills) ? row.skills.map(text).filter(Boolean) : null;
+  // A keyless local route or a saved gateway: only carried when it is written.
+  const baseUrl = text(row.baseUrl);
+  if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
+    throw fail(`${who}: \`baseUrl\` must start with http:// or https://.`);
+  }
+
+  return {
+    name,
+    instructions,
+    route,
+    provider: route,
+    model,
+    scope,
+    workspaceId,
+    workspace: workspaceId ? text(row.workspace) : '',
+    effort,
+    contextTokens: Math.round(contextTokens),
+    maxSteps: Math.round(maxSteps),
+    memory,
+    baseUrl,
+    skills,
+  };
+}
+
+/**
+ * The agents in a backup, import-ready. Throws a 400-shaped error naming the
+ * agent and the field when the file cannot be used, so nobody has to guess.
+ */
+export function parseAgentBackup(input, { workspaces = [] } = {}) {
+  let parsed = input;
+  if (typeof input === 'string') {
+    const body = input.replace(/^\uFEFF/, '').trim();
+    if (!body) throw fail('Paste an agent backup first.');
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      throw fail('That is not JSON. An agent backup is the JSON file the Export button writes.');
+    }
+  }
+  if (parsed === null || parsed === undefined) throw fail('Paste an agent backup first.');
+
+  const doc = Array.isArray(parsed) ? { agents: parsed } : parsed;
+  if (!doc || typeof doc !== 'object') throw fail('An agent backup needs an "agents" list.');
+
+  const format = text(doc.format);
+  if (format && format !== BACKUP_FORMAT) {
+    throw fail(`That is not an AutoHydra agent backup (it says format "${format}"). Use the StarNet importer for a StarNet export.`);
+  }
+  const version = Number(doc.version);
+  if (Number.isFinite(version) && version > BACKUP_VERSION) {
+    throw fail(`This backup is version ${version}; this build reads version ${BACKUP_VERSION}.`);
+  }
+
+  const rows = Array.isArray(doc.agents) ? doc.agents : null;
+  if (!rows) throw fail('An agent backup needs an "agents" list.');
+  if (!rows.length) throw fail('That backup holds no agents.');
+
+  const agents = rows.map((row, index) => validRow(row, index, workspaces));
+  const warnings = [];
+  const seen = new Set();
+  for (const agent of agents) {
+    const key = agent.name.toLowerCase();
+    if (seen.has(key)) warnings.push(`Two agents are named ${agent.name}; both are kept.`);
+    seen.add(key);
+  }
+  const known = new Set(BACKUP_FIELDS.concat(BACKUP_EXTRAS));
+  for (const row of rows) {
+    const extra = Object.keys(row || {}).filter((key) => !known.has(key));
+    if (extra.length) warnings.push(`Ignored fields this build does not use: ${extra.join(', ')}.`);
+  }
+
+  return {
+    format: format || BACKUP_FORMAT,
+    version: Number.isFinite(version) ? version : BACKUP_VERSION,
+    count: Math.min(agents.length, MAX_AGENTS),
+    agents: agents.slice(0, MAX_AGENTS),
+    warnings: [...new Set(warnings)].slice(0, 4),
+  };
+}

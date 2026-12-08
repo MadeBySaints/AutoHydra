@@ -368,6 +368,24 @@
       <div id="sn-list"></div>
     </div>
   </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Agent backup <span class="spacer"></span><span class="tiny muted">export, then import on any install</span></h2>
+    <div class="body">
+      <div class="hint">A backup holds every field an agent needs: <code>name, instructions, route, model, scope, workspace, effort, contextTokens, maxSteps, memory</code>, plus its endpoint and station list when they are set. It holds no keys and no secrets. <strong>Export</strong> writes one for every agent here and saves it as a file. <strong>Read backup</strong> refuses a file that leaves a field out, and names the agent and the field. Nothing is saved until you press <strong>Import all</strong>.</div>
+      <div class="inline" style="margin-bottom:8px">
+        <button class="ghost tiny" id="bk-export">Export all agents</button>
+        <button class="ghost tiny" id="bk-copy">copy JSON</button>
+        <span class="tiny muted" id="bk-note"></span>
+      </div>
+      <textarea id="bk-json" rows="5" spellcheck="false" placeholder='{ "format": "autohydra-agents", "version": 1, "agents": [ … ] }'></textarea>
+      <div class="inline" style="margin-top:8px">
+        <button id="bk-read">Read backup</button>
+        <input id="bk-file" type="file" accept=".json,application/json" style="max-width:260px" />
+      </div>
+      <div id="bk-list"></div>
+    </div>
+  </section>
 </main>
 
 <main id="view-skills" class="options" hidden>
@@ -973,6 +991,144 @@ async function importAllStarNetAgents() {
     + (failed.length ? ` · ${failed.length} could not be saved: ${failed.slice(0, 3).join('; ')}${failed.length > 3 ? ' …' : ''}` : '');
   toast(made ? `${made} agent${made === 1 ? '' : 's'} imported.` : 'Nothing was imported.');
   renderStarNetImport();
+  await refreshState();
+}
+
+/* ---------------------------- agent backup ---------------------------- */
+// Export writes the app's own backup; import reads exactly that shape back. Both
+// ends are the same module, so a file this app writes always imports here or on
+// another install — every field is present, so nothing is guessed.
+let agentBackupState = null;
+let agentBackupImporting = false;
+let agentBackupImported = 0;
+
+function agentBackupJson(backup) {
+  return JSON.stringify({
+    format: backup.format,
+    version: backup.version,
+    exportedAt: backup.exportedAt,
+    workspaces: backup.workspaces,
+    agents: backup.agents,
+  }, null, 1);
+}
+
+async function exportAgentBackup() {
+  const button = $('bk-export');
+  button.disabled = true;
+  try {
+    const backup = await api('/api/export/agents');
+    const json = agentBackupJson(backup);
+    $('bk-json').value = json;
+    $('bk-note').textContent = `${backup.count} agent${backup.count === 1 ? '' : 's'} · ${(json.length / 1024).toFixed(1)} KB · saved as a file, and here to copy`;
+    const href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = `autohydra-agents-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 4000);
+  } catch (error) {
+    $('bk-note').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function copyAgentBackup() {
+  const value = $('bk-json').value.trim();
+  if (!value) { toast('Export or paste a backup first.'); return; }
+  try {
+    await navigator.clipboard.writeText(value);
+    toast('Backup JSON copied.');
+  } catch {
+    $('bk-json').select();
+    toast('Press Ctrl+C to copy the selected JSON.');
+  }
+}
+
+async function readAgentBackup() {
+  const raw = $('bk-json').value.trim();
+  if (!raw) { toast('Paste an agent backup first.'); return; }
+  const button = $('bk-read');
+  button.disabled = true;
+  try {
+    agentBackupState = await api('/api/import/agents', { method: 'POST', body: JSON.stringify({ backup: raw }) });
+    agentBackupImported = 0;
+    const warnings = agentBackupState.warnings || [];
+    $('bk-note').textContent = `${agentBackupState.count} agent${agentBackupState.count === 1 ? '' : 's'} ready · every field filled`
+      + (warnings.length ? ` · ${warnings.join(' ')}` : '');
+  } catch (error) {
+    agentBackupState = null;
+    agentBackupImported = 0;
+    $('bk-note').textContent = error.message;
+  } finally {
+    button.disabled = false;
+    renderAgentBackup();
+  }
+}
+
+function renderAgentBackup() {
+  const list = $('bk-list');
+  if (!list) return;
+  const rows = agentBackupState?.agents || [];
+  const done = agentBackupImported > 0;
+  list.innerHTML = rows.map((agent) => `
+    <div class="cand">
+      <span class="m">${esc(agent.name)}</span>
+      <span class="tiny muted">${esc([agent.route, agent.model || 'its own model', agent.scope + (agent.workspace ? ' · ' + agent.workspace : ''), `${agent.maxSteps} steps`, agent.effort].join(' · '))}</span>
+    </div>`).join('')
+    + (rows.length
+      ? `<div class="inline" style="margin-top:9px">${done
+        ? `<span class="tiny muted">Imported ${agentBackupImported} of ${rows.length}. Read the file again to import another copy.</span>`
+        : `<button class="primary tiny" data-bk-all="1"${agentBackupImporting ? ' disabled' : ''}>${agentBackupImporting ? 'importing…' : `Import all ${rows.length}`}</button><span class="tiny muted">saved through the same route as the New agent form</span>`}</div>`
+      : '');
+}
+
+// The server route stays read-only: every agent is saved through POST /api/agents
+// with all nine fields the backup states, so nothing here is guessed either.
+async function importAllAgentBackup() {
+  const rows = agentBackupState?.agents || [];
+  if (!rows.length || agentBackupImporting || agentBackupImported) return;
+  const count = `${rows.length} agent${rows.length === 1 ? '' : 's'}`;
+  if (!confirm(`Import ${count}?\n\nEach one is saved with the route, model, scope, workspace, effort, context tokens, steps and memory the backup states. You can edit or delete any of them afterwards.`)) return;
+  agentBackupImporting = true;
+  renderAgentBackup();
+  let made = 0;
+  const failed = [];
+  try {
+    for (const agent of rows) {
+      try {
+        await api('/api/agents', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: agent.name,
+            instructions: agent.instructions,
+            provider: agent.provider || agent.route,
+            model: agent.model,
+            scope: agent.scope,
+            ...(agent.workspaceId ? { workspaceId: agent.workspaceId } : {}),
+            ...(agent.baseUrl ? { baseUrl: agent.baseUrl } : {}),
+            effort: agent.effort,
+            contextTokens: agent.contextTokens,
+            maxSteps: agent.maxSteps,
+            memory: agent.memory,
+            ...(agent.skills ? { skills: agent.skills } : {}),
+          }),
+        });
+        made += 1;
+      } catch (error) {
+        failed.push(`${agent.name}: ${error.message}`);
+      }
+    }
+  } finally {
+    agentBackupImporting = false;
+  }
+  agentBackupImported = made;
+  $('bk-note').textContent = `Imported ${made} of ${rows.length}`
+    + (failed.length ? ` · ${failed.slice(0, 3).join('; ')}${failed.length > 3 ? ' …' : ''}` : '');
+  toast(made ? `${made} agent${made === 1 ? '' : 's'} imported.` : 'Nothing was imported.');
+  renderAgentBackup();
   await refreshState();
 }
 
@@ -3885,6 +4041,21 @@ $('sn-file').addEventListener('change', async (event) => {
     $('sn-json').value = await file.text();
     await readStarNetBackup();
   } catch (error) { toast(error.message); }
+});
+$('bk-export').addEventListener('click', exportAgentBackup);
+$('bk-copy').addEventListener('click', copyAgentBackup);
+$('bk-read').addEventListener('click', readAgentBackup);
+$('bk-file').addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  if (file.size > 1024 * 1024) { toast('That file is larger than 1 MB — an agent backup is much smaller.'); return; }
+  try {
+    $('bk-json').value = await file.text();
+    await readAgentBackup();
+  } catch (error) { toast(error.message); }
+});
+$('bk-list').addEventListener('click', (event) => {
+  if (event.target.closest('[data-bk-all]')) void importAllAgentBackup();
 });
 $('new-workspace').addEventListener('click', () => openModal('workspace'));
 $('modal-close').addEventListener('click', closeModal);
