@@ -68,6 +68,22 @@ function writeProjectConfig(dir, vmApiUrl) {
   return file;
 }
 
+/**
+ * The readable tool name for a `tool_use` part. OpenCode 2 runs MCP calls
+ * through its `execute` tool, so the answer is the call site inside that code —
+ * written either dotted (`tools.autohydra_vm.vm_shell`) or with brackets
+ * (`tools["autohydra_vm"].vm_shell`, also `tools["a"]["b"]`).
+ */
+export function toolNameOf(part = {}) {
+  const state = part.state || {};
+  const code = String(state.input?.code || part.input?.code || '');
+  const call = code.match(/tools\.([a-z0-9_]+)\.([a-z0-9_]+)/i)
+    || code.match(/tools\[\s*["']([a-z0-9_]+)["']\s*\]\s*\.\s*([a-z0-9_]+)/i)
+    || code.match(/tools\[\s*["']([a-z0-9_]+)["']\s*\]\s*\[\s*["']([a-z0-9_]+)["']\s*\]/i);
+  if (call) return `${call[1]}.${call[2]}`;
+  return String(part.tool || part.name || state.tool || 'tool');
+}
+
 export async function runOpencode({ task, run, record, runDir, vmApiUrl, onSpawn, instructions = '' }) {
   const bin = process.env.PLATFORM_OPENCODE_BIN || findOpencodeCli() || 'opencode';
   const scratch = path.join(runDir, 'workspace');
@@ -122,10 +138,7 @@ export async function runOpencode({ task, run, record, runDir, vmApiUrl, onSpawn
 
     if (type === 'tool_use') {
       const state = part.state || {};
-      // OpenCode 2 runs MCP calls through its `execute` tool, so the readable
-      // name is the call site inside that code (tools.autohydra_vm.vm_shell).
-      const call = String(state.input?.code || '').match(/tools\.([a-z0-9_]+)\.([a-z0-9_]+)/i);
-      const tool = call ? `${call[1]}.${call[2]}` : String(part.tool || part.name || state.tool || 'tool');
+      const tool = toolNameOf(part);
       const failed = state.status === 'error' || Boolean(state.error);
       record({
         type: 'tool',
