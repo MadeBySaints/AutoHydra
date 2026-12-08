@@ -527,6 +527,7 @@
   <div class="modal-card chat-card" style="width:min(720px,100%)">
     <div class="head"><h3 id="ws-chat-title">Workspace chat</h3><span class="tiny muted" id="ws-chat-meta"></span><span class="spacer"></span><button class="ghost tiny" id="ws-chat-clear" title="Clear this conversation">clear</button><button class="ghost" id="ws-chat-close" title="Close">✕</button></div>
     <div class="ws-invites" id="ws-chat-invites"></div>
+    <div class="ws-invites"><span class="tiny muted">coordinator:</span><select id="ws-chat-coordinator"><option value="">— none —</option></select><span class="tiny muted">may create task cards</span></div>
     <div class="chat-log" id="ws-chat-log"></div>
     <div class="chat-compose">
       <textarea id="ws-chat-input" rows="2" placeholder="Message the invited agents… (Enter sends, Shift+Enter adds a line)" spellcheck="true"></textarea>
@@ -1495,15 +1496,31 @@ function renderWorkspaceInvites(chat) {
       esc(a.name) + '</label>').join('');
 }
 
+function renderWorkspaceCoordinator(chat) {
+  const select = $('ws-chat-coordinator');
+  if (!select) return;
+  const agents = chat.agents || [];
+  const current = String(chat.coordinatorAgentId || '');
+  select.innerHTML = '<option value="">— none —</option>' + agents.map((a) =>
+    '<option value="' + esc(a.id) + '"' + (a.id === current ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('');
+  select.value = agents.some((a) => a.id === current) ? current : '';
+}
+
 function renderWorkspaceChat(chat) {
   renderWorkspaceInvites(chat);
+  renderWorkspaceCoordinator(chat);
   $('ws-chat-meta').textContent = wsChatMeta(chat);
   const messages = chat.messages || [];
   const log = $('ws-chat-log');
   log.innerHTML = messages.length ? messages.map((m) => {
     const role = m.role === 'user' ? 'user' : 'agent';
     const who = role === 'user' ? 'you' : (m.agentName || 'agent');
-    return '<div class="msg ' + role + (m.failed ? ' failed' : '') + '"><div class="msg-role">' + esc(who) + '</div><div class="msg-text">' + esc(m.content) + '</div></div>';
+    const made = Array.isArray(m.createdTasks) ? m.createdTasks : [];
+    return '<div class="msg ' + role + (m.failed ? ' failed' : '') + '"><div class="msg-role">' + esc(who) + '</div><div class="msg-text">' + esc(m.content) + '</div>'
+      + (made.length
+        ? '<div class="msg-role">created ' + made.length + ' task' + (made.length === 1 ? '' : 's') + ': '
+          + made.map((entry) => esc(entry.name) + ' → ' + esc(entry.agentName)).join(' · ') + '</div>'
+        : '') + '</div>';
   }).join('') : '<div class="tiny muted">Nobody has said anything yet. Invite the agents you want, then ask a question — each one answers in turn with its own model.</div>';
   log.scrollTop = log.scrollHeight;
 }
@@ -1539,6 +1556,21 @@ async function saveWorkspaceInvites() {
   }
 }
 
+async function saveWorkspaceCoordinator() {
+  if (!wsChatId) return;
+  const workspaceId = wsChatId;
+  const value = $('ws-chat-coordinator').value;
+  try {
+    const res = await api('/api/workspaces/' + workspaceId + '/chat', { method: 'PATCH', body: JSON.stringify({ coordinatorAgentId: value }) });
+    renderWorkspaceCoordinator(res.chat || {});
+    $('ws-chat-meta').textContent = wsChatMeta(res.chat || {});
+    toast(value ? 'Coordinator set.' : 'No coordinator.');
+  } catch (e) {
+    toast(e.message);
+    if (wsChatId === workspaceId) openWorkspaceChat(workspaceId);
+  }
+}
+
 async function sendWorkspaceChat() {
   if (wsChatSending || !wsChatId) return;
   const input = $('ws-chat-input');
@@ -1552,6 +1584,10 @@ async function sendWorkspaceChat() {
   try {
     const res = await api('/api/workspaces/' + wsChatId + '/chat', { method: 'POST', body: JSON.stringify({ message }) });
     renderWorkspaceChat(res.chat || {});
+    // The coordinator may have made task cards; show them in the list too.
+    if ((res.chat?.messages || []).some((entry) => Array.isArray(entry.createdTasks) && entry.createdTasks.length)) {
+      await refreshState();
+    }
   } catch (e) {
     input.value = message; // give the text back so nothing is lost
     toast(e.message);
@@ -1582,6 +1618,7 @@ $('ws-chat-send').addEventListener('click', sendWorkspaceChat);
 $('ws-chat-invites').addEventListener('change', (event) => {
   if (event.target.matches('[data-invite]')) saveWorkspaceInvites();
 });
+$('ws-chat-coordinator').addEventListener('change', saveWorkspaceCoordinator);
 $('ws-chat-input').addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendWorkspaceChat(); }
 });
