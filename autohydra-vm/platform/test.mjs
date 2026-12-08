@@ -2488,3 +2488,105 @@ test('compatible: finds the FreeLLMAPI desktop app without a saved base URL', as
   assert.equal(saved.json.compatible.baseUrl, deadBase, 'a saved URL is not replaced by detection');
   assert.equal(saved.json.compatible.ok, false, 'the dead saved URL is reported as unreachable');
 });
+test('platform: the profile library fetches, caches and installs a profile', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-library-'));
+  const good = {
+    id: 'tools-helper',
+    name: 'Tool helper',
+    category: 'Tools',
+    icon: '🧰',
+    summary: 'Inventories a toolbox and labels every drawer.',
+    scope: 'workspace',
+    effort: 'low',
+    contextTokens: 32768,
+    maxSteps: 8,
+    tags: ['tools', 'labels', 'inventory'],
+    starters: ['Inventory the toolbox and label every drawer.'],
+    instructions: 'You keep a toolbox usable.\n\nWorking method:\n1. Start from what is on the shelf, not from what a manual claims.\n2. Group by job, then label every drawer with the smallest useful word.\n3. Write /workspace/tools/inventory.md and list anything missing or duplicated.\n4. Never invent a tool you did not see; mark gaps as missing.',
+  };
+  const libraryServer = await listen(async (req, res) => {
+    await body(req);
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/catalog.json') {
+      res.end(JSON.stringify({ schema: 1, count: 1, categories: [{ id: 'tools', name: 'Tools', icon: '🧰', blurb: 'Toolbox work.', count: 1 }] }));
+      return;
+    }
+    if (req.url === '/categories/tools.json') {
+      res.end(JSON.stringify({ id: 'tools', name: 'Tools', icon: '🧰', profiles: [good] }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  const vmServer = await listen(async (req, res) => {
+    await body(req);
+    res.end(JSON.stringify({ ok: true, container_running: true, stdout: '', stderr: '', exit_code: 0 }));
+  });
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(port),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'ws'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      PROFILE_LIBRARY_URL: `http://127.0.0.1:${libraryServer.address().port}`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_DISABLE_TELEGRAM: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => libraryServer.close(resolve));
+    await new Promise((resolve) => vmServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${port}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  const catalog = await fetchJson(`${base}/api/library`);
+  assert.equal(catalog.status, 200, JSON.stringify(catalog.json));
+  assert.equal(catalog.json.count, 1);
+  assert.equal(catalog.json.categories[0].id, 'tools');
+  assert.equal(catalog.json.stale, false);
+
+  const category = await fetchJson(`${base}/api/library/tools`);
+  assert.equal(category.status, 200, JSON.stringify(category.json));
+  assert.equal(category.json.category.profiles.length, 1);
+  assert.equal(category.json.category.profiles[0].name, 'Tool helper');
+
+  const installed = await fetchJson(`${base}/api/library/install`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'tools-helper' }),
+  });
+  assert.equal(installed.status, 200, JSON.stringify(installed.json));
+  const state = (await fetchJson(`${base}/api/state`)).json;
+  const fromLibrary = state.profiles.filter((profile) => profile.installed);
+  assert.equal(fromLibrary.length, 1, JSON.stringify(state.profiles.map((profile) => profile.id)));
+  assert.equal(fromLibrary[0].id, 'tools-helper');
+  assert.equal(state.agents.length, 0, 'downloading a profile creates no agent');
+  assert.ok(state.profiles.some((profile) => profile.id === 'inbox-organizer'), 'the built-in catalog is still there');
+  assert.ok(fs.existsSync(path.join(dataDir, 'library', 'catalog.json')), 'the index is cached on disk');
+
+  const missing = await fetchJson(`${base}/api/library/install`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'tools-nope' }),
+  });
+  assert.equal(missing.status, 404, JSON.stringify(missing.json));
+
+  const removed = await fetchJson(`${base}/api/library/install/tools-helper`, { method: 'DELETE' });
+  assert.equal(removed.status, 200, JSON.stringify(removed.json));
+  assert.equal(removed.json.profiles.filter((profile) => profile.installed).length, 0, 'uninstalling drops it again');
+
+  const { validProfile } = await import('./library.mjs');
+  assert.throws(() => validProfile({ id: 'x-y', name: 'X', instructions: 'too short' }), /instructions/);
+  const normalized = validProfile({ id: 'a-b', name: 'A', instructions: 'x'.repeat(200) });
+  assert.equal(normalized.scope, 'workspace', 'a missing scope defaults to workspace');
+  assert.equal(normalized.effort, 'medium');
+  assert.equal(normalized.maxSteps, 12);
+});

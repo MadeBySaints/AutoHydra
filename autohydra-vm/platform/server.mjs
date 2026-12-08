@@ -46,6 +46,7 @@ import { createConnectorManager } from './connectors.mjs';
 import { createOllamaManager } from './ollama.mjs';
 import { createTelegramManager } from './telegram.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
+import { createLibrary } from './library.mjs';
 import { createDockerManager, createToolsManager } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 
@@ -90,6 +91,8 @@ const storeRecovery = store.recovered.length
 const runsDir = path.join(DATA, 'runs');
 fs.mkdirSync(runsDir, { recursive: true });
 const vault = createVault(DATA, process.env.PLATFORM_VAULT_KEY || '');
+// Downloadable profiles come from their own repository, cached under DATA/library.
+const library = createLibrary(DATA);
 
 const now = () => new Date().toISOString();
 const newId = (prefix) => `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
@@ -147,6 +150,11 @@ writePreferences();
 store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
 store.data.connections = Array.isArray(store.data.connections) ? store.data.connections : [];
+// Profiles the owner downloaded from the library. They are not agents: they only join
+// the catalog the dashboard offers, and Save still creates the agent.
+store.data.installedProfiles = Array.isArray(store.data.installedProfiles)
+  ? store.data.installedProfiles.filter((profile) => profile && typeof profile === 'object' && profile.id)
+  : [];
 // The first-run guide is a setting, not UI memory: once the user finishes or skips it,
 // `done` keeps it from opening again on the next launch.
 store.data.settings.onboarding = {
@@ -1851,6 +1859,14 @@ async function listHostDirs(raw) {
   };
 }
 
+/** The built-in catalog plus everything downloaded from the library. */
+function allProfiles() {
+  return [
+    ...AGENT_PROFILES,
+    ...store.data.installedProfiles.map((profile) => ({ ...profile, installed: true })),
+  ];
+}
+
 /* --------------------------------- routes -------------------------------- */
 
 async function handle(req, res) {
@@ -1883,7 +1899,7 @@ async function handle(req, res) {
         : null,
       vm: vmHealth,
       telegram: telegram.status(),
-      profiles: AGENT_PROFILES,
+      profiles: allProfiles(),
       skills: SKILLS,
       agents: store.data.agents.map((agent) => ({ ...agent, spendTokensToday: agentTokensToday(agent.id) })),
       workspaces: store.data.workspaces,
@@ -2358,7 +2374,73 @@ async function handle(req, res) {
   // Profiles are a read-only catalog. They are never turned into agents here:
   // creating an agent stays an explicit POST /api/agents from the dashboard.
   if (req.method === 'GET' && pathname === '/api/profiles') {
-    sendJson(res, 200, { ok: true, profiles: AGENT_PROFILES });
+    sendJson(res, 200, { ok: true, profiles: allProfiles() });
+    return;
+  }
+
+  /* --------------------------- profile library --------------------------- */
+
+  // The catalog index. Served from the on-disk cache; ?refresh=1 asks GitHub again.
+  if (req.method === 'GET' && pathname === '/api/library') {
+    const refresh = url.searchParams.get('refresh') === '1';
+    try {
+      const catalog = await library.catalog({ refresh });
+      sendJson(res, 200, {
+        ok: true,
+        url: library.url,
+        fetchedAt: catalog.fetchedAt,
+        stale: catalog.stale === true,
+        error: catalog.error || null,
+        count: catalog.data.count,
+        categories: catalog.data.categories,
+      });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // One category file, with every profile in it.
+  const libraryMatch = pathname.match(/^\/api\/library\/([^/]+)$/);
+  if (req.method === 'GET' && libraryMatch) {
+    try {
+      const found = await library.category(libraryMatch[1], { refresh: url.searchParams.get('refresh') === '1' });
+      sendJson(res, 200, { ok: true, stale: found.stale === true, error: found.error || null, category: found.data });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // Download: fetch the profile from the library and keep it in the store. It becomes an
+  // entry in the Profiles catalog — no agent is created until the owner presses Save.
+  if (req.method === 'POST' && pathname === '/api/library/install') {
+    const body = await readJson(req);
+    try {
+      const profile = await library.find(body.id);
+      if (AGENT_PROFILES.some((builtIn) => builtIn.id === profile.id)) {
+        return sendJson(res, 409, { ok: false, error: 'That profile is built in already.' });
+      }
+      const entry = { ...profile, installedAt: now(), source: 'library' };
+      store.data.installedProfiles = [
+        ...store.data.installedProfiles.filter((existing) => existing.id !== profile.id),
+        entry,
+      ];
+      store.save();
+      sendJson(res, 200, { ok: true, profile: entry, profiles: allProfiles() });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const libraryRemove = pathname.match(/^\/api\/library\/install\/([^/]+)$/);
+  if (req.method === 'DELETE' && libraryRemove) {
+    const id = decodeURIComponent(libraryRemove[1]);
+    const before = store.data.installedProfiles.length;
+    store.data.installedProfiles = store.data.installedProfiles.filter((profile) => profile.id !== id);
+    if (store.data.installedProfiles.length !== before) store.save();
+    sendJson(res, 200, { ok: true, profiles: allProfiles() });
     return;
   }
 
