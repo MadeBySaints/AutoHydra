@@ -301,6 +301,9 @@
               <select id="f-enabled"><option value="0">off</option><option value="1">on</option></select>
             </div>
           </div>
+          <div class="field"><label for="f-next">Then run (chain)</label>
+            <select id="f-next"><option value="">— nothing —</option></select>
+          </div>
           <button class="primary" type="submit" style="width:100%">Create task</button>
         </form>
       </div>
@@ -1049,6 +1052,14 @@ $('auto-resume').addEventListener('click', resumeAutomation);
 
 function renderTasks() {
   const tasks = state?.tasks || [];
+  // The New task form's chain picker lists every task, never the one being made.
+  const chain = $('f-next');
+  if (chain) {
+    const picked = chain.value;
+    chain.innerHTML = '<option value="">— nothing —</option>' + tasks.map((t) =>
+      '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>').join('');
+    chain.value = tasks.some((t) => t.id === picked) ? picked : '';
+  }
   if (!tasks.length) { $('tasks').innerHTML = '<div class="empty">no tasks yet</div>'; return; }
   $('tasks').innerHTML = tasks.map((t) => {
     const agent = t.agentId ? (state.agents || []).find((a) => a.id === t.agentId) : null;
@@ -1064,6 +1075,7 @@ function renderTasks() {
       <div class="actions">
         <span class="tag">${esc(modelLabel)}</span>
         <span class="tag">${t.everyMinutes ? `every ${t.everyMinutes}m` : 'manual'}</span>
+        ${t.nextTaskId ? `<span class="tag">then → ${esc((tasks.find((x) => x.id === t.nextTaskId) || {}).name || 'deleted task')}</span>` : ''}
         <span class="spacer" style="flex:1"></span>
         <button class="primary" data-act="run">Run</button>
         <button class="ghost danger" data-act="delete">Delete</button>
@@ -1727,6 +1739,7 @@ async function createTask(event) {
     agentId,
     everyMinutes: Number($('f-every').value) || 0,
     enabled: $('f-enabled').value === '1',
+    nextTaskId: $('f-next').value,
   };
   if (!agentId) {
     body.provider = $('f-provider').value;
@@ -1736,6 +1749,7 @@ async function createTask(event) {
     await api('/api/tasks', { method: 'POST', body: JSON.stringify(body) });
     $('new-task').reset();
     $('f-agent').dataset.key = '';
+    $('f-next').value = '';
     populateAgents();
     applyProviderDefaults();
     toast('Task created.');

@@ -3014,6 +3014,124 @@ test('automation: the emergency stop halts runs until the owner resets it', asyn
   assert.equal(off.json.automation.enabled, false);
 });
 
+test('automation: a finished scheduled task starts its chain, and the stop halts it', async (t) => {
+  const endpoint = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'chain-model' }] }));
+      return;
+    }
+    if (!url.pathname.endsWith('/chat/completions')) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    await body(req);
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'step done' } }],
+      usage: { prompt_tokens: 1, completion_tokens: 1 },
+    }));
+  });
+
+  const vmServer = await listen(async (req, res) => {
+    await body(req);
+    res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: '', stderr: '' }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-chain-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'default-workspaces'),
+      VM_API_URL: 'http://127.0.0.1:' + vmServer.address().port,
+      // No PLATFORM_DISABLE_SCHEDULER here: the point is the scheduler's chain.
+      PLATFORM_AUTOSTART_DOCKER: '0',
+      PLATFORM_MODEL_URL: 'http://127.0.0.1:' + endpoint.address().port + '/v1',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const logs = [];
+  child.stderr.on('data', (chunk) => logs.push(String(chunk)));
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => endpoint.close(resolve));
+    await new Promise((resolve) => vmServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const base = 'http://127.0.0.1:' + platformPort;
+  await waitFor(async () => (await fetchJson(base + '/api/state')).status === 200, 15000, 'platform boot');
+  const send = (pathname, payload, method = 'POST') => fetchJson(base + pathname, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: payload === undefined ? undefined : JSON.stringify(payload),
+  });
+  const saved = await send('/api/providers/compatible', {
+    baseUrl: 'http://127.0.0.1:' + endpoint.address().port + '/v1',
+    key: 'sk_chain',
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+
+  const madeAgent = await send('/api/agents', { name: 'Chainer', provider: 'compatible', model: 'chain-model', scope: 'machine' });
+  assert.equal(madeAgent.status, 201, JSON.stringify(madeAgent.json));
+  const agentId = madeAgent.json.agent.id;
+
+  const first = await send('/api/tasks', { name: 'first step', goal: 'do the first step', agentId });
+  const second = await send('/api/tasks', { name: 'second step', goal: 'do the second step', agentId });
+  assert.equal(first.status, 201, JSON.stringify(first.json));
+  assert.equal(second.status, 201, JSON.stringify(second.json));
+  const firstId = first.json.task.id;
+  const secondId = second.json.task.id;
+
+  // A loop is refused, so every chain ends.
+  const link = await send('/api/tasks/' + firstId, { nextTaskId: secondId }, 'PATCH');
+  assert.equal(link.status, 200, JSON.stringify(link.json));
+  assert.equal(link.json.task.nextTaskId, secondId);
+  const loop = await send('/api/tasks/' + secondId, { nextTaskId: firstId }, 'PATCH');
+  assert.equal(loop.status, 400, 'a chain cannot loop back on itself');
+  assert.match(loop.json.error, /loop/i);
+  const self = await send('/api/tasks/' + firstId, { nextTaskId: firstId }, 'PATCH');
+  assert.equal(self.status, 400, 'a task cannot chain to itself');
+
+  // Schedule the first step; the scheduler starts it, and finishing starts the next one.
+  const scheduled = await send('/api/tasks/' + firstId, { enabled: true, everyMinutes: 1 }, 'PATCH');
+  assert.equal(scheduled.status, 200, JSON.stringify(scheduled.json));
+
+  await waitFor(async () => {
+    const st = (await fetchJson(base + '/api/state')).json;
+    return (st.runs || []).some((r) => r.taskName === 'second step' && r.status === 'completed');
+  }, 45000, 'the chained task ran and finished: ' + logs.join('').slice(-600));
+
+  const st = (await fetchJson(base + '/api/state')).json;
+  const firstRun = (st.runs || []).find((r) => r.taskName === 'first step');
+  const secondRun = (st.runs || []).find((r) => r.taskName === 'second step');
+  assert.ok(firstRun, 'the scheduled task ran');
+  assert.equal(firstRun.trigger, 'schedule');
+  assert.ok(secondRun, 'the chained task ran');
+  assert.equal(secondRun.trigger, 'chain', 'the second task was started by the chain');
+  assert.equal(secondRun.chainFrom && secondRun.chainFrom.name, 'first step', 'the chain records who handed over');
+  assert.equal(secondRun.chainDepth, 1);
+
+  // The same brake stops a chain before its next link starts.
+  const stopped = await send('/api/automation/stop', {});
+  assert.equal(stopped.json.automation.stopped, true);
+  const third = await send('/api/tasks', { name: 'third step', goal: 'do the third step', agentId });
+  const fourth = await send('/api/tasks', { name: 'fourth step', goal: 'do the fourth step', agentId });
+  const thirdId = third.json.task.id;
+  const twice = await send('/api/tasks/' + thirdId, { nextTaskId: fourth.json.task.id, enabled: true, everyMinutes: 1 }, 'PATCH');
+  assert.equal(twice.status, 200, JSON.stringify(twice.json));
+
+  const before = ((await fetchJson(base + '/api/state')).json.runs || []).length;
+  await new Promise((resolve) => setTimeout(resolve, 17000)); // one full scheduler tick
+  const after = (await fetchJson(base + '/api/state')).json;
+  assert.equal((after.runs || []).length, before, 'the scheduler starts nothing while stopped');
+  assert.ok(!(after.runs || []).some((r) => r.taskName === 'third step'), 'the stopped chain never started');
+});
+
 test('compatible: finds the FreeLLMAPI desktop app without a saved base URL', async (t) => {
   const asked = [];
   const router = await listen(async (req, res) => {
