@@ -761,5 +761,47 @@ export async function runAgent({
     }
   }
 
+    return openAiLoop({ ...shared, key });
+}
+
+/**
+ * One chat turn that may call tools, with no run attached. The workspace
+ * coordinator uses this to create task cards while the owner watches the chat:
+ * `execute` is the only thing the model can reach, and there is no run state,
+ * leash, session, memory or skill gate here. Callers pass an allowlist of tools.
+ */
+export async function chatToolTurn({
+  provider,
+  baseUrl,
+  model,
+  key,
+  systemPrompt,
+  goal,
+  tools = [],
+  execute,
+  maxSteps = 4,
+  contextTokens = 32768,
+}) {
+  const base = String(baseUrl || '').replace(/\/$/, '');
+  if (!base) throw new Error('No model endpoint configured.');
+  if (!model) throw new Error('No model selected for this agent.');
+  // The loops only read cancelRequested and write usage; a chat has neither.
+  const run = { cancelRequested: false, usage: null };
+  const record = () => {};
+  const shared = { baseUrl: base, model, goal, execute, record, run, maxSteps, systemPrompt, tools, effort: 'auto' };
+
+  if (provider === 'anthropic') {
+    return anthropicLoop({ ...shared, key });
+  }
+
+  if (provider === 'local' && isNativeOllama(base)) {
+    try {
+      return await ollamaLoop({ ...shared, contextTokens });
+    } catch (e) {
+      if (e.status === 404 || e.status === 405) return openAiLoop({ ...shared, key });
+      throw e;
+    }
+  }
+
   return openAiLoop({ ...shared, key });
 }
