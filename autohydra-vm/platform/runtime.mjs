@@ -42,6 +42,19 @@ export function findFreeLLMAPI() {
   return FLE_PATHS.find(exists) || '';
 }
 
+/**
+ * The environment for the desktop apps we start. The packaged platform is itself
+ * an Electron child (desktop/main.mjs runs it with ELECTRON_RUN_AS_NODE=1), and a
+ * child inherits that: another Electron app then starts as plain Node, exits in
+ * ~100 ms without a window or its server, and the launch only looks like a
+ * timeout. Strip it before spawning anything that is its own GUI app.
+ */
+export function childEnv(base = process.env) {
+  const env = { ...base };
+  delete env.ELECTRON_RUN_AS_NODE;
+  return env;
+}
+
 // OpenCode installs as a desktop app as well as a CLI, and the app bundles the
 // CLI in resources/opencode-cli.exe. A desktop-only install therefore has no
 // `opencode` on PATH yet still answers --version there.
@@ -1202,7 +1215,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
     if (app) {
       // A desktop install opens its own window; a CLI install gets a console.
       log(`launching OpenCode (${app})`);
-      const child = spawn(app, [], { detached: true, stdio: 'ignore', windowsHide: false, cwd: os.homedir() });
+      const child = spawn(app, [], { detached: true, stdio: 'ignore', windowsHide: false, cwd: os.homedir(), env: childEnv() });
       child.on('error', (error) => log(`could not open OpenCode: ${error.message}`));
       child.unref();
       return { launched: true, tools: await status() };
@@ -1217,6 +1230,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       stdio: 'ignore',
       cwd: os.homedir(),
       windowsHide: false,
+      env: childEnv(),
     });
     child.on('error', (error) => log(`could not open OpenCode: ${error.message}`));
     child.unref();
@@ -1233,7 +1247,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       throw Object.assign(new Error('FreeLLMAPI is not installed. Press Set up FreeLLMAPI on the Runtime card to install it with winget.'), { status: 400 });
     }
     log(`launching FreeLLMAPI (${exe})`);
-    const child = spawn(exe, [], { detached: true, stdio: 'ignore', windowsHide: true });
+    const child = spawn(exe, [], { detached: true, stdio: 'ignore', windowsHide: true, env: childEnv() });
     child.on('error', (error) => log(`could not open FreeLLMAPI: ${error.message}`));
     child.unref();
     const deadline = Date.now() + 40000;
