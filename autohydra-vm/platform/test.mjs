@@ -15,13 +15,14 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { listModels, PROVIDERS } from './providers.mjs';
 import { createVault } from './vault.mjs';
-import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
+import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml, queryPostgres } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
 import { WINGET_IDS, childEnv, createProgress, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { normalizeSkills, SKILLS } from './operator.mjs';
+import { describeImage, imageMediaType, pickVisionModel, seesImages, visionHint } from './vision.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // A spawned platform must never read this machine's own FreeLLMAPI store: a path
@@ -839,6 +840,8 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
   assert.deepEqual(gated.json.agent.skills, ['ask'], 'only known skills are stored');
   const skillCatalog = await fetchJson(base + '/api/state');
   assert.ok((skillCatalog.json.skills || []).some((skill) => skill.id === 'files'), 'the skill catalog is served');
+  assert.ok((skillCatalog.json.skills || []).some((skill) => skill.id === 'vision' && skill.tools.includes('look')), 'the vision station is served with its tool');
+  assert.ok((skillCatalog.json.skills || []).some((skill) => skill.id === 'database' && skill.tools.includes('sql')), 'the database station is served with its tool');
 
   const skillTask = await fetchJson(`${base}/api/tasks`, {
     method: 'POST',
@@ -889,6 +892,32 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
     body: JSON.stringify({ scope: 'everything', skills: [] }),
   });
   assert.equal(badScope.status, 400, 'an unknown environment is refused');
+
+  // The Database station's URL is a secret: stored, reported as a host, never echoed.
+  const dbBefore = await fetchJson(base + '/api/skills');
+  assert.equal(dbBefore.json.database.configured, false, 'no Postgres URL yet');
+  const dbBad = await fetchJson(base + '/api/skills/database', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: 'mysql://example/db' }),
+  });
+  assert.equal(dbBad.status, 400, 'only postgres URLs are accepted');
+  const dbSaved = await fetchJson(base + '/api/skills/database', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: 'postgres://app:secret-pw@127.0.0.1:5432/orders' }),
+  });
+  assert.equal(dbSaved.status, 200, JSON.stringify(dbSaved.json));
+  assert.deepEqual(dbSaved.json.database, { configured: true, host: '127.0.0.1:5432/orders' }, 'only the host and database come back');
+  assert.ok(!JSON.stringify(dbSaved.json).includes('secret-pw'), 'the password never leaves the store');
+  const stateAfterDb = await fetchJson(base + '/api/state');
+  assert.ok(!JSON.stringify(stateAfterDb.json).includes('secret-pw'), 'state does not carry the URL either');
+  const dbCleared = await fetchJson(base + '/api/skills/database', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: '' }),
+  });
+  assert.equal(dbCleared.json.database.configured, false, 'an empty url clears it');
 
   await fetchJson(base + '/api/agents/' + chatAgentId, {
     method: 'PATCH',
@@ -3550,3 +3579,65 @@ test('the tour points at things that exist', () => {
   assert.ok(ui.includes("$('guide-open').addEventListener('click', () => openTour(0))"), 'the guide button reopens the tour');
   assert.ok(!ui.includes('GUIDE_STEPS'), 'the old text modal is gone');
 });
+// The station only works if the model actually sees: the resolver has to know
+// which families can, fall back locally, and refuse plainly when none can.
+test('platform: vision picks a model that can see, or says why not', () => {
+  assert.equal(seesImages('anthropic', 'claude-sonnet-4-5'), true, 'Claude always sees');
+  assert.equal(seesImages('local', 'qwen3:4b'), false, 'a text model does not see');
+  assert.equal(seesImages('local', 'qwen2.5vl:7b'), true, 'a vision family sees');
+  assert.equal(seesImages('codex', 'claude-sonnet-4-5'), false, 'a delegate has no image channel here');
+  assert.deepEqual(
+    pickVisionModel({ provider: 'anthropic', model: 'claude-sonnet-4-5' }),
+    { provider: 'anthropic', model: 'claude-sonnet-4-5', source: 'agent' },
+    'the agent\'s own model sees when it can',
+  );
+  assert.deepEqual(
+    pickVisionModel({ provider: 'local', model: 'qwen3:4b', localModels: ['qwen3:4b', 'llava:latest'] }),
+    { provider: 'local', model: 'llava:latest', source: 'local' },
+    'a local vision model is the sensible default for a text agent',
+  );
+  assert.equal(pickVisionModel({ provider: 'local', model: 'qwen3:4b', localModels: ['qwen3:4b'] }), null);
+  assert.match(visionHint('local', 'qwen3:4b'), /llava/, 'the refusal names what to pull');
+  assert.equal(imageMediaType('/tmp/shot.JPG'), 'image/jpeg');
+});
+
+test('platform: the vision call carries the image, both ways', async () => {
+  const seen = [];
+  const server = await listen(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    seen.push({ url: req.url, key: req.headers['x-api-key'] || req.headers.authorization || '', body: JSON.parse(raw || '{}') });
+    const anthropic = req.url.endsWith('/v1/messages');
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(anthropic
+      ? { content: [{ type: 'text', text: 'a blue square' }] }
+      : { choices: [{ message: { content: 'a red square' } }] }));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const words = await describeImage({ provider: 'anthropic', baseUrl: base, model: 'claude-sonnet-4-5', key: 'k1', bytes: PNG });
+    assert.equal(words, 'a blue square');
+    assert.equal(seen.at(-1).url, '/v1/messages');
+    assert.equal(seen.at(-1).key, 'k1', 'the key rides in x-api-key');
+    assert.equal(seen.at(-1).body.messages[0].content[0].source.data, PNG.toString('base64'), 'the image is sent as base64');
+
+    const local = await describeImage({ provider: 'local', baseUrl: `${base}/v1`, model: 'llava:latest', bytes: PNG });
+    assert.equal(local, 'a red square');
+    assert.match(seen.at(-1).url, /\/v1\/chat\/completions$/, 'every other route is OpenAI-compatible');
+    assert.match(seen.at(-1).body.messages[0].content[1].image_url.url, /^data:image\/png;base64,/, 'the image rides as a data URI');
+
+    await assert.rejects(() => describeImage({ provider: 'local', baseUrl: base, model: 'llava:latest', bytes: Buffer.alloc(0) }), /empty/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+// The station is read-only by construction, not by prompt: the guard runs before any connection.
+test(
+  'platform: the Database station runs one read-only statement',
+  async () => {
+    await assert.rejects(() => queryPostgres('postgres://u:p@127.0.0.1:1/db', { sql: 'delete from orders' }), /read-only/i);
+    await assert.rejects(() => queryPostgres('postgres://u:p@127.0.0.1:1/db', { sql: 'select 1; select 2' }), /one statement/i);
+    await assert.rejects(() => queryPostgres('postgres://u:p@127.0.0.1:1/db', { sql: '  ' }), /required/i);
+  },
+);

@@ -392,6 +392,15 @@
     </div>
     <div id="sk-scope-list"><div class="empty">loading…</div></div>
   </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Database <span class="spacer"></span><span class="tiny muted" id="db-note">no URL saved</span></h2>
+    <div class="body">
+      <div class="field"><label for="db-url">Postgres URL</label><input id="db-url" type="password" autocomplete="off" spellcheck="false" placeholder="postgres://user:pass@127.0.0.1:5432/mydb"></div>
+      <div class="hint">The <b>Database</b> station runs one read-only statement at a time through this URL: SELECT, WITH, SHOW, EXPLAIN, TABLE or VALUES, in a transaction that is always rolled back. It never writes. The URL is kept in <code>secrets.json</code>, never shown back and never logged — saving again replaces it, and the host above is all the dashboard reads.</div>
+      <div class="inline" style="margin-top:8px"><button class="primary tiny" id="db-save">save</button><button class="ghost tiny" id="db-clear">clear</button></div>
+    </div>
+  </section>
 </main>
 
 <main id="view-models" class="options" hidden>
@@ -2924,6 +2933,33 @@ function renderSkillScopes() {
     : `no restriction in ${skillsScope} — all ${catalog.length} stations allowed`;
 }
 
+function renderDatabase() {
+  const note = $('db-note');
+  if (!note) return;
+  const db = state?.database || { configured: false, host: '' };
+  note.textContent = db.configured ? `saved · ${db.host || 'set'}` : 'no URL saved';
+}
+
+async function loadDatabase() {
+  try {
+    const res = await api('/api/skills');
+    state.database = res.database || { configured: false, host: '' };
+  } catch { /* the note keeps what it had */ }
+  renderDatabase();
+}
+
+async function saveDatabase(url) {
+  try {
+    const res = await api('/api/skills/database', { method: 'POST', body: JSON.stringify({ url }) });
+    state.database = res.database;
+    $('db-url').value = '';
+    renderDatabase();
+    toast(url ? 'Postgres URL saved for the Database station.' : 'Postgres URL cleared.');
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
 async function toggleScopeSkill(id) {
   const catalog = skillCatalog().filter((skill) => !skill.locked).map((skill) => skill.id);
   const on = new Set(scopeSkillList(skillsScope) || catalog);
@@ -2978,7 +3014,7 @@ function setView(view) {
   if (view === 'profiles') { renderProfiles(); if (!libraryData.catalog) void loadLibrary(); else renderLibrary(); }
   if (view === 'dashboard') { refreshRuntime(); if (!providers) refreshProviders(); }
   if (view === 'agents') renderAgents();
-  if (view === 'skills') { renderSkills(); renderSkillScopes(); }
+  if (view === 'skills') { renderSkills(); renderSkillScopes(); void loadDatabase(); }
   if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
   if (view === 'connectors') refreshConnectors();
 }
@@ -3204,7 +3240,7 @@ const TOUR_STEPS = [
     title: '6 · Skills are the tools',
     view: 'skills',
     target: '#sk-list',
-    body: 'Every station hands the agent a set of tools: terminal, files, the web, git, notify, schedule, memory, the OUTBOX and your connections. Switch one off and its tools are not offered — a call to one is refused. <b>Desktop VM</b> is locked on, so an agent with everything else off can still work on the VM without touching your files.',
+    body: 'Every station hands the agent a set of tools: terminal, files, the web, git, notify, schedule, vision (a model that can see), database (read-only Postgres), memory, the OUTBOX and your connections. Switch one off and its tools are not offered — a call to one is refused. <b>Desktop VM</b> is locked on, so an agent with everything else off can still work on the VM without touching your files.',
   },
   {
     title: '7 · Environments narrow everyone',
@@ -3823,6 +3859,15 @@ $('f-provider').addEventListener('change', applyProviderDefaults);
 $('new-agent').addEventListener('click', () => openModal('agent'));
 $('sk-agent').addEventListener('change', () => { skillsAgentId = $('sk-agent').value; renderSkills(); });
 $('sk-scope').addEventListener('change', () => { skillsScope = $('sk-scope').value; renderSkillScopes(); });
+$('db-save').addEventListener('click', () => {
+  const url = $('db-url').value.trim();
+  if (!url) { toast('Paste the Postgres URL first.'); return; }
+  void saveDatabase(url);
+});
+$('db-clear').addEventListener('click', () => { void saveDatabase(''); });
+$('db-url').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') { event.preventDefault(); $('db-save').click(); }
+});
 $('sk-list').addEventListener('click', (event) => {
   const toggle = event.target.closest('[data-skill-toggle]');
   if (toggle) toggleSkill(toggle.dataset.skillToggle);
