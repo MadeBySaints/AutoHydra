@@ -3,9 +3,9 @@
  * text, so `look` sends one image to one model that can see and brings back
  * words; the agent's history and every other tool stay untouched.
  *
- * Which model sees images, in order: the agent's own model when it can, the
- * first local model whose name is a vision family, and otherwise nothing —
- * a clear refusal naming what to pull beats a text model hallucinating.
+ * Which model sees images, in order: the agent's own model when its name says it
+ * can, the first local model whose name is a vision family, and otherwise
+ * nothing — a clear refusal naming the way out beats a text model pretending.
  */
 import { ANTHROPIC_BASE, ANTHROPIC_DEFAULT_MODEL, LOCAL_BASE } from './providers.mjs';
 
@@ -19,8 +19,9 @@ export function seesImages(provider, model) {
   // Delegates keep their own model and history; there is no image channel here.
   if (provider === 'codex' || provider === 'opencode') return false;
   if (provider === 'anthropic') return true;
-  // The owner's own gateway decides what it can route, so let it try.
-  if (provider === 'compatible') return true;
+  // A gateway is a pipe, not a promise: `compatible` may route a text-only model,
+  // so it is judged by its model's name like every other route instead of being
+  // assumed able. Guessing wrong here is the one thing the station cannot do.
   return VISION_HINTS.test(String(model || ''));
 }
 
@@ -34,11 +35,13 @@ export function pickVisionModel({ provider, model, localModels = [] } = {}) {
   return null;
 }
 
-/** What to say when no model can see: name the two ways out. */
+/** What to say when no model can see: name the two ways out for this route. */
 export function visionHint(provider, model) {
+  const wayOut = provider === 'compatible' || provider === 'openrouter'
+    ? 'or point this route at a model that can see (gpt-4o, gemini, llava) under Models.'
+    : 'or put the agent on Claude.';
   return `No model on this machine can read images: this run uses ${model || 'a text model'} (${provider}). `
-    + 'Pull a vision model into Ollama (llava, qwen2.5vl or moondream) and it is used automatically, '
-    + 'or put the agent on Claude.';
+    + `Pull a vision model into Ollama (llava, qwen2.5vl or moondream) and it is used automatically, ${wayOut}`;
 }
 
 export function imageMediaType(name = '') {

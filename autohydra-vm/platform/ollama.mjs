@@ -491,6 +491,20 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
     };
   }
 
+  // Model names only, straight from /api/tags — never info(), which also probes
+  // hardware, looks for the exe and plans downloads. `look` asks this when the
+  // agent's own model is text-only, so the answer is reused for a minute; an
+  // empty or failed read is not cached, so starting Ollama shows up next call.
+  let tagCache = { at: 0, value: [] };
+  async function models({ refresh = false } = {}) {
+    if (!refresh && tagCache.value.length && Date.now() - tagCache.at < 60000) return tagCache.value;
+    const names = (await tags())
+      .map((raw) => String(raw?.name || raw?.model || '').trim())
+      .filter(Boolean);
+    if (names.length) tagCache = { at: Date.now(), value: names };
+    return names;
+  }
+
   function spawnServer(exe, dir, ctx) {
     fs.mkdirSync(dataDir, { recursive: true });
     const logFile = path.join(dataDir, 'ollama.log');
@@ -570,6 +584,7 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
     current.modelsDir = dir;
     current.contextLength = ctx;
     store.save();
+    tagCache = { at: 0, value: [] };
     onModelsChanged();
     log(`ollama ready · models ${dir} · context ${ctx}`);
     return { modelsDir: dir, contextLength: ctx };
@@ -754,6 +769,7 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
       })
       .finally(() => {
         pullRunning = false;
+        tagCache = { at: 0, value: [] };
         onModelsChanged();
       });
     log(`ollama pull ${name} started in ${dir}`);
@@ -764,5 +780,5 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
     return pullState;
   }
 
-  return { info, pull, restart, start, stop, install, getPull, currentModelsDir, defaultModelsDir };
+  return { info, models, pull, restart, start, stop, install, getPull, currentModelsDir, defaultModelsDir };
 }
