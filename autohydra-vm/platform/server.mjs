@@ -40,6 +40,7 @@ import {
 } from './providers.mjs';
 import { runAgent, Cancelled, SKILLS, hasSkill, normalizeSkills, skillForTool } from './operator.mjs';
 import { runCodex } from './codex.mjs';
+import { runOpencode } from './opencode.mjs';
 import * as WS from './workspaces.mjs';
 import { createVault } from './vault.mjs';
 import { createConnectorManager } from './connectors.mjs';
@@ -98,6 +99,8 @@ const now = () => new Date().toISOString();
 const newId = (prefix) => `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (n, min, max) => Math.max(min, Math.min(max, Number(n) || min));
+// Codex and OpenCode are agent CLIs of their own: the model comes from their config.
+const modelOptional = (provider) => provider === 'codex' || provider === 'opencode';
 
 function log(line) {
   try {
@@ -132,7 +135,7 @@ store.data.settings.ollama.contextLength = Math.max(
   4096,
   Math.min(131072, Number(store.data.settings.ollama.contextLength) || 32768),
 );
-if (!String(store.data.settings.defaultModel || '').trim() && store.data.settings.defaultRoute !== 'codex') {
+if (!String(store.data.settings.defaultModel || '').trim() && !modelOptional(store.data.settings.defaultRoute)) {
   store.data.settings.defaultModel = PROVIDERS[store.data.settings.defaultRoute].defaultModel;
 }
 store.data.agents = Array.isArray(store.data.agents) ? store.data.agents : [];
@@ -433,9 +436,11 @@ function workspaceChatSystemPrompt(agent, workspace, participants) {
     agent.instructions ? 'Your standing instructions:\n' + agent.instructions : '',
   ].filter(Boolean).join('\n\n');
 }
+// Routes that are an agent CLI of their own: they take the model from their own
+// config, and chat has nothing to talk to.
 async function chatCompletion(agent, messages, system = chatSystemPrompt(agent)) {
-  if (agent.provider === 'codex') {
-    throw Object.assign(new Error('Codex agents run through the Codex CLI; chat is available for local and Claude agents.'), { status: 400 });
+  if (agent.provider === 'codex' || agent.provider === 'opencode') {
+    throw Object.assign(new Error(`${PROVIDERS[agent.provider].label} agents run through their own CLI; chat is available for local, Claude, OpenRouter and OpenAI-compatible agents.`), { status: 400 });
   }
   const model = String(agent.model || '').trim();
   const history = messages.map(({ role, content }) => ({ role, content }));
@@ -656,9 +661,9 @@ function validAgent(body, existing = {}) {
     ? store.data.settings.defaultModel
     : PROVIDERS[provider].defaultModel;
   const model = String(
-    body.model ?? existing.model ?? (provider === 'codex' ? '' : fallbackModel),
+    body.model ?? existing.model ?? (modelOptional(provider) ? '' : fallbackModel),
   ).trim();
-  if (provider !== 'codex' && !model) {
+  if (!modelOptional(provider) && !model) {
     throw Object.assign(new Error('Choose a model for this agent.'), { status: 400 });
   }
 
@@ -947,7 +952,7 @@ function resolveConfig(task) {
   const fallbackModel = provider === store.data.settings.defaultRoute
     ? store.data.settings.defaultModel
     : PROVIDERS[provider].defaultModel;
-  const model = agent?.model || task.model || (provider === 'codex' ? '' : fallbackModel);
+  const model = agent?.model || task.model || (modelOptional(provider) ? '' : fallbackModel);
   const baseUrl = agent?.baseUrl || task.baseUrl
     || (provider === 'anthropic' ? ANTHROPIC_BASE
       : provider === 'openrouter' ? OPENROUTER_BASE
@@ -1539,7 +1544,22 @@ function launchRun(run, task, cfg) {
         .map((connection) => `- ${connection.name} (${connection.label}): ${connection.tools.slice(0, 8).join(', ')}${connection.tools.length > 8 ? ', …' : ''}`)
         .join('\n');
 
-      if (cfg.provider === 'codex') {
+      if (cfg.provider === 'opencode') {
+        const result = await runOpencode({
+          task: { ...task, goal: run.goal },
+          run,
+          record,
+          runDir,
+          vmApiUrl: VM_API,
+          onSpawn: (pid) => {
+            const entry = activeRuns.get(run.id);
+            if (entry) entry.kill = () => killTree(pid);
+          },
+          instructions: cfg.instructions,
+        });
+        run.output = result.output;
+        run.usage = result.usage;
+      } else if (cfg.provider === 'codex') {
         const result = await runCodex({
           task: { ...task, goal: run.goal },
           run,
@@ -1769,7 +1789,7 @@ function validTask(body, existing = {}) {
     ? store.data.settings.defaultModel
     : PROVIDERS[provider].defaultModel;
   const model = String(
-    agent?.model ?? body.model ?? existing.model ?? (provider === 'codex' ? '' : fallbackModel),
+    agent?.model ?? body.model ?? existing.model ?? (modelOptional(provider) ? '' : fallbackModel),
   ).trim();
   const baseUrl = String(agent?.baseUrl ?? body.baseUrl ?? existing.baseUrl ?? '').trim();
   if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
@@ -1795,6 +1815,7 @@ function providerPayload(status) {
       openrouter: { model: OPENROUTER_DEFAULT_MODEL, baseUrl: OPENROUTER_BASE, contextTokens: 32768 },
       compatible: { model: COMPATIBLE_DEFAULT_MODEL, baseUrl: compatibleBase(store), contextTokens: 32768 },
       codex: { model: '' },
+      opencode: { model: '' },
     },
     efforts: EFFORTS,
   };
@@ -1939,9 +1960,9 @@ async function handle(req, res) {
 
       let model;
       if (body.defaultModel !== undefined) model = String(body.defaultModel).trim();
-      else if (route !== current.defaultRoute) model = route === 'codex' ? '' : PROVIDERS[route].defaultModel;
+      else if (route !== current.defaultRoute) model = modelOptional(route) ? '' : PROVIDERS[route].defaultModel;
       else model = String(current.defaultModel || '').trim();
-      if (route !== 'codex' && !model) return sendJson(res, 400, { ok: false, error: 'Choose a default model for this route.' });
+      if (!modelOptional(route) && !model) return sendJson(res, 400, { ok: false, error: 'Choose a default model for this route.' });
       const effort = validEffort(body.defaultEffort ?? current.defaultEffort);
 
       current.defaultRoute = route;
@@ -2025,10 +2046,10 @@ async function handle(req, res) {
     const body = await readJson(req);
     const provider = String(body.provider || '');
     try {
-      if (provider === 'codex') {
+      if (provider === 'codex' || provider === 'opencode') {
         const status = await providerStatus(store);
         statusCache = { at: 0, value: null };
-        return sendJson(res, 200, { ok: true, codex: status.codex });
+        return sendJson(res, 200, { ok: true, [provider]: status[provider] });
       }
       const models = await listModels(provider, { store, baseUrl: body.baseUrl });
       statusCache = { at: 0, value: null };
