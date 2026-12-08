@@ -90,7 +90,7 @@ it back.
 
 ### The dashboard
 
-The left column is your setup: **Runtime** (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude — with
+The left column is your setup: **Runtime** (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude, OpenCode — with
 *Set up*, *Update*, *Launch* and *Restart VM* buttons), a live preview of the desktop, your
 workspaces and agents, the *New task* form and scheduled tasks. The right column is **Runs**: every
 run streams its steps there, with screenshots, approvals and delivered files.
@@ -191,6 +191,8 @@ plus any read-only context folders you add. Files outside it are out of reach.
 Google Calendar, Google Drive, OneDrive, RSS/Atom, Postgres and MCP servers. Credentials are encrypted at
 rest and never returned by the API. They are read-only except BoardHydra, whose card tools — create,
 move, complete, rewrite, note, upload, new lists and labels — ask for your approval call by call.
+The upload tool refuses credential files and files whose contents look like a key or token, so a
+secret cannot be posted to a board by accident.
 
 ### Telegram
 

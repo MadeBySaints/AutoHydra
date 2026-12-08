@@ -472,6 +472,7 @@ test('platform: every bring-your-own tool has a winget install and an upgrade', 
     freellmapi: 'TashfeenAhmed.FreeLLMAPI',
     codex: 'OpenAI.Codex',
     claude: 'Anthropic.Claude',
+    opencode: 'Anomaly.OpenCode',
   });
 
   const upgrade = wingetUpgradeArgs('TashfeenAhmed.FreeLLMAPI');
@@ -995,8 +996,12 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
     `docker phase ${runtime.json.docker.phase}`);
   assert.equal(typeof runtime.json.ollama.installed, 'boolean');
   assert.equal(typeof runtime.json.ollama.running, 'boolean');
-  assert.deepEqual(runtime.json.tools?.items?.map((item) => item.key).sort(), ['claude', 'codex', 'freellmapi', 'ollama'],
+  assert.deepEqual(runtime.json.tools?.items?.map((item) => item.key).sort(), ['claude', 'codex', 'freellmapi', 'ollama', 'opencode'],
     'runtime lists the installable tools');
+  const opencode = runtime.json.tools.items.find((item) => item.key === 'opencode');
+  assert.equal(opencode.wingetId, 'Anomaly.OpenCode');
+  assert.equal(opencode.launch, true, 'OpenCode gets a Launch button');
+  assert.deepEqual(opencode.selfUpdate, ['upgrade'], 'an npm or scoop install updates with `opencode upgrade`');
   assert.equal(runtime.json.tools.progress, null, 'no install is running, so there is no progress');
 
   const workspace = await fetchJson(`${base}/api/workspaces`, {
@@ -2019,16 +2024,25 @@ test('connectors: BoardHydra reads a board, its cards and its checklist progress
     if (toolResults === 1) return call('boardhydra_update_card', { card: 'card3', list: 'Done' });
     if (toolResults === 2) return call('boardhydra_complete_card', { card: 'card3' });
     if (toolResults === 3) return call('boardhydra_add_note', { card: 'card3', body: 'Created from the plan.' });
-    if (toolResults === 4) return call('boardhydra_upload_attachment', { card: 'card1', path: shotFile });
-    if (toolResults === 5) return call('boardhydra_list_attachments', { card: 'card1' });
-    if (toolResults === 6) return call('boardhydra_create_list', { board: 'AutoHydra', name: 'Waiting for review' });
-    if (toolResults === 7) return call('boardhydra_create_label', { board: 'AutoHydra', name: 'docs', color: '#29f0ff' });
+    // Two uploads that must be refused (a credential file, then a secret inside a
+    // plain notes file), then the clean one.
+    if (toolResults === 4) return call('boardhydra_upload_attachment', { card: 'card1', path: envFile });
+    if (toolResults === 5) return call('boardhydra_upload_attachment', { card: 'card1', path: notesFile });
+    if (toolResults === 6) return call('boardhydra_upload_attachment', { card: 'card1', path: shotFile });
+    if (toolResults === 7) return call('boardhydra_list_attachments', { card: 'card1' });
+    if (toolResults === 8) return call('boardhydra_create_list', { board: 'AutoHydra', name: 'Waiting for review' });
+    if (toolResults === 9) return call('boardhydra_create_label', { board: 'AutoHydra', name: 'docs', color: '#29f0ff' });
     return say('Created the card, moved it to Done, marked it complete and attached the screenshot.');
   });
 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-boardhydra-'));
   const shotFile = path.join(dataDir, 'shot.png');
   fs.writeFileSync(shotFile, 'fake-png');
+  // A credential file refused by name, and a plain file refused by its contents.
+  const envFile = path.join(dataDir, '.env');
+  fs.writeFileSync(envFile, 'OPENAI_API_KEY=sk-test-1234567890abcdefghij\n');
+  const notesFile = path.join(dataDir, 'notes.txt');
+  fs.writeFileSync(notesFile, 'board: AutoHydra\ntoken: bh_live_abcdefgh12345678\n');
   const platformPort = await freePort();
   const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
     env: {
@@ -2159,7 +2173,16 @@ test('connectors: BoardHydra reads a board, its cards and its checklist progress
   assert.ok(writes.find((entry) => entry.method === 'PATCH' && entry.body.dueComplete === true), 'complete reached BoardHydra');
   const noted = writes.find((entry) => entry.method === 'POST' && entry.path === '/api/v1/cards/card3/notes');
   assert.match(noted.body.body, /plan/);
-  assert.ok(writes.find((entry) => entry.method === 'POST' && entry.path === '/api/v1/cards/card1/attachments' && entry.body.multipart), 'the upload posted multipart');
+  const uploadSteps = writeDone.steps.filter((step) => step.type === 'tool' && step.tool === 'boardhydra_upload_attachment');
+  assert.equal(uploadSteps.length, 3, JSON.stringify(uploadSteps.map((step) => step.result)));
+  const refusedUploads = uploadSteps.filter((step) => step.result?.ok === false);
+  assert.equal(refusedUploads.length, 2, `both secret uploads were refused: ${JSON.stringify(refusedUploads)}`);
+  const refusals = refusedUploads.map((step) => String(step.result?.error || '')).join(' | ');
+  assert.match(refusals, /credential file/);
+  assert.match(refusals, /BoardHydra key/);
+  const posted = writes.filter((entry) => entry.method === 'POST' && entry.path === '/api/v1/cards/card1/attachments');
+  assert.equal(posted.length, 1, 'only the clean file reached BoardHydra');
+  assert.ok(posted[0].body.multipart, 'the upload posted multipart');
   assert.ok(writes.find((entry) => entry.body.name === 'Waiting for review'), 'the list was created');
   assert.ok(writes.find((entry) => entry.body.name === 'docs'), 'the label was created');
 

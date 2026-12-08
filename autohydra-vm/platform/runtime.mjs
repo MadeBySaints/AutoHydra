@@ -26,6 +26,7 @@ export const WINGET_IDS = {
   freellmapi: 'TashfeenAhmed.FreeLLMAPI',
   codex: 'OpenAI.Codex',
   claude: 'Anthropic.Claude',
+  opencode: 'Anomaly.OpenCode',
 };
 
 // The FreeLLMAPI desktop app is a per-user Electron install. A portable copy or
@@ -875,6 +876,10 @@ const TOOL_DEFS = [
   { key: 'codex', name: 'Codex CLI', wingetId: WINGET_IDS.codex, command: 'codex', selfUpdate: ['update'], note: 'the Codex route runs this CLI' },
   // Claude is an app package: Windows refuses to replace it while it is open.
   { key: 'claude', name: 'Claude', wingetId: WINGET_IDS.claude, processName: 'Claude', note: 'the Claude route itself needs an API key' },
+  // OpenCode is a terminal agent whose Console models include a rotating free
+  // set. An npm or scoop install leaves no winget row, so `opencode upgrade` is
+  // the updater that knows those builds; launch opens its own console window.
+  { key: 'opencode', name: 'OpenCode', wingetId: WINGET_IDS.opencode, command: 'opencode', selfUpdate: ['upgrade'], launch: true, note: 'terminal agent · free Console models' },
 ];
 
 /**
@@ -1096,9 +1101,36 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
     }
   }
 
+  /**
+   * Open OpenCode in its own console window. It is a terminal UI, so there is
+   * nothing to keep in this process: `start` hands it to Windows and the window
+   * outlives the request.
+   */
+  async function launchOpencode() {
+    const tool = await item('opencode');
+    if (!tool?.installed) {
+      throw Object.assign(new Error('OpenCode is not installed. Press Set up OpenCode on the Runtime card to install it with winget.'), { status: 400 });
+    }
+    const exe = await commandExe('opencode');
+    if (!exe) {
+      throw Object.assign(new Error('OpenCode is installed but `opencode` is not on PATH. Open a new terminal, run it once, then press Launch again.'), { status: 400 });
+    }
+    log(`launching OpenCode (${exe})`);
+    const child = spawn('cmd.exe', ['/c', 'start', 'OpenCode', 'cmd.exe', '/k', `"${exe}"`], {
+      detached: true,
+      stdio: 'ignore',
+      cwd: os.homedir(),
+      windowsHide: false,
+    });
+    child.on('error', (error) => log(`could not open OpenCode: ${error.message}`));
+    child.unref();
+    return { launched: true, tools: await status() };
+  }
+
   /** Start the FreeLLMAPI desktop app and wait for its router to answer. */
   async function launch(key) {
-    if (key !== 'freellmapi') throw Object.assign(new Error('Only FreeLLMAPI is launched from here.'), { status: 400 });
+    if (key === 'opencode') return launchOpencode();
+    if (key !== 'freellmapi') throw Object.assign(new Error('Only FreeLLMAPI and OpenCode are launched from here.'), { status: 400 });
     if (await routerUp()) return { running: true, tools: await status() };
     const exe = findFreeLLMAPI();
     if (!exe) {
@@ -1118,7 +1150,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
 
   /** Quit the FreeLLMAPI desktop app and wait for its port to close. */
   async function stop(key) {
-    if (key !== 'freellmapi') throw Object.assign(new Error('Only FreeLLMAPI is stopped from here.'), { status: 400 });
+    if (key !== 'freellmapi') throw Object.assign(new Error('Only FreeLLMAPI is stopped from here. Close the OpenCode window itself.'), { status: 400 });
     if (!(await routerUp())) return { running: false, tools: await status() };
     if (process.platform === 'win32') {
       // Match the app by name only: no other process on this computer is called FreeLLMAPI.

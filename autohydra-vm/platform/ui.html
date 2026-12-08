@@ -1924,6 +1924,10 @@ function renderRuntime() {
         buttons.push(tool.running
           ? '<button class="ghost tiny danger" data-rt="tool-stop" data-key="freellmapi">Stop</button>'
           : '<button class="primary tiny" data-rt="tool-launch" data-key="freellmapi">Launch</button>');
+      } else if (tool.launch && !busy) {
+        // A terminal tool (OpenCode) opens its own window; there is no process
+        // here to stop, so the row offers Launch only.
+        buttons.push(`<button class="primary tiny" data-rt="tool-launch" data-key="${esc(tool.key)}">Launch</button>`);
       }
       // No button when the installed build is current: the row says up to date
       // instead of offering an update that would only be a no-op.
@@ -1985,7 +1989,8 @@ async function runtimeAction(button) {
             : `${name} is installed${shown ? ' (' + shown + ')' : ''}.`);
       } else {
         await api(`/api/runtime/tools/${toolAction === 'tool-launch' ? 'launch' : 'stop'}`, { method: 'POST', body: JSON.stringify({ key }) });
-        toast(toolAction === 'tool-launch' ? `${name} is running.` : `${name} stopped.`);
+        const opened = key === 'freellmapi' ? `${name} is running.` : `${name} opened in its own window.`;
+        toast(toolAction === 'tool-launch' ? opened : `${name} stopped.`);
       }
       await refreshOllama();
       await refreshFreeLLMAPI();
