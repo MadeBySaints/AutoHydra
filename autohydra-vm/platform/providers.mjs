@@ -10,6 +10,10 @@
  *             API key here), VM MCP server attached, bundled by the desktop app.
  */
 import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { findOpencodeCli } from './runtime.mjs';
 
@@ -97,11 +101,62 @@ export function openRouterKey(store) {
   return { key: '', source: null };
 }
 
+// FreeLLMAPI hands every client one key — its "unified API key" — and keeps it
+// in the router's own SQLite store beside its config (Windows:
+// %APPDATA%\FreeLLMAPI\freeapi.db, `settings.unified_api_key`). Reading it here
+// beats asking the owner to paste a second copy, and reading it per call means
+// regenerating the key in FreeLLMAPI is picked up without a save on our side.
+// FREELLMAPI_DB points at another store; the tests use a fixture so they never
+// touch this machine's.
+export function freeLLMAPIStoreFile() {
+  const configured = String(process.env.FREELLMAPI_DB || '').trim();
+  if (configured) return configured;
+  const home = os.homedir();
+  const file = process.platform === 'win32'
+    ? path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'FreeLLMAPI', 'freeapi.db')
+    : process.platform === 'darwin'
+      ? path.join(home, 'Library', 'Application Support', 'FreeLLMAPI', 'freeapi.db')
+      : path.join(home, '.config', 'FreeLLMAPI', 'freeapi.db');
+  return fs.existsSync(file) ? file : '';
+}
+
+// node:sqlite ships with the platform's Node and with Electron's; an older Node
+// started without it only loses the automatic key, so load it on demand.
+let sqliteModule;
+function sqlite() {
+  if (!sqliteModule) sqliteModule = createRequire(import.meta.url)('node:sqlite');
+  return sqliteModule;
+}
+
+/** The router's own unified key, or '' when its store is missing or unreadable. */
+export function freeLLMAPIUnifiedKey() {
+  const file = freeLLMAPIStoreFile();
+  if (!file) return '';
+  try {
+    const { DatabaseSync } = sqlite();
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      const row = db.prepare("select value from settings where key = 'unified_api_key'").get();
+      return String(row?.value || '').trim();
+    } finally {
+      db.close();
+    }
+  } catch {
+    return '';
+  }
+}
+
 export function compatibleKey(store) {
   const fromEnv = (process.env.COMPATIBLE_API_KEY || '').trim();
   if (fromEnv) return { key: fromEnv, source: 'env' };
   const saved = (store.secrets.compatibleKey || '').trim();
   if (saved) return { key: saved, source: 'saved' };
+  // Only the FreeLLMAPI desktop app's own address gets its key: a different
+  // gateway on this computer (LM Studio, vLLM) must never receive it.
+  if (compatibleTarget(compatibleBase(store)) === 'desktop') {
+    const unified = freeLLMAPIUnifiedKey();
+    if (unified) return { key: unified, source: 'freellmapi' };
+  }
   return { key: '', source: null };
 }
 
