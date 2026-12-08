@@ -35,7 +35,7 @@ function promptFor(task, { scope = 'vm', workspacePath = '', instructions = '' }
 
 Goal: ${task.goal}`;
   }
-  return `You are the operator of a Linux desktop VM. Every action must go through the autohydra_vm MCP server tools: vm_shell, vm_open, vm_screenshot, vm_click, vm_type, vm_key, vm_scroll, vm_status. Do not use local shell commands, local files, or computer-use tools on this machine; the VM is the only target. Read each tool result and adapt. When the goal is complete, reply with a short summary and no tool calls.${extra}
+  return `You are the operator of a Linux desktop VM. Every action must go through the autohydra_vm MCP server tools: vm_shell, vm_open, vm_screenshot, vm_click, vm_type, vm_key, vm_scroll, vm_status. The run's own folder and any workspace you were given are also readable and writable through the MCP file tools (list_files, read_file, write_file, replace_in_file); nothing else on this machine is. Read each tool result and adapt. When the goal is complete, reply with a short summary and no tool calls.${extra}
 
 Goal: ${task.goal}`;
 }
@@ -47,19 +47,23 @@ function safeResult(value) {
   return { truncated: true, preview: text.slice(0, 4000) };
 }
 
-export async function runCodex({ task, run, record, runDir, vmApiUrl, onSpawn, scope = 'vm', workspacePath = '', instructions = '', effort = 'auto' }) {
+export async function runCodex({ task, run, record, runDir, vmApiUrl, onSpawn, scope = 'vm', workspacePath = '', instructions = '', effort = 'auto', skills = null }) {
   const bin = process.env.PLATFORM_CODEX_BIN || 'codex';
   const mcpPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'mcp', 'server.mjs').replace(/\\/g, '/');
   const scratch = path.join(runDir, 'workspace');
   fs.mkdirSync(scratch, { recursive: true });
 
   const workspaceMode = scope === 'workspace' && workspacePath;
+  // Files are a station like anywhere else: without it the sandbox stays
+  // read-only even in a workspace, and the MCP file tools are the way in.
+  const writable = workspaceMode && (!Array.isArray(skills) || skills.includes('files'));
+  const filesRoots = [scratch, workspacePath].filter(Boolean).map((dir) => dir.replace(/\\/g, '/'));
   const args = [
     'exec',
     '--json',
     '--skip-git-repo-check',
     '--ephemeral',
-    '-s', workspaceMode ? 'workspace-write' : 'read-only',
+    '-s', writable ? 'workspace-write' : 'read-only',
     '-C', workspaceMode ? workspacePath : scratch,
     '-c', 'approval_policy="never"',
     '-c', 'mcp_servers.autohydra_vm.command="node"',
@@ -68,6 +72,7 @@ export async function runCodex({ task, run, record, runDir, vmApiUrl, onSpawn, s
     // Our own MCP server, so approve its tools; the host sandbox stays read-only.
     '-c', 'mcp_servers.autohydra_vm.default_tools_approval_mode="approve"',
     '-c', `mcp_servers.autohydra_vm.env.VM_API_URL="${vmApiUrl}"`,
+    '-c', `mcp_servers.autohydra_vm.env.MCP_FILES_ROOTS="${filesRoots.join(path.delimiter)}"`,
   ];
   if (task.model) args.push('-m', task.model);
   if (effort && effort !== 'auto') args.push('-c', `model_reasoning_effort="${effort}"`);

@@ -369,9 +369,22 @@
     <h2>Skills <span class="spacer"></span><span class="tiny muted" id="sk-note"></span></h2>
     <div class="body">
       <div class="field"><label for="sk-agent">Agent</label><select id="sk-agent"></select></div>
-      <div class="hint">Each skill is a station that hands one agent a set of tools: a terminal, files, the desktop, the browser, memory and so on. Switch one off and its tools are not given to the model — and if it calls one anyway, the call is refused. Agents start with every skill on.</div>
+      <div class="hint">Each skill is a station that hands one agent a set of tools: a terminal, files, the web, git, the desktop, memory and so on. Switch one off and its tools are not given to the model — and if it calls one anyway, the call is refused. Agents start with every skill on. The <b>Desktop VM</b> station is never switched off: an agent with nothing else can still work on the VM without touching your own files.</div>
     </div>
     <div id="sk-list"><div class="empty">loading…</div></div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Environments <span class="spacer"></span><span class="tiny muted" id="sk-scope-note"></span></h2>
+    <div class="body">
+      <div class="field"><label for="sk-scope">Environment</label><select id="sk-scope">
+        <option value="machine">machine — full host access</option>
+        <option value="workspace">workspace — sandboxed to its workspace</option>
+        <option value="vm">vm — the desktop VM only</option>
+      </select></div>
+      <div class="hint">These switches apply to <b>every agent in that environment</b>: a station switched off here is off for all of them, whatever their own list says. An agent's own switch above narrows it further, never widens it.</div>
+    </div>
+    <div id="sk-scope-list"><div class="empty">loading…</div></div>
   </section>
 </main>
 
@@ -2856,18 +2869,72 @@ function renderSkills() {
     .join('');
   const agent = skillsAgent();
   const on = new Set(Array.isArray(agent.skills) ? agent.skills : catalog.map((skill) => skill.id));
+  const isOn = (skill) => skill.locked || on.has(skill.id);
+  list.innerHTML = catalog.length
+    ? catalog.map((skill) => `
+      <div class="item skill${isOn(skill) ? '' : ' off'}">
+        <div class="top">
+          <span class="name">${esc(skill.name)}</span>
+          <span class="spacer"></span>
+          ${skill.locked
+            ? '<span class="tiny muted">always on</span>'
+            : `<button class="ghost tiny" data-skill-toggle="${esc(skill.id)}" aria-pressed="${on.has(skill.id)}">${on.has(skill.id) ? 'on' : 'off'}</button>`}
+        </div>
+        <div class="meta">${esc(skill.blurb)}</div>
+      </div>`).join('')
+    : '<div class="empty">no skills available</div>';
+  const effective = catalog.filter(isOn).length;
+  $('sk-note').textContent = `${agent.name} · ${effective} of ${catalog.length} skills on`;
+}
+
+let skillsScope = 'machine';
+
+/** A scope's saved list, or null when nothing restricts it. */
+function scopeSkillList(scope) {
+  const saved = state?.skillScopes || {};
+  return Array.isArray(saved[scope]) ? saved[scope] : null;
+}
+
+function renderSkillScopes() {
+  const list = $('sk-scope-list');
+  if (!list) return;
+  const catalog = skillCatalog().filter((skill) => !skill.locked);
+  const saved = scopeSkillList(skillsScope);
+  const on = new Set(saved || catalog.map((skill) => skill.id));
   list.innerHTML = catalog.length
     ? catalog.map((skill) => `
       <div class="item skill${on.has(skill.id) ? '' : ' off'}">
         <div class="top">
           <span class="name">${esc(skill.name)}</span>
           <span class="spacer"></span>
-          <button class="ghost tiny" data-skill-toggle="${esc(skill.id)}" aria-pressed="${on.has(skill.id)}">${on.has(skill.id) ? 'on' : 'off'}</button>
+          <button class="ghost tiny" data-scope-toggle="${esc(skill.id)}" aria-pressed="${on.has(skill.id)}">${on.has(skill.id) ? 'on' : 'off'}</button>
         </div>
         <div class="meta">${esc(skill.blurb)}</div>
       </div>`).join('')
     : '<div class="empty">no skills available</div>';
-  $('sk-note').textContent = `${agent.name} · ${on.size} of ${catalog.length} skills on`;
+  $('sk-scope-note').textContent = saved
+    ? `${on.size} of ${catalog.length} stations allowed in ${skillsScope}`
+    : `no restriction in ${skillsScope} — all ${catalog.length} stations allowed`;
+}
+
+async function toggleScopeSkill(id) {
+  const catalog = skillCatalog().filter((skill) => !skill.locked).map((skill) => skill.id);
+  const on = new Set(scopeSkillList(skillsScope) || catalog);
+  const turningOff = on.has(id);
+  if (turningOff) on.delete(id);
+  else on.add(id);
+  try {
+    const res = await api('/api/skills', {
+      method: 'PATCH',
+      body: JSON.stringify({ scope: skillsScope, skills: catalog.filter((skill) => on.has(skill)) }),
+    });
+    state.skillScopes = res.scopes || state.skillScopes;
+    renderSkillScopes();
+    const name = (skillCatalog().find((skill) => skill.id === id) || {}).name || id;
+    toast(`${name} ${turningOff ? 'off' : 'on'} for every ${skillsScope} agent.`);
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 async function toggleSkill(id) {
@@ -2904,7 +2971,7 @@ function setView(view) {
   if (view === 'profiles') { renderProfiles(); if (!libraryData.catalog) void loadLibrary(); else renderLibrary(); }
   if (view === 'dashboard') { refreshRuntime(); if (!providers) refreshProviders(); }
   if (view === 'agents') renderAgents();
-  if (view === 'skills') renderSkills();
+  if (view === 'skills') { renderSkills(); renderSkillScopes(); }
   if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
   if (view === 'connectors') refreshConnectors();
 }
@@ -3595,9 +3662,12 @@ $('f-agent').addEventListener('change', syncTaskModelFields);
 $('f-provider').addEventListener('change', applyProviderDefaults);
 $('new-agent').addEventListener('click', () => openModal('agent'));
 $('sk-agent').addEventListener('change', () => { skillsAgentId = $('sk-agent').value; renderSkills(); });
+$('sk-scope').addEventListener('change', () => { skillsScope = $('sk-scope').value; renderSkillScopes(); });
 $('sk-list').addEventListener('click', (event) => {
   const toggle = event.target.closest('[data-skill-toggle]');
   if (toggle) toggleSkill(toggle.dataset.skillToggle);
+  const scopeToggle = event.target.closest('[data-scope-toggle]');
+  if (scopeToggle) toggleScopeSkill(scopeToggle.dataset.scopeToggle);
 });
 $('profile-filter').addEventListener('input', renderProfiles);
 $('lib-refresh').addEventListener('click', () => loadLibrary(true));
