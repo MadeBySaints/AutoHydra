@@ -157,13 +157,19 @@
   .modal-card .head h3{margin:0;font-size:14px}
   .modal-card .body{padding:14px 16px}
   .modal-actions{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line);position:sticky;bottom:0;background:var(--panel)}
-  .guide-card{width:min(600px,100%)}
-  .guide-card .body p{margin:0 0 8px}
-  .guide-card .body ul{margin:4px 0 0;padding-left:17px;color:var(--muted);font-size:12px}
-  .guide-card .body li{margin:3px 0}
+  .tour{position:fixed;inset:0;z-index:55;pointer-events:none}
+  .tour-ring{position:fixed;border-radius:10px;box-shadow:0 0 0 9999px rgba(3,7,12,.74),0 0 0 2px var(--accent);transition:all .16s ease;pointer-events:none}
+  .tour-card{position:fixed;width:min(370px,92vw);pointer-events:auto;background:var(--panel,#131922);border:1px solid #2b3446;border-radius:12px;padding:14px;box-shadow:0 18px 44px rgba(0,0,0,.5);transition:top .16s ease,left .16s ease}
+  .tour-card .head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .tour-card h3{margin:0;font-size:14px}
+  .tour-card p{margin:0;font-size:12.5px;line-height:1.5;color:var(--muted)}
+  .tour-card p b{color:var(--text)}
+  .tour-actions{display:flex;gap:6px;align-items:center;margin-top:12px;white-space:nowrap}
+  .tour-card.centred{left:50%!important;top:50%!important;transform:translate(-50%,-50%)}
   .guide-dots{display:inline-flex;gap:5px;align-items:center;margin-right:4px}
   .guide-dots i{width:7px;height:7px;border-radius:50%;background:#2a3242}
   .guide-dots i.on{background:var(--accent)}
+  @media (prefers-reduced-motion: reduce){.tour-ring,.tour-card{transition:none}}  .guide-dots i.on{background:var(--accent)}
   .hw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:0 0 10px}
   .hw{background:#0d1017;border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-width:0}
   .hw .k{font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--dim)}
@@ -229,7 +235,7 @@
     <label><input type="checkbox" id="serialize" /> one at a time</label>
   </span>
   <span class="spacer"></span>
-  <button class="ghost tiny" id="guide-open" title="Show the first-run guide">guide</button>
+  <button class="ghost tiny" id="guide-open" title="Open the guided tour">guide</button>
   <a class="muted tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">open desktop ↗</a>
 </header>
 
@@ -627,20 +633,17 @@
   </div>
 </div>
 
-<div class="modal" id="guide" hidden>
-  <div class="modal-card guide-card" role="dialog" aria-modal="true" aria-labelledby="guide-title">
-    <div class="head">
-      <h3 id="guide-title">Welcome to AutoHydra</h3>
+<div class="tour" id="tour" hidden>
+  <div class="tour-ring" id="tour-ring" hidden></div>
+  <div class="tour-card" id="tour-card" role="dialog" aria-labelledby="tour-title">
+    <div class="head"><h3 id="tour-title">Welcome</h3><span class="spacer"></span><button class="ghost" id="tour-close" title="Close the tour (Esc)">✕</button></div>
+    <div id="tour-body"></div>
+    <div class="tour-actions">
+      <button class="ghost tiny" id="tour-skip">skip</button>
       <span class="spacer"></span>
-      <span class="guide-dots" id="guide-dots"></span>
-      <button class="ghost" id="guide-close" title="Close the guide">✕</button>
-    </div>
-    <div class="body" id="guide-body"></div>
-    <div class="modal-actions">
-      <button class="ghost" id="guide-skip">skip the guide</button>
-      <span class="spacer"></span>
-      <button id="guide-back">back</button>
-      <button class="primary" id="guide-next">next</button>
+      <span class="guide-dots" id="tour-dots"></span>
+      <button class="ghost tiny" id="tour-back">back</button>
+      <button class="primary tiny" id="tour-next">next</button>
     </div>
   </div>
 </div>
@@ -1372,10 +1375,14 @@ async function decideApproval(approved) {
 async function refreshState() {
   try {
     state = await api('/api/state');
-    // The guide opens once per install, and only while it is not finished.
-    if (!guideShown && state?.settings?.onboarding?.done !== true) { guideShown = true; openGuide(0); }
+    // First use only: the tour starts itself until it is finished or skipped.
+    if (!tourWasShown && state?.settings?.onboarding?.done !== true) {
+      tourWasShown = true;
+      openTour(Number(state?.settings?.onboarding?.step) || 0);
+    }
     renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram(); renderSkills(); renderLibrary();
     renderAutomation(state?.automation);
+    if (tourOpen()) placeTour();
   } catch (e) {
     $('vm-text').textContent = 'platform unreachable';
     $('vm-dot').className = 'dot off';
@@ -2099,8 +2106,8 @@ function rtField(text, tone = '') {
   return `<span class="rt-field${tone ? ' ' + tone : ''}">${esc(value)}</span>`;
 }
 
-function rtSection(label) {
-  return `<div class="rt-section">${esc(label)}</div>`;
+function rtSection(label, id = '') {
+  return `<div class="rt-section"${id ? ` id="${esc(id)}"` : ''}>${esc(label)}</div>`;
 }
 
 // A tool that is current says so and offers no button, so the update state
@@ -2313,7 +2320,7 @@ function renderRuntime() {
 
   // Local models and the routers that serve them sit above the line; the models
   // that live on someone else's servers sit below it.
-  rows.push(rtSection('Frontier models'));
+  rows.push(rtSection('Frontier models', 'rt-frontier'));
 
   const claudeTool = toolBy('claude');
   const claudeBusy = toolBusy === 'claude';
@@ -3155,69 +3162,222 @@ function closeModal() {
 
 /* -------------------------------- guide --------------------------------- */
 
-const GUIDE_STEPS = [
+// The guided tour. Every stop points at something real, and the layer itself
+// lets clicks through, so the highlighted control can be used, not just read.
+const TOUR_STEPS = [
   {
-    title: 'Welcome · a desktop your agents can drive',
-    view: 'dashboard',
-    body: 'AutoHydra gives you a real Linux desktop in Docker plus agents that use it: they take screenshots, click, type and run shell commands, and every action shows up in the dashboard as a run. This short guide points at each tab. You can close it at any time and reopen it with <b>guide</b> in the header.',
+    title: 'Welcome to AutoHydra',
+    body: 'A real Linux desktop in Docker, plus agents that drive it: they click, type, run commands, and every action lands in the dashboard as a run. This tour points at the parts you will actually use. <b>skip</b> ends it, <b>✕</b> closes it, and <b>guide</b> in the header reopens it any time.',
   },
   {
     title: '1 · Bring up the desktop',
     view: 'dashboard',
-    body: 'The <b>Runtime</b> card on the Dashboard sets the machine up for you: <b>Set up Docker</b> and <b>Set up Ollama</b> run winget, <b>Launch Docker</b> starts the container, and <b>Restart VM</b> bounces it. Every job shows a progress bar, its current stage and a clock, so a long winget install never looks stalled.',
+    target: '#runtime',
+    body: 'The <b>Runtime</b> card is the machine: <b>Set up Docker</b> and <b>Set up Ollama</b> run winget, <b>Launch</b> starts the container, <b>Restart VM</b> bounces it. Each tool has its own row with version, address and update chips, and a running job draws a progress bar with a clock so it never looks stalled.',
   },
   {
-    title: '2 · Pick the model',
+    title: '2 · Pick a model',
     view: 'models',
-    body: 'One agent, one model. <b>Models</b> holds every route: Ollama models on this machine, Claude with your own key, OpenRouter, any OpenAI-compatible endpoint such as FreeLLMAPI, and the Codex CLI. Nothing leaves the machine until you add a key, and the Ollama advisor suggests a model that fits your GPU.',
+    target: '#providers',
+    body: 'One agent, one model. <b>Endpoints</b> holds every route: Ollama on this machine, Claude with your own key, OpenRouter, and any OpenAI-compatible gateway. Point it at the <b>FreeLLMAPI</b> desktop app and its own unified API key is read for you — nothing to paste.',
   },
   {
-    title: '3 · Create an agent',
-    view: 'profiles',
-    body: 'An agent is a name, instructions, a model and a scope (machine or one workspace). <b>Profiles</b> has ready-made starters — email triage, game testing, docs, audio — and clicking one fills the form. Nothing is written until you press <b>Save</b>. <b>Skills</b> is where you choose which tools each agent is handed: terminal, files, the desktop, memory and so on.',
-  },
-  {
-    title: '4 · Run a task',
+    title: '3 · Or hand the run to a CLI',
     view: 'dashboard',
-    body: 'Under <b>New task</b>, pick the agent, describe the goal and press <b>Create task</b>. Runs stream into the right column: steps, screenshots, approvals and the OUTBOX. Autonomy is yours — read-only, ask before changes, or full auto per task.',
+    target: '#rt-frontier',
+    body: 'Under <b>Frontier models</b>, Claude, Codex and OpenCode sit apart from the local tools. Codex and OpenCode are delegates: they are the agent, signed in with their own account, and they work the VM through the same tools. <b>Connect</b> opens the page that owns each sign-in.',
   },
   {
-    title: '5 · Everything else',
+    title: '4 · Create an agent',
+    view: 'agents',
+    target: '#new-agent',
+    clickToAdvance: false,
+    body: '<b>+ new</b> opens the form: a name, instructions, a model and a scope (machine or one workspace). <b>Profiles</b> prefills any of them. Nothing is written until you press <b>Save</b> — a profile is a starting point, never an agent on its own.',
+  },
+  {
+    title: '5 · One card per agent',
+    view: 'agents',
+    target: '#agents',
+    body: 'Each card carries its own chat, the goal and outcome of its last runs, and the feedback you gave it which it reads before the next run. <b>skills</b> jumps to that agent’s tools.',
+  },
+  {
+    title: '6 · Skills are the tools',
+    view: 'skills',
+    target: '#sk-list',
+    body: 'Every station hands the agent a set of tools: terminal, files, the web, git, notify, schedule, memory, the OUTBOX and your connections. Switch one off and its tools are not offered — a call to one is refused. <b>Desktop VM</b> is locked on, so an agent with everything else off can still work on the VM without touching your files.',
+  },
+  {
+    title: '7 · Environments narrow everyone',
+    view: 'skills',
+    target: '#sk-scope-list',
+    body: 'These switches apply to every agent in an environment — <b>machine</b>, <b>workspace</b> or <b>vm</b>. An agent’s own switch narrows it further, never widens it, so a workspace agent can stay off the host even with files ticked on its own card.',
+  },
+  {
+    title: '8 · Start from a profile',
+    view: 'profiles',
+    target: '#profiles',
+    body: 'Built-in profiles ship with the app; the library is downloaded from the profiles repository and updated separately. Opening one prefills the form — downloading never creates or activates an agent.',
+  },
+  {
+    title: '9 · Give it work',
+    view: 'dashboard',
+    target: '#tasks',
+    body: 'Under <b>New task</b>: pick the agent, write the goal, press <b>Create task</b> (or <b>Run</b> on the card). <b>every N minutes</b> makes it repeat on the scheduler, a <b>next task</b> link chains a second card, and a leash caps minutes or tokens. Scheduled work still obeys the automation switch and the stop button.',
+  },
+  {
+    title: '10 · Watch it work',
+    view: 'dashboard',
+    target: '#runs',
+    body: 'A run streams its steps live. Anything that touches payments, databases, secrets or system state asks first, with the risk named; <b>ask a question</b> pauses the run until you answer. Finished files land in the <b>OUTBOX</b>, and <b>stop</b> cancels mid-flight.',
+  },
+  {
+    title: '11 · Workspaces and their chat',
+    view: 'dashboard',
+    target: '#workspaces',
+    body: 'A workspace is a folder agents may write to, with a chat room for the team assigned to it. Invite agents, let them answer in turn, and set one as the <b>coordinator</b>: it turns the conversation into task cards and can put the ones you ask for on a cadence.',
+  },
+  {
+    title: '12 · The switches that matter',
     view: 'options',
-    body: 'Workspaces scope an agent to a folder. <b>Connectors</b> adds read-only services (GitHub, Gmail) and their tokens are encrypted at rest. <b>Options</b> has the default model, Telegram on your phone, and the one-shot CLI: <b>hydra -p "your goal"</b> runs a single task without the dashboard.',
+    target: '#view-options',
+    body: 'Options holds the default route and model, the Telegram pairing, and the two controls that decide whether anything runs on its own: the <b>automation</b> switch and <b>stop</b>, which every non-manual trigger respects. It also lists the one-shot CLI, <b>hydra -p "goal"</b>, and the MCP server. That is the tour — reopen it with <b>guide</b> whenever you want.',
   },
 ];
 
-let guideStep = 0;
-let guideShown = false;
+let tourStep = -1;
+let tourWasShown = false;
+let tourWatch = null;
 
-function renderGuide() {
-  const step = GUIDE_STEPS[guideStep] || GUIDE_STEPS[0];
-  $('guide-title').textContent = step.title;
-  $('guide-dots').innerHTML = GUIDE_STEPS.map((_, i) => `<i class="${i === guideStep ? 'on' : ''}"></i>`).join('');
-  const jump = step.view && step.view !== 'dashboard'
-    ? `<div style="margin-top:10px"><button class="ghost tiny" data-guide-view="${esc(step.view)}">open ${esc(step.view)} →</button></div>`
-    : '';
-  $('guide-body').innerHTML = `<p>${step.body}</p>${jump}`;
-  $('guide-back').disabled = guideStep === 0;
-  $('guide-next').textContent = guideStep === GUIDE_STEPS.length - 1 ? 'finish' : 'next';
+const tourOpen = () => tourStep >= 0;
+
+function tourTarget(step) {
+  if (!step || !step.target) return null;
+  try { return document.querySelector(step.target); } catch { return null; }
 }
 
-function openGuide(step = 0) {
-  guideStep = Math.max(0, Math.min(GUIDE_STEPS.length - 1, Number(step) || 0));
-  renderGuide();
-  $('guide').hidden = false;
+function saveTour(patch) {
+  const current = state?.settings?.onboarding || {};
+  void api('/api/settings', { method: 'PATCH', body: JSON.stringify({ onboarding: { ...current, ...patch } }) })
+    .then((res) => { if (state) state.settings = res.settings; })
+    .catch((error) => toast(error.message));
 }
 
-// Finishing, skipping and closing all settle the setting, so the guide stops
-// opening by itself. The header button still opens it on demand.
-async function finishGuide() {
-  $('guide').hidden = true;
-  try {
-    const res = await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ onboarding: { done: true } }) });
-    if (state) state.settings = res.settings;
-  } catch (error) { toast(error.message); }
+function placeTour() {
+  if (!tourOpen()) return;
+  const step = TOUR_STEPS[tourStep];
+  const ring = $('tour-ring');
+  const card = $('tour-card');
+  if (!ring || !card) return;
+  const el = tourTarget(step);
+  if (!el) {
+    ring.hidden = true;
+    card.classList.add('centred');
+    card.style.left = '';
+    card.style.top = '';
+    return;
+  }
+  card.classList.remove('centred');
+  const rect = el.getBoundingClientRect();
+  const pad = 6;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const top = Math.max(8, rect.top - pad);
+  const bottom = Math.min(vh - 8, rect.bottom + pad);
+  ring.hidden = false;
+  ring.style.left = `${Math.max(8, rect.left - pad)}px`;
+  ring.style.top = `${top}px`;
+  ring.style.width = `${Math.max(8, Math.min(vw - 8, rect.right + pad) - Math.max(8, rect.left - pad))}px`;
+  ring.style.height = `${Math.max(8, bottom - top)}px`;
+  const width = card.offsetWidth || 370;
+  const height = card.offsetHeight || 200;
+  // A card taller than half the screen gets the space beside it, so the card
+  // never covers the thing it is talking about.
+  const beside = bottom - top > vh * 0.55 && rect.right + 14 + width <= vw - 12;
+  const left = beside
+    ? rect.right + 14
+    : Math.max(12, Math.min(vw - width - 12, rect.left));
+  const roomBelow = vh - bottom;
+  card.style.left = `${left}px`;
+  card.style.top = beside
+    ? `${Math.max(12, Math.min(vh - height - 12, top + 8))}px`
+    : roomBelow > height + 24
+      ? `${Math.min(vh - height - 12, bottom + 14)}px`
+      : `${Math.max(12, top - height - 14)}px`;
 }
+
+function renderTour() {
+  const step = TOUR_STEPS[tourStep];
+  if (!step) return;
+  $('tour-title').textContent = step.title;
+  $('tour-body').innerHTML = `<p>${step.body}</p>`;
+  $('tour-dots').innerHTML = TOUR_STEPS.map((_, i) => `<i class="${i === tourStep ? 'on' : ''}"></i>`).join('');
+  $('tour-back').disabled = tourStep === 0;
+  $('tour-next').textContent = tourStep === TOUR_STEPS.length - 1 ? 'finish' : 'next';
+  placeTour();
+  // Cards grow as state arrives, so follow the one this stop points at.
+  if (tourWatch) tourWatch.disconnect();
+  tourWatch = null;
+  const el = tourTarget(step);
+  if (el && typeof ResizeObserver === 'function') {
+    tourWatch = new ResizeObserver(() => placeTour());
+    tourWatch.observe(el);
+  }
+}
+
+function openTour(step = 0) {
+  const index = Math.max(0, Math.min(TOUR_STEPS.length - 1, Number(step) || 0));
+  tourStep = index;
+  if (TOUR_STEPS[index].view) setView(TOUR_STEPS[index].view);
+  $('tour').hidden = false;
+  renderTour();
+  requestAnimationFrame(placeTour);
+  $('tour-next').focus({ preventScroll: true });
+}
+
+// Closing keeps the place, so the header button resumes where you stopped.
+function closeTour() {
+  const at = Math.max(0, tourStep);
+  tourStep = -1;
+  $('tour').hidden = true;
+  saveTour({ step: at });
+}
+
+// Finishing or skipping marks it done: it stops opening by itself.
+function endTour() {
+  tourStep = -1;
+  $('tour').hidden = true;
+  saveTour({ done: true, step: 0 });
+}
+
+function goTour(delta) {
+  const next = tourStep + delta;
+  if (next < 0) return;
+  if (next > TOUR_STEPS.length - 1) { endTour(); return; }
+  tourStep = next;
+  if (TOUR_STEPS[next].view) setView(TOUR_STEPS[next].view);
+  renderTour();
+  saveTour({ step: next });
+}
+
+// Using the highlighted control is the point, so a click on it moves on.
+document.addEventListener('click', (event) => {
+  if (!tourOpen()) return;
+  if ($('tour-card') && $('tour-card').contains(event.target)) return;
+  const step = TOUR_STEPS[tourStep];
+  if (step.clickToAdvance === false) return;
+  const el = tourTarget(step);
+  if (el && el.contains(event.target)) goTour(1);
+}, true);
+
+// A dialog always wins: the tour steps aside and remembers where it was.
+new MutationObserver(() => {
+  if (!tourOpen()) return;
+  const covered = ['modal', 'profile-modal', 'dir-modal'].some((id) => { const el = $(id); return el && !el.hidden; });
+  if (covered) closeTour();
+}).observe(document.body, { attributes: true, attributeFilter: ['hidden'], subtree: true });
+
+window.addEventListener('resize', placeTour);
+window.addEventListener('scroll', placeTour, true);
 
 function sessionBlock(agent) {
   const entries = Array.isArray(agent?.session?.entries) ? agent.session.entries : [];
@@ -3706,7 +3866,7 @@ $('dir-list').addEventListener('dblclick', (e) => { const btn = e.target.closest
 closeOnBackdrop($('dir-modal'), () => closeDirPicker(''));
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (!$('guide').hidden) { void finishGuide(); return; }
+  if (tourOpen()) { closeTour(); return; }
   if (!$('dir-modal').hidden) { closeDirPicker(''); return; }
   if (!$('profile-modal').hidden) { closeProfileModal(); return; }
   if (!$('modal').hidden) closeModal();
@@ -3806,20 +3966,17 @@ setInterval(() => {
   img.src = `${vmBase}/screenshot.png?width=560&t=${Date.now()}`;
 }, 4000);
 
-$('guide-open').addEventListener('click', () => openGuide(0));
-$('guide-close').addEventListener('click', () => { void finishGuide(); });
-$('guide-skip').addEventListener('click', () => { void finishGuide(); });
-$('guide-back').addEventListener('click', () => { if (guideStep > 0) { guideStep--; renderGuide(); } });
-$('guide-next').addEventListener('click', () => {
-  if (guideStep >= GUIDE_STEPS.length - 1) { void finishGuide(); return; }
-  guideStep++;
-  renderGuide();
-});
-$('guide-body').addEventListener('click', (event) => {
-  const jump = event.target.closest('[data-guide-view]');
-  if (!jump) return;
-  setView(jump.dataset.guideView);
-  $('guide').hidden = true;
+$('guide-open').addEventListener('click', () => openTour(0));
+$('tour-close').addEventListener('click', () => closeTour());
+$('tour-skip').addEventListener('click', () => endTour());
+$('tour-back').addEventListener('click', () => goTour(-1));
+$('tour-next').addEventListener('click', () => goTour(1));
+document.addEventListener('keydown', (event) => {
+  if (!tourOpen()) return;
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) return;
+  if (event.key === 'ArrowRight') { event.preventDefault(); goTour(1); }
+  else if (event.key === 'ArrowLeft') { event.preventDefault(); goTour(-1); }
+  else if (event.key === 'Escape') { event.preventDefault(); closeTour(); }
 });
 
 refreshState(); refreshProviders(); refreshOllama(); refreshFreeLLMAPI(); refreshRuntime();

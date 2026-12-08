@@ -66,23 +66,20 @@ The first run builds the image, which takes a few minutes.
 
 ---
 
-## First run: the guided walkthrough
+## First run: the guided tour
 
-The first time the dashboard opens, a six-step guide walks you through the app and points at the tab
-for each step.
+The first time the dashboard opens, a spotlight tour highlights the real controls: **Runtime** and
+the desktop it brings up, the **Models** tab and its endpoints, **Frontier models**, the new-agent
+form, the agent cards, the **Skills** stations and their environments, **Profiles**, tasks, runs,
+workspaces and **Options**. It points at each one instead of describing it, dims the rest, and moves
+on when you click the highlighted control or press *next*. Nothing is blocked: the page stays usable
+underneath.
 
-![The first-run guide pointing at the Runtime card](docs/screenshots/guide.png)
+![The guided tour pointing at the Runtime card](docs/screenshots/tour.png)
 
-1. **Bring up the desktop** — the **Runtime** card sets up the machine. *Set up Docker* and
-   *Set up Ollama* run winget; *Launch Docker* starts the container; *Restart VM* bounces it. Every
-   job shows a progress bar, its stage and a clock, so a long install never looks stuck.
-2. **Pick a model** — the **Models** tab.
-3. **Create an agent** — the **Profiles** tab has starters.
-4. **Run a task** — *New task* on the dashboard.
-5. **Everything else** — workspaces, connectors, Telegram, the CLI.
-
-Finish or skip the guide and it stops opening by itself. The **guide** button in the header brings
-it back.
+Thirteen stops, about two minutes. Finishing or skipping marks it done, so it never opens on its
+own again; closing it part way keeps your place. The **guide** button in the header replays it from
+the start whenever you want.
 
 ---
 
