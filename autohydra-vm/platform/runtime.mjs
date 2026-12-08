@@ -59,6 +59,34 @@ export function findOpencodeApp() {
   return [path.join(OPENCODE_DIR, 'OpenCode.exe'), 'C:\\Program Files\\OpenCode\\OpenCode.exe'].find(exists) || '';
 }
 
+// OpenCode 2 keeps one shared background server per user account. Its port is
+// fixed per platform unless `opencode service set port` changed it, and
+// `opencode service status` prints the address (or "stopped"). Show that address
+// on the row the way FreeLLMAPI shows its router.
+export function opencodeDefaultUrl() {
+  return process.platform === 'win32' ? '127.0.0.1:28894' : '127.0.0.1:49374';
+}
+
+let opencodeServerCache = { at: 0, value: null };
+
+/** `{ url, running }` for OpenCode's server: its own report, then the default. */
+async function opencodeServer() {
+  const fallback = String(process.env.OPENCODE_URL || '').trim() || opencodeDefaultUrl();
+  if (opencodeServerCache.value && Date.now() - opencodeServerCache.at < 10000) return opencodeServerCache.value;
+  const exe = await commandExe('opencode') || findOpencodeCli();
+  let result = { url: fallback, running: false };
+  if (exe) {
+    const got = await runCommand(exe, ['service', 'status'], 5000);
+    const text = String(got.stdout || '').trim();
+    if (got.code === 0 && !/^stopped/i.test(text)) {
+      const match = text.match(/\d{1,3}(?:\.\d{1,3}){3}:\d+/);
+      result = { url: match ? match[0] : fallback, running: true };
+    }
+  }
+  opencodeServerCache = { at: Date.now(), value: result };
+  return result;
+}
+
 // Docker Desktop's installer does not add itself to PATH on every machine, so
 // the known locations are checked before falling back to `where docker`.
 const CLI_PATHS = [
@@ -956,9 +984,10 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
 
   async function probe() {
     const registry = await toolRegistry();
-    const [running, ollamaState] = await Promise.all([
+    const [running, ollamaState, opencode] = await Promise.all([
       routerUp(),
       ollamaInfo ? ollamaInfo().catch(() => null) : Promise.resolve(null),
+      TOOL_DEFS.some((def) => def.key === 'opencode') ? opencodeServer() : Promise.resolve(null),
     ]);
     const cliVersions = {};
     await Promise.all(TOOL_DEFS
@@ -990,7 +1019,12 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
         latest: update.latest,
         updateAvailable: update.available,
         updateKnown: update.known,
-        running: isOllama ? Boolean(ollamaState?.running) : (def.key === 'freellmapi' && running),
+        running: isOllama ? Boolean(ollamaState?.running)
+          : def.key === 'freellmapi' ? running
+            : def.key === 'opencode' ? Boolean(opencode?.running)
+              : false,
+        // The local address an installed server answers on, shown like FreeLLMAPI's router.
+        url: def.key === 'opencode' ? String(opencode?.url || opencodeDefaultUrl()) : '',
         exePath,
         installable: process.platform === 'win32',
       };
