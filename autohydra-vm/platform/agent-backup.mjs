@@ -104,16 +104,22 @@ function validRow(row, index, workspaces) {
   if (!scope) throw fail(`${who}: \`scope\` is required (machine or workspace).`);
   if (!SCOPES.includes(scope)) throw fail(`${who}: \`scope\` must be machine or workspace.`);
 
-  let workspaceId = '';
+  // A machine-scope agent can still be assigned a workspace — its file tools then
+  // use that folder — so the name is resolved for both scopes. Only a workspace
+  // agent cannot live without one.
+  const wantedWorkspace = text(row.workspace);
+  const found = findWorkspace(row.workspace, workspaces);
+  let warning = '';
   if (scope === 'workspace') {
-    const found = findWorkspace(row.workspace, workspaces);
-    if (!text(row.workspace)) throw fail(`${who}: \`workspace\` is required for a workspace-scope agent.`);
+    if (!wantedWorkspace) throw fail(`${who}: \`workspace\` is required for a workspace-scope agent.`);
     if (!found) {
       const names = (Array.isArray(workspaces) ? workspaces : []).map((w) => text(w.name)).filter(Boolean).slice(0, 8);
-      throw fail(`${who}: no workspace named "${text(row.workspace)}". This install has: ${names.length ? names.join(', ') : 'none'}.`);
+      throw fail(`${who}: no workspace named "${wantedWorkspace}". This install has: ${names.length ? names.join(', ') : 'none'}.`);
     }
-    workspaceId = found.id;
+  } else if (wantedWorkspace && !found) {
+    warning = `${name} arrives without its workspace: this install has none named "${wantedWorkspace}".`;
   }
+  const workspaceId = found ? found.id : '';
 
   const effort = text(row.effort);
   if (!effort) throw fail(`${who}: \`effort\` is required (auto, low, medium or high).`);
@@ -159,20 +165,23 @@ function validRow(row, index, workspaces) {
   }
 
   return {
-    name,
-    instructions,
-    route,
-    provider: route,
-    model,
-    scope,
-    workspaceId,
-    workspace: workspaceId ? text(row.workspace) : '',
-    effort,
-    contextTokens: Math.round(contextTokens),
-    maxSteps: Math.round(maxSteps),
-    memory,
-    baseUrl,
-    skills,
+    warning,
+    row: {
+      name,
+      instructions,
+      route,
+      provider: route,
+      model,
+      scope,
+      workspaceId,
+      workspace: workspaceId ? text(row.workspace) : '',
+      effort,
+      contextTokens: Math.round(contextTokens),
+      maxSteps: Math.round(maxSteps),
+      memory,
+      baseUrl,
+      skills,
+    },
   };
 }
 
@@ -209,8 +218,9 @@ export function parseAgentBackup(input, { workspaces = [] } = {}) {
   if (!rows) throw fail('An agent backup needs an "agents" list.');
   if (!rows.length) throw fail('That backup holds no agents.');
 
-  const agents = rows.map((row, index) => validRow(row, index, workspaces));
-  const warnings = [];
+  const results = rows.map((row, index) => validRow(row, index, workspaces));
+  const agents = results.map((result) => result.row);
+  const warnings = results.map((result) => result.warning).filter(Boolean);
   const seen = new Set();
   for (const agent of agents) {
     const key = agent.name.toLowerCase();
