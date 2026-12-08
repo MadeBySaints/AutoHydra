@@ -98,9 +98,13 @@
   .item .actions{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap}
   .badge{font-size:10px;text-transform:uppercase;letter-spacing:.06em;border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:var(--muted)}
   .ws-invites{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px;align-items:center}
-  .invite{display:inline-flex;align-items:center;gap:6px;font-size:11px;padding:4px 8px;border-radius:999px;border:1px solid #24313d;background:#131a21;color:#b9c6d1;cursor:pointer}
+  .invite{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;font-size:11px;padding:3px 9px 3px 7px;border-radius:999px;border:1px solid #24313d;background:#131a21;color:#b9c6d1;cursor:pointer}
+  .invite:hover{border-color:#39415a}
   .invite.on{border-color:#2f6f4f;background:#10251a;color:#9ff0c0}
-  .invite input{margin:0;accent-color:#3fa56f}
+  /* The shared input rule gives every field width:100% and 7px padding, which
+     stretched the tick box and turned each pill into a two-line lozenge. */
+  .invite input{flex:none;width:auto;min-width:0;margin:0;padding:0;accent-color:#3fa56f}
+  .invite .invite-name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
   .msg.failed .msg-text{opacity:.7;font-style:italic}
   .badge.workspace{color:#9ff0c0;border-color:#1e4533;background:#10251a}
   .badge.machine{color:#ffe0a3;border-color:#4a3d1c;background:#2a2210}
@@ -1584,7 +1588,7 @@ function renderWorkspaceInvites(chat) {
   el.innerHTML = '<span class="tiny muted">invite:</span>' + agents.map((a) =>
     '<label class="invite' + (invited.has(a.id) ? ' on' : '') + '" title="' + esc(a.provider) + (a.model ? ' · ' + esc(a.model) : '') + '">' +
       '<input type="checkbox" data-invite="' + esc(a.id) + '"' + (invited.has(a.id) ? ' checked' : '') + ' />' +
-      esc(a.name) + '</label>').join('');
+      '<span class="invite-name">' + esc(a.name) + '</span></label>').join('');
 }
 
 function renderWorkspaceCoordinator(chat) {
