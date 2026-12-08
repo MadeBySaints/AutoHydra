@@ -61,7 +61,7 @@ export function buildSystemPrompt({
     lines.push(
       '',
       'Scope: VM DESKTOP.',
-      '- shell runs inside the Linux desktop VM. Use it for files, downloads, packages and CLI tools.',
+      '- vm_shell runs inside the Linux desktop VM. Use it for files, downloads, packages and CLI tools.',
       '- Use open_url, click, type_text and key for GUI work. Coordinates are desktop pixels.',
       '- After a GUI action, take a screenshot so the run log shows the result. You cannot see images yourself, so also verify state with shell when you can.',
     );
@@ -79,6 +79,7 @@ export function buildSystemPrompt({
         ? 'Not given to you: ' + shut.map((skill) => skill.name).join(', ')
           + '. If the goal needs one of them, say which and stop; never pretend to use it.'
         : '',
+      'The Desktop VM station is always yours: vm_status, vm_shell and the GUI tools act on the VM, never on this host\'s own files.',
     );
   }
 
@@ -189,6 +190,99 @@ const FILE_TOOLS = [
           all: { type: 'boolean', description: 'Replace every occurrence; default false.' },
         },
         required: ['path', 'find', 'replace'],
+      },
+    },
+  },
+];
+
+const VM_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'vm_status',
+      description: 'Is the desktop VM up, and is the container running?',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'vm_shell',
+      description: 'Run a shell command inside the Linux desktop VM (never on the host).',
+      parameters: {
+        type: 'object',
+        properties: {
+          command: { type: 'string', description: 'Shell command line.' },
+          timeout_seconds: { type: 'integer', minimum: 1, maximum: 120, description: 'Default 30.' },
+        },
+        required: ['command'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'vm_screenshot',
+      description: 'Capture the VM screen into the run log (for the human watching).',
+      parameters: { type: 'object', properties: { width: { type: 'integer' } } },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'fetch_url',
+      description: 'Fetch an http(s) URL and return its readable text (HTML is reduced to text).',
+      parameters: {
+        type: 'object',
+        properties: { url: { type: 'string', description: 'http:// or https:// URL.' } },
+        required: ['url'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'git',
+      description: 'Run git in the workspace repository: status, diff, log, show, add, commit, checkout. Writes need approval.',
+      parameters: {
+        type: 'object',
+        properties: {
+          args: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Arguments for git, e.g. ["status","--short"] or ["commit","-m","Fix the parser"].',
+          },
+        },
+        required: ['args'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'notify',
+      description: 'Send the owner a short note on Telegram (their paired chat only).',
+      parameters: {
+        type: 'object',
+        properties: { text: { type: 'string', description: 'One or two lines.' } },
+        required: ['text'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'schedule_task',
+      description:
+        'Leave a task card for this same agent. Without everyMinutes it is a card the owner runs by hand; with it, the card repeats on the scheduler (15-1440).',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Short card name.' },
+          goal: { type: 'string', description: 'What to do, written to stand alone.' },
+          everyMinutes: { type: 'integer', minimum: 0, maximum: 1440, description: '0 or omitted = manual card.' },
+        },
+        required: ['name', 'goal'],
       },
     },
   },
@@ -332,10 +426,44 @@ const AGENT_TOOLS = [ASK_USER_TOOL, REMEMBER_TOOL, DELIVER_TOOL];
  */
 export const SKILLS = [
   {
+    id: 'vm',
+    name: 'Desktop VM',
+    // Locked: every agent can always reach the desktop VM, whatever else is off.
+    // That is the fallback station — an agent with no skills can still work, and
+    // it works on the VM instead of the host's own files.
+    locked: true,
+    blurb: 'The Linux desktop, always on: its shell, browser and mouse/keyboard.',
+    tools: ['vm_status', 'vm_shell', 'vm_screenshot', 'screenshot', 'open_url', 'click', 'type_text', 'key', 'wait'],
+  },
+  {
     id: 'terminal',
     name: 'Terminal',
-    blurb: 'Run shell commands in the workspace sandbox, on the host with approval, or on the VM desktop.',
+    blurb: 'Run shell commands in the workspace sandbox, or on the host with approval.',
     tools: ['shell'],
+  },
+  {
+    id: 'web',
+    name: 'Web',
+    blurb: 'Fetch a URL and read its text back.',
+    tools: ['fetch_url'],
+  },
+  {
+    id: 'git',
+    name: 'Git',
+    blurb: 'Status, diff, log and commits in the workspace repository.',
+    tools: ['git'],
+  },
+  {
+    id: 'notify',
+    name: 'Notify',
+    blurb: 'Send the owner a short Telegram note when a run has news.',
+    tools: ['notify'],
+  },
+  {
+    id: 'schedule',
+    name: 'Schedule',
+    blurb: 'Leave a task card for itself, optionally repeating on a cadence.',
+    tools: ['schedule_task'],
   },
   {
     id: 'files',
@@ -343,18 +471,7 @@ export const SKILLS = [
     blurb: 'List, read, write and edit files: /workspace and the read-only context folders.',
     tools: ['list_files', 'read_file', 'write_file', 'replace_in_file'],
   },
-  {
-    id: 'browser',
-    name: 'Browser',
-    blurb: 'Open a URL in the desktop browser.',
-    tools: ['open_url'],
-  },
-  {
-    id: 'desktop',
-    name: 'Mouse and keyboard',
-    blurb: 'Click, type, press keys, wait and take screenshots of the desktop.',
-    tools: ['click', 'type_text', 'key', 'screenshot', 'wait'],
-  },
+
   {
     id: 'ask',
     name: 'Ask the user',
@@ -383,7 +500,10 @@ export const SKILLS = [
 
 export const ALL_SKILLS = SKILLS.map((skill) => skill.id);
 
-export const TOOLS = [SHELL_TOOL, ...FILE_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS];
+/** The stations a scope may grant: everything except the locked VM station. */
+export const OPTIONAL_SKILLS = SKILLS.filter((skill) => !skill.locked).map((skill) => skill.id);
+
+export const TOOLS = [SHELL_TOOL, ...FILE_TOOLS, ...VM_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS];
 
 /**
  * An agent's skill list, in catalog order. No value at all means every skill,
@@ -397,8 +517,24 @@ export function normalizeSkills(value) {
 }
 
 export function hasSkill(skills, id) {
+  // A locked station is never off, whatever the agent or the scope says.
+  const station = SKILLS.find((skill) => skill.id === id);
+  if (station && station.locked) return true;
   if (!Array.isArray(skills)) return true;
   return skills.includes(id);
+}
+
+/**
+ * What a run is actually given: the agent's own list narrowed by its scope's list.
+ * A missing list means "no restriction" at that level (agents and scopes that
+ * predate this keep every station), and a locked station always survives.
+ */
+export function grantedSkills(agentSkills, scopeSkills) {
+  const agent = Array.isArray(agentSkills) ? agentSkills : null;
+  const scope = Array.isArray(scopeSkills) ? scopeSkills : null;
+  return SKILLS.filter((skill) => skill.locked
+    || ((!agent || agent.includes(skill.id)) && (!scope || scope.includes(skill.id))))
+    .map((skill) => skill.id);
 }
 
 /** The station that owns a tool; connector tools are their own station. */
@@ -408,7 +544,10 @@ export function skillForTool(name) {
 }
 
 function toolsFor(scope, skills = null) {
-  const allowed = scope === 'vm' ? [SHELL_TOOL, ...GUI_TOOLS, ...AGENT_TOOLS] : TOOLS;
+  // A legacy VM-scope agent has no workspace, so the host file tools stay out of
+  // its list; the VM station covers its own files through vm_shell.
+  const fileTools = new Set(FILE_TOOLS.map((tool) => tool.function.name));
+  const allowed = scope === 'vm' ? TOOLS.filter((tool) => !fileTools.has(tool.function.name)) : TOOLS;
   return allowed.filter((tool) => hasSkill(skills, skillForTool(tool.function.name)));
 }
 

@@ -7,9 +7,11 @@
  * provider, an account, or the network.
  */
 import readline from 'node:readline';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const API = (process.env.VM_API_URL || 'http://127.0.0.1:8790').replace(/\/$/, '');
-const SERVER_INFO = { name: 'autohydra-vm', version: '0.14.1' };
+const SERVER_INFO = { name: 'autohydra-vm', version: '0.15.0' };
 const LATEST_PROTOCOL = '2025-06-18';
 const SUPPORTED = new Set(['2024-11-05', '2025-03-26', '2025-06-18']);
 const PROTO_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -124,6 +126,47 @@ const TOOLS = [
       required: ['url'],
     },
   },
+  {
+    name: 'list_files',
+    description: 'List a folder inside this run \u2014 its own scratch folder or its workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: { path: { type: 'string', description: 'Folder to list.' } },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'read_file',
+    description: 'Read a UTF-8 text file inside this run (scratch folder or workspace).',
+    inputSchema: {
+      type: 'object',
+      properties: { path: { type: 'string' } },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'write_file',
+    description: 'Create or overwrite a file inside this run (scratch folder or workspace).',
+    inputSchema: {
+      type: 'object',
+      properties: { path: { type: 'string' }, content: { type: 'string' } },
+      required: ['path', 'content'],
+    },
+  },
+  {
+    name: 'replace_in_file',
+    description: 'Replace an exact string in a file inside this run (scratch folder or workspace).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        find: { type: 'string' },
+        replace: { type: 'string' },
+        all: { type: 'boolean', description: 'Replace every occurrence; default false.' },
+      },
+      required: ['path', 'find', 'replace'],
+    },
+  },
 ];
 
 const INSTRUCTIONS =
@@ -154,7 +197,63 @@ async function api(path, init) {
   }
 }
 
+// The file tools may only touch the folders the platform passed in: the run's
+// scratch folder and its workspace. Anything else is refused, so a delegate can
+// never wander into the user's own files through the MCP server.
+const ROOTS = String(process.env.MCP_FILES_ROOTS || '')
+  .split(path.delimiter)
+  .map((entry) => entry.trim())
+  .filter(Boolean)
+  .map((entry) => path.resolve(entry));
+
+function inRoots(target) {
+  const wanted = path.resolve(String(target || ''));
+  const root = ROOTS.find((base) => wanted === base || wanted.startsWith(base + path.sep));
+  if (!root) {
+    throw new Error(`That path is outside this run's folders (${ROOTS.join(', ') || 'none set'}).`);
+  }
+  return wanted;
+}
+
 const IMPLS = {
+  async list_files(args) {
+    const dir = inRoots(args.path);
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).slice(0, 500).map((entry) => ({
+      name: entry.name,
+      dir: entry.isDirectory(),
+      bytes: entry.isDirectory() ? 0 : (() => { try { return fs.statSync(path.join(dir, entry.name)).size; } catch { return 0; } })(),
+    }));
+    return { ok: true, path: dir, entries };
+  },
+
+  async read_file(args) {
+    const file = inRoots(args.path);
+    const stat = fs.statSync(file);
+    if (!stat.isFile()) throw new Error('That is not a file.');
+    if (stat.size > 2 * 1024 * 1024) throw new Error('File is too large to read here (max 2 MB).');
+    return { ok: true, path: file, text: fs.readFileSync(file, 'utf8').slice(0, 120000) };
+  },
+
+  async write_file(args) {
+    const file = inRoots(args.path);
+    const content = String(args.content ?? '');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content, 'utf8');
+    return { ok: true, path: file, bytes: Buffer.byteLength(content) };
+  },
+
+  async replace_in_file(args) {
+    const file = inRoots(args.path);
+    const find = String(args.find ?? '');
+    const replace = String(args.replace ?? '');
+    if (!find) throw new Error('`find` is required.');
+    const existing = fs.readFileSync(file, 'utf8');
+    if (!existing.includes(find)) throw new Error('`find` was not found in the file.');
+    const content = args.all ? existing.split(find).join(replace) : existing.replace(find, replace);
+    fs.writeFileSync(file, content, 'utf8');
+    return { ok: true, path: file, replacements: args.all ? existing.split(find).length - 1 : 1 };
+  },
+
   async vm_status() {
     const got = await api('/health');
     if (got.json) return got.json;

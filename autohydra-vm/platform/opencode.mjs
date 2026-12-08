@@ -10,9 +10,10 @@
  *
  * Tools come from the autohydra_vm MCP server, attached through a project
  * `opencode.json` written into the run's scratch folder — never the user's own
- * config. That file also denies OpenCode's shell, edit and fetch tools, so the
- * run is a VM operator the way the Codex route is: only the vm_* tools act, and
- * they act on the desktop container. (`--auto` still enforces an explicit deny.)
+ * config. That file opens or denies OpenCode's own shell, edit and fetch tools
+ * from the agent's skills, so a `files` agent can write and a skill-less one
+ * still reaches the desktop VM through the vm_* tools. (`--auto` auto-approves
+ * everything not denied, which is why the denies have to be explicit.)
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -36,13 +37,23 @@ function killTree(pid) {
   }
 }
 
-function promptFor(task, { instructions = '' } = {}) {
+function promptFor(task, { instructions = '', skills = null } = {}) {
   const extra = instructions && String(instructions).trim() ? `\n\nAgent instructions:\n${String(instructions).trim()}` : '';
-  return `You are the operator of a Linux desktop VM. Every action must go through the autohydra_vm MCP server tools: vm_shell, vm_open, vm_screenshot, vm_click, vm_type, vm_key, vm_scroll, vm_status. Your own shell and file-edit tools are disabled by configuration, and this host is not the target — the VM is. Read each tool result and adapt. When the goal is complete, reply with a short summary and no tool calls.${extra}\n\nGoal: ${task.goal}`;
+  const on = (id) => id === 'vm' || !Array.isArray(skills) || skills.includes(id);
+  const own = [
+    on('files') ? 'file reads and edits' : '',
+    on('terminal') ? 'its shell' : '',
+    on('web') ? 'webfetch' : '',
+  ].filter(Boolean);
+  const line = own.length
+    ? `Your own ${own.join(', ')} are enabled for the run's own folder and the autohydra_vm MCP tools (list_files, read_file, write_file, replace_in_file) reach the workspace.`
+    : 'Your own shell and file-edit tools are disabled by configuration.';
+  return `You are the operator of a Linux desktop VM. Every action on the desktop must go through the autohydra_vm MCP server tools: vm_shell, vm_open, vm_screenshot, vm_click, vm_type, vm_key, vm_scroll, vm_status. ${line} This host is not the desktop target — the VM is. Read each tool result and adapt. When the goal is complete, reply with a short summary and no tool calls.${extra}\n\nGoal: ${task.goal}`;
 }
 
-/** The project config that attaches the VM tools and denies host action. */
-function writeProjectConfig(dir, vmApiUrl) {
+/** The project config that attaches the VM and file tools for this run. */
+function writeProjectConfig(dir, vmApiUrl, { skills = null, filesRoots = [] } = {}) {
+  const on = (id) => id === 'vm' || !Array.isArray(skills) || skills.includes(id);
   const mcpPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'mcp', 'server.mjs').replace(/\\/g, '/');
   const config = {
     $schema: 'opencode.ai/config.json',
@@ -51,16 +62,21 @@ function writeProjectConfig(dir, vmApiUrl) {
         autohydra_vm: {
           type: 'local',
           command: ['node', mcpPath],
-          environment: { VM_API_URL: vmApiUrl },
+          environment: {
+            VM_API_URL: vmApiUrl,
+            // The only folders the MCP file tools may touch: the run's own
+            // scratch folder, plus its workspace when it has one.
+            MCP_FILES_ROOTS: filesRoots.filter(Boolean).join(path.delimiter),
+          },
         },
       },
     },
-    // Last matching rule wins, so the denies follow the catch-all.
+    // Last matching rule wins, so the skill-driven denies follow the catch-all.
     permissions: [
       { action: '*', resource: '*', effect: 'allow' },
-      { action: 'shell', resource: '*', effect: 'deny' },
-      { action: 'edit', resource: '*', effect: 'deny' },
-      { action: 'webfetch', resource: '*', effect: 'deny' },
+      { action: 'shell', resource: '*', effect: on('terminal') ? 'allow' : 'deny' },
+      { action: 'edit', resource: '*', effect: on('files') ? 'allow' : 'deny' },
+      { action: 'webfetch', resource: '*', effect: on('web') ? 'allow' : 'deny' },
     ],
   };
   const file = path.join(dir, 'opencode.json');
@@ -84,11 +100,11 @@ export function toolNameOf(part = {}) {
   return String(part.tool || part.name || state.tool || 'tool');
 }
 
-export async function runOpencode({ task, run, record, runDir, vmApiUrl, onSpawn, instructions = '' }) {
+export async function runOpencode({ task, run, record, runDir, vmApiUrl, onSpawn, instructions = '', skills = null, workspacePath = '' }) {
   const bin = process.env.PLATFORM_OPENCODE_BIN || findOpencodeCli() || 'opencode';
   const scratch = path.join(runDir, 'workspace');
   fs.mkdirSync(scratch, { recursive: true });
-  writeProjectConfig(scratch, vmApiUrl);
+  writeProjectConfig(scratch, vmApiUrl, { skills, filesRoots: [scratch, workspacePath] });
 
   const args = ['run', '--standalone', '--format', 'json', '--auto', '--archived'];
   if (task.model) args.push('-m', task.model);
@@ -105,7 +121,7 @@ export async function runOpencode({ task, run, record, runDir, vmApiUrl, onSpawn
   onSpawn(child.pid);
   // `opencode run` with no message argument reads the prompt from stdin, which
   // keeps a long goal clear of Windows' command-line limit.
-  child.stdin.end(promptFor(task, { instructions }));
+  child.stdin.end(promptFor(task, { instructions, skills }));
 
   let stdout = '';
   let stderr = '';
