@@ -80,6 +80,12 @@ export function buildSystemPrompt({
           + '. If the goal needs one of them, say which and stop; never pretend to use it.'
         : '',
       'The Desktop VM station is always yours: vm_status, vm_shell and the GUI tools act on the VM, never on this host\'s own files.',
+      open.some((skill) => skill.id === 'vision')
+        ? 'Vision: `look` has a model that can see describe an image or the screen; after a GUI change take a screenshot and look at it when you need to know what is on screen.'
+        : '',
+      open.some((skill) => skill.id === 'database')
+        ? 'Database: `sql` runs ONE read-only statement against the Postgres URL the owner saved in Skills. It cannot write.'
+        : '',
     );
   }
 
@@ -424,6 +430,38 @@ const AGENT_TOOLS = [ASK_USER_TOOL, REMEMBER_TOOL, DELIVER_TOOL];
  * closed station's tools are never offered to the model, and a call to one is
  * refused mid-run even if the model tries anyway.
  */
+const VISION_TOOL = {
+  type: 'function',
+  function: {
+    name: 'look',
+    description: 'Have a model that can see read one image: a file you can read, an http(s) picture, or "vm" for the desktop screen right now. Returns a description.',
+    parameters: {
+      type: 'object',
+      properties: {
+        source: { type: 'string', description: 'A workspace path, an http(s) URL, or "vm".' },
+        question: { type: 'string', description: 'What to look for. Default asks for everything, including readable text.' },
+      },
+      required: ['source'],
+    },
+  },
+};
+
+const SQL_TOOL = {
+  type: 'function',
+  function: {
+    name: 'sql',
+    description: 'Run one read-only statement against the Postgres database saved in Skills. SELECT, WITH, SHOW, EXPLAIN, TABLE or VALUES; never writes.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'One SQL statement.' },
+        limit: { type: 'integer', description: 'Rows to return, 1-200. Default 50.' },
+      },
+      required: ['query'],
+    },
+  },
+};
+
 export const SKILLS = [
   {
     id: 'vm',
@@ -466,6 +504,18 @@ export const SKILLS = [
     tools: ['schedule_task'],
   },
   {
+    id: 'vision',
+    name: 'Vision',
+    blurb: 'Look at a picture or the screen: a model that can see describes it back in words.',
+    tools: ['look'],
+  },
+  {
+    id: 'database',
+    name: 'Database',
+    blurb: 'Query the Postgres URL from Skills. Read-only, one statement at a time.',
+    tools: ['sql'],
+  },
+  {
     id: 'files',
     name: 'Files',
     blurb: 'List, read, write and edit files: /workspace and the read-only context folders.',
@@ -503,7 +553,7 @@ export const ALL_SKILLS = SKILLS.map((skill) => skill.id);
 /** The stations a scope may grant: everything except the locked VM station. */
 export const OPTIONAL_SKILLS = SKILLS.filter((skill) => !skill.locked).map((skill) => skill.id);
 
-export const TOOLS = [SHELL_TOOL, ...FILE_TOOLS, ...VM_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS];
+export const TOOLS = [SHELL_TOOL, ...FILE_TOOLS, ...VM_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS, VISION_TOOL, SQL_TOOL];
 
 /**
  * An agent's skill list, in catalog order. No value at all means every skill,

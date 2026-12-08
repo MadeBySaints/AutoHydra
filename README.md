@@ -122,8 +122,13 @@ power for its runs, and you switch each one on or off per agent:
 | --- | --- |
 | **Terminal** | Shell commands — the workspace sandbox, the host with approval, or the VM desktop |
 | **Files** | List, read, write and replace files in `/workspace` and its read-only context folders |
-| **Browser** | Open a URL in the desktop browser |
-| **Mouse and keyboard** | Click, type, press keys, wait and take screenshots |
+| **Desktop VM** | The Linux desktop, always on and never switched off: its shell, browser and mouse/keyboard |
+| **Web** | Fetch a URL and read its text back |
+| **Git** | Status, diff, log and commits in the workspace repository |
+| **Notify** | Send you a short Telegram note when a run has news |
+| **Schedule** | Leave itself a task card, optionally repeating on a cadence |
+| **Vision** | Have a model that can see describe a picture, a file image or the screen |
+| **Database** | One read-only statement at a time against the Postgres URL saved in Skills |
 | **Ask the user** | Pause a run to ask one question with a few concrete options |
 | **Memory** | Keep durable notes it reads at the start of every run |
 | **Outbox** | Hand finished files to the run's OUTBOX |
@@ -132,6 +137,12 @@ power for its runs, and you switch each one on or off per agent:
 A skill that is off is not offered to the model, and a call to one of its tools is refused mid-run,
 so switching a station off really removes the power. Agents start with every skill on; an agent with
 none can still think and answer. The **skills** button on an agent card jumps straight to it.
+
+Two stations carry a setting of their own. **Vision** needs no setup: the image is read by the
+agent's own model when it can see, otherwise by the first vision model in Ollama (`llava`,
+`qwen2.5vl`, `moondream`), and if there is none the tool says so instead of guessing. **Database**
+takes one Postgres URL in the card underneath the stations — kept in `secrets.json`, never shown
+back, and only ever used for read-only statements.
 
 ### Download agent profiles
 
