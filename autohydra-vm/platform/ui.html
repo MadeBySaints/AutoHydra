@@ -212,6 +212,7 @@
   <span class="brand">AutoHydra<span>agent platform</span></span>
   <nav class="tabbar" aria-label="Main views">
     <button class="tab active" type="button" data-view="dashboard">Dashboard</button>
+    <button class="tab" type="button" data-view="agents">Agents</button>
     <button class="tab" type="button" data-view="profiles">Profiles</button>
     <button class="tab" type="button" data-view="skills">Skills</button>
     <button class="tab" type="button" data-view="models">Models</button>
@@ -270,12 +271,6 @@
     </section>
 
     <section class="card">
-      <h2>Agents <span class="spacer"></span><button class="ghost tiny" id="new-agent">+ new</button></h2>
-      <div id="agents"><div class="empty">no agents yet</div></div>
-    </section>
-
-
-    <section class="card">
       <h2>New task</h2>
       <div class="body">
         <form id="new-task">
@@ -324,6 +319,13 @@
       <div class="detail" id="detail"></div>
     </section>
   </div>
+</main>
+
+<main id="view-agents" class="options" hidden>
+  <section class="card">
+    <h2>Agents <span class="spacer"></span><span class="tiny muted">one model, one scope, one set of skills each</span><button class="ghost tiny" id="new-agent">+ new</button></h2>
+    <div id="agents"><div class="empty">no agents yet</div></div>
+  </section>
 </main>
 
 <main id="view-profiles" class="options profiles" hidden>
@@ -2879,6 +2881,7 @@ async function toggleSkill(id) {
 function setView(view) {
   document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === view));
   $('view-dashboard').hidden = view !== 'dashboard';
+  $('view-agents').hidden = view !== 'agents';
   $('view-models').hidden = view !== 'models';
   $('view-options').hidden = view !== 'options';
   $('view-profiles').hidden = view !== 'profiles';
@@ -2886,6 +2889,7 @@ function setView(view) {
   $('view-skills').hidden = view !== 'skills';
   if (view === 'profiles') { renderProfiles(); if (!libraryData.catalog) void loadLibrary(); else renderLibrary(); }
   if (view === 'dashboard') { refreshRuntime(); if (!providers) refreshProviders(); }
+  if (view === 'agents') renderAgents();
   if (view === 'skills') renderSkills();
   if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
   if (view === 'connectors') refreshConnectors();
