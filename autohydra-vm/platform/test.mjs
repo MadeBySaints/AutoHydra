@@ -2760,6 +2760,7 @@ test('workspace chat: the coordinator may create task cards, and only the coordi
                     agent: 'Architect',
                     name: 'series arc',
                     goal: 'Read /workspace/canon and write /workspace/outline/series-arc.md',
+                    everyMinutes: 60,
                   }),
                 },
               },
@@ -2769,6 +2770,14 @@ test('workspace chat: the coordinator may create task cards, and only the coordi
                 function: {
                   name: 'create_task',
                   arguments: JSON.stringify({ agent: 'Nobody', name: 'ghost task', goal: 'should be refused' }),
+                },
+              },
+              {
+                id: 'call_3',
+                type: 'function',
+                function: {
+                  name: 'create_task',
+                  arguments: JSON.stringify({ agent: 'Plain', name: 'continuity notes', goal: 'Read /workspace/canon and note the open threads.' }),
                 },
               },
             ],
@@ -2868,8 +2877,10 @@ test('workspace chat: the coordinator may create task cards, and only the coordi
   const fromArchitect = messages.find((m) => m.agentName === 'Architect');
   const fromPlain = messages.find((m) => m.agentName === 'Plain');
   assert.equal(fromArchitect.content, 'created your cards in order');
-  assert.equal(fromArchitect.createdTasks.length, 1, 'one card was created; the unknown agent was refused');
+  assert.equal(fromArchitect.createdTasks.length, 2, 'two cards were created; the unknown agent was refused');
   assert.equal(fromArchitect.createdTasks[0].agentName, 'Architect');
+  assert.equal(fromArchitect.createdTasks[0].everyMinutes, 60, 'a asked-for cadence reaches the card');
+  assert.equal(fromArchitect.createdTasks[1].everyMinutes, 0, 'a card with no cadence stays manual');
   assert.equal(fromPlain.createdTasks, undefined, 'a normal agent still has nothing to create with');
 
   const coordinatorAsk = asked.find((hit) => /You are the coordinator/.test(hit.system));
@@ -2881,14 +2892,18 @@ test('workspace chat: the coordinator may create task cards, and only the coordi
   assert.equal(plainAsk.tools, undefined, 'a chat still attaches no tools to anyone else');
 
   const tasks = await fetchJson(base + '/api/tasks');
-  assert.equal(tasks.json.tasks.length, 1, 'only the named agent got a card');
-  const card = tasks.json.tasks[0];
-  assert.equal(card.name, 'series arc');
+  assert.equal(tasks.json.tasks.length, 2, 'only the named agents got a card');
+  const card = tasks.json.tasks.find((entry) => entry.name === 'series arc');
+  assert.ok(card, 'the scheduled card exists');
   assert.equal(card.agentId, architect);
-  assert.equal(card.enabled, false, 'a coordinator card is never scheduled');
-  assert.equal(card.everyMinutes, 0);
+  assert.equal(card.enabled, true, 'the cadence the user asked for schedules the card');
+  assert.equal(card.everyMinutes, 60);
   assert.equal(card.provider, 'compatible', 'the card inherits the agent route');
   assert.match(card.goal, /outline\/series-arc\.md/);
+  const manual = tasks.json.tasks.find((entry) => entry.name === 'continuity notes');
+  assert.ok(manual, 'the card with no cadence exists');
+  assert.equal(manual.enabled, false, 'no cadence means the owner presses Run');
+  assert.equal(manual.everyMinutes, 0);
 });
 
 test('guard: risky actions are categorised and ordinary work is not', async () => {
