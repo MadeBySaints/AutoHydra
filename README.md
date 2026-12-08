@@ -161,7 +161,7 @@ Open **Models** and pick where the thinking happens:
   that speaks `/v1`. With no URL saved it finds the FreeLLMAPI desktop app on port 31415 by itself.
 - **Codex** — uses your installed Codex CLI after `codex login`.
 - **OpenCode** — uses your installed OpenCode CLI (the desktop app bundles it) after its own
-  sign-in.
+  sign-in. Its model list is what `opencode models` reports; a blank model keeps the CLI's default.
 
 Keys are stored locally (see [Security](#security-and-privacy)) and are never sent anywhere except
 the provider you configured.

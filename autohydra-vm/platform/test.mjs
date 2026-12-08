@@ -857,7 +857,8 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
 
   // OpenCode is a second delegate route: detected like Codex, and its model is
   // optional because the CLI uses its own configured default.
-  assert.equal(typeof providers.json.providers.opencode.installed, 'boolean', 'the OpenCode row is probed');
+    assert.equal(typeof providers.json.providers.opencode.installed, 'boolean', 'the OpenCode row is probed');
+  assert.ok(Array.isArray(providers.json.providers.opencode.models), 'the OpenCode row lists its models');
   assert.equal(providers.json.defaults.opencode.model, '', 'OpenCode supplies its own model');
   const opencodeAgent = await fetchJson(base + '/api/agents', {
     method: 'POST',
@@ -2936,4 +2937,22 @@ test('opencode: a tool_use part names its MCP call site', async () => {
     'double bracket form',
   );
   assert.equal(toolNameOf({ type: 'tool_use', tool: 'read', state: {} }), 'read', 'a plain tool keeps its name');
+});
+
+test('opencode: models come from the CLI list', async () => {
+  const { parseOpencodeModels } = await import('./providers.mjs');
+  const stdout = [
+    'freellmapi/gemini-2.5-flash',
+    'opencode/deepseek-v4.1-flash-free',
+    'opencode/deepseek-v4.1-flash-free',
+    '',
+    'warning: something moved',
+    '  opencode/tidepool-alpha-free  ',
+  ].join('\n');
+  assert.deepEqual(parseOpencodeModels(stdout), [
+    'freellmapi/gemini-2.5-flash',
+    'opencode/deepseek-v4.1-flash-free',
+    'opencode/tidepool-alpha-free',
+  ], 'provider/model lines only, in CLI order, without duplicates');
+  assert.deepEqual(parseOpencodeModels(''), []);
 });
