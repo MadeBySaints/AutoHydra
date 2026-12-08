@@ -51,6 +51,7 @@ import { AGENT_PROFILES } from './profiles.mjs';
 import { createLibrary } from './library.mjs';
 import { createDockerManager, createToolsManager } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
+import { classifyAction, riskLabel } from './guard.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -163,6 +164,14 @@ store.data.installedProfiles = Array.isArray(store.data.installedProfiles)
 // `done` keeps it from opening again on the next launch.
 store.data.settings.onboarding = {
   done: Boolean(store.data.settings.onboarding && store.data.settings.onboarding.done),
+};
+// Automation is one brake and one switch: `enabled` gates the scheduler, and
+// `stopped` is the owner's emergency stop, which only the owner resets.
+store.data.settings.automation = {
+  enabled: (store.data.settings.automation || {}).enabled !== false,
+  stopped: Boolean((store.data.settings.automation || {}).stopped),
+  stoppedAt: String((store.data.settings.automation || {}).stoppedAt || ''),
+  resumedAt: String((store.data.settings.automation || {}).resumedAt || ''),
 };
 
 store.data.settings.telegram = {
@@ -1243,9 +1252,14 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
     }
     if (handler) {
       try {
-        if (handler.requiresApproval) {
+        // A tool the connector marks as a write asks first; so does anything the
+        // danger policy recognises, even if the connector did not mark it.
+        const connectorRisk = classifyAction({ tool: name, args, label: handler.connection?.name || '' });
+        if (handler.requiresApproval || connectorRisk) {
           const decision = await askApproval(run, {
-            kind: 'connector_tool',
+            kind: connectorRisk ? 'risky_connector_tool' : 'connector_tool',
+            risk: connectorRisk || undefined,
+            riskLabel: connectorRisk ? riskLabel(connectorRisk) : undefined,
             connection: handler.connection?.name || '',
             tool: name,
             args: trim(JSON.stringify(args || {}), 1200),
@@ -1282,8 +1296,11 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           }
 
           if (cfg.scope === 'machine') {
+            const risk = classifyAction({ tool: 'shell', args: { command } });
             const decision = await askApproval(run, {
-              kind: 'shell',
+              kind: risk ? 'risky_shell' : 'shell',
+              risk: risk || undefined,
+              riskLabel: risk ? riskLabel(risk) : undefined,
               command,
               cwd: cfg.workspace?.hostPath || '~',
             });
@@ -1332,8 +1349,11 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           }
           if (cfg.scope !== 'machine') return { ok: false, error: 'Absolute paths require a machine-scope agent.' };
           assertNotSecrets(target);
+          const risk = classifyAction({ tool: 'write_file', args: { path: target } });
           const decision = await askApproval(run, {
-            kind: 'write_file',
+            kind: risk ? 'risky_write_file' : 'write_file',
+            risk: risk || undefined,
+            riskLabel: risk ? riskLabel(risk) : undefined,
             path: target,
             bytes: Buffer.byteLength(content),
             preview: content.slice(0, 800),
@@ -1565,7 +1585,78 @@ function leashStop(run, hit) {
   void telegram.notify(`Run "${run.taskName}" hit its Night Shift leash and stopped.`);
 }
 
+function automationState() {
+  const a = store.data.settings.automation || {};
+  return {
+    enabled: a.enabled !== false,
+    stopped: a.stopped === true,
+    stoppedAt: String(a.stoppedAt || ''),
+    resumedAt: String(a.resumedAt || ''),
+  };
+}
+
+/** The brake: cancel the queue and every active run, and block new automated ones. */
+function engageEstop() {
+  const state = automationState();
+  store.data.settings.automation = {
+    ...state,
+    stopped: true,
+    stoppedAt: state.stopped ? state.stoppedAt : now(),
+  };
+  let cancelled = 0;
+  for (const id of queue.splice(0)) {
+    const run = runById(id);
+    if (!run || run.status !== 'queued') continue;
+    run.status = 'cancelled';
+    run.endedAt = now();
+    run.error = 'Cancelled by the emergency stop.';
+    cancelled += 1;
+  }
+  for (const [, handle] of activeRuns) {
+    const run = handle.run;
+    if (!run || !['running', 'waiting_approval', 'awaiting_input'].includes(run.status)) continue;
+    run.cancelRequested = true;
+    run.steps.push({ type: 'notice', at: now(), text: 'Stopped by the emergency stop.' });
+    settleApproval(run.id, false, 'Emergency stop.');
+    settleQuestion(run.id, '');
+    if (handle.kill) handle.kill();
+    cancelled += 1;
+  }
+  store.save();
+  log(`emergency stop · ${cancelled} run(s) cancelled`);
+  return cancelled;
+}
+
+function automationPayload() {
+  const scheduled = store.data.tasks.filter((task) => task.enabled && Number(task.everyMinutes) > 0);
+  return {
+    ...automationState(),
+    active: activeRuns.size,
+    queued: queue.length,
+    scheduled: scheduled.length,
+    next: scheduled
+      .map((task) => ({
+        id: task.id,
+        name: task.name,
+        everyMinutes: task.everyMinutes,
+        dueAt: task.lastRunAt ? new Date(Date.parse(task.lastRunAt) + task.everyMinutes * 60000).toISOString() : '',
+      }))
+      .sort((a, b) => String(a.dueAt || '').localeCompare(String(b.dueAt || '')))
+      .slice(0, 5),
+  };
+}
+
 function startRun(task, trigger = 'manual', leash = null) {
+  const auto = automationState();
+  if (auto.stopped && trigger !== 'manual') {
+    throw Object.assign(
+      new Error('Automation is stopped. Reset the emergency stop before anything scheduled, remote or scripted can run.'),
+      { status: 409 },
+    );
+  }
+  if (!auto.enabled && trigger === 'schedule') {
+    throw Object.assign(new Error('Scheduled automation is off. Turn it on in the Automation card.'), { status: 409 });
+  }
   const cfg = resolveConfig(task);
   if (cfg.dailyTokens > 0) {
     const used = agentTokensToday(cfg.agentId);
@@ -1741,8 +1832,11 @@ function launchRun(run, task, cfg) {
         run.usage = result.usage;
       }
       checkLeash(run);
-      run.status = run.leash && run.leash.hit ? 'capped' : 'completed';
+      // A cancel that lands while the model is still answering has no child
+      // process to kill, so the run must not be recorded as a completed success.
+      run.status = run.leash && run.leash.hit ? 'capped' : run.cancelRequested ? 'cancelled' : 'completed';
       if (run.status === 'capped') run.error = leashMessage(run);
+      else if (run.status === 'cancelled') run.error = run.error || 'Stopped before it finished.';
     } catch (e) {
       if (run.leash && run.leash.hit) {
         run.status = 'capped';
@@ -1830,6 +1924,10 @@ function killTree(pid) {
 /* ------------------------------- scheduling ------------------------------ */
 
 function tick() {
+  const auto = automationState();
+  // The switch pauses scheduling; the emergency stop halts everything but a
+  // manual Run, so a runaway loop cannot keep going while the owner watches.
+  if (auto.stopped || !auto.enabled) return;
   for (const task of store.data.tasks) {
     if (!task.enabled || !task.everyMinutes) continue;
     if (isTaskActiveOrQueued(task.id)) continue;
@@ -2038,6 +2136,7 @@ async function handle(req, res) {
       activeRunId: activeRuns.size ? activeRuns.values().next().value.run.id : null,
       activeRunIds: [...activeRuns.keys()],
       queueCount: queue.length,
+      automation: automationPayload(),
       settings: store.data.settings,
       storeNotice: storeRecovery
         ? `${storeRecovery}; the run files were left alone until the next clean boot.`
@@ -2914,6 +3013,38 @@ async function handle(req, res) {
     }
 
     return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+  }
+
+  /* ------------------------------ automation ------------------------------ */
+
+  if (pathname === '/api/automation' && req.method === 'GET') {
+    sendJson(res, 200, { ok: true, automation: automationPayload() });
+    return;
+  }
+
+  if (pathname === '/api/automation' && req.method === 'POST') {
+    const body = await readJson(req);
+    if (body.enabled === undefined) {
+      return sendJson(res, 400, { ok: false, error: '`enabled` is required.' });
+    }
+    store.data.settings.automation = { ...automationState(), enabled: Boolean(body.enabled) };
+    store.save();
+    log(`automation ${body.enabled ? 'on' : 'off'}`);
+    return sendJson(res, 200, { ok: true, automation: automationPayload() });
+  }
+
+  // The owner's brake. Resetting it is a separate, deliberate press.
+  if (pathname === '/api/automation/stop' && req.method === 'POST') {
+    const cancelled = engageEstop();
+    return sendJson(res, 200, { ok: true, cancelled, automation: automationPayload() });
+  }
+
+  if (pathname === '/api/automation/resume' && req.method === 'POST') {
+    const state = automationState();
+    store.data.settings.automation = { ...state, stopped: false, resumedAt: now() };
+    store.save();
+    log('emergency stop reset');
+    return sendJson(res, 200, { ok: true, automation: automationPayload() });
   }
 
   /* -------------------------------- tasks -------------------------------- */
