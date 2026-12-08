@@ -1942,7 +1942,8 @@ function renderRuntime() {
         : tool.updateAvailable ? `update ${tool.latest} available`
           : tool.running ? (tool.updateKnown ? 'running · up to date' : 'running')
             : (tool.updateKnown ? 'up to date' : 'installed');
-    const meta = [tool.version ? `v${tool.version}` : '', tool.note].filter(Boolean).join(' · ');
+    // A tool that serves something says where, the way FreeLLMAPI names its router port.
+    const meta = [tool.version ? `v${tool.version}` : '', tool.url || '', tool.note].filter(Boolean).join(' · ');
     rows.push(runtimeRow(tool.name, tool.running ? 'on' : (tool.installed ? 'warn' : 'off'), status, meta, buttons.join('')));
   }
 
