@@ -113,6 +113,16 @@ Scopes:
 | **Machine** | Your host. Shell commands and writes outside the workspace pause the run for Approve/Deny |
 | **Legacy VM** | Tasks without an agent: the desktop VM only |
 
+### Export and import agents
+
+The **Profiles** tab's **Agent backup** card writes one JSON file for every agent: its name,
+instructions, route, model, scope, workspace, effort, context tokens, max tool steps and memory,
+plus its own endpoint and station list when it has them. The file holds no keys. **Read backup**
+refuses a file that leaves a field out and names the agent and the field; **Import all** then saves
+each agent through the same route the New agent form uses, so a backup from one install rebuilds
+the same agents on another. A StarNet export still goes through the separate **Import from StarNet**
+card, which can only recover what StarNet wrote.
+
 ### Skills: choose what each agent can do
 
 The **Skills** tab gives every agent its own set of stations. Each skill hands the agent one kind of
