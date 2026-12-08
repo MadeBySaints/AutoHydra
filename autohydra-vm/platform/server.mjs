@@ -423,21 +423,27 @@ function workspaceChatPayload(workspace, chat) {
 }
 
 // The coordinator is the one invited agent that may act in this chat: a single
-// `create_task` tool, and every card it makes is off-schedule and disabled, so
-// the owner still presses Run. Chat stays tool-free for everyone else and this
-// path never calls startRun().
+// `create_task` tool. A card is off-schedule and disabled unless the model was
+// asked for a cadence (`everyMinutes`), which only a hands-off owner asks for;
+// even then this path never calls startRun() — the scheduler does, behind the
+// automation switch and the emergency stop. Chat stays tool-free for everyone else.
+const COORDINATOR_MIN_MINUTES = 15;
 const WS_COORDINATOR_TOOL = {
   type: 'function',
   function: {
     name: 'create_task',
     description:
-      'Create one task card for an agent of this workspace. The card is always created disabled and off-schedule: nothing runs until the owner presses Run.',
+      'Create one task card for an agent of this workspace. Without everyMinutes the card is created disabled and off-schedule, so the owner presses Run; with it the card repeats on the scheduler instead.',
     parameters: {
       type: 'object',
       properties: {
         agent: { type: 'string', description: 'Exact name of an agent assigned to this workspace.' },
         name: { type: 'string', description: 'Short task title, under 60 characters.' },
         goal: { type: 'string', description: 'The whole job for that agent: what to do, what to read first, what not to do.' },
+        everyMinutes: {
+          type: 'number',
+          description: 'Repeat cadence in minutes, 15-1440, only when the user asked for this to run on its own. Omit for a card the owner starts by hand.',
+        },
       },
       required: ['agent', 'name', 'goal'],
     },
@@ -454,7 +460,8 @@ function coordinatorPrompt(agent, workspace, participants) {
         + agents.map((entry) => entry.name + (inChat.has(entry.id) ? ' (in this chat)' : '')).join(', ') + '.'
       : 'No agent is assigned to this workspace yet.',
     'Use an exact name from that list. Create one task per deliverable, with the goal that agent needs to do its own job, and say what it must not do.',
-    'Cards are created disabled and off-schedule, so the owner presses Run in the order you intend. State that order in one short paragraph and stop. Never claim a task has run, and never create a task for an agent that is not on the list.',
+    'A card is off-schedule unless the user asked for it to repeat: only then pass everyMinutes (15-1440), and write a goal that stands alone, because nobody will be there to answer when it runs. Never schedule a task the user did not ask to schedule.',
+    'With no cadence the owner presses Run in the order you intend. State that order in one short paragraph and stop. Never claim a task has run, and never create a task for an agent that is not on the list.',
   ].join('\n');
 }
 
@@ -509,14 +516,16 @@ async function coordinatorTurn(agent, workspace, participants, message) {
       };
     }
     try {
-      // validTask() fills the provider and model from the agent; the card is
-      // always disabled and off-schedule, so creating it starts nothing.
-      const fields = validTask({ name: args.name, goal: args.goal, agentId: target.id, enabled: false, everyMinutes: 0 });
+      // validTask() fills the provider and model from the agent. A cadence is the
+      // only way this path makes a live card; creating one still starts nothing.
+      const asked = Math.round(Number(args && args.everyMinutes) || 0);
+      const everyMinutes = asked > 0 ? Math.max(COORDINATOR_MIN_MINUTES, Math.min(1440, asked)) : 0;
+      const fields = validTask({ name: args.name, goal: args.goal, agentId: target.id, enabled: everyMinutes > 0, everyMinutes });
       const task = { id: newId('task'), ...fields, createdAt: now(), lastRunAt: null };
       store.data.tasks.unshift(task);
       store.save();
-      created.push({ id: task.id, name: task.name, agentId: target.id, agentName: target.name });
-      return { ok: true, task: { id: task.id, name: task.name, agent: target.name, goal_chars: task.goal.length } };
+      created.push({ id: task.id, name: task.name, agentId: target.id, agentName: target.name, everyMinutes: task.everyMinutes });
+      return { ok: true, task: { id: task.id, name: task.name, agent: target.name, everyMinutes: task.everyMinutes, goal_chars: task.goal.length } };
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -3037,7 +3046,8 @@ async function handle(req, res) {
           // One agent failing to answer must not lose the others' replies.
           try {
             // Only the owner's chosen coordinator gets a tool, and the only tool
-            // it has creates a disabled card. Everyone else talks.
+            // it has creates a card nobody scheduled unless the owner asked.
+            // Everyone else talks.
             const reply = chat.coordinatorAgentId === agent.id
               ? await coordinatorTurn(agent, workspace, participants, coordinatorGoal(chat, turnStart, prompt))
               : await chatCompletion(agent, history, workspaceChatSystemPrompt(agent, workspace, participants));
