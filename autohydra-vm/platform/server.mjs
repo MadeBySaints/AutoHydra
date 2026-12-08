@@ -165,10 +165,13 @@ store.data.connections = Array.isArray(store.data.connections) ? store.data.conn
 store.data.installedProfiles = Array.isArray(store.data.installedProfiles)
   ? store.data.installedProfiles.filter((profile) => profile && typeof profile === 'object' && profile.id)
   : [];
-// The first-run guide is a setting, not UI memory: once the user finishes or skips it,
-// `done` keeps it from opening again on the next launch.
+// The guided tour is a setting, not UI memory: `done` keeps it from opening again
+// on the next launch, `step` resumes one that was closed part way, and
+// `tourVersion` records which tour has been seen.
 store.data.settings.onboarding = {
   done: Boolean(store.data.settings.onboarding && store.data.settings.onboarding.done),
+  step: Math.max(0, Number(store.data.settings.onboarding?.step) || 0),
+  tourVersion: Math.max(0, Number(store.data.settings.onboarding?.tourVersion) || 0),
 };
 // Automation is one brake and one switch: `enabled` gates the scheduler, and
 // `stopped` is the owner's emergency stop, which only the owner resets.
@@ -2381,9 +2384,15 @@ async function handle(req, res) {
     if (body.serializeRuns !== undefined) store.data.settings.serializeRuns = Boolean(body.serializeRuns);
 
     if (body.onboarding !== undefined) {
-      const done = body.onboarding && body.onboarding.done;
+      const patch = body.onboarding && typeof body.onboarding === 'object' ? body.onboarding : {};
+      const current = store.data.settings.onboarding;
+      const done = patch.done === undefined ? current.done : patch.done;
       if (typeof done !== 'boolean') return sendJson(res, 400, { ok: false, error: 'onboarding.done must be true or false.' });
-      store.data.settings.onboarding = { done };
+      const step = patch.step === undefined ? current.step : patch.step;
+      if (!Number.isInteger(step) || step < 0 || step > 40) return sendJson(res, 400, { ok: false, error: 'onboarding.step must be a whole number between 0 and 40.' });
+      const tourVersion = patch.tourVersion === undefined ? current.tourVersion : patch.tourVersion;
+      if (!Number.isInteger(tourVersion) || tourVersion < 0 || tourVersion > 99) return sendJson(res, 400, { ok: false, error: 'onboarding.tourVersion must be a whole number between 0 and 99.' });
+      store.data.settings.onboarding = { done, step, tourVersion };
     }
 
     if (body.defaultRoute !== undefined || body.defaultModel !== undefined || body.defaultEffort !== undefined) {
