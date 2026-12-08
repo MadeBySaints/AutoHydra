@@ -1,6 +1,6 @@
 {
   "name": "autohydra-desktop",
-  "version": "0.8.6",
+  "version": "0.8.7",
   "private": true,
   "description": "AutoHydra desktop shell: starts the local platform and VM services and opens the dashboard in a native window.",
   "type": "module",

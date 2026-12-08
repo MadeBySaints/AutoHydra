@@ -18,7 +18,7 @@ import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
-import { WINGET_IDS, createProgress, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
+import { WINGET_IDS, childEnv, createProgress, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { normalizeSkills, SKILLS } from './operator.mjs';
 
@@ -488,6 +488,19 @@ test('platform: every bring-your-own tool has a winget install and an upgrade', 
   const script = elevatedWingetScript('winget.exe', 'OpenAI.Codex', wingetUpgradeArgs('OpenAI.Codex'));
   assert.ok(script.includes("'upgrade'"), 'the elevated retry upgrades, not installs');
   assert.ok(script.includes("'OpenAI.Codex'"));
+});
+
+test('platform: a launched desktop app never inherits ELECTRON_RUN_AS_NODE', () => {
+  // The packaged platform is an Electron child started with ELECTRON_RUN_AS_NODE
+  // (desktop/main.mjs). Passed on, it makes another Electron app boot as plain
+  // Node and exit before it opens a window or its router, so FreeLLMAPI's Launch
+  // only looked like a 40-second timeout.
+  const base = { ELECTRON_RUN_AS_NODE: '1', PATH: 'C:\\Windows', FREELLMAPI_EXE: 'C:\\fle\\FreeLLMAPI.exe' };
+  const env = childEnv(base);
+  assert.equal(env.ELECTRON_RUN_AS_NODE, undefined, 'the variable is stripped');
+  assert.equal(env.PATH, base.PATH, 'everything else is kept');
+  assert.equal(env.FREELLMAPI_EXE, base.FREELLMAPI_EXE);
+  assert.equal(base.ELECTRON_RUN_AS_NODE, '1', 'the caller\'s environment is not mutated');
 });
 
 test('platform: local and Claude loops complete and record steps', async (t) => {
