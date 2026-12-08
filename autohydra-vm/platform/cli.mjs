@@ -15,7 +15,7 @@
 import process from 'node:process';
 import readline from 'node:readline';
 
-const VERSION = '0.8.3';
+const VERSION = '0.8.4';
 const TERMINAL = ['completed', 'failed', 'cancelled', 'capped'];
 const POLL_MS = 1200;
 const DEFAULT_ORIGIN = `http://127.0.0.1:${process.env.PLATFORM_PORT || 8791}`;

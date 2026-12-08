@@ -160,6 +160,8 @@ Open **Models** and pick where the thinking happens:
 - **OpenAI-compatible** — a base URL (and optional key) for FreeLLMAPI, LM Studio, vLLM or anything
   that speaks `/v1`. With no URL saved it finds the FreeLLMAPI desktop app on port 31415 by itself.
 - **Codex** — uses your installed Codex CLI after `codex login`.
+- **OpenCode** — uses your installed OpenCode CLI (the desktop app bundles it) after its own
+  sign-in.
 
 Keys are stored locally (see [Security](#security-and-privacy)) and are never sent anywhere except
 the provider you configured.
