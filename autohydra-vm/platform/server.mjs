@@ -39,7 +39,7 @@ import {
   providerStatus,
   disconnectProvider,
 } from './providers.mjs';
-import { runAgent, Cancelled, SKILLS, hasSkill, normalizeSkills, skillForTool } from './operator.mjs';
+import { runAgent, chatToolTurn, Cancelled, SKILLS, hasSkill, normalizeSkills, skillForTool } from './operator.mjs';
 import { runCodex } from './codex.mjs';
 import { runOpencode } from './opencode.mjs';
 import * as WS from './workspaces.mjs';
@@ -366,6 +366,8 @@ function chatSystemPrompt(agent) {
 // and an agent can only join the chat of the workspace it is assigned to.
 const WS_CHAT_MESSAGES = 80;
 const WS_CHAT_MAX_AGENTS = 8;
+// The coordinator may create a handful of cards per reply, never a flood.
+const WS_CHAT_MAX_TASKS = 8;
 const wsChatting = new Set();
 
 function workspaceAgents(workspaceId) {
@@ -383,6 +385,11 @@ function workspaceChatFor(workspaceId) {
   if (!Array.isArray(chat.invitedAgentIds)) chat.invitedAgentIds = [];
   // An agent reassigned elsewhere leaves this room.
   chat.invitedAgentIds = chat.invitedAgentIds.filter((id) => agentById(id)?.workspaceId === workspaceId);
+  // The coordinator is one agent of this workspace, chosen by the owner.
+  chat.coordinatorAgentId = String(chat.coordinatorAgentId || '');
+  if (chat.coordinatorAgentId && agentById(chat.coordinatorAgentId)?.workspaceId !== workspaceId) {
+    chat.coordinatorAgentId = '';
+  }
   return chat;
 }
 
@@ -392,6 +399,7 @@ function workspaceChatPayload(workspace, chat) {
     workspaceName: workspace.name,
     messages: chat.messages,
     invitedAgentIds: chat.invitedAgentIds,
+    coordinatorAgentId: chat.coordinatorAgentId || '',
     updatedAt: chat.updatedAt,
     agents: workspaceAgents(workspace.id).map((agent) => ({
       id: agent.id,
@@ -401,6 +409,121 @@ function workspaceChatPayload(workspace, chat) {
       scope: agent.scope,
     })),
   };
+}
+
+// The coordinator is the one invited agent that may act in this chat: a single
+// `create_task` tool, and every card it makes is off-schedule and disabled, so
+// the owner still presses Run. Chat stays tool-free for everyone else and this
+// path never calls startRun().
+const WS_COORDINATOR_TOOL = {
+  type: 'function',
+  function: {
+    name: 'create_task',
+    description:
+      'Create one task card for an agent of this workspace. The card is always created disabled and off-schedule: nothing runs until the owner presses Run.',
+    parameters: {
+      type: 'object',
+      properties: {
+        agent: { type: 'string', description: 'Exact name of an agent assigned to this workspace.' },
+        name: { type: 'string', description: 'Short task title, under 60 characters.' },
+        goal: { type: 'string', description: 'The whole job for that agent: what to do, what to read first, what not to do.' },
+      },
+      required: ['agent', 'name', 'goal'],
+    },
+  },
+};
+
+function coordinatorPrompt(agent, workspace, participants) {
+  const inChat = new Set(participants.map((entry) => entry.id));
+  const agents = workspaceAgents(workspace.id);
+  return [
+    'You are the coordinator of this workspace chat. You have one tool, create_task, and nothing else: you cannot run a task, call another agent, read or write a file, or start anything.',
+    agents.length
+      ? 'Agents assigned to this workspace: '
+        + agents.map((entry) => entry.name + (inChat.has(entry.id) ? ' (in this chat)' : '')).join(', ') + '.'
+      : 'No agent is assigned to this workspace yet.',
+    'Use an exact name from that list. Create one task per deliverable, with the goal that agent needs to do its own job, and say what it must not do.',
+    'Cards are created disabled and off-schedule, so the owner presses Run in the order you intend. State that order in one short paragraph and stop. Never claim a task has run, and never create a task for an agent that is not on the list.',
+  ].join('\n');
+}
+
+/** The endpoint and key a chat turn uses; the same rules as chatCompletion(). */
+function chatRoute(agent) {
+  const saved = String(agent.baseUrl || '').trim();
+  if (agent.provider === 'anthropic') {
+    const { key } = anthropicKey(store);
+    if (!key) throw Object.assign(new Error('No Claude API key saved yet. Add one under Models, then try again.'), { status: 400 });
+    return { baseUrl: String(saved || ANTHROPIC_BASE).replace(/\/$/, ''), key };
+  }
+  if (agent.provider === 'openrouter' || agent.provider === 'compatible') {
+    const isCompatible = agent.provider === 'compatible';
+    const { key } = isCompatible ? compatibleKey(store) : openRouterKey(store);
+    if (!key && !isCompatible) {
+      throw Object.assign(new Error('No OpenRouter key saved yet. Add one under Models, then try again.'), { status: 400 });
+    }
+    const base = String(saved || (isCompatible ? compatibleBase(store) : OPENROUTER_BASE)).replace(/\/$/, '');
+    return { baseUrl: base, key };
+  }
+  return { baseUrl: String(saved || LOCAL_BASE).replace(/\/$/, ''), key: '' };
+}
+
+/** A coordinator turn sees the recent transcript plus this message. */
+function coordinatorGoal(chat, turnStart, prompt) {
+  const recent = chat.messages.slice(0, turnStart).slice(-12).map((entry) =>
+    (entry.role === 'user' ? 'user' : entry.agentName || 'agent') + ': ' + String(entry.content || '').slice(0, 600));
+  return recent.length ? 'Earlier in this chat:\n' + recent.join('\n') + '\n\n' + prompt : prompt;
+}
+
+async function coordinatorTurn(agent, workspace, participants, message) {
+  if (agent.provider === 'codex' || agent.provider === 'opencode') {
+    throw Object.assign(
+      new Error(PROVIDERS[agent.provider].label + ' agents run through their own CLI, so they cannot coordinate a chat.'),
+      { status: 400 },
+    );
+  }
+  const created = [];
+  const execute = async (name, args) => {
+    if (name !== 'create_task') return { ok: false, error: 'Unknown tool: ' + name };
+    if (created.length >= WS_CHAT_MAX_TASKS) {
+      return { ok: false, error: 'At most ' + WS_CHAT_MAX_TASKS + ' tasks can be created in one reply.' };
+    }
+    const agents = workspaceAgents(workspace.id);
+    const wanted = String((args && args.agent) || '').trim().toLowerCase();
+    const target = agents.find((entry) => String(entry.name || '').trim().toLowerCase() === wanted);
+    if (!target) {
+      return {
+        ok: false,
+        error: 'No agent named "' + String((args && args.agent) || '') + '" in this workspace. Agents: '
+          + agents.map((entry) => entry.name).join(', '),
+      };
+    }
+    try {
+      // validTask() fills the provider and model from the agent; the card is
+      // always disabled and off-schedule, so creating it starts nothing.
+      const fields = validTask({ name: args.name, goal: args.goal, agentId: target.id, enabled: false, everyMinutes: 0 });
+      const task = { id: newId('task'), ...fields, createdAt: now(), lastRunAt: null };
+      store.data.tasks.unshift(task);
+      store.save();
+      created.push({ id: task.id, name: task.name, agentId: target.id, agentName: target.name });
+      return { ok: true, task: { id: task.id, name: task.name, agent: target.name, goal_chars: task.goal.length } };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  };
+  const route = chatRoute(agent);
+  const result = await chatToolTurn({
+    provider: agent.provider,
+    baseUrl: route.baseUrl,
+    model: String(agent.model || '').trim(),
+    key: route.key,
+    contextTokens: Number(agent.contextTokens) || 32768,
+    systemPrompt: workspaceChatSystemPrompt(agent, workspace, participants) + '\n\n' + coordinatorPrompt(agent, workspace, participants),
+    goal: message,
+    tools: [WS_COORDINATOR_TOOL],
+    execute,
+    maxSteps: 4,
+  });
+  return { text: result.output, usage: result.usage, created };
 }
 
 // Providers disagree about transcripts that end with a model turn: Google returns
@@ -2688,22 +2811,36 @@ async function handle(req, res) {
 
     if (req.method === 'PATCH') {
       const body = await readJson(req);
-      if (!Array.isArray(body.invitedAgentIds)) {
-        return sendJson(res, 400, { ok: false, error: '`invitedAgentIds` must be a list of agent ids.' });
-      }
-      const invited = [];
-      for (const id of body.invitedAgentIds.map(String)) {
-        const agent = agentById(id);
-        if (!agent) return sendJson(res, 400, { ok: false, error: 'Agent ' + id + ' no longer exists.' });
-        if (agent.workspaceId !== workspace.id) {
-          return sendJson(res, 400, { ok: false, error: agent.name + ' is not assigned to this workspace.' });
+      if (body.invitedAgentIds !== undefined) {
+        if (!Array.isArray(body.invitedAgentIds)) {
+          return sendJson(res, 400, { ok: false, error: '`invitedAgentIds` must be a list of agent ids.' });
         }
-        if (!invited.includes(agent.id)) invited.push(agent.id);
+        const invited = [];
+        for (const id of body.invitedAgentIds.map(String)) {
+          const agent = agentById(id);
+          if (!agent) return sendJson(res, 400, { ok: false, error: 'Agent ' + id + ' no longer exists.' });
+          if (agent.workspaceId !== workspace.id) {
+            return sendJson(res, 400, { ok: false, error: agent.name + ' is not assigned to this workspace.' });
+          }
+          if (!invited.includes(agent.id)) invited.push(agent.id);
+        }
+        if (invited.length > WS_CHAT_MAX_AGENTS) {
+          return sendJson(res, 400, { ok: false, error: 'A chat can hold up to ' + WS_CHAT_MAX_AGENTS + ' agents.' });
+        }
+        chat.invitedAgentIds = invited;
       }
-      if (invited.length > WS_CHAT_MAX_AGENTS) {
-        return sendJson(res, 400, { ok: false, error: 'A chat can hold up to ' + WS_CHAT_MAX_AGENTS + ' agents.' });
+      // The owner picks the coordinator; an agent of another workspace is refused.
+      if (body.coordinatorAgentId !== undefined) {
+        const wanted = String(body.coordinatorAgentId || '').trim();
+        if (wanted) {
+          const agent = agentById(wanted);
+          if (!agent) return sendJson(res, 400, { ok: false, error: 'That agent no longer exists.' });
+          if (agent.workspaceId !== workspace.id) {
+            return sendJson(res, 400, { ok: false, error: agent.name + ' is not assigned to this workspace.' });
+          }
+        }
+        chat.coordinatorAgentId = wanted;
       }
-      chat.invitedAgentIds = invited;
       chat.updatedAt = now();
       store.save();
       return sendJson(res, 200, { ok: true, chat: workspaceChatPayload(workspace, chat) });
@@ -2742,13 +2879,18 @@ async function handle(req, res) {
           ]);
           // One agent failing to answer must not lose the others' replies.
           try {
-            const reply = await chatCompletion(agent, history, workspaceChatSystemPrompt(agent, workspace, participants));
+            // Only the owner's chosen coordinator gets a tool, and the only tool
+            // it has creates a disabled card. Everyone else talks.
+            const reply = chat.coordinatorAgentId === agent.id
+              ? await coordinatorTurn(agent, workspace, participants, coordinatorGoal(chat, turnStart, prompt))
+              : await chatCompletion(agent, history, workspaceChatSystemPrompt(agent, workspace, participants));
             chat.messages.push({
               role: 'agent',
               agentId: agent.id,
               agentName: agent.name,
               content: reply.text,
               usage: reply.usage,
+              createdTasks: reply.created && reply.created.length ? reply.created : undefined,
               at: now(),
             });
           } catch (error) {
