@@ -3597,8 +3597,23 @@ test('platform: vision picks a model that can see, or says why not', () => {
     'a local vision model is the sensible default for a text agent',
   );
   assert.equal(pickVisionModel({ provider: 'local', model: 'qwen3:4b', localModels: ['qwen3:4b'] }), null);
+  assert.equal(seesImages('compatible', 'local-router-model'), false, 'a gateway is not assumed to see');
+  assert.equal(seesImages('compatible', 'gpt-4o'), true, 'a vision family behind the gateway still sees');
+  assert.deepEqual(
+    pickVisionModel({ provider: 'compatible', model: 'local-router-model', localModels: ['qwen3:4b'] }),
+    null,
+    'a text model on a gateway falls through to the local list, which has none',
+  );
   assert.match(visionHint('local', 'qwen3:4b'), /llava/, 'the refusal names what to pull');
+  assert.match(visionHint('compatible', 'local-router-model'), /Models/, 'a gateway refusal points at the route');
   assert.equal(imageMediaType('/tmp/shot.JPG'), 'image/jpeg');
+  // The fallback stays cheap: model names from /api/tags, never the full status probe.
+  const server = fs.readFileSync(new URL('./server.mjs', import.meta.url), 'utf8');
+  const look = server.slice(server.indexOf("case 'look':"), server.indexOf("case 'sql':"));
+  assert.match(look, /await ollama\.models\(\)\.catch/, 'the look fallback asks for model names');
+  assert.ok(!look.includes('ollama.info('), 'a look never runs the full Ollama probe');
+  const manager = fs.readFileSync(new URL('./ollama.mjs', import.meta.url), 'utf8');
+  assert.match(manager, /return \{ info, models,/, 'the manager serves the cheap model list');
 });
 
 test('platform: the vision call carries the image, both ways', async () => {
