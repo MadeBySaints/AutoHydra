@@ -64,6 +64,8 @@ const EFFORTS = ['auto', 'low', 'medium', 'high'];
 const DELIVER_MAX_BYTES = 25 * 1024 * 1024;
 const LEASH_MAX_MINUTES = 720;
 const LEASH_MAX_TOKENS = 500000000;
+// A chain is acyclic by validation; the depth cap is the seatbelt.
+const CHAIN_MAX_DEPTH = 20;
 // Session continuity: each agent carries the outcome of its last few runs.
 const SESSION_ENTRIES = 6;
 const SESSION_MAX_CHARS = 4000;
@@ -1509,6 +1511,8 @@ function summarize(run) {
     workspaceId: run.workspaceId || '',
     workspaceName: run.workspaceName || '',
     trigger: run.trigger,
+    chainDepth: Number(run.chainDepth) || 0,
+    chainFrom: run.chainFrom || null,
     startedAt: run.startedAt,
     endedAt: run.endedAt,
     stepCount: run.steps.length,
@@ -1646,7 +1650,7 @@ function automationPayload() {
   };
 }
 
-function startRun(task, trigger = 'manual', leash = null) {
+function startRun(task, trigger = 'manual', leash = null, chain = null) {
   const auto = automationState();
   if (auto.stopped && trigger !== 'manual') {
     throw Object.assign(
@@ -1654,8 +1658,16 @@ function startRun(task, trigger = 'manual', leash = null) {
       { status: 409 },
     );
   }
-  if (!auto.enabled && trigger === 'schedule') {
+  // A chain is scheduled automation too: the same switch turns it off.
+  if (!auto.enabled && (trigger === 'schedule' || trigger === 'chain')) {
     throw Object.assign(new Error('Scheduled automation is off. Turn it on in the Automation card.'), { status: 409 });
+  }
+  const chainDepth = Math.max(0, Number(chain && chain.depth) || 0);
+  if (chainDepth > CHAIN_MAX_DEPTH) {
+    throw Object.assign(
+      new Error('This chain is longer than ' + CHAIN_MAX_DEPTH + ' tasks. Split it or link it by hand.'),
+      { status: 409 },
+    );
   }
   const cfg = resolveConfig(task);
   if (cfg.dailyTokens > 0) {
@@ -1685,6 +1697,8 @@ function startRun(task, trigger = 'manual', leash = null) {
     workspaceId: cfg.workspace?.id || '',
     workspaceName: cfg.workspace?.name || '',
     trigger,
+    chainDepth,
+    chainFrom: (chain && chain.from) || null,
     status: 'queued',
     cancelRequested: false,
     autoApprove: false,
@@ -1876,6 +1890,28 @@ function finishRun(run) {
       `Run "${run.taskName}" ${run.status}${run.error ? ': ' + run.error : ''}${run.output ? '\n\n' + trim(run.output, 1200) : ''}`,
     );
   }
+  // A finished scheduled run may hand off to the next task in its chain. It goes
+  // through startRun() with trigger 'chain', so the switch and the emergency stop
+  // apply exactly as they do to any other scheduled work.
+  if (run.status === 'completed' && (run.trigger === 'schedule' || run.trigger === 'chain')) {
+    const finished = taskById(run.taskId);
+    const nextId = finished ? String(finished.nextTaskId || '').trim() : '';
+    if (nextId) {
+      const next = taskById(nextId);
+      if (!next) {
+        log(`chain stopped: ${finished.name} points at a task that no longer exists`);
+      } else {
+        try {
+          startRun(next, 'chain', null, { depth: (run.chainDepth || 0) + 1, from: { id: finished.id, name: finished.name } });
+          store.save();
+          log(`chain: ${finished.name} → ${next.name}`);
+        } catch (e) {
+          // A stopped or switched-off platform leaves the chain where it is.
+          log(`chain stopped after ${finished.name}: ${e.message}`);
+        }
+      }
+    }
+  }
   pumpQueue();
 }
 
@@ -2024,7 +2060,29 @@ function validTask(body, existing = {}) {
   const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? (agent?.maxSteps || 12), 1, 40);
   const effort = validEffort(agent?.effort ?? body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
 
-  return { name, goal, agentId, provider, model, baseUrl, everyMinutes, enabled, maxSteps, effort };
+  // `nextTaskId` is the chain link: a finished scheduled task starts it. It must
+  // exist and must not loop back, so a chain always ends.
+  const nextTaskId = String(body.nextTaskId ?? existing.nextTaskId ?? '').trim();
+  if (nextTaskId) {
+    if (!taskById(nextTaskId)) {
+      throw Object.assign(new Error('That next task does not exist.'), { status: 400 });
+    }
+    const seen = new Set();
+    let walk = taskById(nextTaskId);
+    while (walk) {
+      if (existing && walk.id === existing.id) {
+        throw Object.assign(new Error('A chain cannot loop back on itself.'), { status: 400 });
+      }
+      if (seen.has(walk.id)) {
+        throw Object.assign(new Error('That chain already loops; pick a task that ends.'), { status: 400 });
+      }
+      seen.add(walk.id);
+      const link = String(walk.nextTaskId || '').trim();
+      walk = link ? taskById(link) : null;
+    }
+  }
+
+  return { name, goal, agentId, provider, model, baseUrl, everyMinutes, enabled, maxSteps, effort, nextTaskId };
 }
 
 function providerPayload(status) {
