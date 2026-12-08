@@ -187,8 +187,8 @@ plus any read-only context folders you add. Files outside it are out of reach.
 
 ### Connectors
 
-**Connectors** adds read-only access to GitHub, Linear, Jira/Confluence, Notion, Gmail, Google
-Calendar, Google Drive, OneDrive, RSS/Atom, Postgres and MCP servers. Credentials are encrypted at
+**Connectors** adds read-only access to GitHub, Linear, Jira/Confluence, Notion, BoardHydra, Gmail,
+Google Calendar, Google Drive, OneDrive, RSS/Atom, Postgres and MCP servers. Credentials are encrypted at
 rest, never returned by the API, and the built-in connectors have no write tools.
 
 ### Telegram
