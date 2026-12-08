@@ -3650,6 +3650,14 @@ test('platform: an agent backup round-trips and refuses a field left out', () =>
   assert.equal(back.agents[1].scope, 'machine');
 
   const row = backup.agents[0];
+  // A machine-scope agent can still be assigned a workspace, and losing it on a
+  // round-trip would change where its file tools run.
+  const machineWithWorkspace = parseAgentBackup({ agents: [{ ...row, scope: 'machine' }] }, { workspaces });
+  assert.equal(machineWithWorkspace.agents[0].workspaceId, 'ws_1', 'a machine agent keeps its assigned workspace');
+  assert.equal(machineWithWorkspace.warnings.length, 0, 'and says nothing when the workspace is there');
+  const machineMissingWorkspace = parseAgentBackup({ agents: [{ ...row, scope: 'machine', workspace: 'Gone' }] }, { workspaces });
+  assert.equal(machineMissingWorkspace.agents[0].workspaceId, '', 'a machine agent whose workspace is missing still imports');
+  assert.match(machineMissingWorkspace.warnings.join(' '), /Gone/, 'and names the workspace it lost');
   const refuse = (patch) => parseAgentBackup({ agents: [{ ...row, ...patch }] }, { workspaces });
   assert.throws(() => refuse({ memory: undefined }), /SCRIBE[^]*memory/, 'an omitted memory is refused by name');
   assert.throws(() => refuse({ instructions: undefined }), /instructions/, 'an omitted instructions block is refused');
