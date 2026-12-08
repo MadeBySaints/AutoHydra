@@ -308,10 +308,12 @@ Everything about models lives in one place:
   uses the detected one only as its placeholder; **auto** clears it, and the port search runs again.
   With no URL saved it finds the FreeLLMAPI desktop app by itself
   (`http://127.0.0.1:31415/v1`), then the self-hosted server (`http://127.0.0.1:3001/v1`);
-  `https://api.freellmapi.ai/v1` is for the hosted service.
+  `https://api.freellmapi.ai/v1` is for the hosted service. When the route points at the desktop
+  app, its own **unified API key** is read from the app's store, so nothing has to be pasted.
 - **FreeLLMAPI** — one card for the router: where it answered (the desktop app on 31415, the
-  self-hosted server on 3001, the hosted service or a custom URL), whether a key is saved, how long
-  it took, and every model it lists, grouped by upstream provider with a filter. **use** makes a
+  self-hosted server on 3001, the hosted service or a custom URL), which key is in use (the
+  desktop app's own unified key is read for it, so a running router never reads as "no key"),
+  how long it took, and every model it lists, grouped by upstream provider with a filter. **use** makes a
   model the OpenAI-compatible default. The address and key are edited once, in the Endpoints card;
   **edit it there** jumps to that field.
 - **Local model advisor** — this machine’s CPU/RAM/GPU, a recommendation, every installed model,
@@ -350,7 +352,7 @@ Pick the model per agent:
 | **Local LLM** | none | Ollama (default `qwen3:4b`). Native `/api/chat` with a real context window. Free. |
 | **Claude** | Anthropic API key | Paste it under Models → Claude. Saved locally in `platform/data/secrets.json` (gitignored) or set `ANTHROPIC_API_KEY`. A Claude subscription is not an API key. |
 | **OpenRouter** | OpenRouter key | Any model behind your own key; saved under Models → OpenRouter or set `OPENROUTER_API_KEY`. |
-| **OpenAI-compatible** | base URL + optional key | FreeLLMAPI, LM Studio, vLLM, llama.cpp, Groq — anything that speaks `/v1/chat/completions` and `/v1/models`. Set the URL and key under Models → Endpoints; with no URL saved it finds the FreeLLMAPI desktop app on 31415, then 3001. |
+| **OpenAI-compatible** | base URL + optional key | FreeLLMAPI, LM Studio, vLLM, llama.cpp, Groq — anything that speaks `/v1/chat/completions` and `/v1/models`. Set the URL and key under Models → Endpoints; with no URL saved it finds the FreeLLMAPI desktop app on 31415, then 3001, and uses that app's own unified API key automatically (other gateways use the key you paste). |
 | **Codex** | `codex login` | Runs the installed Codex CLI. Workspace-scope Codex uses Codex's own workspace-write sandbox; machine-scope Codex stays VM-only. No API key. |
 | **OpenCode** | OpenCode sign-in | Runs the installed OpenCode CLI — the desktop app bundles it, so nothing has to be on `PATH`. It operates the VM through the `autohydra_vm` tools only: a generated project config denies its own shell, edit and fetch tools in every scope. Model is optional. No API key. |
 

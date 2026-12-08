@@ -162,7 +162,8 @@ Open **Models** and pick where the thinking happens:
   model that fits, and can download it for you.
 - **Claude** / **OpenRouter** — paste your own key.
 - **OpenAI-compatible** — a base URL (and optional key) for FreeLLMAPI, LM Studio, vLLM or anything
-  that speaks `/v1`. With no URL saved it finds the FreeLLMAPI desktop app on port 31415 by itself.
+  that speaks `/v1`. With no URL saved it finds the FreeLLMAPI desktop app on port 31415 by itself,
+  and uses the unified API key that app already generated.
 - **Codex** — uses your installed Codex CLI after `codex login`.
 - **OpenCode** — uses your installed OpenCode CLI (the desktop app bundles it) after its own
   sign-in. Its model list is what `opencode models` reports; a blank model keeps the CLI's default.

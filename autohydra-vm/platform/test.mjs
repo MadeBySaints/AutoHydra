@@ -24,6 +24,9 @@ import { parseStarNetBackup } from './starnet-import.mjs';
 import { normalizeSkills, SKILLS } from './operator.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// A spawned platform must never read this machine's own FreeLLMAPI store: a path
+// that does not exist keeps every child keyless unless a test sets its own.
+process.env.FREELLMAPI_DB = path.join(os.tmpdir(), 'autohydra-no-freellmapi', 'freeapi.db');
 const GB = 1024 ** 3;
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -3392,4 +3395,58 @@ test('opencode: models come from the CLI list', async () => {
     'opencode/tidepool-alpha-free',
   ], 'provider/model lines only, in CLI order, without duplicates');
   assert.deepEqual(parseOpencodeModels(''), []);
+});
+
+test('compatible: takes the FreeLLMAPI desktop app\'s unified key automatically', async (t) => {
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import('node:sqlite'));
+  } catch {
+    t.skip('node:sqlite is unavailable in this Node — the automatic key needs it');
+    return;
+  }
+  const { compatibleKey, freeLLMAPIUnifiedKey } = await import('./providers.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-fle-'));
+  const file = path.join(dir, 'freeapi.db');
+  const db = new DatabaseSync(file);
+  db.exec('create table settings (key text primary key, value text)');
+  db.prepare('insert into settings (key, value) values (?, ?)').run('unified_api_key', 'fle-unified-test-key-0001');
+  db.close();
+
+  const previousDb = process.env.FREELLMAPI_DB;
+  const previousKey = process.env.COMPATIBLE_API_KEY;
+  delete process.env.COMPATIBLE_API_KEY;
+  process.env.FREELLMAPI_DB = file;
+  t.after(() => {
+    if (previousDb === undefined) delete process.env.FREELLMAPI_DB;
+    else process.env.FREELLMAPI_DB = previousDb;
+    if (previousKey !== undefined) process.env.COMPATIBLE_API_KEY = previousKey;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  assert.equal(freeLLMAPIUnifiedKey(), 'fle-unified-test-key-0001', 'the router\'s own settings row is read');
+
+  const desktop = { secrets: {}, data: { settings: { compatible: { baseUrl: 'http://127.0.0.1:31415/v1' } } } };
+  assert.deepEqual(compatibleKey(desktop), { key: 'fle-unified-test-key-0001', source: 'freellmapi' },
+    'with nothing saved the key the router generated is used');
+
+  // What the owner typed, or the environment, still wins over the store.
+  assert.equal(compatibleKey({ ...desktop, secrets: { compatibleKey: 'pasted-key' } }).source, 'saved');
+  process.env.COMPATIBLE_API_KEY = 'env-key';
+  assert.deepEqual(compatibleKey(desktop), { key: 'env-key', source: 'env' });
+  delete process.env.COMPATIBLE_API_KEY;
+
+  // Any other gateway on this computer gets nothing: that key belongs to FreeLLMAPI.
+  const other = { secrets: {}, data: { settings: { compatible: { baseUrl: 'http://127.0.0.1:1234/v1' } } } };
+  assert.deepEqual(compatibleKey(other), { key: '', source: null }, 'a custom endpoint never sees it');
+
+  // A store without the row, or no store at all, is a missing key and not an error.
+  const empty = new DatabaseSync(path.join(dir, 'empty.db'));
+  empty.exec('create table settings (key text primary key, value text)');
+  empty.close();
+  process.env.FREELLMAPI_DB = path.join(dir, 'empty.db');
+  assert.equal(freeLLMAPIUnifiedKey(), '');
+  assert.deepEqual(compatibleKey(desktop), { key: '', source: null });
+  process.env.FREELLMAPI_DB = path.join(dir, 'missing.db');
+  assert.equal(freeLLMAPIUnifiedKey(), '');
 });

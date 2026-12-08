@@ -1142,7 +1142,7 @@ function renderProviders() {
     </div>
     <div class="provider">
       <div class="prow"><span class="dot ${compatible.ok ? 'on' : (compatible.hasKey ? 'warn' : 'off')}"></span><span class="pname">OpenAI-compatible</span><span class="pmeta">your key</span><span class="spacer"></span><button class="ghost tiny" data-test="compatible">test</button></div>
-      <div class="pmeta">${compatible.hasKey ? `key saved${compatible.keySource === 'env' ? ' (env)' : ''} · ${(compatible.models || []).length} models` : 'no key yet — local servers often need none'}${compatible.error ? ' · ' + esc(compatible.error) : ''}</div>
+      <div class="pmeta">${compatible.hasKey ? `${keyLine(true, compatible.keySource)} · ${(compatible.models || []).length} models` : 'no key yet — local servers often need none'}${compatible.error ? ' · ' + esc(compatible.error) : ''}</div>
       <div class="pmeta">${(compatible.savedBaseUrl ? 'saved: <code>' + esc(compatible.savedBaseUrl) + '</code>' : 'no URL saved — the port search decides') + ' · in use: <code>' + esc(compatible.baseUrl || '—') + '</code>'}</div>
       <div class="inline">
         <input id="compatible-base" value="${esc(compatible.savedBaseUrl || '')}" placeholder="${esc(compatible.baseUrl || 'http://127.0.0.1:31415/v1')}" spellcheck="false" autocomplete="off" />
@@ -1888,6 +1888,15 @@ const FLE_SOURCE_LABELS = {
   detected: 'URL found automatically',
   default: 'default address, nothing answered',
 };
+
+// Where the OpenAI-compatible route's key came from, named plainly: a local
+// FreeLLMAPI supplies its own unified key, so "key saved" would be a lie.
+function keyLine(hasKey, source) {
+  if (!hasKey) return 'no key — local routers often need none';
+  if (source === 'env') return 'key from the environment';
+  if (source === 'freellmapi') return 'unified key from FreeLLMAPI';
+  return 'key saved here';
+}
 let freellmapiData = null;
 let freellmapiFilter = '';
 
@@ -1910,14 +1919,14 @@ function renderFreeLLMAPI() {
   status.textContent = d.ok ? `${Number(d.count).toLocaleString()} models` : (d.baseUrl ? 'not answering' : 'not found');
   grid.innerHTML = `
     <div class="hw"><div class="k">Router</div><div class="v">${esc(d.ok ? target : 'not answering')}</div><div class="tiny muted">${esc(FLE_SOURCE_LABELS[d.source] || '')}</div></div>
-    <div class="hw"><div class="k">Address</div><div class="v">${esc(d.baseUrl || 'nothing detected')}</div><div class="tiny muted">${d.hasKey ? `key saved${d.keySource === 'env' ? ' (env)' : ''}` : 'no key — local routers often need none'}</div></div>
+    <div class="hw"><div class="k">Address</div><div class="v">${esc(d.baseUrl || 'nothing detected')}</div><div class="tiny muted">${keyLine(d.hasKey, d.keySource)}</div></div>
     <div class="hw"><div class="k">Models</div><div class="v">${d.ok ? Number(d.count).toLocaleString() : '—'}</div><div class="tiny muted">${d.latencyMs ? `answered in ${d.latencyMs} ms` : (d.error ? 'no answer' : '')}</div></div>`;
 
   const addr = $('fl-addr');
   if (addr) {
     addr.innerHTML = (d.baseUrl ? '<code>' + esc(d.baseUrl) + '</code>' : 'no address yet')
       + ' · ' + esc(FLE_SOURCE_LABELS[d.source] || '')
-      + ' · ' + (d.hasKey ? 'key saved' : 'no key (local routers often need none)');
+      + ' · ' + esc(keyLine(d.hasKey, d.keySource));
   }
 
   const needle = freellmapiFilter.trim().toLowerCase();
