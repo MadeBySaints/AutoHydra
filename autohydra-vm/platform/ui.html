@@ -235,6 +235,20 @@
       <div class="body" id="store-warn-text"></div>
     </section>
 
+    <section class="card" id="auto-card">
+      <h2>Automation <span class="spacer"></span><span class="tiny muted" id="auto-state">…</span></h2>
+      <div class="body">
+        <div class="row">
+          <div class="field"><label for="auto-enabled">Scheduled runs</label>
+            <select id="auto-enabled"><option value="1">on</option><option value="0">off</option></select>
+          </div>
+          <div class="field"><label>&nbsp;</label><button class="danger" id="auto-stop" style="width:100%">Emergency stop</button></div>
+          <div class="field"><label>&nbsp;</label><button class="ghost" id="auto-resume" style="width:100%">Reset stop</button></div>
+        </div>
+        <div class="hint" id="auto-next"></div>
+      </div>
+    </section>
+
     <section class="card">
     <section class="card">
       <h2>Runtime <span class="spacer"></span><span class="tiny muted" id="rt-note"></span></h2>
@@ -977,6 +991,62 @@ function syncTaskModelFields() {
   if (legacy) applyProviderDefaults();
 }
 
+let automationData = null;
+
+function renderAutomation(data) {
+  if (data) automationData = data;
+  const a = automationData;
+  if (!a) return;
+  const card = $('auto-card');
+  if (card) card.style.borderColor = a.stopped ? '#4a2a31' : '';
+  $('auto-state').textContent = a.stopped
+    ? 'STOPPED · ' + fmtTime(a.stoppedAt)
+    : (a.enabled ? 'scheduled runs on' : 'scheduled runs off');
+  $('auto-state').style.color = a.stopped ? '#ffb3b3' : '';
+  $('auto-enabled').value = a.enabled ? '1' : '0';
+  $('auto-resume').disabled = !a.stopped;
+  const next = (a.next || [])[0];
+  $('auto-next').textContent = a.stopped
+    ? 'Everything automated is halted and queued runs were cancelled. Manual Run still works; press Reset stop to allow scheduled runs again.'
+    : a.scheduled
+      ? a.scheduled + ' scheduled task' + (a.scheduled === 1 ? '' : 's')
+        + ' · ' + a.active + ' running · ' + a.queued + ' queued'
+        + (next && next.dueAt ? ' · next due ' + new Date(next.dueAt).toLocaleTimeString() + ' (' + next.name + ')' : '')
+      : 'No task is scheduled: set Repeat every and tick auto on a task below.';
+}
+
+async function setAutomation(enabled) {
+  try {
+    const res = await api('/api/automation', { method: 'POST', body: JSON.stringify({ enabled }) });
+    renderAutomation(res.automation);
+    toast(enabled ? 'Scheduled runs on.' : 'Scheduled runs off.');
+  } catch (e) { toast(e.message); }
+}
+
+async function stopAutomation() {
+  if (!confirm('Emergency stop?\n\nEvery active and queued run is cancelled, and nothing scheduled, remote or scripted starts until you press Reset stop.')) return;
+  try {
+    const res = await api('/api/automation/stop', { method: 'POST' });
+    renderAutomation(res.automation);
+    toast('Stopped. ' + res.cancelled + ' run(s) cancelled.');
+    await refreshState();
+  } catch (e) { toast(e.message); }
+}
+
+async function resumeAutomation() {
+  if (!confirm('Reset the emergency stop and allow scheduled runs again?')) return;
+  try {
+    const res = await api('/api/automation/resume', { method: 'POST' });
+    renderAutomation(res.automation);
+    toast('Automation reset.');
+    await refreshState();
+  } catch (e) { toast(e.message); }
+}
+
+$('auto-enabled').addEventListener('change', () => setAutomation($('auto-enabled').value === '1'));
+$('auto-stop').addEventListener('click', stopAutomation);
+$('auto-resume').addEventListener('click', resumeAutomation);
+
 function renderTasks() {
   const tasks = state?.tasks || [];
   if (!tasks.length) { $('tasks').innerHTML = '<div class="empty">no tasks yet</div>'; return; }
@@ -1115,14 +1185,20 @@ function renderStep(step, runId) {
 function approvalBlock(run) {
   const p = run.pendingApproval;
   if (!p) return '';
+  // A risky_* kind is the same action with a danger tag on it.
+  const kind = String(p.kind || '').replace(/^risky_/, '');
   let what = '';
-  if (p.kind === 'shell') what = `<pre>$ ${esc(p.command)}\n\n(cwd: ${esc(p.cwd || '~')})</pre>`;
-  else if (p.kind === 'write_file') what = `<pre>${esc(p.path)} · ${p.bytes || 0} bytes\n\n${esc(p.preview || '')}</pre>`;
-  else if (p.kind === 'replace_in_file') what = `<pre>${esc(p.path)}\n\nfind:\n${esc(p.find)}\n\nreplace:\n${esc(p.replace)}</pre>`;
-  else if (p.kind === 'connector_tool') what = `<pre>${esc(p.connection || 'MCP server')} · ${esc(p.tool)}\n\n${esc(p.args || '')}</pre>`;
+  if (kind === 'shell') what = `<pre>$ ${esc(p.command)}\n\n(cwd: ${esc(p.cwd || '~')})</pre>`;
+  else if (kind === 'write_file') what = `<pre>${esc(p.path)} · ${p.bytes || 0} bytes\n\n${esc(p.preview || '')}</pre>`;
+  else if (kind === 'replace_in_file') what = `<pre>${esc(p.path)}\n\nfind:\n${esc(p.find)}\n\nreplace:\n${esc(p.replace)}</pre>`;
+  else if (kind === 'connector_tool') what = `<pre>${esc(p.connection || 'MCP server')} · ${esc(p.tool)}\n\n${esc(p.args || '')}</pre>`;
   else what = `<pre>${esc(JSON.stringify(p, null, 2))}</pre>`;
+  const risk = p.riskLabel
+    ? `<div class="tiny" style="color:#ffb3b3;margin:6px 0">${esc(p.riskLabel)} <span class="muted">· ${esc(p.risk || '')}</span></div>`
+    : '';
   return `<div class="approval">
     <div class="head"><strong>Approval required</strong><span class="spacer"></span><span class="tiny muted">${esc(p.kind)}</span></div>
+    ${risk}
     ${what}
     <div class="actions">
       <button class="primary" id="approve">Approve</button>
@@ -1268,6 +1344,7 @@ async function refreshState() {
     // The guide opens once per install, and only while it is not finished.
     if (!guideShown && state?.settings?.onboarding?.done !== true) { guideShown = true; openGuide(0); }
     renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram(); renderSkills(); renderLibrary();
+    renderAutomation(state?.automation);
   } catch (e) {
     $('vm-text').textContent = 'platform unreachable';
     $('vm-dot').className = 'dot off';

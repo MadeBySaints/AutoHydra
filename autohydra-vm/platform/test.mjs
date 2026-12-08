@@ -18,6 +18,7 @@ import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
+import { classifyAction, riskLabel } from './guard.mjs';
 import { WINGET_IDS, childEnv, createProgress, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { normalizeSkills, SKILLS } from './operator.mjs';
@@ -2888,6 +2889,129 @@ test('workspace chat: the coordinator may create task cards, and only the coordi
   assert.equal(card.everyMinutes, 0);
   assert.equal(card.provider, 'compatible', 'the card inherits the agent route');
   assert.match(card.goal, /outline\/series-arc\.md/);
+});
+
+test('guard: risky actions are categorised and ordinary work is not', async () => {
+  assert.equal(classifyAction({ tool: 'shell', args: { command: 'psql "$DATABASE_URL" -c "DROP TABLE users"' } }), 'database');
+  assert.equal(classifyAction({ tool: 'stripe_create_charge', args: { amount: 500 } }), 'payment');
+  assert.equal(classifyAction({ tool: 'send_invoice', args: {}, label: 'Billing' }), 'payment');
+  assert.equal(classifyAction({ tool: 'vault_read', args: {} }), 'secrets');
+  assert.equal(classifyAction({ tool: 'read_file', args: { path: '/workspace/notes.md' } }), '');
+  assert.equal(classifyAction({ tool: 'write_file', args: { path: '/workspace/outline/arc.md', content: 'x' } }), '');
+  assert.equal(classifyAction({ tool: 'shell', args: { command: 'git status' } }), '');
+  assert.match(riskLabel('payment'), /payment/i);
+  assert.match(riskLabel('database'), /database/i);
+  assert.equal(riskLabel(''), '');
+});
+
+test('automation: the emergency stop halts runs until the owner resets it', async (t) => {
+  const endpoint = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'auto-model' }] }));
+      return;
+    }
+    if (!url.pathname.endsWith('/chat/completions')) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    const json = JSON.parse((await body(req)) || '{}');
+    const goal = (json.messages || []).filter((m) => m.role === 'user').map((m) => m.content).join(' ');
+    if (goal.includes('SLOW')) await sleep(2500);
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'done' } }],
+      usage: { prompt_tokens: 1, completion_tokens: 1 },
+    }));
+  });
+
+  const vmServer = await listen(async (req, res) => {
+    await body(req);
+    res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: '', stderr: '' }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-auto-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'default-workspaces'),
+      VM_API_URL: 'http://127.0.0.1:' + vmServer.address().port,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+      PLATFORM_MODEL_URL: 'http://127.0.0.1:' + endpoint.address().port + '/v1',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => endpoint.close(resolve));
+    await new Promise((resolve) => vmServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const base = 'http://127.0.0.1:' + platformPort;
+  await waitFor(async () => (await fetchJson(base + '/api/state')).status === 200, 15000, 'platform boot');
+  const send = (pathname, payload, method = 'POST') => fetchJson(base + pathname, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: payload === undefined ? undefined : JSON.stringify(payload),
+  });
+
+  const savedEndpoint = await send('/api/providers/compatible', {
+    baseUrl: 'http://127.0.0.1:' + endpoint.address().port + '/v1',
+    key: 'sk_auto_test',
+  });
+  assert.equal(savedEndpoint.status, 200, JSON.stringify(savedEndpoint.json));
+
+  const made = await send('/api/agents', { name: 'Automator', provider: 'compatible', model: 'auto-model', scope: 'machine' });
+  assert.equal(made.status, 201, JSON.stringify(made.json));
+  const agentId = made.json.agent.id;
+
+  const initial = await send('/api/automation', undefined, 'GET');
+  assert.equal(initial.status, 200, JSON.stringify(initial.json));
+  assert.equal(initial.json.automation.enabled, true, 'scheduling starts switched on');
+  assert.equal(initial.json.automation.stopped, false, 'the brake starts off');
+
+  const slow = await send('/api/runs', { name: 'slow', goal: 'SLOW work', agentId });
+  assert.equal(slow.status, 202, JSON.stringify(slow.json));
+  await waitFor(async () => {
+    const st = (await fetchJson(base + '/api/state')).json;
+    return (st.runs || []).some((r) => r.taskName === 'slow' && r.status === 'running');
+  }, 10000, 'the slow run starts');
+
+  const stopped = await send('/api/automation/stop', {});
+  assert.equal(stopped.status, 200, JSON.stringify(stopped.json));
+  assert.equal(stopped.json.automation.stopped, true, 'the brake is engaged');
+  assert.ok(stopped.json.cancelled >= 1, 'the running run was cancelled');
+
+  await waitFor(async () => {
+    const st = (await fetchJson(base + '/api/state')).json;
+    return (st.runs || []).some((r) => r.taskName === 'slow' && r.status === 'cancelled');
+  }, 12000, 'the stopped run is recorded as cancelled');
+
+  const blocked = await send('/api/runs', { name: 'scripted', goal: 'say done', agentId });
+  assert.equal(blocked.status, 409, 'a scripted run is refused while stopped: ' + JSON.stringify(blocked.json));
+  assert.match(blocked.json.error, /Automation is stopped/);
+
+  const task = await send('/api/tasks', { name: 'manual', goal: 'say done', agentId });
+  assert.equal(task.status, 201, JSON.stringify(task.json));
+  const manual = await send('/api/tasks/' + task.json.task.id + '/run', {});
+  assert.equal(manual.status, 202, 'a manual Run still works while stopped: ' + JSON.stringify(manual.json));
+
+  const resumed = await send('/api/automation/resume', {});
+  assert.equal(resumed.status, 200, JSON.stringify(resumed.json));
+  assert.equal(resumed.json.automation.stopped, false, 'only the owner reset allows runs again');
+
+  const after = await send('/api/runs', { name: 'scripted again', goal: 'say done', agentId });
+  assert.equal(after.status, 202, 'scripted runs are allowed after the reset: ' + JSON.stringify(after.json));
+
+  const off = await send('/api/automation', { enabled: false });
+  assert.equal(off.json.automation.enabled, false);
 });
 
 test('compatible: finds the FreeLLMAPI desktop app without a saved base URL', async (t) => {
