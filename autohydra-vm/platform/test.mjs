@@ -1006,6 +1006,9 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
   assert.equal(opencode.wingetId, 'Anomaly.OpenCode');
   assert.equal(opencode.launch, true, 'OpenCode gets a Launch button');
   assert.deepEqual(opencode.selfUpdate, ['upgrade'], 'an npm or scoop install updates with `opencode upgrade`');
+  // The row names the address its background server uses, like FreeLLMAPI's router.
+  assert.match(String(opencode.url || ''), /^127\.0\.0\.1:\d+$/, `opencode address ${opencode.url}`);
+  assert.equal(typeof opencode.running, 'boolean');
   assert.equal(runtime.json.tools.progress, null, 'no install is running, so there is no progress');
 
   const workspace = await fetchJson(`${base}/api/workspaces`, {
