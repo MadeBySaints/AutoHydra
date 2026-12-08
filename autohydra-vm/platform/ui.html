@@ -55,6 +55,17 @@
   .pname{font-weight:600}
   .pmeta{color:var(--muted);font-size:12px}
   .prow .spacer{flex:1}
+  .rt-section{display:flex;align-items:center;gap:9px;margin:16px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--dim)}
+  .rt-section:first-child{margin-top:0}
+  .rt-section::after{content:'';flex:1;height:1px;background:var(--line)}
+  .rt-fields{display:flex;flex-wrap:wrap;gap:5px;margin-left:14px}
+  .rt-field{font-size:11px;line-height:1.6;padding:0 7px;border-radius:999px;border:1px solid var(--line);background:#0f131b;color:var(--muted);white-space:nowrap}
+  .rt-field.ver{color:#cfe0ff;border-color:#33456f;background:#141c2c}
+  .rt-field.addr{color:#9fe4ff;border-color:#1e3d4d;background:#0f2029}
+  .rt-field.cur{color:#9ff0c0;border-color:#1e4533;background:#10251a}
+  .rt-field.upd{color:#ffd08a;border-color:#4a3d1c;background:#2a2210}
+  .rt-field.kind{color:#d3c3ff;border-color:#3f3266;background:#1c1730}
+  .rt-path{margin-left:14px;font:11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--dim);overflow-wrap:anywhere}
   .inline{display:flex;gap:6px}
   .inline input{flex:1}
   .tag{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
@@ -1529,6 +1540,7 @@ async function refreshProviders() {
   try {
     providers = await api('/api/providers');
     renderProviders();
+    if (runtimeData) renderRuntime();
     if ($('o-route')) syncOptionsModels();
     if (!$('modal').hidden && modalKind === 'agent') syncAgentModelList();
   } catch (e) { /* keep old */ }
@@ -1855,7 +1867,7 @@ const RUNTIME_VERBS = { installing: 'installing', updating: 'updating', working:
 // A winget install prints nothing the user can read, so the card draws its own
 // bar: winget's percentage when it prints one, otherwise an indeterminate bar
 // with the elapsed time, so a long download never looks stalled.
-function runtimeProgressRow(p) {
+function runtimeProgressRow(p, { bare = false } = {}) {
   const verb = RUNTIME_VERBS[p.action] || 'working';
   const known = p.percent !== null && p.percent !== undefined && Number.isFinite(Number(p.percent));
   const size = p.total ? `${fmtGB(p.done)} / ${fmtGB(p.total)}` : '';
@@ -1866,8 +1878,50 @@ function runtimeProgressRow(p) {
   const aria = known
     ? ` role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(Number(p.percent))}"`
     : ' role="progressbar"';
-  return `<div class="provider"><div class="prow"><span class="dot warn"></span><span class="pname">${esc(p.name || p.key || 'tool')}</span><span class="pmeta">${esc(`${verb} · ${detail}`)}</span><span class="spacer"></span><span class="tiny muted">${esc(elapsed)}</span></div>`
+  return `<div class="provider"><div class="prow"><span class="dot warn"></span>${bare ? '' : `<span class="pname">${esc(p.name || p.key || 'tool')}</span>`}<span class="pmeta">${esc(`${verb} · ${detail}`)}</span><span class="spacer"></span><span class="tiny muted">${esc(elapsed)}</span></div>`
     + `<div class="progress${known ? '' : ' indeterminate'}"${aria} aria-label="${esc(label)}"><i style="width:${known ? Math.max(2, Math.min(100, Number(p.percent))) : 32}%"></i></div></div>`;
+}
+
+// One coloured chip per fact: the version, the address it answers on, whether
+// an update is waiting, and what kind of route it is. Colour carries the
+// meaning, so a row reads without parsing every word.
+function rtField(text, tone = '') {
+  const value = String(text || '').trim();
+  if (!value) return '';
+  return `<span class="rt-field${tone ? ' ' + tone : ''}">${esc(value)}</span>`;
+}
+
+function rtSection(label) {
+  return `<div class="rt-section">${esc(label)}</div>`;
+}
+
+// A tool that is current says so and offers no button, so the update state
+// always sits in the same chip and a row never silently loses it.
+function rtUpdateField(tool) {
+  if (!tool) return '';
+  if (tool.updateAvailable && tool.latest) return rtField(`update ${tool.latest} available`, 'upd');
+  return rtField(tool.updateKnown ? 'up to date' : 'update unknown', tool.updateKnown ? 'cur' : '');
+}
+
+// What the last update did belongs to the tool it touched, not to whichever
+// row happens to be last in the list.
+function rtLastLine(key) {
+  const last = runtimeData?.tools?.last;
+  if (!last || last.key !== key) return '';
+  const line = last.ok
+    ? (last.changed ? `${last.name} updated ${last.from} → ${last.to}` : `${last.name} is already current${last.to ? ` (${last.to})` : ''}`)
+    : `${last.name} did not update: ${last.detail || 'winget reported no change'}`;
+  return `<div class="pmeta" data-rt-last="${esc(key)}" style="margin-left:14px">${esc(line)}</div>`;
+}
+
+function runtimeCard({ name, dot, status, fields = [], path = '', buttons = '', extra = '' }) {
+  const chips = fields.filter(Boolean).join('');
+  return `<div class="provider">`
+    + `<div class="prow"><span class="dot ${dot}"></span><span class="pname">${esc(name)}</span><span class="pmeta">${esc(status)}</span><span class="spacer"></span>${buttons}</div>`
+    + (chips ? `<div class="rt-fields">${chips}</div>` : '')
+    + (path ? `<div class="rt-path" title="${esc(path)}">${esc(path)}</div>` : '')
+    + extra
+    + '</div>';
 }
 
 function renderRuntime() {
@@ -1911,73 +1965,207 @@ function renderRuntime() {
     || (working ? { name: 'Docker', action: 'working', stage: phase, percent: null, startedAt: d.since || d.updatedAt } : null);
   if (dockerProgress) rows.push(runtimeProgressRow(dockerProgress));
 
+  // Everything the app starts around the models: one row per tool, same shape.
+  // A job's own bar and its last-update line stay inside the row they belong to.
   const toolItems = runtimeData?.tools?.items || [];
-  if (runtimeData?.tools?.progress) rows.push(runtimeProgressRow(runtimeData.tools.progress));
   const toolBy = (key) => toolItems.find((tool) => tool.key === key) || null;
   const toolBusy = runtimeData?.tools?.installing || '';
+  const pr = providers?.providers || {};
+  const known = Boolean(providers);
+  const pdef = providers?.defaults || {};
+  const last = runtimeData?.tools?.last;
+  let lastShown = false;
+  const lastFor = (key) => {
+    if (!last || last.key !== key) return '';
+    lastShown = true;
+    return rtLastLine(key);
+  };
+  const barFor = (key) => {
+    const p = runtimeData?.tools?.progress;
+    return p && p.key === key ? runtimeProgressRow(p, { bare: true }) : '';
+  };
+  const updateButton = (tool, busy) => (tool?.updateAvailable && tool.latest
+    ? `<button class="ghost tiny" data-rt="tool-install" data-key="${esc(tool.key)}"${busy ? ' disabled' : ''}>${busy ? 'updating…' : `Update to ${esc(tool.latest)}`}</button>`
+    : '');
+  const setupButton = (tool) => (tool && !tool.installed && runtimeData?.tools?.winget
+    ? `<button class="primary tiny" data-rt="tool-install" data-key="${esc(tool.key)}"${toolBusy === tool.key ? ' disabled' : ''}>${toolBusy === tool.key ? 'installing…' : `Set up ${esc(tool.name)}`}</button>`
+    : '');
+  const modelsText = (count) => (Number(count) > 0 ? `${count} model${Number(count) === 1 ? '' : 's'}` : '');
+
+  rows.push(rtSection('Local LLM'));
+
   const ollamaTool = toolBy('ollama');
   const ollamaBusy = toolBusy === 'ollama';
   const ollamaUpdate = ollamaTool?.updateAvailable && ollamaTool.latest && !ollamaBusy
     ? `<button class="ghost tiny" data-rt="ollama-update">Update to ${esc(ollamaTool.latest)}</button>`
     : '';
-  const ollamaCurrent = ollamaTool?.updateKnown === true && !ollamaTool.updateAvailable;
 
   if (o.installing) {
-    rows.push(runtimeRow('Ollama', 'warn', 'installing…', 'winget is installing Ollama; Windows may ask for permission.', '<button class="ghost tiny" disabled>installing…</button>'));
+    rows.push(runtimeCard({
+      name: 'Ollama', dot: 'warn', status: 'installing…',
+      fields: [rtField('winget is installing Ollama; Windows may ask for permission', 'upd')],
+      buttons: '<button class="ghost tiny" disabled>installing…</button>',
+      extra: barFor('ollama'),
+    }));
   } else if (o.installed === false) {
-    rows.push(runtimeRow('Ollama', 'off', 'not installed', 'Local models run on Ollama. Set up installs it with winget.', '<button class="primary tiny" data-rt="ollama-install">Set up Ollama</button>'));
-  } else if (o.running) {
-    rows.push(runtimeRow('Ollama', ollamaBusy ? 'warn' : 'on', ollamaBusy ? 'updating…' : `running · ${(o.models || []).length} models`, [o.version ? `Ollama ${o.version}` : 'Ollama', ollamaCurrent ? 'up to date' : '', o.modelsDir || ''].filter(Boolean).join(' · '), ollamaBusy ? '<button class="ghost tiny" disabled>updating…</button>' : `<button class="ghost tiny danger" data-rt="ollama-stop">Stop Ollama</button>${ollamaUpdate}`));
+    rows.push(runtimeCard({
+      name: 'Ollama', dot: 'off', status: 'not installed',
+      fields: [rtField('local models', 'kind')],
+      buttons: '<button class="primary tiny" data-rt="ollama-install">Set up Ollama</button>',
+    }));
   } else {
-    rows.push(runtimeRow('Ollama', ollamaBusy ? 'warn' : 'off', ollamaBusy ? 'updating…' : 'not running', o.error || 'Ollama is installed but not answering on 127.0.0.1:11434.', ollamaBusy ? '<button class="ghost tiny" disabled>updating…</button>' : `<button class="primary tiny" data-rt="ollama-launch">Launch Ollama</button>${ollamaUpdate}`));
+    const running = Boolean(o.running);
+    rows.push(runtimeCard({
+      name: 'Ollama',
+      dot: ollamaBusy ? 'warn' : (running ? 'on' : 'off'),
+      status: ollamaBusy ? 'updating…' : (running ? `running · ${(o.models || []).length} models` : 'not running'),
+      fields: [
+        rtField(o.version ? `v${o.version}` : '', 'ver'),
+        rtField('api 127.0.0.1:11434', 'addr'),
+        rtUpdateField(ollamaTool),
+        rtField('local models', 'kind'),
+      ],
+      path: o.modelsDir || '',
+      buttons: ollamaBusy
+        ? '<button class="ghost tiny" disabled>updating…</button>'
+        : (running
+          ? `<button class="ghost tiny danger" data-rt="ollama-stop">Stop Ollama</button>${ollamaUpdate}`
+          : `<button class="primary tiny" data-rt="ollama-launch">Launch Ollama</button>${ollamaUpdate}`),
+      extra: (running ? '' : `<div class="pmeta">${esc(o.error || 'Ollama is installed but not answering on 127.0.0.1:11434.')}</div>`)
+        + barFor('ollama') + lastFor('ollama'),
+    }));
   }
 
-  // "Set up Ollama" runs its own winget install, so it publishes the same bar.
-  if (runtimeData?.ollama?.progress) rows.push(runtimeProgressRow(runtimeData.ollama.progress));
-
-  // FreeLLMAPI, Codex CLI and Claude: install and update with winget, and
-  // launch/stop the router without leaving the dashboard.
-  for (const tool of toolItems) {
-    if (tool.key === 'ollama') continue;
-    const busy = toolBusy === tool.key;
+  // FreeLLMAPI is the OpenAI-compatible route's router, so its model count is the
+  // same list the Models tab shows and the two can never disagree.
+  const fleTool = toolBy('freellmapi');
+  const fleBusy = toolBusy === 'freellmapi';
+  if (fleTool) {
+    const fleCount = Array.isArray(pr.compatible?.models) ? pr.compatible.models.length : null;
+    const fleNote = pr.compatible?.hasKey === false ? 'no key' : 'no models';
     const buttons = [];
-    if (tool.installed) {
-      if (tool.key === 'freellmapi') {
-        buttons.push(tool.running
-          ? '<button class="ghost tiny danger" data-rt="tool-stop" data-key="freellmapi">Stop</button>'
-          : '<button class="primary tiny" data-rt="tool-launch" data-key="freellmapi">Launch</button>');
-      } else if (tool.launch && !busy) {
-        // A terminal tool (OpenCode) opens its own window; there is no process
-        // here to stop, so the row offers Launch only.
-        buttons.push(`<button class="primary tiny" data-rt="tool-launch" data-key="${esc(tool.key)}">Launch</button>`);
-      }
-      // No button when the installed build is current: the row says up to date
-      // instead of offering an update that would only be a no-op.
-      if (tool.updateAvailable && tool.latest) {
-        buttons.push(`<button class="ghost tiny" data-rt="tool-install" data-key="${esc(tool.key)}"${busy ? ' disabled' : ''}>${busy ? 'updating…' : `Update to ${esc(tool.latest)}`}</button>`);
-      }
-    } else if (runtimeData?.tools?.winget) {
-      buttons.push(`<button class="primary tiny" data-rt="tool-install" data-key="${esc(tool.key)}"${busy ? ' disabled' : ''}>${busy ? 'installing…' : `Set up ${esc(tool.name)}`}</button>`);
+    if (fleTool.installed) {
+      buttons.push(fleTool.running
+        ? '<button class="ghost tiny danger" data-rt="tool-stop" data-key="freellmapi">Stop</button>'
+        : '<button class="primary tiny" data-rt="tool-launch" data-key="freellmapi">Launch</button>');
+      buttons.push(updateButton(fleTool, fleBusy));
+    } else {
+      buttons.push(setupButton(fleTool));
     }
-    const status = busy ? 'working…'
-      : !tool.installed ? 'not installed'
-        : tool.updateAvailable ? `update ${tool.latest} available`
-          : tool.running ? (tool.updateKnown ? 'running · up to date' : 'running')
-            : (tool.updateKnown ? 'up to date' : 'installed');
-    // A tool that serves something says where, the way FreeLLMAPI names its router port.
-    const meta = [tool.version ? `v${tool.version}` : '', tool.url || '', tool.note].filter(Boolean).join(' · ');
-    rows.push(runtimeRow(tool.name, tool.running ? 'on' : (tool.installed ? 'warn' : 'off'), status, meta, buttons.join('')));
+    rows.push(runtimeCard({
+      name: 'FreeLLMAPI',
+      dot: fleBusy ? 'warn' : (fleTool.running ? 'on' : (fleTool.installed ? 'warn' : 'off')),
+      status: fleBusy ? 'updating…'
+        : !fleTool.installed ? 'not installed'
+          : fleTool.running ? ['running', modelsText(fleCount) || (known ? fleNote : '')].filter(Boolean).join(' · ')
+            : 'not running',
+      fields: [
+        rtField(fleTool.version ? `v${fleTool.version}` : '', 'ver'),
+        rtField('router 127.0.0.1:31415', 'addr'),
+        rtUpdateField(fleTool),
+        rtField('openai-compatible router', 'kind'),
+      ],
+      path: fleTool.exePath || '',
+      buttons: buttons.join(''),
+      extra: barFor('freellmapi') + lastFor('freellmapi'),
+    }));
   }
 
-  // An update leaves a line behind: a toast is gone in seconds, and the row it
-  // returns to only says "up to date".
-  const last = runtimeData?.tools?.last;
-  if (last) {
-    const line = last.ok
-      ? (last.changed ? `${last.name} updated ${last.from} → ${last.to}` : `${last.name} is already current${last.to ? ` (${last.to})` : ''}`)
-      : `${last.name} did not update: ${last.detail || 'winget reported no change'}`;
-    rows.push(`<div class="pmeta" id="rt-last" style="margin:2px 0 0 14px">${esc(line)}</div>`);
+  // OpenCode and Codex are delegates: their count is what their own CLI
+  // reports. Claude has one saved key instead of a list.
+  const ocTool = toolBy('opencode');
+  const ocBusy = toolBusy === 'opencode';
+  if (ocTool) {
+    const ocCount = Array.isArray(pr.opencode?.models) ? pr.opencode.models.length : null;
+    const buttons = [];
+    if (ocTool.installed) {
+      if (!ocBusy) buttons.push('<button class="primary tiny" data-rt="tool-launch" data-key="opencode">Launch</button>');
+      buttons.push(updateButton(ocTool, ocBusy));
+    } else {
+      buttons.push(setupButton(ocTool));
+    }
+    rows.push(runtimeCard({
+      name: 'OpenCode',
+      dot: ocBusy ? 'warn' : (ocTool.running ? 'on' : (ocTool.installed ? 'warn' : 'off')),
+      status: ocBusy ? 'updating…'
+        : !ocTool.installed ? 'not installed'
+          : ocTool.running ? ['running', modelsText(ocCount) || (known ? 'no models' : 'models unknown')].filter(Boolean).join(' · ')
+            : 'not running',
+      fields: [
+        rtField(ocTool.version ? `v${ocTool.version}` : '', 'ver'),
+        rtField(ocTool.url ? `server ${ocTool.url}` : '', 'addr'),
+        rtUpdateField(ocTool),
+        rtField('terminal agent', 'kind'),
+      ],
+      path: ocTool.exePath || '',
+      buttons: buttons.join(''),
+      extra: barFor('opencode') + lastFor('opencode'),
+    }));
   }
+
+  const claudeTool = toolBy('claude');
+  const claudeBusy = toolBusy === 'claude';
+  if (claudeTool) {
+    const anthropic = pr.anthropic || {};
+    const buttons = [];
+    if (claudeTool.installed) {
+      if (anthropic.hasKey && anthropic.keySource !== 'env') {
+        buttons.push('<button class="ghost tiny danger" data-rt="claude-disconnect" title="Delete the saved Anthropic key">Disconnect</button>');
+      }
+      buttons.push(updateButton(claudeTool, claudeBusy));
+    } else {
+      buttons.push(setupButton(claudeTool));
+    }
+    rows.push(runtimeCard({
+      name: 'Claude',
+      dot: claudeBusy ? 'warn' : (anthropic.hasKey ? 'on' : (claudeTool.installed ? 'warn' : 'off')),
+      status: claudeBusy ? 'working…'
+        : !claudeTool.installed ? 'not installed'
+          : !known ? 'installed'
+            : anthropic.hasKey ? `connected · key saved${anthropic.keySource === 'env' ? ' (env)' : ''}` : 'no key yet',
+      fields: [
+        rtField(claudeTool.version ? `v${claudeTool.version}` : '', 'ver'),
+        rtField('route api.anthropic.com', 'addr'),
+        rtUpdateField(claudeTool),
+        rtField(pdef.anthropic?.model ? `default ${pdef.anthropic.model}` : ''),
+        rtField('desktop app · api key', 'kind'),
+      ],
+      buttons: buttons.join(''),
+      extra: barFor('claude') + lastFor('claude'),
+    }));
+  }
+
+  const codexTool = toolBy('codex');
+  const codexBusy = toolBusy === 'codex';
+  if (codexTool) {
+    const codex = pr.codex || {};
+    const buttons = [];
+    if (codexTool.installed) {
+      if (codex.loggedIn) buttons.push('<button class="ghost tiny danger" data-rt="codex-disconnect" title="Sign the Codex CLI out of this machine">Disconnect</button>');
+      buttons.push(updateButton(codexTool, codexBusy));
+    } else {
+      buttons.push(setupButton(codexTool));
+    }
+    rows.push(runtimeCard({
+      name: 'Codex',
+      dot: codexBusy ? 'warn' : (codex.loggedIn ? 'on' : (codexTool.installed ? 'warn' : 'off')),
+      status: codexBusy ? 'working…'
+        : !codexTool.installed ? 'not installed'
+          : !known ? 'installed'
+            : codex.loggedIn ? `signed in${codex.loginLabel ? ' · ' + codex.loginLabel : ''}` : 'not signed in',
+      fields: [
+        rtField(codexTool.version ? `v${codexTool.version}` : '', 'ver'),
+        rtField('route codex cli', 'addr'),
+        rtUpdateField(codexTool),
+        rtField('terminal agent', 'kind'),
+      ],
+      buttons: buttons.join(''),
+      extra: barFor('codex') + lastFor('codex'),
+    }));
+  }
+
+  // A tool that is gone from the list still keeps the record of its last update.
+  if (last && !lastShown) rows.push(rtLastLine(last.key));
 
   box.innerHTML = rows.join('');
   $('rt-note').textContent = runtimeData?.error ? 'status unavailable' : '';
@@ -1985,6 +2173,32 @@ function renderRuntime() {
 
 async function runtimeAction(button) {
   const kind = button.dataset.rt;
+  // The two saved sign-ins are the only rows that forget something: Claude's key
+  // is cleared through its own route, and Codex is signed out by its own CLI.
+  if (kind === 'claude-disconnect' || kind === 'codex-disconnect') {
+    const claude = kind === 'claude-disconnect';
+    const ask = claude
+      ? 'Disconnect Claude?\n\nThe saved Anthropic API key is deleted from this machine. Anthropic models stop answering until you paste a key again.'
+      : 'Disconnect Codex?\n\n`codex logout` removes the Codex CLI sign-in from this machine.';
+    if (!confirm(ask)) return;
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = 'working…';
+    try {
+      if (claude) await api('/api/providers/anthropic', { method: 'POST', body: JSON.stringify({ key: '' }) });
+      else await api('/api/providers/logout', { method: 'POST', body: JSON.stringify({ provider: 'codex' }) });
+      toast(`${claude ? 'Claude' : 'Codex'} disconnected.`);
+      await refreshProviders();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
+      await refreshState();
+      renderRuntime();
+    }
+    return;
+  }
   // The Ollama row's Update button is the same action as every other tool's.
   const toolAction = kind === 'ollama-update' ? 'tool-install' : kind;
   if (toolAction === 'tool-install' || toolAction === 'tool-launch' || toolAction === 'tool-stop') {
@@ -2454,7 +2668,7 @@ function setView(view) {
   $('view-connectors').hidden = view !== 'connectors';
   $('view-skills').hidden = view !== 'skills';
   if (view === 'profiles') { renderProfiles(); if (!libraryData.catalog) void loadLibrary(); else renderLibrary(); }
-  if (view === 'dashboard') refreshRuntime();
+  if (view === 'dashboard') { refreshRuntime(); if (!providers) refreshProviders(); }
   if (view === 'skills') renderSkills();
   if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
   if (view === 'connectors') refreshConnectors();

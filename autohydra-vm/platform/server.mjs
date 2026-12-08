@@ -37,6 +37,7 @@ import {
   resetCompatibleDetection,
   listModels,
   providerStatus,
+  disconnectProvider,
 } from './providers.mjs';
 import { runAgent, Cancelled, SKILLS, hasSkill, normalizeSkills, skillForTool } from './operator.mjs';
 import { runCodex } from './codex.mjs';
@@ -2122,6 +2123,20 @@ async function handle(req, res) {
     } catch (error) {
       return sendJson(res, 200, { ok: true, compatible: { hasKey: !!compatibleKey(store).key } });
     }
+  }
+
+  // Forgetting a sign-in: codex runs its own `logout`, Claude's key is cleared
+  // by saving an empty one through the route above.
+  if (req.method === 'POST' && pathname === '/api/providers/logout') {
+    const body = await readJson(req);
+    try {
+      const result = await disconnectProvider(body.provider);
+      statusCache = { at: 0, value: null };
+      sendJson(res, 200, { ok: true, provider: 'codex', ...result });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
   }
 
   if (req.method === 'POST' && pathname === '/api/providers/anthropic') {
