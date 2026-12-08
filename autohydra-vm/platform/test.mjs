@@ -1887,6 +1887,7 @@ test('connectors: API stores a connection and its tool runs in a task', async (t
 test('connectors: BoardHydra reads a board, its cards and its checklist progress', async (t) => {
   const boardId = '0123456789abcdef01234567';
   const calls = [];
+  const writes = [];
   const hydraServer = await listen(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     calls.push({ path: url.pathname, authorization: req.headers.authorization });
@@ -1922,37 +1923,112 @@ test('connectors: BoardHydra reads a board, its cards and its checklist progress
       res.end('# AutoHydra\n\nTo Do, then Done.');
       return;
     }
+    if (req.method === 'POST' && url.pathname === `/api/v1/boards/${boardId}/cards`) {
+      const json = JSON.parse(await body(req));
+      writes.push({ method: 'POST', path: url.pathname, body: json });
+      res.writeHead(201);
+      res.end(JSON.stringify({
+        id: 'card3', idBoard: boardId, idList: json.idList, name: json.name, desc: json.desc || '', due: json.due || '',
+        dueComplete: false, idLabels: json.idLabels || [], idMembers: [], checklists: [], pinned: false, dateLastActivity: '2026-12-04T10:00:00Z',
+      }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === `/api/v1/boards/${boardId}/lists`) {
+      const json = JSON.parse(await body(req));
+      writes.push({ method: 'POST', path: url.pathname, body: json });
+      res.writeHead(201);
+      res.end(JSON.stringify({ id: 'list3', idBoard: boardId, name: json.name, pos: 3 }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === `/api/v1/boards/${boardId}/labels`) {
+      const json = JSON.parse(await body(req));
+      writes.push({ method: 'POST', path: url.pathname, body: json });
+      res.writeHead(201);
+      res.end(JSON.stringify({ id: 'lab2', idBoard: boardId, name: json.name, color: json.color || '' }));
+      return;
+    }
+    if (req.method === 'PATCH' && url.pathname.startsWith('/api/v1/cards/')) {
+      const json = JSON.parse(await body(req));
+      const cardId = url.pathname.split('/').pop();
+      writes.push({ method: 'PATCH', path: url.pathname, body: json });
+      res.end(JSON.stringify({
+        id: cardId, idBoard: boardId, idList: json.idList || 'list1', name: json.name || 'Write the release notes',
+        desc: json.desc || '', due: json.due || '', dueComplete: json.dueComplete === true,
+        idLabels: json.idLabels || [], idMembers: [], checklists: [], pinned: Boolean(json.pinned), closed: Boolean(json.closed),
+        dateLastActivity: '2026-12-04T11:00:00Z',
+      }));
+      return;
+    }
+    if (req.method === 'POST' && /^\/api\/v1\/cards\/[^/]+\/notes$/.test(url.pathname)) {
+      const json = JSON.parse(await body(req));
+      writes.push({ method: 'POST', path: url.pathname, body: json });
+      res.writeHead(201);
+      res.end(JSON.stringify({ id: 'note1', idCard: url.pathname.split('/')[4], body: json.body, date: '2026-12-04T12:00:00Z' }));
+      return;
+    }
+    if (req.method === 'GET' && /^\/api\/v1\/cards\/[^/]+$/.test(url.pathname)) {
+      const cardId = url.pathname.split('/').pop();
+      res.end(JSON.stringify({
+        id: cardId, idBoard: boardId, idList: 'list1', name: cardId === 'card1' ? 'Fix login' : 'Write the release notes',
+        desc: '', due: '', dueComplete: false, idLabels: [], idMembers: [], checklists: [], pinned: false, dateLastActivity: '2026-12-04T09:00:00Z',
+      }));
+      return;
+    }
+    if (url.pathname === '/api/v1/cards/card1/attachments') {
+      if (req.method === 'POST') {
+        await body(req);
+        writes.push({ method: 'POST', path: url.pathname, body: { multipart: true } });
+        res.writeHead(201);
+        res.end(JSON.stringify({ attachment: { id: 'att1', name: 'shot.png', size: 12 } }));
+        return;
+      }
+      res.end(JSON.stringify([{ id: 'att1', name: 'shot.png', size: 12, type: 'image/png' }]));
+      return;
+    }
     res.writeHead(404);
     res.end('{}');
   });
 
+  let phase = 'read';
   const modelServer = await listen(async (req, res) => {
     if (req.method !== 'POST') {
       res.end(JSON.stringify({ data: [] }));
       return;
     }
     const json = JSON.parse(await body(req));
-    const hasToolResult = (json.messages || []).some((message) => message.role === 'tool');
-    if (!hasToolResult) {
-      res.end(JSON.stringify({
-        choices: [{
-          message: {
-            role: 'assistant',
-            content: '',
-            tool_calls: [{ id: 'call_board', type: 'function', function: { name: 'boardhydra_get_board', arguments: JSON.stringify({ board: 'AutoHydra' }) } }],
-          },
-        }],
-        usage: { prompt_tokens: 10, completion_tokens: 5 },
-      }));
-      return;
-    }
-    res.end(JSON.stringify({
-      choices: [{ message: { role: 'assistant', content: 'Fix login is still open in To Do.' } }],
+    const toolResults = (json.messages || []).filter((message) => message.role === 'tool').length;
+    const call = (name, args) => res.end(JSON.stringify({
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: `call_${toolResults}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+        },
+      }],
+      usage: { prompt_tokens: 10 + toolResults, completion_tokens: 5 },
+    }));
+    const say = (text) => res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: text } }],
       usage: { prompt_tokens: 20, completion_tokens: 6 },
     }));
+    if (phase === 'read') {
+      if (toolResults === 0) return call('boardhydra_get_board', { board: 'AutoHydra' });
+      return say('Fix login is still open in To Do.');
+    }
+    if (toolResults === 0) return call('boardhydra_create_card', { board: 'AutoHydra', list: 'To Do', name: 'Write the release notes', due: '2026-12-10' });
+    if (toolResults === 1) return call('boardhydra_update_card', { card: 'card3', list: 'Done' });
+    if (toolResults === 2) return call('boardhydra_complete_card', { card: 'card3' });
+    if (toolResults === 3) return call('boardhydra_add_note', { card: 'card3', body: 'Created from the plan.' });
+    if (toolResults === 4) return call('boardhydra_upload_attachment', { card: 'card1', path: shotFile });
+    if (toolResults === 5) return call('boardhydra_list_attachments', { card: 'card1' });
+    if (toolResults === 6) return call('boardhydra_create_list', { board: 'AutoHydra', name: 'Waiting for review' });
+    if (toolResults === 7) return call('boardhydra_create_label', { board: 'AutoHydra', name: 'docs', color: '#29f0ff' });
+    return say('Created the card, moved it to Done, marked it complete and attached the screenshot.');
   });
 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-boardhydra-'));
+  const shotFile = path.join(dataDir, 'shot.png');
+  fs.writeFileSync(shotFile, 'fake-png');
   const platformPort = await freePort();
   const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
     env: {
@@ -2030,6 +2106,62 @@ test('connectors: BoardHydra reads a board, its cards and its checklist progress
   assert.match(JSON.stringify(done.steps), /1\/2/);
   assert.ok(calls.some((call) => call.path === `/api/v1/boards/${boardId}`), 'the board name resolved to its id');
   assert.ok(calls.every((call) => call.authorization === 'Bearer bh_live_test'), JSON.stringify(calls));
+
+  // Writes ask for approval first, then create, move, complete, annotate, upload and add structure.
+  phase = 'write';
+  const writeTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'board write task',
+      goal: 'Create the release notes card and finish it.',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    }),
+  });
+  assert.equal(writeTask.status, 201, JSON.stringify(writeTask.json));
+  const writeRun = await fetchJson(`${base}/api/tasks/${writeTask.json.task.id}/run`, { method: 'POST' });
+  assert.equal(writeRun.status, 202, JSON.stringify(writeRun.json));
+
+  const waiting = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${writeRun.json.run_id}`);
+    return got.json.run?.status === 'waiting_approval' ? got.json.run : null;
+  }, 20000, 'write approval');
+  assert.equal(waiting.pendingApproval?.kind, 'connector_tool', JSON.stringify(waiting.pendingApproval));
+  assert.equal(waiting.pendingApproval?.tool, 'boardhydra_create_card');
+  assert.match(String(waiting.pendingApproval?.args || ''), /Write the release notes/);
+  assert.equal(writes.length, 0, 'nothing reaches BoardHydra before the call is approved');
+
+  const approvedAll = await fetchJson(`${base}/api/runs/${writeRun.json.run_id}/approval`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ approve: true, all: true }),
+  });
+  assert.equal(approvedAll.status, 200, JSON.stringify(approvedAll.json));
+
+  const writeDone = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${writeRun.json.run_id}`);
+    return got.json.run && !['queued', 'running', 'waiting_approval'].includes(got.json.run.status) ? got.json.run : null;
+  }, 25000, 'board write run');
+  assert.equal(writeDone.status, 'completed', JSON.stringify(writeDone));
+  assert.match(writeDone.output, /Created the card/);
+  for (const tool of ['boardhydra_create_card', 'boardhydra_update_card', 'boardhydra_complete_card', 'boardhydra_add_note', 'boardhydra_upload_attachment', 'boardhydra_list_attachments', 'boardhydra_create_list', 'boardhydra_create_label']) {
+    assert.ok(writeDone.steps.some((step) => step.type === 'tool' && step.tool === tool), `${tool} ran: ${JSON.stringify(writeDone.steps.map((step) => step.tool))}`);
+  }
+
+  const createdWrite = writes.find((entry) => entry.method === 'POST' && entry.path === `/api/v1/boards/${boardId}/cards`);
+  assert.equal(createdWrite.body.idList, 'list1', JSON.stringify(created));
+  assert.equal(createdWrite.body.name, 'Write the release notes');
+  assert.equal(createdWrite.body.due, '2026-12-10');
+  const moved = writes.find((entry) => entry.method === 'PATCH' && entry.body.idList === 'list2');
+  assert.ok(moved, `move reached BoardHydra: ${JSON.stringify(writes)}`);
+  assert.ok(writes.find((entry) => entry.method === 'PATCH' && entry.body.dueComplete === true), 'complete reached BoardHydra');
+  const noted = writes.find((entry) => entry.method === 'POST' && entry.path === '/api/v1/cards/card3/notes');
+  assert.match(noted.body.body, /plan/);
+  assert.ok(writes.find((entry) => entry.method === 'POST' && entry.path === '/api/v1/cards/card1/attachments' && entry.body.multipart), 'the upload posted multipart');
+  assert.ok(writes.find((entry) => entry.body.name === 'Waiting for review'), 'the list was created');
+  assert.ok(writes.find((entry) => entry.body.name === 'docs'), 'the label was created');
 
   const deleted = await fetchJson(`${base}/api/connections/${connectionId}`, { method: 'DELETE' });
   assert.equal(deleted.status, 200);

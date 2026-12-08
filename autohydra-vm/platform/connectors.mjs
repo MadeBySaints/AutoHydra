@@ -1,17 +1,23 @@
 /**
- * Connector layer: bring-your-own credentials and read-only tools.
+ * Connector layer: bring-your-own credentials, mostly read-only tools.
  *
  * Every connector stores non-secret configuration on the connection record and
  * secrets in the encrypted vault. Tools are offered to the local/Claude agent
  * loops for the duration of a run; each tool is a thin wrapper over a public
  * HTTP API, an ICS/RSS feed, Postgres, or an MCP server.
  *
+ * Built-in tools are read-only by default. A driver may mark an individual tool
+ * `requiresApproval: true` (BoardHydra's writes do), and the executor then asks
+ * the user before that call runs, exactly as it does for an MCP tool.
+ *
  * OAuth connectors (Gmail, Google Drive, OneDrive) use the user's own OAuth
  * client and a loopback callback on 127.0.0.1/localhost:53682. No shared
  * client secret ships with AutoHydra.
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import { McpClient } from './mcp-client.mjs';
 
 const FETCH_TIMEOUT = 25000;
@@ -405,10 +411,50 @@ function boardhydraUrl(ctx, pathname, query = {}) {
   return url.toString();
 }
 
-function boardhydraJson(ctx, pathname, query = {}) {
+function boardhydraJson(ctx, pathname, query = {}, options = {}) {
   return requestJson(boardhydraUrl(ctx, pathname, query), {
-    headers: { accept: 'application/json', authorization: `Bearer ${ctx.secret.apiKey}` },
+    ...options,
+    headers: {
+      accept: 'application/json',
+      authorization: `Bearer ${ctx.secret.apiKey}`,
+      ...(options.body ? { 'content-type': 'application/json' } : {}),
+      ...(options.headers || {}),
+    },
   }, 'BoardHydra');
+}
+
+async function boardhydraSnapshot(ctx, boardId) {
+  const data = await boardhydraJson(ctx, `/boards/${encodeURIComponent(boardId)}`);
+  const lists = Array.isArray(data.lists) ? data.lists : [];
+  const labels = Array.isArray(data.labels) ? data.labels : [];
+  const members = Array.isArray(data.members) ? data.members : [];
+  const cards = Array.isArray(data.cards) ? data.cards : [];
+  return { data, lists, labels, members, cards, maps: { lists: boardhydraIndex(lists), labels: boardhydraIndex(labels), members: boardhydraIndex(members) } };
+}
+
+// A list may be named or given by id; the id wins when given, the name is matched exactly then loosely.
+function boardhydraListId(lists, value) {
+  const wanted = String(value || '').trim();
+  if (!wanted) throw new Error('Name the list to put the card in.');
+  if (lists.some((list) => list.id === wanted)) return wanted;
+  const lower = wanted.toLowerCase();
+  const match = lists.find((list) => String(list.name || '').toLowerCase() === lower)
+    || lists.find((list) => String(list.name || '').toLowerCase().includes(lower));
+  if (!match) throw new Error(`No list named "${wanted}". Lists: ${lists.map((list) => list.name).join(', ') || 'none'}.`);
+  return match.id;
+}
+
+// Labels and members are matched by id or name; unknown values are refused rather than guessed.
+function boardhydraIds(items, values, what) {
+  const wanted = (Array.isArray(values) ? values : []).map((value) => String(value || '').trim()).filter(Boolean);
+  if (!wanted.length) return [];
+  const lower = wanted.map((value) => value.toLowerCase());
+  const ids = items.filter((item) => lower.includes(String(item.id || '').toLowerCase()) || lower.includes(String(item.name || item.email || '').toLowerCase())).map((item) => item.id);
+  if (ids.length !== wanted.length) {
+    const known = items.map((item) => item.name || item.email).filter(Boolean);
+    throw new Error(`Unknown ${what} on this board: ${wanted.join(', ')}. Known: ${known.join(', ') || 'none'}.`);
+  }
+  return ids;
 }
 
 async function boardhydraText(ctx, pathname, query = {}) {
@@ -1119,7 +1165,7 @@ const DRIVERS = {
     type: 'boardhydra',
     name: 'BoardHydra',
     group: 'Work',
-    description: 'Read boards, lists, cards, checklists and notes, the board guide and what changed since a time. Read-only.',
+    description: 'Read boards, lists, cards, checklists and notes — and create, move, complete and annotate cards, which asks for approval first.',
     fields: [
       { key: 'apiKey', label: 'API key', secret: true, required: true, placeholder: 'bh_live_…', help: 'BoardHydra → Account → Developer → New key. boards:read is enough: this connector never writes.' },
       { key: 'baseUrl', label: 'Base URL (optional)', placeholder: 'https://boardhydra.com', help: 'Change only for a self-hosted server, e.g. http://127.0.0.1:8080.' },
@@ -1334,6 +1380,254 @@ const DRIVERS = {
                 updated: card.dateLastActivity || '',
               })),
               notes: (Array.isArray(data.notes) ? data.notes : []).slice(0, 50).map((note) => ({ at: note.date || '', card: note.idCard || '', text: trimText(String(note.body || ''), 400) })),
+            };
+          },
+        },
+        {
+          name: 'boardhydra_create_card',
+          description: 'Create a card in a list, with an optional description, due date, labels and checklists. Writes to the board, so it needs approval.',
+          requiresApproval: true,
+          parameters: {
+            type: 'object',
+            properties: {
+              board: { type: 'string', description: 'Board id or board name.' },
+              list: { type: 'string', description: 'List name or id to put it in.' },
+              name: { type: 'string', description: 'Card title.' },
+              desc: { type: 'string' },
+              due: { type: 'string', description: 'Due date as YYYY-MM-DD.' },
+              labels: { type: 'array', items: { type: 'string' }, description: 'Label names or ids.' },
+              checklists: { type: 'array', description: 'Short form: [{name, items: ["First", {name: "Second", done: true}]}]' },
+            },
+            required: ['board', 'list', 'name'],
+          },
+          async run(args) {
+            const boardId = await boardhydraBoard(ctx, args.board);
+            const { lists, labels } = await boardhydraSnapshot(ctx, boardId);
+            const listId = boardhydraListId(lists, args.list);
+            const body = { idList: listId, name: String(args.name || '').trim() };
+            if (!body.name) throw new Error('A card needs a title.');
+            if (args.desc) body.desc = String(args.desc);
+            if (args.due) body.due = String(args.due);
+            const labelIds = boardhydraIds(labels, args.labels, 'labels');
+            if (labelIds.length) body.idLabels = labelIds;
+            if (Array.isArray(args.checklists) && args.checklists.length) body.checklists = args.checklists;
+            const card = await boardhydraJson(ctx, `/boards/${encodeURIComponent(boardId)}/cards`, {}, { method: 'POST', body: JSON.stringify(body) });
+            return {
+              created: true,
+              card: {
+                id: card.id, name: card.name || body.name, list: args.list, listId,
+                due: card.due || body.due || '', done: Boolean(card.dueComplete),
+                labels: card.idLabels || labelIds, url: '',
+              },
+            };
+          },
+        },
+        {
+          name: 'boardhydra_update_card',
+          description: 'Change a card: rename it, rewrite its description, move it to another list, set or clear its due date, mark it done, set labels or members, pin it or archive it. Writes to the board, so it needs approval.',
+          requiresApproval: true,
+          parameters: {
+            type: 'object',
+            properties: {
+              card: { type: 'string', description: 'Card id.' },
+              board: { type: 'string', description: 'Board id or name. Only needed when the card payload does not name its board.' },
+              name: { type: 'string' },
+              desc: { type: 'string' },
+              list: { type: 'string', description: 'List name or id to move the card to.' },
+              due: { type: 'string', description: 'YYYY-MM-DD, or "none" to clear it.' },
+              done: { type: 'boolean', description: 'true marks the card complete, false reopens it.' },
+              labels: { type: 'array', items: { type: 'string' }, description: 'Label names or ids; replaces the card\'s labels.' },
+              members: { type: 'array', items: { type: 'string' }, description: 'Member names or emails; replaces the card\'s members.' },
+              pinned: { type: 'boolean' },
+              closed: { type: 'boolean', description: 'true archives the card, false restores it.' },
+              checklists: { type: 'array', description: 'Short form: [{name, items: [...]}]; replaces the card\'s checklists.' },
+            },
+            required: ['card'],
+          },
+          async run(args) {
+            const id = String(args.card || '').trim();
+            if (!id) throw new Error('Name the card id.');
+            const before = await boardhydraJson(ctx, `/cards/${encodeURIComponent(id)}`);
+            const boardId = args.board ? await boardhydraBoard(ctx, args.board) : before.idBoard;
+            if (!boardId) throw new Error('That card did not name its board; pass board as a name or id.');
+            const snapshot = await boardhydraSnapshot(ctx, boardId);
+            const body = {};
+            if (args.name !== undefined) body.name = String(args.name);
+            if (args.desc !== undefined) body.desc = String(args.desc);
+            if (args.due !== undefined) body.due = /^(none|)$/i.test(String(args.due)) ? null : String(args.due);
+            if (args.done !== undefined) body.dueComplete = Boolean(args.done);
+            if (args.pinned !== undefined) body.pinned = Boolean(args.pinned);
+            if (args.closed !== undefined) body.closed = Boolean(args.closed);
+            if (args.list !== undefined) body.idList = boardhydraListId(snapshot.lists, args.list);
+            if (args.labels !== undefined) body.idLabels = boardhydraIds(snapshot.labels, args.labels, 'labels');
+            if (args.members !== undefined) body.idMembers = boardhydraIds(snapshot.members, args.members, 'members');
+            if (args.checklists !== undefined) body.checklists = args.checklists;
+            if (!Object.keys(body).length) {
+              throw new Error('Nothing to change: pass name, desc, list, due, done, labels, members, pinned, closed or checklists.');
+            }
+            const card = await boardhydraJson(ctx, `/cards/${encodeURIComponent(id)}`, {}, { method: 'PATCH', body: JSON.stringify(body) });
+            return {
+              updated: Object.keys(body),
+              card: {
+                id: card.id || id,
+                name: card.name || before.name || '',
+                list: snapshot.maps.lists.get(card.idList)?.name || '',
+                listId: card.idList || before.idList || '',
+                due: card.due || '',
+                done: Boolean(card.dueComplete),
+                pinned: Boolean(card.pinned),
+                closed: Boolean(card.closed),
+              },
+            };
+          },
+        },
+        {
+          name: 'boardhydra_complete_card',
+          description: 'Mark a card complete, or reopen it. Writes to the board, so it needs approval.',
+          requiresApproval: true,
+          parameters: {
+            type: 'object',
+            properties: {
+              card: { type: 'string', description: 'Card id.' },
+              done: { type: 'boolean', description: 'Default true; false reopens the card.' },
+            },
+            required: ['card'],
+          },
+          async run(args) {
+            const id = String(args.card || '').trim();
+            if (!id) throw new Error('Name the card id.');
+            const done = args.done === undefined ? true : Boolean(args.done);
+            const card = await boardhydraJson(ctx, `/cards/${encodeURIComponent(id)}`, {}, { method: 'PATCH', body: JSON.stringify({ dueComplete: done }) });
+            return { card: id, done: Boolean(card.dueComplete ?? done), name: card.name || '' };
+          },
+        },
+        {
+          name: 'boardhydra_add_note',
+          description: 'Add a note to a card. Writes to the board, so it needs approval.',
+          requiresApproval: true,
+          parameters: {
+            type: 'object',
+            properties: {
+              card: { type: 'string', description: 'Card id.' },
+              body: { type: 'string', description: 'Note text, up to 10,000 characters.' },
+            },
+            required: ['card', 'body'],
+          },
+          async run(args) {
+            const id = String(args.card || '').trim();
+            const text = String(args.body || '').trim();
+            if (!id) throw new Error('Name the card id.');
+            if (!text) throw new Error('A note needs text.');
+            if (text.length > 10000) throw new Error('A BoardHydra note is capped at 10,000 characters; shorten it.');
+            const note = await boardhydraJson(ctx, `/cards/${encodeURIComponent(id)}/notes`, {}, { method: 'POST', body: JSON.stringify({ body: text }) });
+            return { card: id, note: note.note || note };
+          },
+        },
+        {
+          name: 'boardhydra_create_list',
+          description: 'Add a list to a board. Writes to the board, so it needs approval.',
+          requiresApproval: true,
+          parameters: {
+            type: 'object',
+            properties: {
+              board: { type: 'string', description: 'Board id or board name.' },
+              name: { type: 'string' },
+            },
+            required: ['board', 'name'],
+          },
+          async run(args) {
+            const boardId = await boardhydraBoard(ctx, args.board);
+            const name = String(args.name || '').trim();
+            if (!name) throw new Error('A list needs a name.');
+            const list = await boardhydraJson(ctx, `/boards/${encodeURIComponent(boardId)}/lists`, {}, { method: 'POST', body: JSON.stringify({ name }) });
+            return { board: boardId, list: { id: list.id || '', name: list.name || name, pos: Number(list.pos) || null } };
+          },
+        },
+        {
+          name: 'boardhydra_create_label',
+          description: 'Add a label to a board. Writes to the board, so it needs approval.',
+          requiresApproval: true,
+          parameters: {
+            type: 'object',
+            properties: {
+              board: { type: 'string', description: 'Board id or board name.' },
+              name: { type: 'string' },
+              color: { type: 'string', description: 'Hex colour such as #29f0ff, or one of the board\'s palette names.' },
+            },
+            required: ['board', 'name'],
+          },
+          async run(args) {
+            const boardId = await boardhydraBoard(ctx, args.board);
+            const name = String(args.name || '').trim();
+            if (!name) throw new Error('A label needs a name.');
+            const body = { name };
+            if (args.color) body.color = String(args.color);
+            const label = await boardhydraJson(ctx, `/boards/${encodeURIComponent(boardId)}/labels`, {}, { method: 'POST', body: JSON.stringify(body) });
+            return { board: boardId, label: { id: label.id || '', name: label.name || name, color: label.color || '' } };
+          },
+        },
+        {
+          name: 'boardhydra_upload_attachment',
+          description: 'Upload a file or screenshot from the run\'s machine onto a card. Writes to the board, so it needs approval.',
+          requiresApproval: true,
+          parameters: {
+            type: 'object',
+            properties: {
+              card: { type: 'string', description: 'Card id.' },
+              path: { type: 'string', description: 'Absolute path to a readable file, up to 20 MB.' },
+            },
+            required: ['card', 'path'],
+          },
+          async run(args) {
+            const id = String(args.card || '').trim();
+            const file = String(args.path || '').trim();
+            if (!id) throw new Error('Name the card id.');
+            if (!file) throw new Error('Name the file to upload.');
+            const resolved = path.resolve(file);
+            let stat;
+            try {
+              stat = fs.statSync(resolved);
+            } catch {
+              throw new Error(`No file at ${resolved}.`);
+            }
+            if (!stat.isFile()) throw new Error(`${resolved} is not a file.`);
+            if (stat.size > 20 * 1024 * 1024) throw new Error('BoardHydra uploads are capped here at 20 MB; shrink the file first.');
+            const form = new FormData();
+            form.append('file', new Blob([fs.readFileSync(resolved)]), path.basename(resolved));
+            const res = await request(boardhydraUrl(ctx, `/cards/${encodeURIComponent(id)}/attachments`), {
+              method: 'POST',
+              headers: { accept: 'application/json', authorization: `Bearer ${ctx.secret.apiKey}` },
+              body: form,
+            });
+            const text = await readCapped(res, 200000);
+            if (!res.ok) throw new Error(`BoardHydra failed (${res.status}). ${text.slice(0, 300)}`);
+            let payload = null;
+            try {
+              payload = JSON.parse(text);
+            } catch {
+              /* the upload can answer with the attachment alone */
+            }
+            const attachment = payload?.attachment || payload || {};
+            return { card: id, uploaded: path.basename(resolved), bytes: stat.size, attachment: { id: attachment.id || '', name: attachment.name || path.basename(resolved) } };
+          },
+        },
+        {
+          name: 'boardhydra_list_attachments',
+          description: 'List the photos and files on a card, oldest first.',
+          parameters: {
+            type: 'object',
+            properties: { card: { type: 'string', description: 'Card id.' } },
+            required: ['card'],
+          },
+          async run(args) {
+            const id = String(args.card || '').trim();
+            if (!id) throw new Error('Name the card id.');
+            const data = await boardhydraJson(ctx, `/cards/${encodeURIComponent(id)}/attachments`);
+            const items = Array.isArray(data) ? data : Array.isArray(data.attachments) ? data.attachments : [];
+            return {
+              card: id,
+              count: items.length,
+              attachments: items.map((item) => ({ id: item.id || '', name: item.name || '', bytes: Number(item.size) || 0, type: item.type || item.mime || '' })),
             };
           },
         },
@@ -2307,7 +2601,7 @@ h1{margin:0 0 10px;font-size:18px}p{margin:0;color:#b9c1d1}</style></head>
           },
         });
         handlers.set(name, {
-          requiresApproval: false,
+          requiresApproval: Boolean(tool.requiresApproval),
           connection,
           run: async (args) => tool.run(args || {}),
         });
