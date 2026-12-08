@@ -354,7 +354,7 @@ Pick the model per agent:
 | **OpenRouter** | OpenRouter key | Any model behind your own key; saved under Models → OpenRouter or set `OPENROUTER_API_KEY`. |
 | **OpenAI-compatible** | base URL + optional key | FreeLLMAPI, LM Studio, vLLM, llama.cpp, Groq — anything that speaks `/v1/chat/completions` and `/v1/models`. Set the URL and key under Models → Endpoints; with no URL saved it finds the FreeLLMAPI desktop app on 31415, then 3001, and uses that app's own unified API key automatically (other gateways use the key you paste). |
 | **Codex** | `codex login` | Runs the installed Codex CLI. Workspace-scope Codex uses Codex's own workspace-write sandbox; machine-scope Codex stays VM-only. No API key. |
-| **OpenCode** | OpenCode sign-in | Runs the installed OpenCode CLI — the desktop app bundles it, so nothing has to be on `PATH`. It operates the VM through the `autohydra_vm` tools only: a generated project config denies its own shell, edit and fetch tools in every scope. Model is optional. No API key. |
+| **OpenCode** | OpenCode sign-in | Runs the installed OpenCode CLI — the desktop app bundles it, so nothing has to be on `PATH`. It operates the VM through the `autohydra_vm` tools; a generated project config opens or denies its own shell, edit and fetch tools from the agent's skills, and the MCP file tools are confined to the run folder and its workspace. Model is optional. No API key. |
 
 Keys are never returned by the API, API calls stay on loopback, and tool output is redacted
 for saved keys before it reaches the run log.
