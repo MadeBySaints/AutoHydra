@@ -444,6 +444,38 @@ function boardhydraListId(lists, value) {
   return match.id;
 }
 
+// Uploads leave the machine, so a file that is or contains a credential is refused before
+// it is posted. Names catch the files we ship and the ones every tool writes; the content
+// patterns catch a secret pasted into a screenshot's log, a notes file or a config dump.
+const UPLOAD_BLOCKED_NAMES = /^(\.env(\..+)?|secrets\.json|connections\.enc|vault\.key\.safe|credentials(\..+)?|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key|pfx|p12|kdbx))$/i;
+const UPLOAD_BLOCKED_DIRS = /([\\/]platform[\\/]data[\\/]|[\\/]AutoHydra[\\/]data[\\/]|[\\/]\.ssh[\\/]|[\\/]\.aws[\\/]|[\\/]\.config[\\/]gh[\\/])/i;
+const UPLOAD_BLOCKED_CONTENT = [
+  { label: 'a private key block', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+  { label: 'a BoardHydra key', re: /\bbh_live_[A-Za-z0-9]{8,}/ },
+  { label: 'an OpenAI-style key', re: /\bsk-[A-Za-z0-9_-]{20,}/ },
+  { label: 'a GitHub token', re: /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/ },
+  { label: 'a Slack token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/ },
+  { label: 'an AWS access key', re: /\b(AKIA|ASIA)[0-9A-Z]{16}\b/ },
+  { label: 'a Google API key', re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
+  { label: 'a bearer token', re: /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/ },
+  { label: 'a secret assignment', re: /["']?(client_secret|api[_-]?key|access[_-]?token|password|passwd|secret)["']?\s*[:=]\s*["'][^"'\s]{12,}["']/i },
+];
+
+function assertUploadable(file, buffer) {
+  const base = path.basename(file);
+  if (UPLOAD_BLOCKED_NAMES.test(base)) {
+    throw new Error(`Refusing to upload ${base}: that is a credential file. Secrets stay on this machine; upload a redacted copy instead.`);
+  }
+  if (UPLOAD_BLOCKED_DIRS.test(file)) {
+    throw new Error(`Refusing to upload ${base}: it lives in a data or credential folder. Copy what you need into the workspace first, then upload that.`);
+  }
+  const sample = buffer.subarray(0, 1024 * 1024).toString('latin1');
+  const hit = UPLOAD_BLOCKED_CONTENT.find((rule) => rule.re.test(sample));
+  if (hit) {
+    throw new Error(`Refusing to upload ${base}: the contents contain ${hit.label}. Redact it and upload the redacted copy.`);
+  }
+}
+
 // Labels and members are matched by id or name; unknown values are refused rather than guessed.
 function boardhydraIds(items, values, what) {
   const wanted = (Array.isArray(values) ? values : []).map((value) => String(value || '').trim()).filter(Boolean);
@@ -1592,8 +1624,10 @@ const DRIVERS = {
             }
             if (!stat.isFile()) throw new Error(`${resolved} is not a file.`);
             if (stat.size > 20 * 1024 * 1024) throw new Error('BoardHydra uploads are capped here at 20 MB; shrink the file first.');
+            const buffer = fs.readFileSync(resolved);
+            assertUploadable(resolved, buffer);
             const form = new FormData();
-            form.append('file', new Blob([fs.readFileSync(resolved)]), path.basename(resolved));
+            form.append('file', new Blob([buffer]), path.basename(resolved));
             const res = await request(boardhydraUrl(ctx, `/cards/${encodeURIComponent(id)}/attachments`), {
               method: 'POST',
               headers: { accept: 'application/json', authorization: `Bearer ${ctx.secret.apiKey}` },
