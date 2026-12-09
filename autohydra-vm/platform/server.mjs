@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 
 const execFileAsync = promisify(execFile);
 import { createStore } from './store.mjs';
+import { createProfiler } from './profiler.mjs';
 import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
 import { normalizeStats, statsAfterRun, workXp, retrainSuggestion } from './agent-stats.mjs';
 import {
@@ -186,6 +187,13 @@ store.data.settings.automation = {
   stopped: Boolean((store.data.settings.automation || {}).stopped),
   stoppedAt: String((store.data.settings.automation || {}).stoppedAt || ''),
   resumedAt: String((store.data.settings.automation || {}).resumedAt || ''),
+};
+
+// The profiler samples the platform's own usage, so it is off until the owner turns
+// it on. `warnDismissed` remembers that the owner ticked "don't warn me again".
+store.data.settings.profiler = {
+  enabled: Boolean((store.data.settings.profiler || {}).enabled),
+  warnDismissed: Boolean((store.data.settings.profiler || {}).warnDismissed),
 };
 
 store.data.settings.telegram = {
@@ -1400,6 +1408,36 @@ async function runGitTool(run, cfg, argv) {
 
 /* ------------------------------- executor -------------------------------- */
 
+/** One line of run history, as text: the tool that ran and what came back. */
+function stepText(step) {
+  const label = step.tool ? `${step.type || 'step'}:${step.tool}` : (step.type || 'step');
+  const raw = step.text ?? step.result ?? '';
+  const body = typeof raw === 'string' ? raw : JSON.stringify(raw);
+  const text = trim(body, 160);
+  return text ? `${label} — ${text}` : label;
+}
+
+/**
+ * A plain line diff for the `diff_file` tool: the shared head and tail are skipped,
+ * then the lines that left and the lines that arrived are listed. It answers the
+ * question an agent actually asks — what changed between these two files.
+ */
+function lineDiff(before, after) {
+  const left = String(before ?? '').split(/\r?\n/);
+  const right = String(after ?? '').split(/\r?\n/);
+  let head = 0;
+  while (head < left.length && head < right.length && left[head] === right[head]) head += 1;
+  let tail = 0;
+  while (tail < left.length - head && tail < right.length - head
+    && left[left.length - 1 - tail] === right[right.length - 1 - tail]) tail += 1;
+  const gone = left.slice(head, left.length - tail);
+  const came = right.slice(head, right.length - tail);
+  const lines = [`@@ line ${head + 1}`];
+  for (const line of gone) lines.push(`- ${line}`);
+  for (const line of came) lines.push(`+ ${line}`);
+  return { added: came.length, removed: gone.length, text: lines.join('\n'), same: head + tail };
+}
+
 function makeExecutor(run, runDir, cfg, handlers = new Map()) {
   return async (name, args = {}) => {
     checkLeash(run);
@@ -1727,6 +1765,130 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           }
         }
 
+        case 'read_run': {
+          const wanted = String(args.run_id || '').trim();
+          const limit = Math.max(1, Math.min(20, Number(args.limit) || 1));
+          const pool = wanted
+            ? store.data.runs.filter((past) => past.id === wanted)
+            : store.data.runs.filter((past) => past.agentId && past.agentId === cfg.agentId);
+          if (!pool.length) {
+            return { ok: false, error: wanted ? `There is no run ${wanted}.` : 'This agent has no earlier runs yet.' };
+          }
+          const picked = pool.slice(0, wanted ? 1 : limit);
+          return {
+            ok: true,
+            runs: picked.map((past) => ({
+              id: past.id,
+              task: past.taskName || '',
+              status: past.status || '',
+              startedAt: past.startedAt || '',
+              endedAt: past.endedAt || '',
+              goal: trim(String(past.goal || ''), 800),
+              steps: (past.steps || []).slice(0, 60).map(stepText),
+              error: past.error ? trim(String(past.error), 600) : '',
+              output: past.output ? trim(String(past.output), 1000) : '',
+            })),
+          };
+        }
+
+        case 'read_tasks': {
+          const limit = Math.max(1, Math.min(50, Number(args.limit) || 20));
+          const wanted = String(args.agent || '').trim().toLowerCase();
+          const here = cfg.workspace?.id || '';
+          const tasks = store.data.tasks
+            .filter((task) => !here || !task.agentId || agentById(task.agentId)?.workspaceId === here)
+            .filter((task) => !wanted || String(agentById(task.agentId)?.name || '').toLowerCase().includes(wanted))
+            .slice(0, limit)
+            .map((task) => ({
+              id: task.id,
+              name: task.name,
+              agent: agentById(task.agentId)?.name || 'legacy VM',
+              goal: trim(String(task.goal || ''), 400),
+              everyMinutes: Number(task.everyMinutes) || 0,
+              enabled: Boolean(task.enabled),
+              maxSteps: Number(task.maxSteps) || 0,
+              lastRunAt: task.lastRunAt || '',
+              next: task.nextTaskId || '',
+            }));
+          return { ok: true, count: tasks.length, tasks };
+        }
+
+        case 'write_plan': {
+          const steps = (Array.isArray(args.steps) ? args.steps : [args.steps])
+            .map((step) => trim(String(step || ''), 200)).filter(Boolean).slice(0, 12);
+          if (!steps.length) return { ok: false, error: '`steps` must hold at least one step.' };
+          run.plan = steps.map((text) => ({ text, at: now() }));
+          run.steps.push({
+            type: 'note',
+            text: 'Plan: ' + steps.map((text, index) => `${index + 1}) ${text}`).join(' '),
+            at: now(),
+          });
+          store.save();
+          return { ok: true, steps: steps.length };
+        }
+
+        case 'note': {
+          const text = String(args.text || '').trim();
+          if (!text) return { ok: false, error: '`text` is required.' };
+          if (!cfg.workspace) return { ok: false, error: 'This agent has no workspace, so there is no notepad.' };
+          const target = String(args.path || '/workspace/notes.md').trim();
+          if (!isVirtualPath(target)) return { ok: false, error: 'Notes stay in the workspace: use /workspace/notes.md.' };
+          let old = '';
+          try {
+            old = String((await WS.readTextFile(cfg.workspace, target)).content || '');
+          } catch {
+            old = '';
+          }
+          const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
+          const line = `- ${stamp} · ${trim(text, 500)}`;
+          const next = (old.trimEnd() ? old.trimEnd() + '\n' : '') + line + '\n';
+          const written = await WS.writeTextFile(cfg.workspace, target, next.slice(-20000));
+          return { ok: true, path: written.path, line };
+        }
+
+        case 'budget': {
+          const agent = cfg.agentId ? agentById(cfg.agentId) : null;
+          const spentToday = agentTokensToday(cfg.agentId);
+          const cap = Number(agent?.dailyTokens) || 0;
+          return {
+            ok: true,
+            runTokens: Number(run.usage && run.usage.total_tokens) || 0,
+            spentToday,
+            dailyTokens: cap,
+            remainingToday: cap ? Math.max(0, cap - spentToday) : null,
+            toolSteps: (run.steps || []).filter((step) => step.type === 'tool').length,
+            maxSteps: Number(cfg.maxSteps) || 0,
+          };
+        }
+
+        case 'diff_file': {
+          const target = String(args.path || '').trim();
+          const reference = String(args.reference || '').trim();
+          if (!target || !reference) return { ok: false, error: '`path` and `reference` are both required.' };
+          if (!cfg.workspace) return { ok: false, error: 'This agent has no workspace.' };
+          if (!isVirtualPath(target) || !isVirtualPath(reference)) {
+            return { ok: false, error: 'Both files must be workspace paths.' };
+          }
+          let current;
+          let before;
+          try {
+            current = await WS.readTextFile(cfg.workspace, target);
+            before = await WS.readTextFile(cfg.workspace, reference);
+          } catch (error) {
+            return { ok: false, error: error.message };
+          }
+          const diff = lineDiff(before.content, current.content);
+          return {
+            ok: true,
+            path: target,
+            reference,
+            added: diff.added,
+            removed: diff.removed,
+            sameLines: diff.same,
+            diff: diff.text.slice(0, 8000),
+          };
+        }
+
         case 'sql': {
           const query = String(args.query || '').trim();
           if (!query) return { ok: false, error: '`query` is required.' };
@@ -1771,6 +1933,38 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
 
 const activeRuns = new Map(); // runId -> { run, kill }
 const queue = [];
+
+/* -------------------------------- profiler -------------------------------- */
+
+/**
+ * What the profiler samples from the platform: how many runs are in flight, how
+ * many wait, and how many tool steps finished in the last minute. It walks the
+ * runs' step lists and nothing else, so one sample stays cheap.
+ */
+function profilerCounts() {
+  let running = 0;
+  for (const entry of activeRuns.values()) {
+    if (entry.run && entry.run.status === 'running') running += 1;
+  }
+  const since = Date.now() - 60000;
+  let stepsPerMinute = 0;
+  for (const past of store.data.runs) {
+    for (const step of past.steps || []) {
+      if (step.type !== 'tool') continue;
+      const at = Date.parse(step.at || '');
+      if (Number.isFinite(at) && at >= since) stepsPerMinute += 1;
+    }
+  }
+  return { running, queued: queue.length, stepsPerMinute };
+}
+
+let profiler = null;
+
+/** The one profiler, made on first use so a boot with it off costs nothing. */
+function profilerHandle() {
+  if (!profiler) profiler = createProfiler({ counts: profilerCounts });
+  return profiler;
+}
 
 function summarize(run) {
   return {
@@ -3448,6 +3642,29 @@ async function handle(req, res) {
     return;
   }
 
+  // The profiler: one switch and one memory of the warning. With `enabled: false`
+  // the sampler stops and keeps its points; nothing runs until it is turned on.
+  if (pathname === '/api/profiler' && (req.method === 'GET' || req.method === 'POST')) {
+    if (req.method === 'POST') {
+      const body = await readJson(req);
+      if (body.warnDismissed !== undefined) {
+        store.data.settings.profiler.warnDismissed = Boolean(body.warnDismissed);
+      }
+      if (body.enabled !== undefined) {
+        const on = Boolean(body.enabled);
+        store.data.settings.profiler.enabled = on;
+        profilerHandle().set(on);
+        log(`profiler ${on ? 'on' : 'off'}`);
+      }
+      store.save();
+    }
+    return sendJson(res, 200, {
+      ok: true,
+      profiler: profilerHandle().state(),
+      settings: store.data.settings.profiler,
+    });
+  }
+
   if (pathname === '/api/automation' && req.method === 'POST') {
     const body = await readJson(req);
     if (body.enabled === undefined) {
@@ -3660,6 +3877,10 @@ http
     log(`workspaces ${DEFAULT_WORKSPACES}`);
     docker.autoStart();
     telegram.autoStart();
+    if (store.data.settings.profiler.enabled) {
+      profilerHandle().start();
+      log('profiler resumed (it was on when the platform stopped)');
+    }
     const sweep = setInterval(() => {
       if (!storeRecovery) pruneRunFiles();
     }, RUN_SWEEP_INTERVAL_MS);

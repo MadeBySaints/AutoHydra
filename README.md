@@ -90,8 +90,9 @@ the start whenever you want.
 Every job has a tab of its own, so no page turns into a long scroll.
 
 - **Dashboard** is setup only: the **Automation** card (scheduled runs on or off, emergency stop,
-  reset stop) and the **Runtime** card (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude, OpenCode,
-  with *Set up*, *Update*, *Launch* and *Restart VM* where they apply).
+  reset stop), the **Runtime** card (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude, OpenCode,
+  with *Set up*, *Update*, *Launch* and *Restart VM* where they apply) and the **Profiler** card.
+  The Runtime and Profiler cards fold from the **▾** in their header, and the fold is remembered.
 - **Tasks**: the *New task* form on the left, one card per task on the right. A card holds the name,
   the goal, the agent and model, the tool-step budget, the cadence, when it ran last, and **Run**,
   **Edit** and **Delete**. Cards flow into a grid, so a long list stays short on the page.
@@ -105,7 +106,7 @@ Every job has a tab of its own, so no page turns into a long scroll.
 - **Profiles**, **Skills**, **Models**, **Options**, **Connectors**: the profile catalog, the tool
   stations and their environments, the routes and keys, the defaults, and the outside apps.
 
-![The Dashboard: Automation and Runtime only](docs/screenshots/dashboard.png)
+![The Dashboard: Automation, the Runtime card and the folded Profiler card](docs/screenshots/dashboard.png)
 
 ![The Tasks tab: the form on the left, one card per task](docs/screenshots/tasks.png)
 
@@ -114,6 +115,8 @@ Every job has a tab of its own, so no page turns into a long scroll.
 ![The Machine tab: the live Linux desktop](docs/screenshots/machine.png)
 
 ![The Workspaces tab: one card per workspace](docs/screenshots/workspaces.png)
+
+![The Skills tab: one card per station, dimmed when off, with the environments on each foot](docs/screenshots/skills.png)
 
 ### Create an agent
 
@@ -160,12 +163,22 @@ power for its runs, and you switch each one on or off per agent:
 | **Database** | One read-only statement at a time against the Postgres URL saved in Skills |
 | **Ask the user** | Pause a run to ask one question with a few concrete options |
 | **Memory** | Keep durable notes it reads at the start of every run |
+| **Runs** | Read its own earlier runs — goal, status, steps, error — and audit itself. Read-only |
+| **Task cards** | Read the task cards in its workspace, with cadence and last run. Read-only |
+| **Plan** | Write the run's plan first, so you see the steps before the work |
+| **Notes** | Keep a workspace notepad: one dated line at a time in `notes.md` |
+| **Budget** | Read its own tokens today, the daily cap and the steps it has left |
+| **Diff** | Compare two workspace files line by line, to check an edit against a copy saved before it |
 | **Outbox** | Hand finished files to the run's OUTBOX |
 | **Connections** | The tools from the services you connected (BoardHydra can also write, with approval) |
 
+The tab is one card per station. A card dims when the station is off, and the letters on its foot
+(**M**, **W**, **V**) say whether the machine, workspace or VM environment allows it.
+
 A skill that is off is not offered to the model, and a call to one of its tools is refused mid-run,
-so switching a station off really removes the power. Agents start with every skill on; an agent with
-none can still think and answer. The **skills** button on an agent card jumps straight to it.
+so switching a station off really removes the power. A new agent starts with every skill on; an
+agent made before a station existed keeps its saved list, so switch the new stations on for it. An
+agent with none can still think and answer. The **skills** button on an agent card jumps straight to it.
 
 Two stations carry a setting of their own. **Vision** needs no setup: the image is read by the
 agent's own model when its name says it can see (Claude always; a compatible gateway is not
@@ -174,6 +187,18 @@ and if there is none the tool says so instead of guessing. That fallback asks Ol
 model names, cached for a minute — never the full status probe. **Database** takes one Postgres
 URL in the card underneath the stations — kept in `secrets.json`, never shown back, and only ever
 used for read-only statements.
+
+### The Profiler card
+
+The **Profiler** card on the Dashboard shows how the platform itself is doing while it runs. Each
+metric is its own card with a sparkline, the latest value and the min, average and maximum over the
+last five minutes: CPU, memory, event-loop lag, active runs, queued runs and tool steps a minute.
+Profiling is **off** until you turn it on, because sampling costs a little CPU and memory and can
+cause lag during an active run. The button warns you once about that and offers **Start profiler**
+or **Don't enable profiler right now**; tick *don't warn me again* and it starts straight away next
+time. Turn it off and sampling stops at once; the points already taken stay on the graphs.
+
+![The Profiler card: one sample card per metric](docs/screenshots/profiler.png)
 
 ### Download agent profiles
 
