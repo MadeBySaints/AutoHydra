@@ -122,7 +122,14 @@ Every job has a tab of its own, so no page turns into a long scroll.
 
 ![Twenty built-in agent profiles](docs/screenshots/profiles.png)
 
-An agent is a **name**, **instructions**, a **model** and a **scope**. The **Profiles** tab ships
+An agent is a **name**, **instructions**, a **model** and a **scope**. It also has a **reply style**:
+*normal* (full sentences), *brief* (answer first, fewer words) or *terse* (the shortest accurate
+wording). A shorter style adds a short rules block to the run's system prompt, so it saves output
+tokens without editing the agent's instructions. Every style keeps code, commands, paths, numbers
+and errors exact, and every negation stays. Chat replies are not changed. The agent card shows the
+style when it is not normal.
+
+The **Profiles** tab ships
 twenty ready-made agents — inbox organizer, video game developer, QA tester, DevOps engineer, data
 analyst, technical writer, code reviewer, release manager and more. Click one to see its details and
 *use* it to fill the New agent form; nothing is saved until you press **Save**.
