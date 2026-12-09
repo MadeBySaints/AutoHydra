@@ -65,6 +65,9 @@
   .rt-field.cur{color:#9ff0c0;border-color:#1e4533;background:#10251a}
   .rt-field.upd{color:#ffd08a;border-color:#4a3d1c;background:#2a2210}
   .rt-field.kind{color:#d3c3ff;border-color:#3f3266;background:#1c1730}
+  /* The one line the Runtime card says about running inside a virtual machine.
+     It spans the grid so it never squeezes a tile. */
+  .preflight{grid-column:1/-1;border:1px solid #6b5320;background:#1c1710;color:#f0c98a;border-radius:9px;padding:9px 11px;font-size:12px;line-height:1.55}
   .rt-path{margin-left:14px;font:11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--dim);overflow-wrap:anywhere}
   /* Every tool in Runtime is its own card, so a list of models reads as tiles
      instead of one tall column of rows. Scoped to #runtime: the Models tab keeps
@@ -2733,6 +2736,13 @@ function renderRuntime() {
     rows.push(runtimeRow('Docker', d.error ? 'warn' : 'off', d.error ? 'not ready' : (d.phase === 'installed' ? 'installed' : 'not running'),
       d.message || d.error || 'Docker Desktop is installed but not running. Launch starts it and the container.',
       `<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>${dockerUpdate}`));
+  }
+
+  // A guest with no hypervisor of its own cannot start Docker Desktop at all.
+  // The server words the line; the card only shows it, and only while Docker is
+  // not ready, so it never sits in the way of a working install.
+  if (d.guestWarning && (!d.installed || !d.daemon)) {
+    rows.push(`<div class="preflight">${esc(d.guestWarning)}</div>`);
   }
 
   // Docker's own install and update run the same winget job as the tools, and a
