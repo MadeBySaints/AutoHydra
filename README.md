@@ -1,8 +1,15 @@
 # AutoHydra
 
-A real Linux desktop in Docker that agents can see and drive — with a local dashboard to run them.
+Hand it your entire workload — research, writing, your inbox, your releases, your board — and a
+crew of agents works through it on your own computer while you watch.
 
-![The AutoHydra dashboard: Runtime, the desktop preview, workspaces and runs](docs/screenshots/dashboard.png)
+![The AutoHydra dashboard: Automation, the Runtime card and the desktop preview](docs/screenshots/dashboard.png)
+
+You write the instructions, pick a model and a scope, and give the work to an agent. It runs on a
+schedule, asks you before anything risky, and leaves a step-by-step log with screenshots and the
+finished files. Ten agents, each with its own memory, skills and level, can hold a whole job — a
+novel series, a support queue, a release train — and keep going while you do something else. A
+workspace chat lets them plan together, and a coordinator can turn that plan into task cards.
 
 AutoHydra is two things in one window:
 
@@ -136,7 +143,8 @@ Every job has a tab of its own, so no page turns into a long scroll.
   *Draft*, *Research* …). A card holds the model, scope, level and reply style, with chat, skills,
   stats, edit and delete. Agents with no category sit last, under **uncategorised**.
 - **Profiles**, **Skills**, **Models**, **Options**, **Connectors**: the profile catalog, the tool
-  stations and their environments, the routes and keys, the defaults, and the outside apps.
+  stations and their environments, one card per model route with the model browser under it, the
+  defaults, and the outside apps.
 
 ![The Dashboard: Automation, the Runtime card and the folded Profiler card](docs/screenshots/dashboard.png)
 
@@ -264,12 +272,14 @@ AutoHydra release.
 
 ### Choose a model
 
-![Model endpoints: local, Claude, OpenRouter, any OpenAI-compatible server, Codex](docs/screenshots/models.png)
+![Model endpoints: one card per route, each with its model count, key and context](docs/screenshots/models.png)
 
-Open **Models** and pick where the thinking happens:
+Open **Models**. Every route is a card that answers the same four questions: how many models it
+lists, which model is the default, whether a key is saved or you are signed in (green or red), and
+how much context it should use. The context selector saves one number per route, and a new agent on
+that route starts from it; an agent you already made keeps its own number.
 
-- **Local LLM (Ollama)** — free and private. The advisor reads your CPU, RAM and GPU, recommends a
-  model that fits, and can download it for you.
+- **Local LLM (Ollama)** — free and private. No key at all.
 - **Claude** / **OpenRouter** — paste your own key.
 - **OpenAI-compatible** — a base URL (and optional key) for FreeLLMAPI, LM Studio, vLLM or anything
   that speaks `/v1`. With no URL saved it finds the FreeLLMAPI desktop app on port 31415 by itself,
@@ -277,6 +287,28 @@ Open **Models** and pick where the thinking happens:
 - **Codex** — uses your installed Codex CLI after `codex login`.
 - **OpenCode** — uses your installed OpenCode CLI (the desktop app bundles it) after its own
   sign-in. Its model list is what `opencode models` reports; a blank model keeps the CLI's default.
+
+Under the cards is the **model browser**:
+
+- **Installed** models are cards. Each one shows its size, its context, whether it fits your GPU or
+  spills into RAM, and what it does well: code, images, step-by-step reasoning, tool calling, small
+  and fast. A model that cannot call tools says *chat only* beside those strengths, so you see what
+  it is for instead of what it is not.
+- **Browse** has two sources. **Ollama library** lists known models with their size and a download
+  button, filtered by what you type. **HuggingFace GGUF** searches that site for GGUF repositories
+  and offers each one as `hf.co/<repo>:Q4_K_M`; Ollama pulls it straight from HuggingFace into the
+  same models folder.
+- A **recommendation** at the top reads your CPU, RAM, GPU and free disk, explains why a model fits,
+  and downloads it in one press.
+
+![The model browser: installed models as cards, and a HuggingFace GGUF search](docs/screenshots/models-browser.png)
+
+**Codex** and **OpenCode** are delegates: the CLI is the agent, signed in with its own account, and
+the model and context come from its own config — so their cards say *own config* instead of a list.
+AutoHydra attaches its VM tools to the run. A delegate's own shell, edit and fetch tools follow the
+agent's skills, but they run without an approval prompt, so AutoHydra cannot ask you per action.
+File work goes through its confined tools instead, which reach only the run's folder and the
+agent's workspace.
 
 Keys are stored locally (see [Security](#security-and-privacy)) and are never sent anywhere except
 the provider you configured.
