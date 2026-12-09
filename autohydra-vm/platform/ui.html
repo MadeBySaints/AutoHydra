@@ -196,6 +196,34 @@
   .modal-card .head h3{margin:0;font-size:14px}
   .modal-card .body{padding:14px 16px}
   .modal-actions{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line);position:sticky;bottom:0;background:var(--panel)}
+  /* A folded card keeps its header and its live state, and hides only the body. */
+  /* `#runtime` sets its own display by id, so the fold has to outrank it. */
+  .card.collapsed>.body{display:none!important}
+  .card h2 .collapse{padding:0 6px;line-height:1.5;font-size:11px}
+  /* Profiler: one card per sampled series, each with its own sparkline. */
+  .prof-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-top:12px}
+  .prof-card{border:1px solid var(--line);border-radius:10px;padding:10px 11px;background:rgba(255,255,255,.02)}
+  .prof-top{display:flex;align-items:baseline;gap:8px}
+  .prof-name{font-size:12px;font-weight:600}
+  .prof-value{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+  .prof-value .unit{font-size:10px;font-weight:500;opacity:.6;margin-left:1px}
+  .prof-blurb{font-size:11px;line-height:1.45;opacity:.62;margin-top:2px}
+  .spark{display:block;width:100%;height:46px;margin:8px 0 2px}
+  .spark path{fill:none;stroke:var(--accent,#6ea8fe);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+  .spark.empty{height:46px;display:flex;align-items:center;font-size:11px;opacity:.5}
+  /* Skills as one card per station: dimmed when off, scope letters on the foot. */
+  .skill-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:10px;padding:0 16px 16px}
+  .sk-card{display:flex;flex-direction:column;gap:6px;padding:11px 12px;border:1px solid var(--line);border-radius:11px;background:rgba(255,255,255,.02)}
+  .sk-card.off{opacity:.45}
+  .sk-top{display:flex;align-items:center;gap:8px}
+  .sk-name{font-size:12.5px;font-weight:600}
+  .sk-blurb{flex:1;font-size:11.5px;line-height:1.45;opacity:.7}
+  .sk-pill{padding:2px 9px;border:1px solid var(--line);border-radius:999px;background:transparent;color:inherit;font-size:10.5px;cursor:pointer}
+  .sk-pill.on{border-color:var(--accent,#6ea8fe);color:var(--accent,#6ea8fe)}
+  .sk-pill.locked{cursor:default;opacity:.7}
+  .sk-scopes{display:flex;align-items:center;gap:4px}
+  .sk-scope{display:grid;place-items:center;width:17px;height:17px;border:1px solid var(--line);border-radius:5px;font-size:9px;opacity:.3}
+  .sk-scope.on{border-color:var(--accent,#6ea8fe);opacity:.95}
   .tour{position:fixed;inset:0;z-index:55;pointer-events:none}
   .tour-ring{position:fixed;border-radius:10px;box-shadow:0 0 0 9999px rgba(3,7,12,.74),0 0 0 2px var(--accent);transition:all .16s ease;pointer-events:none}
   .tour-card{position:fixed;width:min(370px,92vw);pointer-events:auto;background:var(--panel,#131922);border:1px solid #2b3446;border-radius:12px;padding:14px;box-shadow:0 18px 44px rgba(0,0,0,.5);transition:top .16s ease,left .16s ease}
@@ -304,8 +332,19 @@
     </section>
 
     <section class="card" id="runtime-card">
-      <h2>Runtime <span class="spacer"></span><span class="tiny muted" id="rt-note"></span></h2>
+      <h2>Runtime <span class="spacer"></span><span class="tiny muted" id="rt-note"></span><button class="ghost tiny collapse" data-collapse aria-expanded="true" title="Collapse this card">▾</button></h2>
       <div class="body" id="runtime"><div class="empty">checking docker and ollama…</div></div>
+    </section>
+
+    <section class="card" id="profiler-card">
+      <h2>Profiler <span class="spacer"></span><span class="tiny muted" id="prof-note">off · nothing sampled</span><button class="ghost tiny collapse" data-collapse aria-expanded="true" title="Collapse this card">▾</button></h2>
+      <div class="body">
+        <div class="inline" style="align-items:center;gap:8px">
+          <button id="prof-toggle">Enable profiler</button>
+          <span class="tiny muted" id="prof-hint">The profiler is off. Nothing is sampled until you turn it on.</span>
+        </div>
+        <div class="prof-grid" id="prof-grid"><div class="empty">no samples yet</div></div>
+      </div>
     </section>
   </div>
 </main>
@@ -456,7 +495,7 @@
       <div class="field"><label for="sk-agent">Agent</label><select id="sk-agent"></select></div>
       <div class="hint">Each skill is a station that hands one agent a set of tools: a terminal, files, the web, git, the desktop, memory and so on. Switch one off and its tools are not given to the model — and if it calls one anyway, the call is refused. Agents start with every skill on. The <b>Desktop VM</b> station is never switched off: an agent with nothing else can still work on the VM without touching your own files.</div>
     </div>
-    <div id="sk-list"><div class="empty">loading…</div></div>
+    <div class="skill-cards" id="sk-cards"><div class="empty">loading…</div></div>
   </section>
 
   <section class="card" style="margin-top:14px">
@@ -706,6 +745,20 @@
     <div class="modal-actions">
       <button id="dir-cancel">Cancel</button>
       <button class="primary" id="dir-use">Use this folder</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="prof-warn" hidden>
+  <div class="modal-card" style="width:min(520px,100%)">
+    <div class="head"><h3>Profiling uses system resources</h3><span class="spacer"></span><button class="ghost" id="prof-warn-close" title="Close">✕</button></div>
+    <div class="body">
+      <div class="hint" style="font-size:13px;line-height:1.5">The profiler samples the platform itself every two seconds: CPU, memory, event-loop lag, how many runs are in flight and how many tool steps finished each minute. The cost is small, but it is real, and it can cause lag during an active run — exactly when you do not want it. Leave it off unless you are looking into a slow run or high memory.</div>
+      <label class="inline" style="margin-top:12px;gap:8px;align-items:center"><input type="checkbox" id="prof-warn-skip" /> <span class="tiny">Don't warn me again</span></label>
+    </div>
+    <div class="modal-actions">
+      <button id="prof-warn-no">Don't enable profiler right now</button>
+      <button class="primary" id="prof-warn-yes">Start profiler</button>
     </div>
   </div>
 </div>
@@ -3294,6 +3347,138 @@ async function saveOptions() {
   }
 }
 
+/* ------------------------------ folded cards ------------------------------ */
+
+// A card that folds keeps its header, so its live state still reads while the body
+// is away. The choice is remembered per card id in this browser.
+const COLLAPSE_KEY = 'autohydra.collapsed';
+
+function readCollapsed() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '[]');
+    return new Set(Array.isArray(saved) ? saved : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function paintCollapse(card) {
+  const button = card.querySelector('[data-collapse]');
+  if (!button) return;
+  const folded = card.classList.contains('collapsed');
+  button.textContent = folded ? '▸' : '▾';
+  button.setAttribute('aria-expanded', folded ? 'false' : 'true');
+  button.title = folded ? 'Expand this card' : 'Collapse this card';
+}
+
+function toggleCollapse(card) {
+  const folded = card.classList.toggle('collapsed');
+  const saved = readCollapsed();
+  if (folded) saved.add(card.id);
+  else saved.delete(card.id);
+  try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...saved])); } catch { /* storage may be off */ }
+  paintCollapse(card);
+}
+
+function restoreCards() {
+  const folded = readCollapsed();
+  for (const button of document.querySelectorAll('[data-collapse]')) {
+    const card = button.closest('.card');
+    if (!card) continue;
+    if (folded.has(card.id)) card.classList.add('collapsed');
+    paintCollapse(card);
+    button.addEventListener('click', () => toggleCollapse(card));
+  }
+}
+
+/* -------------------------------- profiler -------------------------------- */
+
+let profilerData = null;
+let profilerTimer = null;
+
+// One sparkline per series. A flat line draws down the middle rather than on the
+// floor, so "steady" never looks like "zero".
+function sparkline(points) {
+  if (!Array.isArray(points) || points.length < 2) return '';
+  const values = points.map((point) => Number(point.v) || 0);
+  const max = Math.max(...values);
+  const min = Math.min(...values);
+  const span = max - min || Math.abs(max) || 1;
+  const width = 240;
+  const height = 46;
+  const step = width / (values.length - 1);
+  const path = values
+    .map((value, index) => `${index ? 'L' : 'M'}${(index * step).toFixed(1)},${(height - 3 - ((value - min) / span) * (height - 6)).toFixed(1)}`)
+    .join(' ');
+  return `<svg class="spark" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${values.length} samples"><path d="${path}" /></svg>`;
+}
+
+function profValue(value, unit = '') {
+  if (value === null || value === undefined) return '—';
+  const text = Number(value).toLocaleString('en-US', { maximumFractionDigits: 1 });
+  return `${text}${unit ? `<span class="unit">${esc(unit)}</span>` : ''}`;
+}
+
+function renderProfiler() {
+  const grid = $('prof-grid');
+  const button = $('prof-toggle');
+  if (!grid || !button) return;
+  const data = profilerData;
+  const on = Boolean(data && data.enabled);
+  const series = (data && data.series) || [];
+  button.textContent = on ? 'Stop profiler' : 'Enable profiler';
+  $('prof-note').textContent = on
+    ? `sampling · ${Math.round(((data.sampleMs || 2000) / 1000) * 10) / 10}s · ${(series[0] && series[0].points.length) || 0} points`
+    : 'off · nothing sampled';
+  $('prof-hint').textContent = on
+    ? 'Sampling the platform itself. Turn it off if a run feels slow.'
+    : 'The profiler is off. Nothing is sampled until you turn it on.';
+  grid.innerHTML = series.length
+    ? series.map((item) => `
+      <div class="prof-card">
+        <div class="prof-top"><span class="prof-name">${esc(item.label)}</span><span class="spacer"></span><span class="prof-value">${profValue(item.latest, item.unit)}</span></div>
+        ${sparkline(item.points) || '<div class="spark empty">waiting for samples…</div>'}
+        <div class="prof-blurb">${esc(item.blurb)}</div>
+        <div class="prof-blurb">${item.min === null ? 'no data yet' : `min ${item.min} · avg ${item.avg} · max ${item.max}`}</div>
+      </div>`).join('')
+    : '<div class="empty">no samples yet</div>';
+}
+
+function scheduleProfilerPoll() {
+  if (profilerTimer) clearTimeout(profilerTimer);
+  profilerTimer = null;
+  if (!profilerData || !profilerData.enabled) return;
+  profilerTimer = setTimeout(() => { void loadProfiler(); }, 2500);
+}
+
+async function loadProfiler() {
+  try {
+    const res = await api('/api/profiler');
+    profilerData = res.profiler;
+    if (state) state.profilerSettings = res.settings;
+  } catch { /* the last picture stays */ }
+  renderProfiler();
+  scheduleProfilerPoll();
+}
+
+async function setProfiler(enabled, extra = {}) {
+  try {
+    const res = await api('/api/profiler', { method: 'POST', body: JSON.stringify({ enabled, ...extra }) });
+    profilerData = res.profiler;
+    if (state) state.profilerSettings = res.settings;
+    renderProfiler();
+    scheduleProfilerPoll();
+    toast(enabled ? 'Profiler on: sampling every two seconds.' : 'Profiler off: sampling stopped.');
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function profilerWarned() {
+  const saved = (state && (state.profilerSettings || (state.settings && state.settings.profiler))) || {};
+  return Boolean(saved.warnDismissed);
+}
+
 /* --------------------------------- skills -------------------------------- */
 
 let skillsAgentId = '';
@@ -3307,7 +3492,7 @@ function skillsAgent() {
 
 function renderSkills() {
   const select = $('sk-agent');
-  const list = $('sk-list');
+  const list = $('sk-cards');
   if (!select || !list) return;
   const agents = state?.agents || [];
   const catalog = skillCatalog();
@@ -3326,21 +3511,34 @@ function renderSkills() {
   const agent = skillsAgent();
   const on = new Set(Array.isArray(agent.skills) ? agent.skills : catalog.map((skill) => skill.id));
   const isOn = (skill) => skill.locked || on.has(skill.id);
+  // One card per station. The foot shows which environments allow it: M, W and V
+  // light up when that scope has not switched the station off.
   list.innerHTML = catalog.length
-    ? catalog.map((skill) => `
-      <div class="item skill${isOn(skill) ? '' : ' off'}">
-        <div class="top">
-          <span class="name">${esc(skill.name)}</span>
+    ? catalog.map((skill) => {
+      const open = isOn(skill);
+      const tools = Array.isArray(skill.tools) ? skill.tools.length : 0;
+      const scopes = ['machine', 'workspace', 'vm'].map((scope) => {
+        const saved = scopeSkillList(scope);
+        const allowed = skill.locked || !saved || saved.includes(skill.id);
+        return `<span class="sk-scope${allowed ? ' on' : ''}" title="${esc(`${scope}${saved ? (allowed ? ': allowed' : ': off') : ': no restriction'}`)}">${esc(scope[0].toUpperCase())}</span>`;
+      }).join('');
+      return `
+      <div class="sk-card${open ? '' : ' off'}">
+        <div class="sk-top">
+          <span class="sk-name">${esc(skill.name)}</span>
           <span class="spacer"></span>
           ${skill.locked
-            ? '<span class="tiny muted">always on</span>'
-            : `<button class="ghost tiny" data-skill-toggle="${esc(skill.id)}" aria-pressed="${on.has(skill.id)}">${on.has(skill.id) ? 'on' : 'off'}</button>`}
+            ? '<span class="sk-pill locked" title="This station is never switched off">always on</span>'
+            : `<button class="sk-pill${on.has(skill.id) ? ' on' : ''}" data-skill-toggle="${esc(skill.id)}" aria-pressed="${on.has(skill.id)}">${on.has(skill.id) ? 'on' : 'off'}</button>`}
         </div>
-        <div class="meta">${esc(skill.blurb)}</div>
-      </div>`).join('')
+        <div class="sk-blurb">${esc(skill.blurb)}</div>
+        <div class="sk-scopes">${scopes}<span class="spacer"></span><span class="tiny muted">${tools} tool${tools === 1 ? '' : 's'}</span></div>
+      </div>`;
+    }).join('')
     : '<div class="empty">no skills available</div>';
   const effective = catalog.filter(isOn).length;
-  $('sk-note').textContent = `${agent.name} · ${effective} of ${catalog.length} skills on`;
+  const locked = catalog.filter((skill) => skill.locked).length;
+  $('sk-note').textContent = `${agent.name} · ${effective} of ${catalog.length} stations on${locked ? ' · Desktop VM locked' : ''}`;
 }
 
 let skillsScope = 'machine';
@@ -3703,8 +3901,8 @@ const TOUR_STEPS = [
   {
     title: '9 · Skills are the tools',
     view: 'skills',
-    target: '#sk-list',
-    body: 'Every station hands the agent a set of tools: terminal, files, the web, git, notify, schedule, vision (a model that can see), database (read-only Postgres), memory, the OUTBOX and your connections. Switch one off and its tools are not offered — a call to one is refused. <b>Desktop VM</b> is locked on, so an agent with everything else off can still work on the machine.',
+    target: '#sk-cards',
+    body: 'One card per station: terminal, files, the web, git, notify, schedule, vision (a model that can see), database (read-only Postgres), memory, runs and task cards (read-only), plan, notes, budget, diff, the OUTBOX and your connections. Switch one off and its card dims and its tools are not offered — a call to one is refused. The letters on each card foot show which environments allow it. <b>Desktop VM</b> is locked on, so an agent with everything else off can still work on the machine.',
   },
   {
     title: '10 · Environments narrow everyone',
@@ -4321,7 +4519,7 @@ $('db-clear').addEventListener('click', () => { void saveDatabase(''); });
 $('db-url').addEventListener('keydown', (event) => {
   if (event.key === 'Enter') { event.preventDefault(); $('db-save').click(); }
 });
-$('sk-list').addEventListener('click', (event) => {
+$('sk-cards').addEventListener('click', (event) => {
   const toggle = event.target.closest('[data-skill-toggle]');
   if (toggle) toggleSkill(toggle.dataset.skillToggle);
   const scopeToggle = event.target.closest('[data-scope-toggle]');
@@ -4479,6 +4677,22 @@ setInterval(() => {
   img.src = `${vmBase}/screenshot.png?width=560&t=${Date.now()}`;
 }, 4000);
 
+$('prof-toggle').addEventListener('click', () => {
+  if (profilerData && profilerData.enabled) { void setProfiler(false); return; }
+  if (!profilerWarned()) { $('prof-warn').hidden = false; return; }
+  void setProfiler(true);
+});
+$('prof-warn-close').addEventListener('click', () => { $('prof-warn').hidden = true; });
+$('prof-warn-no').addEventListener('click', () => {
+  $('prof-warn').hidden = true;
+  toast('Profiler stays off.');
+});
+$('prof-warn-yes').addEventListener('click', () => {
+  const skip = Boolean($('prof-warn-skip').checked);
+  $('prof-warn').hidden = true;
+  void setProfiler(true, skip ? { warnDismissed: true } : {});
+});
+
 $('guide-open').addEventListener('click', () => openTour(0));
 $('tour-close').addEventListener('click', () => closeTour());
 $('tour-skip').addEventListener('click', () => endTour());
@@ -4492,6 +4706,8 @@ document.addEventListener('keydown', (event) => {
   else if (event.key === 'Escape') { event.preventDefault(); closeTour(); }
 });
 
+restoreCards();
+loadProfiler();
 refreshState(); refreshProviders(); refreshOllama(); refreshFreeLLMAPI(); refreshRuntime();
 refreshConnectors();
 window.addEventListener('focus', () => { if (!$('view-connectors').hidden) refreshConnectors(); });

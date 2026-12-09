@@ -3829,3 +3829,157 @@ test(
     await assert.rejects(() => queryPostgres('postgres://u:p@127.0.0.1:1/db', { sql: '  ' }), /required/i);
   },
 );
+test('platform: the six new stations run, and the profiler samples only when it is on', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-stations-'));
+  const workspaceDir = path.join(root, 'ws');
+  fs.mkdirSync(workspaceDir, { recursive: true });
+
+  // The model replays one tool call per turn, so each station is exercised in
+  // order and the last turn finishes the run.
+  const script = [
+    { name: 'write_plan', args: { steps: ['read the task cards', 'write a note', 'diff the note'] } },
+    { name: 'read_tasks', args: { limit: 5 } },
+    { name: 'budget', args: {} },
+    { name: 'read_run', args: { limit: 1 } },
+    { name: 'note', args: { text: 'station check: the run wrote this line' } },
+    { name: 'write_file', args: { path: '/workspace/notes.copy.md', content: 'old line\nshared line\n' } },
+    { name: 'diff_file', args: { path: '/workspace/notes.md', reference: '/workspace/notes.copy.md' } },
+  ];
+  let offered = [];
+
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const json = JSON.parse((await body(req)) || '{}');
+    const turns = (json.messages || []).filter((m) => m.role === 'tool').length;
+    offered = (json.tools || []).map((tool) => tool.function && tool.function.name);
+    const next = script[turns];
+    if (!next) {
+      res.end(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: 'Every station checked.' } }],
+        usage: { prompt_tokens: 20, completion_tokens: 6 },
+      }));
+      return;
+    }
+    res.end(JSON.stringify({
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: `call_${turns}`, type: 'function', function: { name: next.name, arguments: JSON.stringify(next.args) } }],
+        },
+      }],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+    }));
+  });
+
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: path.join(root, 'data'),
+      PLATFORM_WORKSPACES_ROOT: path.join(root, 'spaces'),
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const stderr = [];
+  child.stderr.on('data', (d) => stderr.push(d.toString()));
+  t.after(async () => {
+    child.kill();
+    await new Promise((r) => { modelServer.close(r); });
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${platformPort}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+  const post = (url, payload) => fetchJson(base + url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const catalog = (await fetchJson(`${base}/api/state`)).json.skills || [];
+  const station = (id) => catalog.find((skill) => skill.id === id);
+  for (const [id, tool] of [['runs', 'read_run'], ['tasks', 'read_tasks'], ['plan', 'write_plan'], ['notes', 'note'], ['budget', 'budget'], ['diff', 'diff_file']]) {
+    assert.ok(station(id), `the ${id} station is served`);
+    assert.deepEqual(station(id).tools, [tool], `the ${id} station carries ${tool}`);
+  }
+
+  const workspace = await post('/api/workspaces', { name: 'stations', hostPath: workspaceDir });
+  assert.equal(workspace.status, 201, JSON.stringify(workspace.json));
+  const agent = await post('/api/agents', {
+    name: 'Station agent',
+    provider: 'local',
+    model: 'fake-local',
+    baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    scope: 'workspace',
+    workspaceId: workspace.json.workspace.id,
+  });
+  assert.equal(agent.status, 201, JSON.stringify(agent.json));
+  const agentId = agent.json.agent.id;
+  const granted = await fetchJson(base + '/api/agents/' + agentId, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ skills: ['files', 'runs', 'tasks', 'plan', 'notes', 'budget', 'diff'] }),
+  });
+  assert.equal(granted.status, 200, JSON.stringify(granted.json));
+
+  const task = await post('/api/tasks', { name: 'stations task', goal: 'Check every station.', agentId });
+  assert.equal(task.status, 201, JSON.stringify(task.json));
+  const started = await post(`/api/tasks/${task.json.task.id}/run`, {});
+  assert.equal(started.status, 202, JSON.stringify(started.json));
+  const done = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${started.json.run_id}`);
+    return got.json.run && ['completed', 'failed', 'cancelled', 'capped'].includes(got.json.run.status) ? got.json.run : null;
+  }, 30000, 'stations run');
+  assert.equal(done.status, 'completed', JSON.stringify(done.steps) + ' / ' + done.error);
+
+  for (const name of script.map((entry) => entry.name)) {
+    assert.ok(offered.includes(name), `${name} was offered to the model`);
+  }
+  const step = (name) => done.steps.find((entry) => entry.type === 'tool' && entry.tool === name);
+  for (const name of script.map((entry) => entry.name)) {
+    assert.ok(step(name), `${name} left a tool step`);
+    assert.equal(step(name).result.ok, true, `${name} failed: ${JSON.stringify(step(name).result)}`);
+  }
+  assert.equal(step('write_plan').result.steps, 3);
+  assert.ok(done.steps.some((entry) => entry.type === 'note' && /Plan: 1\)/.test(String(entry.text || ''))), 'the plan is on the run');
+  assert.ok(step('read_tasks').result.count >= 1, 'read_tasks sees the task cards');
+  assert.equal(typeof step('budget').result.maxSteps, 'number', 'budget reports the step budget');
+  assert.equal(step('read_run').result.runs.length, 1);
+  assert.match(step('note').result.path, /notes\.md$/);
+  assert.match(String(step('diff_file').result.diff), /station check/, 'the diff reads the note the run wrote');
+  assert.ok(step('diff_file').result.added >= 1 && step('diff_file').result.removed >= 1);
+
+  // The profiler is off until it is asked, samples while it is on, and stops dead.
+  const off = await fetchJson(`${base}/api/profiler`);
+  assert.equal(off.status, 200);
+  assert.equal(off.json.profiler.enabled, false, 'the profiler is off by default');
+  assert.equal(off.json.settings.warnDismissed, false, 'the warning is shown the first time');
+  assert.deepEqual(off.json.profiler.series.map((entry) => entry.id), ['cpu', 'memory', 'lag', 'running', 'queued', 'steps']);
+  const cpuPoints = (state) => (state.json.profiler.series.find((entry) => entry.id === 'cpu') || { points: [] }).points.length;
+  assert.equal(cpuPoints(off), 0, 'nothing is sampled while it is off');
+
+  const on = await post('/api/profiler', { enabled: true });
+  assert.equal(on.json.profiler.enabled, true, JSON.stringify(on.json));
+  await sleep(2600);
+  const sampled = await fetchJson(`${base}/api/profiler`);
+  assert.ok(cpuPoints(sampled) >= 2, 'the profiler takes points while it is on');
+  const memory = sampled.json.profiler.series.find((entry) => entry.id === 'memory');
+  assert.equal(typeof memory.latest, 'number', 'memory is sampled as a number');
+  assert.ok(memory.latest > 0);
+
+  const stopped = await post('/api/profiler', { enabled: false, warnDismissed: true });
+  assert.equal(stopped.json.profiler.enabled, false);
+  assert.equal(stopped.json.settings.warnDismissed, true, 'the warning can be turned off');
+  const frozen = cpuPoints(stopped);
+  await sleep(1200);
+  assert.equal(cpuPoints(await fetchJson(`${base}/api/profiler`)), frozen, 'no sample lands once it is off');
+  assert.equal(stderr.join('').includes('Error'), false, stderr.join(''));
+});
