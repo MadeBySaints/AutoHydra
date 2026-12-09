@@ -15,8 +15,10 @@
 import process from 'node:process';
 import readline from 'node:readline';
 
-const VERSION = '0.18.0';
+const VERSION = '0.19.0';
 const TERMINAL = ['completed', 'failed', 'cancelled', 'capped'];
+import { MAX_STEPS } from './limits.mjs';
+
 const POLL_MS = 1200;
 const DEFAULT_ORIGIN = `http://127.0.0.1:${process.env.PLATFORM_PORT || 8791}`;
 
@@ -30,7 +32,7 @@ Options
       --agent <name|id>  agent to run (default: the only agent, when there is one)
       --model <model>    override the agent's model
       --route <route>    local | anthropic | openrouter | compatible | codex
-      --steps <n>        tool-step budget (1-40)
+      --steps <n>        tool-step budget (1-${MAX_STEPS})
       --minutes <n>      Night Shift leash: stop after n minutes of running
       --tokens <n>       Night Shift leash: stop after n tokens
   -y, --yes              approve machine-scope actions without asking
