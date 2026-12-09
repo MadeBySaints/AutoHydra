@@ -12,6 +12,8 @@
  * dashboard saves each agent through POST /api/agents.
  */
 
+import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
+
 export const BACKUP_FORMAT = 'autohydra-agents';
 export const BACKUP_VERSION = 1;
 // The fields an agent cannot be rebuilt without, in the order the docs list them.
@@ -135,10 +137,10 @@ function validRow(row, index, workspaces) {
 
   const maxSteps = Number(row.maxSteps);
   if (row.maxSteps === undefined || row.maxSteps === null || row.maxSteps === '') {
-    throw fail(`${who}: \`maxSteps\` is required (1 to 40).`);
+    throw fail(`${who}: \`maxSteps\` is required (${MIN_STEPS} to ${MAX_STEPS}).`);
   }
-  if (!Number.isFinite(maxSteps) || maxSteps < 1 || maxSteps > 40) {
-    throw fail(`${who}: \`maxSteps\` must be between 1 and 40.`);
+  if (!Number.isFinite(maxSteps) || maxSteps < MIN_STEPS || maxSteps > MAX_STEPS) {
+    throw fail(`${who}: \`maxSteps\` must be between ${MIN_STEPS} and ${MAX_STEPS}.`);
   }
 
   // The field has to be there, but an agent with no instructions is a state the

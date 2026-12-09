@@ -3668,7 +3668,8 @@ test('platform: an agent backup round-trips and refuses a field left out', () =>
   assert.throws(() => refuse({ name: '' }), /name/, 'every agent needs a name');
   assert.throws(() => refuse({ effort: 'galaxy' }), /effort/, 'effort is one of four values');
   assert.throws(() => refuse({ contextTokens: 2048 }), /contextTokens/, 'context tokens stay inside the range');
-  assert.throws(() => refuse({ maxSteps: 41 }), /maxSteps/, 'tool steps stay inside the range');
+  assert.equal(refuse({ maxSteps: 120 }).agents[0].maxSteps, 120, 'a long local run keeps its step budget');
+  assert.throws(() => refuse({ maxSteps: 201 }), /maxSteps/, 'tool steps stay inside the range');
   assert.throws(() => parseAgentBackup({ format: 'starnet', agents: [row] }, { workspaces }), /not an AutoHydra agent backup/, 'another format is named, not guessed');
   assert.throws(() => parseAgentBackup({ agents: [] }, { workspaces }), /no agents/i, 'an empty backup is refused');
   assert.throws(() => parseAgentBackup('not json'), /not JSON/, 'a non-JSON paste is refused');

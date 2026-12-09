@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 
 const execFileAsync = promisify(execFile);
 import { createStore } from './store.mjs';
+import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
 import {
   PROVIDERS,
   LOCAL_BASE,
@@ -842,7 +843,7 @@ function validAgent(body, existing = {}) {
   const memory = String(body.memory ?? existing.memory ?? '').slice(0, 8000);
   const dailyTokens = clamp(body.dailyTokens ?? existing.dailyTokens ?? 0, 0, 500000000);
   const contextTokens = clamp(body.contextTokens ?? existing.contextTokens ?? 32768, 4096, 131072);
-  const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? 12, 1, 40);
+  const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? 12, MIN_STEPS, MAX_STEPS);
   const effort = validEffort(body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
 
   return { name, provider, model, baseUrl, scope, workspaceId, instructions, memory, contextTokens, maxSteps, effort, dailyTokens, skills };
@@ -2323,7 +2324,7 @@ function validTask(body, existing = {}) {
   const everyMinutes = Math.max(0, Math.min(1440, Number(body.everyMinutes ?? existing.everyMinutes ?? 0) || 0));
   const enabled = Boolean(body.enabled ?? existing.enabled ?? false);
   const name = String(body.name ?? existing.name ?? '').trim() || goal.slice(0, 60);
-  const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? (agent?.maxSteps || 12), 1, 40);
+  const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? (agent?.maxSteps || 12), MIN_STEPS, MAX_STEPS);
   const effort = validEffort(agent?.effort ?? body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
 
   // `nextTaskId` is the chain link: a finished scheduled task starts it. It must
