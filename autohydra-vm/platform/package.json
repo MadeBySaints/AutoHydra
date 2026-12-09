@@ -1,6 +1,6 @@
 {
   "name": "autohydra-platform",
-  "version": "0.25.0",
+  "version": "0.25.1",
   "private": true,
   "type": "module",
   "description": "AutoHydra control plane and connector runtime.",
