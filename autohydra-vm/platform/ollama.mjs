@@ -85,7 +85,73 @@ export function modelTraits(raw = {}) {
  * pulls one with `hf.co/<repo>:<quant>`, so the tag is part of the answer.
  * `OLLAMA_HUB_URL` points the search at another host (the tests use a fake one).
  */
-export async function hubSearch({ query = '', limit = 24 } = {}) {
+const HUB_REPO = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+// How many results get their file list read. Each one is a second request, so the
+// search stays one press, not a crawl of the whole site.
+const HUB_FILE_LOOKUPS = 12;
+// A GGUF file name ends with its quantisation: -Q4_K_M.gguf, -IQ3_XS.gguf, -F16.gguf.
+const QUANT_PATTERN = /(IQ\d+_[A-Z]+|Q\d+_K_[A-Z]+|Q\d+_K|Q\d+_\d|Q\d+|BF16|F16|F32)/i;
+
+/**
+ * The GGUF files in one HuggingFace repository, with their exact sizes. Read-only:
+ * this is what tells a user whether a download can run before it starts.
+ */
+export async function hubFiles(repo) {
+  const id = String(repo || '').trim();
+  if (!HUB_REPO.test(id)) {
+    throw Object.assign(new Error('`repo` must look like owner/name.'), { status: 400 });
+  }
+  const base = (process.env.OLLAMA_HUB_URL || 'https://huggingface.co').replace(/\/$/, '');
+  const response = await fetch(`${base}/api/models/${id}?blobs=true`, { signal: AbortSignal.timeout(10000) });
+  if (!response.ok) {
+    throw Object.assign(new Error(`HuggingFace answered ${response.status} for ${id}.`), { status: 502 });
+  }
+  const json = await response.json().catch(() => ({}));
+  const siblings = Array.isArray(json?.siblings) ? json.siblings : [];
+  const grouped = new Map();
+  for (const entry of siblings) {
+    const file = String(entry?.rfilename || '');
+    if (!/\.gguf$/i.test(file)) continue;
+    // A vision projector or a tokenizer ships beside the weights. It is not a
+    // quantisation of the model, so it must not change the size estimate.
+    if (/mmproj|vocab|tokenizer/i.test(file)) continue;
+    const sizeBytes = Number(entry.size || entry?.lfs?.size) || 0;
+    const match = file.match(QUANT_PATTERN);
+    if (!sizeBytes || !match) continue;
+    const quant = match[1].toUpperCase();
+    // A large model is split into `…-00001-of-00003.gguf` files. They are one
+    // download and their total is what has to fit in memory. A repository may also
+    // ship several variants of the same quant (MTP, low-MTP…), and beside them small
+    // draft or projector files. Group by file family and keep the LARGEST family for
+    // each quant: a fit badge must never promise more room than the model needs. The
+    // variant count says the others exist.
+    const family = file.replace(/-\d{5}-of-\d{5}\.gguf$/i, '.gguf');
+    const row = grouped.get(family) || { quant, sizeBytes: 0, parts: 0 };
+    row.sizeBytes += sizeBytes;
+    row.parts += 1;
+    grouped.set(family, row);
+  }
+  const byQuant = new Map();
+  for (const family of grouped.values()) {
+    const best = byQuant.get(family.quant);
+    if (!best) {
+      byQuant.set(family.quant, { ...family, variants: 1 });
+      continue;
+    }
+    const variants = best.variants + 1;
+    if (family.sizeBytes > best.sizeBytes) byQuant.set(family.quant, { ...family, variants });
+    else best.variants = variants;
+  }
+  return [...byQuant.values()].sort((a, b) => a.sizeBytes - b.sizeBytes);
+}
+
+/**
+ * Ollama-compatible GGUF repositories on HuggingFace. Read-only search. With the
+ * machine's facts it also says, per quant file, whether that download runs on this
+ * computer (`fit`) — the same rule the advisor uses.
+ * `OLLAMA_HUB_URL` points the search at another host (the tests use a fake one).
+ */
+export async function hubSearch({ query = '', limit = 24, hardware = null, contextLength = DEFAULT_CONTEXT } = {}) {
   const term = String(query || '').trim().slice(0, 80);
   if (!term) throw Object.assign(new Error('Type what the model must do, for example qwen3 coder.'), { status: 400 });
   const base = (process.env.OLLAMA_HUB_URL || 'https://huggingface.co').replace(/\/$/, '');
@@ -94,22 +160,56 @@ export async function hubSearch({ query = '', limit = 24 } = {}) {
   const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw Object.assign(new Error(`HuggingFace answered ${response.status}.`), { status: 502 });
   const rows = await response.json().catch(() => []);
-  return (Array.isArray(rows) ? rows : [])
+  const found = (Array.isArray(rows) ? rows : [])
     .map((row) => {
       const id = String(row?.id || row?.modelId || '').trim();
       // Only `owner/repo` is pullable; anything else is not a model name.
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) return null;
-      const quant = 'Q4_K_M';
+      if (!HUB_REPO.test(id)) return null;
       return {
         id,
-        pull: `hf.co/${id}:${quant}`,
-        quant,
+        pull: `hf.co/${id}:Q4_K_M`,
+        quant: 'Q4_K_M',
         downloads: Number(row.downloads) || 0,
         likes: Number(row.likes) || 0,
         updated: String(row.lastModified || ''),
+        quants: [],
       };
     })
     .filter(Boolean);
+
+  // No machine facts means no promise: the caller gets the names only.
+  if (!hardware) return found;
+
+  return Promise.all(found.map(async (row, index) => {
+    if (index >= HUB_FILE_LOOKUPS) return row;
+    try {
+      const files = await hubFiles(row.id);
+      const quants = files.map((file) => ({
+        quant: file.quant,
+        sizeGB: Math.round((file.sizeBytes / GB) * 10) / 10,
+        parts: file.parts,
+        variants: file.variants,
+        pull: `hf.co/${row.id}:${file.quant}`,
+        fit: fitForSizeOn(file.sizeBytes / GB, hardware, contextLength),
+      }));
+      if (!quants.length) return row;
+      // Q4_K_M is the usual quality/size choice, so it leads; the rest go by size,
+      // because the smaller a quant is the more likely it is to run here.
+      quants.sort((a, b) => (b.quant === 'Q4_K_M' ? 1 : 0) - (a.quant === 'Q4_K_M' ? 1 : 0) || a.sizeGB - b.sizeGB);
+      const shown = quants.slice(0, 5);
+      return {
+        ...row,
+        quants: shown,
+        quantCount: quants.length,
+        pull: shown[0].pull,
+        quant: shown[0].quant,
+        sizeGB: shown[0].sizeGB,
+      };
+    } catch {
+      // A file list that did not answer must not lose the search result.
+      return row;
+    }
+  }));
 }
 
 export function defaultModelsDir() {
@@ -262,6 +362,28 @@ function formatGB(value) {
 }
 
 /**
+ * Where a model of this size runs: `gpu`, `shared` (GPU + RAM), `ram` only, or
+ * `too-large`. One rule for the advisor and for a HuggingFace file, so a card can
+ * never promise a fit the advisor would refuse.
+ */
+export function fitForSizeOn(sizeGB, hardware = {}, contextLength = DEFAULT_CONTEXT) {
+  const ctx = Math.max(4096, Math.min(131072, Number(contextLength) || DEFAULT_CONTEXT));
+  const vramGB = Math.max(0, ...(hardware.gpus || []).map((gpu) => Number(gpu.vramBytes) / GB || 0));
+  const ramGB = Math.max(0, Number(hardware.memory?.totalBytes) || 0) / GB;
+  const vramBudget = vramGB * 0.88;
+  const ramBudget = ramGB * 0.65;
+  const overhead = ctx >= 65536 ? 4 : ctx >= 32768 ? 2.2 : ctx >= 16384 ? 1.6 : 1.2;
+  const size = Number(sizeGB) || 0;
+  if (size <= 0) return 'too-large';
+  if (vramGB > 0) {
+    if (size + overhead <= vramBudget) return 'gpu';
+    if (size + overhead <= vramBudget + ramBudget) return 'shared';
+    return 'too-large';
+  }
+  return size + overhead <= ramBudget ? 'ram' : 'too-large';
+}
+
+/**
  * Rank models for this machine. A model must fit (GPU first, then RAM), support
  * tools for agent work, and be reasonable for the chosen context window.
  */
@@ -271,16 +393,8 @@ export function planRecommendations({ hardware = {}, models = [], contextLength 
   const ramGB = Math.max(0, Number(hardware.memory?.totalBytes) || 0) / GB;
   const vramBudget = vramGB * 0.88;
   const ramBudget = ramGB * 0.65;
-  const overhead = ctx >= 65536 ? 4 : ctx >= 32768 ? 2.2 : ctx >= 16384 ? 1.6 : 1.2;
 
-  const fitForSize = (sizeGB) => {
-    if (vramGB > 0) {
-      if (sizeGB + overhead <= vramBudget) return 'gpu';
-      if (sizeGB + overhead <= vramBudget + ramBudget) return 'shared';
-      return 'too-large';
-    }
-    return sizeGB + overhead <= ramBudget ? 'ram' : 'too-large';
-  };
+  const fitForSize = (sizeGB) => fitForSizeOn(sizeGB, hardware, ctx);
 
   const installed = new Map();
   for (const raw of models) {
