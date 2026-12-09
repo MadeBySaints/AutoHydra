@@ -462,6 +462,91 @@ const SQL_TOOL = {
   },
 };
 
+// The read-only stations: an agent may look at what already happened, never change it.
+const RUN_TOOL = {
+  type: 'function',
+  function: {
+    name: 'read_run',
+    description: 'Read a run of this agent: its goal, status, its steps and any error. Read-only.',
+    parameters: {
+      type: 'object',
+      properties: {
+        run_id: { type: 'string', description: 'A run id. Leave it out to read this agent’s latest runs.' },
+        limit: { type: 'integer', minimum: 1, maximum: 20, description: 'How many recent runs. Default 1.' },
+      },
+    },
+  },
+};
+
+const TASK_TOOL = {
+  type: 'function',
+  function: {
+    name: 'read_tasks',
+    description: 'List the task cards in this workspace: name, goal, agent, cadence, step budget and when each last ran. Read-only.',
+    parameters: {
+      type: 'object',
+      properties: {
+        agent: { type: 'string', description: 'Only cards for an agent whose name contains this text.' },
+        limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Default 20.' },
+      },
+    },
+  },
+};
+
+const PLAN_TOOL = {
+  type: 'function',
+  function: {
+    name: 'write_plan',
+    description: 'Write the plan for this run as a short ordered list of steps, before doing the work. The owner sees it on the run.',
+    parameters: {
+      type: 'object',
+      properties: { steps: { type: 'array', items: { type: 'string' }, description: '1 to 12 short steps, in order.' } },
+      required: ['steps'],
+    },
+  },
+};
+
+const NOTE_TOOL = {
+  type: 'function',
+  function: {
+    name: 'note',
+    description: 'Append one dated line to the workspace notepad (/workspace/notes.md) so the next run reads it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'One line worth keeping.' },
+        path: { type: 'string', description: 'Default /workspace/notes.md.' },
+      },
+      required: ['text'],
+    },
+  },
+};
+
+const BUDGET_TOOL = {
+  type: 'function',
+  function: {
+    name: 'budget',
+    description: 'Read its own token budget: this run so far, today’s spend, the daily cap and the steps left.',
+    parameters: { type: 'object', properties: {} },
+  },
+};
+
+const DIFF_TOOL = {
+  type: 'function',
+  function: {
+    name: 'diff_file',
+    description: 'Compare two workspace files line by line, to check an edit against a copy saved before it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'The file as it is now.' },
+        reference: { type: 'string', description: 'The copy to compare it with.' },
+      },
+      required: ['path', 'reference'],
+    },
+  },
+};
+
 export const SKILLS = [
   {
     id: 'vm',
@@ -541,6 +626,42 @@ export const SKILLS = [
     tools: ['deliver'],
   },
   {
+    id: 'runs',
+    name: 'Runs',
+    blurb: 'Read a run of this agent: its goal, status, steps and error. Read-only, so it can audit itself.',
+    tools: ['read_run'],
+  },
+  {
+    id: 'tasks',
+    name: 'Task cards',
+    blurb: 'Read the task cards in this workspace, with their cadence and last run. Read-only.',
+    tools: ['read_tasks'],
+  },
+  {
+    id: 'plan',
+    name: 'Plan',
+    blurb: 'Write the steps first, so the owner sees the plan on the run before the work starts.',
+    tools: ['write_plan'],
+  },
+  {
+    id: 'notes',
+    name: 'Notes',
+    blurb: 'Keep a workspace notepad: one dated line at a time in notes.md, read by the next run.',
+    tools: ['note'],
+  },
+  {
+    id: 'budget',
+    name: 'Budget',
+    blurb: 'Read its own token spend today, the daily cap and the steps it has left.',
+    tools: ['budget'],
+  },
+  {
+    id: 'diff',
+    name: 'Diff',
+    blurb: 'Compare two files line by line, to check an edit against a copy saved before it.',
+    tools: ['diff_file'],
+  },
+  {
     id: 'connectors',
     name: 'Connections',
     blurb: 'Use the read-only tools from the services you connected.',
@@ -553,7 +674,10 @@ export const ALL_SKILLS = SKILLS.map((skill) => skill.id);
 /** The stations a scope may grant: everything except the locked VM station. */
 export const OPTIONAL_SKILLS = SKILLS.filter((skill) => !skill.locked).map((skill) => skill.id);
 
-export const TOOLS = [SHELL_TOOL, ...FILE_TOOLS, ...VM_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS, VISION_TOOL, SQL_TOOL];
+export const TOOLS = [
+  SHELL_TOOL, ...FILE_TOOLS, ...VM_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS, VISION_TOOL, SQL_TOOL,
+  RUN_TOOL, TASK_TOOL, PLAN_TOOL, NOTE_TOOL, BUDGET_TOOL, DIFF_TOOL,
+];
 
 /**
  * An agent's skill list, in catalog order. No value at all means every skill,
