@@ -135,6 +135,10 @@ An **agent** is a name + instructions + model + scope. A **task** is a goal that
 agent. A **workspace** is a real host directory; agents see it as `/workspace` (writable) plus
 any number of `/context/<name>` read-only directories.
 
+A **run** records one step per tool call. A read step logs one line — `read file: <path>` with its
+line and character count — and never the file's text, so the log stays readable. The model still
+receives the whole file; every other tool keeps its output in the log.
+
 ### Agent profiles
 
 `platform/profiles.mjs` ships a catalog of 20 ready-made agents — inbox organizer, video game
