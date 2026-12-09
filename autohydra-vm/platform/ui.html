@@ -125,12 +125,21 @@
   .dir-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border:0;border-radius:0;background:transparent;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .dir-item:hover{background:#141925;border-color:transparent}
   .hint{color:var(--muted);font-size:11px;line-height:1.4;margin:-2px 0 9px}
-  /* One tab, one job: the Dashboard is only the two setup cards, side by side when
-     there is room, and every other view owns its own page. */
+  /* One tab, one job: the Dashboard is only the setup cards and the other-projects
+     links, side by side when there is room, and every other view owns its own page. */
   main#view-dashboard{display:block}
   main.wide{max-width:1200px}
-  .dash-grid{display:grid;grid-template-columns:1fr;gap:14px;align-items:start}
+  .dash-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
   #auto-card{max-width:720px}
+  #runtime-card,#profiler-card{grid-column:1/-1}
+  .proj-list{display:flex;flex-direction:column;gap:8px}
+  .proj{display:flex;align-items:center;gap:10px;min-width:0;background:#0d1017;border:1px solid var(--line);border-radius:9px;padding:9px 11px;color:var(--text);text-decoration:none}
+  .proj:hover{border-color:#3a4a6b;text-decoration:none}
+  .proj-text{min-width:0}
+  .proj .name{font-weight:600}
+  .proj .where{color:var(--muted);font-size:12px}
+  .proj .go{margin-left:auto;color:var(--dim);font-size:12px}
+  @media (max-width:820px){.dash-grid{grid-template-columns:1fr}#runtime-card,#profiler-card{grid-column:auto}}
   #store-warn{margin-bottom:14px}
   .ws-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:11px;padding:12px}
   .ws-grid>.empty{grid-column:1/-1}
@@ -387,6 +396,26 @@
           <div class="field"><label>&nbsp;</label><button class="ghost" id="auto-resume" style="width:100%">Reset stop</button></div>
         </div>
         <div class="hint" id="auto-next"></div>
+      </div>
+    </section>
+
+    <section class="card" id="projects-card">
+      <h2>Other projects <span class="spacer"></span><span class="tiny muted">by the Hydra team</span></h2>
+      <div class="body">
+        <div class="proj-list">
+          <a class="proj" href="https://github.com/MadeBySaints/GameHydra" target="_blank" rel="noreferrer" title="GameHydra on GitHub">
+            <div class="proj-text"><div class="name">GameHydra</div><div class="where">no-code 2D game engine · GitHub</div></div>
+            <span class="go">↗</span>
+          </a>
+          <a class="proj" href="https://boardhydra.com" target="_blank" rel="noreferrer" title="BoardHydra on boardhydra.com">
+            <div class="proj-text"><div class="name">BoardHydra</div><div class="where">kanban boards · boardhydra.com</div></div>
+            <span class="go">↗</span>
+          </a>
+          <a class="proj" href="https://github.com/MadeBySaints/githydra" target="_blank" rel="noreferrer" title="GitHydra on GitHub">
+            <div class="proj-text"><div class="name">GitHydra</div><div class="where">local-first git client · GitHub</div></div>
+            <span class="go">↗</span>
+          </a>
+        </div>
       </div>
     </section>
 
