@@ -3666,7 +3666,7 @@ function renderAgentForm(id) {
         <select id="a-effort">${effortOptions().map((effort) => `<option value="${esc(effort)}">${esc(EFFORT_LABELS[effort] || effort)}</option>`).join('')}</select>
       </div>
       <div class="field"><label for="a-context">Context tokens (local)</label><input id="a-context" type="number" min="4096" max="131072" step="4096" value="${Number(a.contextTokens) || 32768}" /></div>
-      <div class="field"><label for="a-steps">Max tool steps</label><input id="a-steps" type="number" min="1" max="40" value="${Number(a.maxSteps) || 12}" /></div>
+      <div class="field"><label for="a-steps">Max tool steps (1–200)</label><input id="a-steps" type="number" min="1" max="200" value="${Number(a.maxSteps) || 12}" /></div>
       <div class="field"><label for="a-budget">Daily tokens</label><input id="a-budget" type="number" min="0" step="1000" value="${Number(a.dailyTokens) || 0}" /></div>
     </div>
     <div class="field"><label for="a-memory">Memory <span class="tiny muted">(carried into every run; the agent can append with <code>remember</code>)</span></label><textarea id="a-memory" rows="3" placeholder="Durable facts this agent should keep between runs…">${esc(a.memory || '')}</textarea></div>
