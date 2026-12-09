@@ -128,8 +128,10 @@ the start whenever you want.
 Every job has a tab of its own, so no page turns into a long scroll.
 
 - **Dashboard** is setup only: the **Automation** card (scheduled runs on or off, emergency stop,
-  reset stop), the **Runtime** card (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude, OpenCode,
-  with *Set up*, *Update*, *Launch* and *Restart VM* where they apply) and the **Profiler** card.
+  reset stop) beside the **Other projects** card, which links the Hydra team's other work —
+  GameHydra and GitHydra on GitHub, BoardHydra at boardhydra.com — then the **Runtime** card
+  (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude, OpenCode, with *Set up*, *Update*, *Launch* and
+  *Restart VM* where they apply) and the **Profiler** card.
   The Runtime and Profiler cards fold from the **▾** in their header, and the fold is remembered.
 - **Tasks**: the *New task* form on the left, one card per task on the right. A card holds the name,
   the goal, the agent and model, the tool-step budget, the cadence, when it ran last, and **Run**,
