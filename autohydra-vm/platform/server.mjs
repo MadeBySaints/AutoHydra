@@ -53,7 +53,7 @@ import { createVault } from './vault.mjs';
 import { createConnectorManager, queryPostgres } from './connectors.mjs';
 import { pickVisionModel, visionHint, describeImage, imageMediaType, seesImages } from './vision.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
-import { createOllamaManager } from './ollama.mjs';
+import { createOllamaManager, hubSearch } from './ollama.mjs';
 import { createTelegramManager } from './telegram.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
 import { createLibrary } from './library.mjs';
@@ -3014,6 +3014,19 @@ async function handle(req, res) {
 
   if (req.method === 'GET' && pathname === '/api/ollama/pull') {
     sendJson(res, 200, { ok: true, pull: ollama.getPull() });
+    return;
+  }
+
+  // The browser's other source: GGUF repositories on HuggingFace that Ollama can
+  // pull directly. Read-only, one search per press, never a second host.
+  if (req.method === 'GET' && pathname === '/api/ollama/hub') {
+    const query = url.searchParams.get('q') || '';
+    try {
+      const models = await hubSearch({ query, limit: url.searchParams.get('limit') });
+      sendJson(res, 200, { ok: true, query, count: models.length, models });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
     return;
   }
 
