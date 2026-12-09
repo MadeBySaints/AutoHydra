@@ -993,6 +993,30 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
   });
   assert.equal(opencodeAgent.status, 201, JSON.stringify(opencodeAgent.json));
   assert.equal(opencodeAgent.json.agent.model, '', 'an OpenCode agent may leave the model blank');
+
+  // The endpoint card's context selector: one number per route, inherited by a new
+  // agent on that route, and refused for a bad route or a value out of range.
+  const ctxPost = (payload) => fetchJson(base + '/api/providers/context', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  assert.equal((await ctxPost({ provider: 'not-a-route', contextTokens: 32768 })).status, 400, 'only a real route takes a context');
+  assert.equal((await ctxPost({ provider: 'local', contextTokens: 1024 })).status, 400, 'a context below the floor is refused');
+  const savedCtx = await ctxPost({ provider: 'local', contextTokens: 65536 });
+  assert.equal(savedCtx.status, 200, JSON.stringify(savedCtx.json));
+  assert.equal(savedCtx.json.context.local, 65536);
+  assert.equal(savedCtx.json.context.anthropic, 32768, 'the other routes keep their default');
+  const ctxAgent = await fetchJson(base + '/api/agents', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Context heir', provider: 'local', model: 'fake-model', scope: 'machine' }),
+  });
+  assert.equal(ctxAgent.status, 201, JSON.stringify(ctxAgent.json));
+  assert.equal(ctxAgent.json.agent.contextTokens, 65536, 'a new agent inherits its route context');
+  const ctxProviders = await fetchJson(`${base}/api/providers`);
+  assert.equal(ctxProviders.json.context.local, 65536, 'the payload carries the route context');
+  await fetchJson(`${base}/api/agents/${ctxAgent.json.agent.id}`, { method: 'DELETE' });
   assert.ok(modelCalls >= 2);
   assert.equal(stderr.join('').includes('Error'), false, stderr.join(''));
 });
