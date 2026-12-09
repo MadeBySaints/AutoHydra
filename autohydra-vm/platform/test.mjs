@@ -3663,6 +3663,31 @@ test('the tour points at things that exist', () => {
   assert.ok(ui.includes("$('guide-open').addEventListener('click', () => openTour(0))"), 'the guide button reopens the tour');
   assert.ok(!ui.includes('GUIDE_STEPS'), 'the old text modal is gone');
 });
+// A read is one line in the log: the path it read, not the file it read. The
+// body still reaches the model; only the transcript drops it.
+test('a read step reports the path, never the file body', () => {
+  // The page ships with CRLF endings, so flatten it before slicing functions out.
+  const ui = fs.readFileSync(new URL('./ui.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const isStart = ui.indexOf('function isReadStep(');
+  const textStart = ui.indexOf('function stepResultText(');
+  assert.ok(isStart > 0 && textStart > isStart, 'the read rule lives in ui.html');
+  const isSrc = ui.slice(isStart, ui.indexOf('\n}', isStart) + 2);
+  const textSrc = ui.slice(textStart, ui.indexOf('\n}\n', textStart) + 2);
+  const stepResultText = new Function(isSrc + '\n' + textSrc + '\nreturn stepResultText;')();
+
+  const body = 'first line\nsecond line\nthird line';
+  const read = stepResultText(
+    { type: 'tool', tool: 'read_file', args: { path: '/workspace/canon/magic.md' } },
+    { content: body },
+  );
+  assert.equal(read, `read file: /workspace/canon/magic.md (3 lines · ${body.length} chars)`);
+  assert.ok(!read.includes('first line'), 'the body never reaches the log');
+  assert.equal(stepResultText({ tool: 'read_file', args: { path: '/workspace/gone.md' } }, { error: 'no such file' }), 'read file: /workspace/gone.md — no such file');
+
+  // Every other tool still shows what it returned.
+  assert.equal(stepResultText({ tool: 'write_file', args: { path: '/workspace/a.md' } }, { content: 'saved' }), 'saved');
+  assert.equal(stepResultText({ tool: 'list_files', args: { path: '/workspace' } }, { entries: [{ name: 'a.md', bytes: 3 }] }), '- a.md (3b)');
+});
 // The backup this app writes is the only shape its importer reads back: every
 // field is stated, so a file that leaves one out is refused by name.
 test('platform: an agent backup round-trips and refuses a field left out', () => {
