@@ -97,6 +97,8 @@ right. A card holds the name, the goal, the agent and model, the tool-step budge
 it ran last, and **Run**, **Edit** and **Delete**. Cards flow into a grid, so a long list stays
 short on the page instead of turning into one endless row of text.
 
+![The Tasks tab: the form on the left, one card per task](docs/screenshots/tasks.png)
+
 **Agents** has a tab too: every agent you have made, with its model, scope and level, and chat,
 skills, edit and delete for each. Every feature keeps its own tab, so the Dashboard stays setup.
 
