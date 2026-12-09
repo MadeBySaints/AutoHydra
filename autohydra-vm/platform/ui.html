@@ -66,6 +66,14 @@
   .rt-field.upd{color:#ffd08a;border-color:#4a3d1c;background:#2a2210}
   .rt-field.kind{color:#d3c3ff;border-color:#3f3266;background:#1c1730}
   .rt-path{margin-left:14px;font:11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--dim);overflow-wrap:anywhere}
+  /* Every tool in Runtime is its own card, so a list of models reads as tiles
+     instead of one tall column of rows. Scoped to #runtime: the Models tab keeps
+     its own provider rows. */
+  #runtime{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;align-items:start}
+  #runtime>.rt-section{grid-column:1/-1;margin:2px 0 0}
+  #runtime>.provider{border-top:0;background:#0d1017;border:1px solid var(--line);border-radius:10px;padding:11px;min-width:0}
+  #runtime>.provider:hover{border-color:#2f3a51}
+  #runtime .rt-meta,#runtime .rt-fields,#runtime .rt-path{margin-left:0}
   .inline{display:flex;gap:6px}
   .inline input{flex:1}
   .tag{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
@@ -98,7 +106,8 @@
      there is room, and every other view owns its own page. */
   main#view-dashboard{display:block}
   main.wide{max-width:1200px}
-  .dash-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px;align-items:start}
+  .dash-grid{display:grid;grid-template-columns:1fr;gap:14px;align-items:start}
+  #auto-card{max-width:720px}
   #store-warn{margin-bottom:14px}
   .ws-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:11px;padding:12px}
   .ws-grid>.empty{grid-column:1/-1}
@@ -2500,7 +2509,7 @@ async function refreshRuntime() {
 
 function runtimeRow(name, dot, status, meta, buttons) {
   return `<div class="provider"><div class="prow"><span class="dot ${dot}"></span><span class="pname">${esc(name)}</span><span class="pmeta">${esc(status)}</span><span class="spacer"></span>${buttons}</div>`
-    + (meta ? `<div class="pmeta" style="margin-left:14px">${esc(meta)}</div>` : '')
+    + (meta ? `<div class="pmeta rt-meta">${esc(meta)}</div>` : '')
     + '</div>';
 }
 
@@ -2566,7 +2575,7 @@ function rtLastLine(key) {
   const line = last.ok
     ? (last.changed ? `${last.name} updated ${last.from} → ${last.to}` : `${last.name} is already current${last.to ? ` (${last.to})` : ''}`)
     : `${last.name} did not update: ${last.detail || 'winget reported no change'}`;
-  return `<div class="pmeta" data-rt-last="${esc(key)}" style="margin-left:14px">${esc(line)}</div>`;
+  return `<div class="pmeta rt-meta" data-rt-last="${esc(key)}">${esc(line)}</div>`;
 }
 
 function runtimeCard({ name, dot, status, fields = [], path = '', buttons = '', extra = '' }) {
