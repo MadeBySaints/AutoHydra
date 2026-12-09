@@ -41,6 +41,7 @@
   .skill.off{opacity:.55}
   main{display:grid;grid-template-columns:410px minmax(0,1fr);gap:16px;padding:16px;align-items:start;max-width:1560px;margin:0 auto}
   main.options{display:block;max-width:860px}
+  main#view-models{max-width:1180px}
   .actions-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px}
   .col{display:flex;flex-direction:column;gap:14px;min-width:0}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
@@ -51,6 +52,25 @@
   .screenwrap .open{position:absolute;right:8px;bottom:8px;background:rgba(10,12,17,.82)}
   .provider{display:flex;flex-direction:column;gap:7px;padding:10px 0;border-top:1px solid var(--line)}
   .provider:first-child{border-top:0;padding-top:0}
+  /* Models tab: one card per endpoint, so the routes read side by side. */
+  #providers{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:11px;align-items:start}
+  #providers>.empty{grid-column:1/-1}
+  .ep-card{display:flex;flex-direction:column;gap:8px;min-width:0;background:#0d1017;border:1px solid var(--line);border-radius:11px;padding:12px}
+  .ep-card:hover{border-color:#3a4a6b}
+  .ep-card .top{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .ep-card .name{font-weight:600}
+  .ep-card .meta{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+  .ep-card .meta.bad{color:#ffb3b3}
+  .ep-facts{display:grid;grid-template-columns:1fr;gap:4px;margin:2px 0}
+  .ep-fact{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);min-width:0}
+  .ep-fact .k{width:60px;flex:none;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim)}
+  .ep-fact .v{color:var(--text);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ep-fact select{width:auto;flex:none;padding:1px 4px;font-size:11px}
+  .state{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+  .state.ok{color:#9ff0c0;border-color:#1e4533;background:#10251a}
+  .state.bad{color:#ffb3b3;border-color:#5a2a2a;background:#251012}
+  .state.off{color:var(--dim)}
+  .ep-card .model-list{margin-top:0}
   .prow{display:flex;align-items:center;gap:8px}
   .pname{font-weight:600}
   .pmeta{color:var(--muted);font-size:12px}
@@ -898,6 +918,21 @@ const noModelsText = (route) => route === 'codex'
         ? 'The endpoint has not listed models yet. Set its base URL and key under Endpoints.'
         : 'No models detected. Is Ollama running? Press Refresh models.';
 
+// The context a route asks for, as saved on the Models tab's endpoint cards. A
+// new agent on that route starts here; an existing agent keeps its own field.
+const routeContextOf = (provider) => Number(providers?.context?.[provider]) || 32768;
+
+// One context selector per endpoint card. The route's number, not the agent's.
+function endpointContext(provider, current) {
+  const now = Number(current) || 32768;
+  const values = [8192, 16384, 32768, 65536, 131072];
+  if (!values.includes(now)) values.push(now);
+  return `<select data-ctx="${esc(provider)}" aria-label="Context tokens for ${esc(provider)}">${values
+    .sort((a, b) => a - b)
+    .map((value) => `<option value="${value}"${value === now ? ' selected' : ''}>${Math.round(value / 1024)}k</option>`)
+    .join('')}</select>`;
+}
+
 function modelChips(models, selected = '') {
   return models.map((m) => `<button type="button" class="model-chip${m === selected ? ' active' : ''}" data-pick-model="${esc(m)}" title="Use ${esc(m)}">${esc(m)}</button>`).join('');
 }
@@ -1577,7 +1612,7 @@ function renderRuns() {
 
 function renderProviders() {
   const el = $('providers');
-  if (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+  if (el.contains(document.activeElement) && ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
   if (!providers) { el.innerHTML = '<div class="empty">checking…</div>'; return; }
   const p = providers.providers || {};
   const d = providers.defaults || {};
@@ -1587,34 +1622,65 @@ function renderProviders() {
   const compatible = p.compatible || {};
   const codex = p.codex || {};
   const opencode = p.opencode || {};
+  const ctxOf = (id) => Number(providers.context?.[id]) || Number(d[id]?.contextTokens) || 32768;
+  const state = (ok, yes, no) => `<span class="state ${ok ? 'ok' : 'bad'}">${esc(ok ? yes : no)}</span>`;
+  const head = (dot, name, kind, test) => `<div class="top"><span class="dot ${dot}"></span><span class="name">${name}</span><span class="tag">${kind}</span><span class="spacer"></span><button class="ghost tiny" data-test="${test}">test</button></div>`;
+  const fact = (label, value) => `<div class="ep-fact"><span class="k">${label}</span><span class="v">${value}</span></div>`;
+  const count = (list) => ((list || []).length ? String((list || []).length) : '—');
 
   el.innerHTML = `
-    <div class="provider">
-      <div class="prow"><span class="dot ${local.ok ? 'on' : 'warn'}"></span><span class="pname">Local LLM</span><span class="pmeta">Ollama</span><span class="spacer"></span><button class="ghost tiny" data-test="local">test</button></div>
-      <div class="pmeta">${local.ok ? `${(local.models || []).length} models · default ${esc(d.local?.model || '')}` : esc(local.error || 'not reachable')}</div>
-      ${local.ok ? `<div class="model-list" aria-label="Ollama models">${modelChips(local.models || [], d.local?.model || '')}</div>` : ''}
-      <div class="pmeta">Native /api/chat · 32k context by default</div>
+    <div class="ep-card">
+      ${head(local.ok ? 'on' : 'warn', 'Local LLM', 'tool loop', 'local')}
+      <div class="meta">Ollama · ${esc(local.baseUrl || '')}</div>
+      <div class="ep-facts">
+        ${fact('models', count(local.models))}
+        ${fact('default', esc(d.local?.model || ''))}
+        ${fact('key', '<span class="state off">no key needed</span>')}
+        ${fact('context', endpointContext('local', ctxOf('local')))}
+      </div>
+      ${local.ok ? `<div class="model-list" aria-label="Ollama models">${modelChips(local.models || [], d.local?.model || '')}</div>` : `<div class="meta bad">${esc(local.error || 'not reachable')}</div>`}
     </div>
-    <div class="provider">
-      <div class="prow"><span class="dot ${anthropic.hasKey ? 'on' : 'off'}"></span><span class="pname">Claude</span><span class="pmeta">Anthropic API</span><span class="spacer"></span><button class="ghost tiny" data-test="anthropic">test</button></div>
-      <div class="pmeta">${anthropic.hasKey ? `key saved${anthropic.keySource === 'env' ? ' (env)' : ''} · default ${esc(d.anthropic?.model || '')}` : 'no API key yet — paste one below'}</div>
+    <div class="ep-card">
+      ${head(anthropic.hasKey ? 'on' : 'off', 'Claude', 'tool loop', 'anthropic')}
+      <div class="meta">Anthropic API · ${esc(anthropic.baseUrl || '')}</div>
+      <div class="ep-facts">
+        ${fact('models', count(anthropic.models))}
+        ${fact('default', esc(d.anthropic?.model || ''))}
+        ${fact('key', state(!!anthropic.hasKey, `key saved${anthropic.keySource === 'env' ? ' (env)' : ''}`, 'no key'))}
+        ${fact('context', endpointContext('anthropic', ctxOf('anthropic')))}
+      </div>
       <div class="inline">
         <input id="claude-key" type="password" placeholder="${anthropic.hasKey ? 'replace API key…' : 'sk-ant-…'}" autocomplete="off" />
         <button data-act="save-claude-key">Save</button>
       </div>
+      ${anthropic.error ? `<div class="meta bad">${esc(anthropic.error)}</div>` : ''}
     </div>
-    <div class="provider">
-      <div class="prow"><span class="dot ${openrouter.hasKey ? 'on' : 'off'}"></span><span class="pname">OpenRouter</span><span class="pmeta">your own key</span><span class="spacer"></span><button class="ghost tiny" data-test="openrouter">test</button></div>
-      <div class="pmeta">${openrouter.hasKey ? `key saved${openrouter.keySource === 'env' ? ' (env)' : ''} · ${(openrouter.models || []).length} models · default ${esc(d.openrouter?.model || '')}` : 'no key yet — paste one below'}</div>
+    <div class="ep-card">
+      ${head(openrouter.hasKey ? 'on' : 'off', 'OpenRouter', 'tool loop', 'openrouter')}
+      <div class="meta">Any model behind your own key · ${esc(openrouter.baseUrl || '')}</div>
+      <div class="ep-facts">
+        ${fact('models', count(openrouter.models))}
+        ${fact('default', esc(d.openrouter?.model || ''))}
+        ${fact('key', state(!!openrouter.hasKey, `key saved${openrouter.keySource === 'env' ? ' (env)' : ''}`, 'no key'))}
+        ${fact('context', endpointContext('openrouter', ctxOf('openrouter')))}
+      </div>
       <div class="inline">
         <input id="openrouter-key" type="password" placeholder="${openrouter.hasKey ? 'replace key…' : 'sk-or-v1-…'}" autocomplete="off" />
         <button data-act="save-openrouter-key">Save</button>
       </div>
+      ${(openrouter.models || []).length ? `<div class="model-list">${modelChips(openrouter.models, d.openrouter?.model || '')}</div>` : ''}
+      ${openrouter.error ? `<div class="meta bad">${esc(openrouter.error)}</div>` : ''}
     </div>
-    <div class="provider">
-      <div class="prow"><span class="dot ${compatible.ok ? 'on' : (compatible.hasKey ? 'warn' : 'off')}"></span><span class="pname">OpenAI-compatible</span><span class="pmeta">your key</span><span class="spacer"></span><button class="ghost tiny" data-test="compatible">test</button></div>
-      <div class="pmeta">${compatible.hasKey ? `${keyLine(true, compatible.keySource)} · ${(compatible.models || []).length} models` : 'no key yet — local servers often need none'}${compatible.error ? ' · ' + esc(compatible.error) : ''}</div>
-      <div class="pmeta">${(compatible.savedBaseUrl ? 'saved: <code>' + esc(compatible.savedBaseUrl) + '</code>' : 'no URL saved — the port search decides') + ' · in use: <code>' + esc(compatible.baseUrl || '—') + '</code>'}</div>
+    <div class="ep-card">
+      ${head(compatible.ok ? 'on' : (compatible.hasKey ? 'warn' : 'off'), 'OpenAI-compatible', 'tool loop', 'compatible')}
+      <div class="meta">in use: ${esc(compatible.baseUrl || '—')}${compatible.savedBaseUrl ? ' · saved' : ' · port search'}</div>
+      <div class="ep-facts">
+        ${fact('models', count(compatible.models))}
+        ${fact('default', esc(d.compatible?.model || ''))}
+        ${fact('key', state(!!compatible.hasKey, compatible.keySource === 'freellmapi' ? 'key: router' : `key saved${compatible.keySource === 'env' ? ' (env)' : ''}`, 'no key'))}
+        ${fact('context', endpointContext('compatible', ctxOf('compatible')))}
+      </div>
+      ${compatible.error ? `<div class="meta bad">${esc(compatible.error)}</div>` : ''}
       <div class="inline">
         <input id="compatible-base" value="${esc(compatible.savedBaseUrl || '')}" placeholder="${esc(compatible.baseUrl || 'http://127.0.0.1:31415/v1')}" spellcheck="false" autocomplete="off" />
         <button data-act="save-compatible-base">Set URL</button>
@@ -1624,16 +1690,31 @@ function renderProviders() {
         <input id="compatible-key" type="password" placeholder="${compatible.hasKey ? 'replace key…' : 'sk_live_…'}" autocomplete="off" />
         <button data-act="save-compatible-key">Save</button>
       </div>
-      <div class="pmeta">FreeLLMAPI desktop app: <code>http://127.0.0.1:31415/v1</code> (found automatically when no URL is saved), self-hosted server <code>http://127.0.0.1:3001/v1</code>, or hosted <code>https://api.freellmapi.ai/v1</code>. Models are whatever its <code>/v1/models</code> lists.</div>
+      <div class="meta">FreeLLMAPI, LM Studio, vLLM or anything that speaks <code>/v1</code>. No URL saved means the port search picks <code>127.0.0.1:31415</code>, then <code>:3001</code>.</div>
+      ${(compatible.models || []).length ? `<div class="model-list">${modelChips(compatible.models, d.compatible?.model || '')}</div>` : ''}
     </div>
-    <div class="provider">
-      <div class="prow"><span class="dot ${codex.installed && codex.loggedIn ? 'on' : (codex.installed ? 'warn' : 'off')}"></span><span class="pname">Codex</span><span class="pmeta">${codex.installed ? esc(codex.version || 'CLI') : 'CLI not found'}</span><span class="spacer"></span><button class="ghost tiny" data-test="codex">test</button></div>
-      <div class="pmeta">${codex.installed ? (codex.loggedIn ? `signed in${codex.loginLabel ? ' · ' + esc(codex.loginLabel) : ''}` : 'not signed in — run `codex login`') : 'install the Codex CLI to use it'}</div>
+    <div class="ep-card">
+      ${head(codex.installed && codex.loggedIn ? 'on' : (codex.installed ? 'warn' : 'off'), 'Codex', 'delegate', 'codex')}
+      <div class="meta">${codex.installed ? esc(codex.version || 'CLI') : 'CLI not found'}</div>
+      <div class="ep-facts">
+        ${fact('models', 'own config')}
+        ${fact('default', esc(d.codex?.model || 'its own'))}
+        ${fact('sign-in', state(!!(codex.installed && codex.loggedIn), `signed in${codex.loginLabel ? ' · ' + codex.loginLabel : ''}`, codex.installed ? 'not signed in' : 'CLI missing'))}
+        ${fact('context', 'its own config')}
+      </div>
+      <div class="meta">${codex.installed ? (codex.loggedIn ? 'The CLI is the agent: it runs in its own sandbox and gets the VM tools.' : 'Run `codex login` to sign in.') : 'Install the Codex CLI from the Runtime card to use it.'}</div>
     </div>
-    <div class="provider">
-      <div class="prow"><span class="dot ${opencode.installed && opencode.loggedIn ? 'on' : (opencode.installed ? 'warn' : 'off')}"></span><span class="pname">OpenCode</span><span class="pmeta">${opencode.installed ? esc(opencode.version || 'CLI') : 'CLI not found'}</span><span class="spacer"></span><button class="ghost tiny" data-test="opencode">test</button></div>
-      <div class="pmeta">${opencode.installed ? (opencode.loggedIn ? `signed in${opencode.loginLabel ? ' · ' + esc(opencode.loginLabel) : ''}` : 'not signed in — open the OpenCode app or run `opencode auth login`') : 'install OpenCode from the Runtime card to use it'}</div>
-      <div class="pmeta">Runs in the VM through the autohydra_vm tools; its own shell and file tools are denied.</div>
+    <div class="ep-card">
+      ${head(opencode.installed && opencode.loggedIn ? 'on' : (opencode.installed ? 'warn' : 'off'), 'OpenCode', 'delegate', 'opencode')}
+      <div class="meta">${opencode.installed ? esc(opencode.version || 'CLI') : 'CLI not found'}</div>
+      <div class="ep-facts">
+        ${fact('models', count(opencode.models))}
+        ${fact('default', esc(d.opencode?.model || 'its own'))}
+        ${fact('sign-in', state(!!(opencode.installed && opencode.loggedIn), `signed in${opencode.loginLabel ? ' · ' + opencode.loginLabel : ''}`, opencode.installed ? 'not signed in' : 'CLI missing'))}
+        ${fact('context', 'its own config')}
+      </div>
+      <div class="meta">${opencode.installed ? (opencode.loggedIn ? 'The CLI is the agent: signed in with its own account, models come from `opencode models`.' : 'Open the OpenCode app or run `opencode auth login`.') : 'Install OpenCode from the Runtime card to use it.'}</div>
+      <div class="meta">Its own shell, edit and fetch tools follow the agent's stations, and <code>--auto</code> approves them with no prompt — so AutoHydra cannot ask per action. File work goes through its confined tools: the run folder and the workspace only.</div>
     </div>`;
 }
 
@@ -4187,7 +4268,7 @@ function renderAgentForm(id) {
     name: profile?.name || '', instructions: profile?.instructions || '', provider: profile?.provider || defaultRoute, model: profile?.model || defaultModel,
     effort: profile?.effort || settings.defaultEffort || 'auto',
     scope: profile?.scope || 'workspace', workspaceId: (state?.workspaces || [])[0]?.id || '',
-    contextTokens: profile?.contextTokens || 32768, maxSteps: profile?.maxSteps || 12,
+    contextTokens: profile?.contextTokens || routeContextOf(profile?.provider || defaultRoute), maxSteps: profile?.maxSteps || 12,
     memory: '', dailyTokens: 0, style: 'normal', category: '',
   };
   const profileNote = profile
@@ -4236,7 +4317,7 @@ function renderAgentForm(id) {
       <div class="field"><label for="a-effort">Effort</label>
         <select id="a-effort">${effortOptions().map((effort) => `<option value="${esc(effort)}">${esc(EFFORT_LABELS[effort] || effort)}</option>`).join('')}</select>
       </div>
-      <div class="field"><label for="a-context">Context tokens (local)</label><input id="a-context" type="number" min="4096" max="131072" step="4096" value="${Number(a.contextTokens) || 32768}" /></div>
+      <div class="field"><label for="a-context">Context tokens</label><input id="a-context" type="number" min="4096" max="131072" step="4096" value="${Number(a.contextTokens) || routeContextOf(a.provider)}" /></div>
       <div class="field"><label for="a-steps">Max tool steps (1–500)</label><input id="a-steps" type="number" min="1" max="500" value="${Number(a.maxSteps) || 12}" /></div>
       <div class="field"><label for="a-budget">Daily tokens</label><input id="a-budget" type="number" min="0" step="1000" value="${Number(a.dailyTokens) || 0}" /></div>
     </div>
@@ -4589,6 +4670,24 @@ $('tasks').addEventListener('change', async (e) => {
   }
 });
 $('providers').addEventListener('click', providerAction);
+
+// The context selector on an endpoint card saves one number for that route.
+$('providers').addEventListener('change', async (event) => {
+  const select = event.target.closest('select[data-ctx]');
+  if (!select) return;
+  const provider = select.dataset.ctx;
+  try {
+    const result = await api('/api/providers/context', {
+      method: 'POST',
+      body: JSON.stringify({ provider, contextTokens: Number(select.value) }),
+    });
+    if (providers) providers.context = result.context;
+    toast(`${routeLabel(provider)}: new agents ask for ${Math.round(Number(result.contextTokens) / 1024)}k context.`);
+  } catch (error) {
+    toast(error.message);
+    await refreshProviders();
+  }
+});
 $('new-task').addEventListener('submit', createTask);
 $('task-cancel').addEventListener('click', () => { endTaskEdit(); $('f-agent').dataset.key = ''; populateAgents(); applyProviderDefaults(); });
 $('f-agent').addEventListener('change', syncTaskModelFields);
