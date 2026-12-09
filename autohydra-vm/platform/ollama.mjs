@@ -126,13 +126,18 @@ export async function hubFiles(repo) {
     // each quant: a fit badge must never promise more room than the model needs. The
     // variant count says the others exist.
     const family = file.replace(/-\d{5}-of-\d{5}\.gguf$/i, '.gguf');
-    const row = grouped.get(family) || { quant, sizeBytes: 0, parts: 0 };
+    const row = grouped.get(family) || { quant, family, sizeBytes: 0, parts: 0 };
     row.sizeBytes += sizeBytes;
     row.parts += 1;
     grouped.set(family, row);
   }
+  return [...grouped.values()].sort((a, b) => a.sizeBytes - b.sizeBytes);
+}
+
+/** One entry per quantisation, measuring the largest variant of each. */
+function groupQuants(files) {
   const byQuant = new Map();
-  for (const family of grouped.values()) {
+  for (const family of files) {
     const best = byQuant.get(family.quant);
     if (!best) {
       byQuant.set(family.quant, { ...family, variants: 1 });
@@ -143,6 +148,26 @@ export async function hubFiles(repo) {
     else best.variants = variants;
   }
   return [...byQuant.values()].sort((a, b) => a.sizeBytes - b.sizeBytes);
+}
+
+/**
+ * Every GGUF file family in one repository, with its size and fit. This is what
+ * the model dialog lists: all quantisations and all variants, not the five the
+ * card has room for.
+ */
+export async function hubRepoFiles({ repo, hardware = null, contextLength = DEFAULT_CONTEXT } = {}) {
+  const id = String(repo || '').trim();
+  const files = await hubFiles(id);
+  return files
+    .map((file) => ({
+      quant: file.quant,
+      file: file.family,
+      sizeGB: Math.round((file.sizeBytes / GB) * 10) / 10,
+      parts: file.parts,
+      pull: `hf.co/${id}:${file.quant}`,
+      fit: hardware ? fitForSizeOn(file.sizeBytes / GB, hardware, contextLength) : '',
+    }))
+    .sort((a, b) => a.sizeGB - b.sizeGB || a.file.localeCompare(b.file));
 }
 
 /**
@@ -183,7 +208,7 @@ export async function hubSearch({ query = '', limit = 24, hardware = null, conte
   return Promise.all(found.map(async (row, index) => {
     if (index >= HUB_FILE_LOOKUPS) return row;
     try {
-      const files = await hubFiles(row.id);
+      const files = groupQuants(await hubFiles(row.id));
       const quants = files.map((file) => ({
         quant: file.quant,
         sizeGB: Math.round((file.sizeBytes / GB) * 10) / 10,
