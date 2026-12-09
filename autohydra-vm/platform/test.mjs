@@ -19,7 +19,7 @@ import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml, queryPost
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
-import { WINGET_IDS, childEnv, createProgress, dockerDashboardOpens, dockerRunArgs, quietDockerDashboard, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
+import { WINGET_IDS, childEnv, createProgress, dockerDashboardOpens, dockerRunArgs, guestInfoFrom, nestedWarning, quietDockerDashboard, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
 import { NEW_TOOL_XP, STAT_TOOL_LIMIT, WORK_XP, normalizeStats, retrainSuggestion, statsAfterRun, workXp } from './agent-stats.mjs';
@@ -4030,4 +4030,27 @@ test('platform: a reply style adds its short block, and normal adds nothing', ()
   const legacy = JSON.parse(JSON.stringify(styled));
   delete legacy.agents[0].style;
   assert.equal(parseAgentBackup(legacy, { workspaces: [] }).agents[0].style, 'normal');
+});
+
+// Running inside a VM: Docker Desktop needs a hypervisor of its own, so the card
+// must say so before a user waits through an install that cannot work.
+test('a VM guest with no hypervisor is named before Docker setup', () => {
+  const vmware = guestInfoFrom({ manufacturer: 'VMware, Inc.', model: 'VMware Virtual Platform', hypervisor: false });
+  assert.equal(vmware.guest, true);
+  assert.equal(vmware.hypervisor, false);
+  const warn = nestedWarning(vmware);
+  assert.match(warn, /itself a virtual machine/);
+  assert.match(warn, /nested virtualization on the VM host/, 'the line names the fix');
+  assert.match(warn, /VMware Virtual Platform/, 'the line names the machine');
+
+  // A guest with nesting on already runs a hypervisor, so there is nothing to say.
+  assert.equal(nestedWarning(guestInfoFrom({ manufacturer: 'Microsoft Corporation', model: 'Virtual Machine', hypervisor: true })), '');
+  assert.equal(nestedWarning(guestInfoFrom({ manufacturer: 'Parallels International GmbH', model: 'Parallels Virtual Platform', hypervisor: false })).includes('Parallels'), true);
+
+  // A plain PC is never warned about, and neither is a failed read.
+  const pc = guestInfoFrom({ manufacturer: 'Dell Inc.', model: 'XPS 8960', hypervisor: false });
+  assert.equal(pc.guest, false);
+  assert.equal(nestedWarning(pc), '');
+  assert.equal(nestedWarning(guestInfoFrom({})), '');
+  assert.equal(nestedWarning(null), '');
 });
