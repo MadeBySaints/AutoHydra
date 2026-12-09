@@ -64,6 +64,37 @@ The first run builds the image, which takes a few minutes.
 > On Windows, `AutoHydra.cmd` in the project root starts the packaged build if it exists and the
 > development build otherwise.
 
+### Run inside a virtual machine
+
+You can run AutoHydra in a Windows virtual machine, but the VM host must pass virtualization
+through to it. The reason: the desktop AutoHydra shows is a **Docker container**, not a virtual
+machine, so it needs nothing extra. Docker Desktop itself is a small Linux VM, though. Inside a
+guest that means a hypervisor inside a hypervisor, which only works when the outer host allows it.
+This is called **nested virtualization**.
+
+Turn it on in the VM host, with the VM shut down:
+
+| VM host | Setting |
+| --- | --- |
+| VMware Workstation / Fusion | Processors → *Virtualize Intel VT-x/EPT or AMD-V/RVI* |
+| Hyper-V host | `Set-VMProcessor -VMName <name> -ExposeVirtualizationExtensions $true` |
+| VMware ESXi / vSphere | CPU → *Expose hardware assisted virtualization to the guest OS* |
+| Parallels Desktop | nested virtualization in the VM settings (WSL 2 works on Intel Macs only) |
+| VirtualBox | not on Docker's supported list; expect trouble |
+
+Docker also lists running Docker Desktop in a VM or VDI as supported for Docker Business customers.
+
+Without nesting, **Set up Docker** runs and Docker Desktop never starts, with a WSL 2 or Hyper-V
+message that looks like an AutoHydra fault. The Runtime card checks the machine at start and says so
+in a line under the Docker row: *This Windows is itself a virtual machine (…) and no hypervisor runs
+inside it.* If you see that line, fix the host setting above. You can also run AutoHydra on the host
+instead.
+
+![The Runtime card inside a virtual machine with no nesting](docs/screenshots/vm-preflight.png)
+
+Two more things in a VM: the desktop has no graphics card, so it is slower, and the whole guest needs
+about 3 GB more RAM for the desktop image.
+
 ---
 
 ## First run: the guided tour
