@@ -3,7 +3,7 @@
 Hand it your entire workload — research, writing, your inbox, your releases, your board — and a
 crew of agents works through it on your own computer while you watch.
 
-![The AutoHydra dashboard: Automation, the Runtime card and the desktop preview](docs/screenshots/dashboard.png)
+![The AutoHydra dashboard: Automation, Other projects, the Runtime card and the Profiler](docs/screenshots/dashboard.png)
 
 You write the instructions, pick a model and a scope, and give the work to an agent. It runs on a
 schedule, asks you before anything risky, and leaves a step-by-step log with screenshots and the
@@ -148,7 +148,7 @@ Every job has a tab of its own, so no page turns into a long scroll.
   stations and their environments, one card per model route with the model browser under it, the
   defaults, and the outside apps.
 
-![The Dashboard: Automation, the Runtime card and the folded Profiler card](docs/screenshots/dashboard.png)
+![The Dashboard: Automation beside Other projects, the Runtime card and the folded Profiler card](docs/screenshots/dashboard.png)
 
 ![The Tasks tab: the form on the left, one card per task](docs/screenshots/tasks.png)
 
