@@ -23,7 +23,7 @@ import { WINGET_IDS, childEnv, createProgress, dockerDashboardOpens, dockerRunAr
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
 import { NEW_TOOL_XP, STAT_TOOL_LIMIT, WORK_XP, normalizeStats, retrainSuggestion, statsAfterRun, workXp } from './agent-stats.mjs';
-import { normalizeSkills, SKILLS } from './operator.mjs';
+import { buildSystemPrompt, normalizeSkills, SKILLS, styleBlock } from './operator.mjs';
 import { describeImage, imageMediaType, pickVisionModel, seesImages, visionHint } from './vision.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -3846,6 +3846,7 @@ test('platform: the six new stations run, and the profiler samples only when it 
     { name: 'diff_file', args: { path: '/workspace/notes.md', reference: '/workspace/notes.copy.md' } },
   ];
   let offered = [];
+  let systemPrompt = '';
 
   const modelServer = await listen(async (req, res) => {
     if (req.method !== 'POST') {
@@ -3854,6 +3855,8 @@ test('platform: the six new stations run, and the profiler samples only when it 
     }
     const json = JSON.parse((await body(req)) || '{}');
     const turns = (json.messages || []).filter((m) => m.role === 'tool').length;
+    const system = (json.messages || []).find((m) => m.role === 'system');
+    systemPrompt = String((system && system.content) || '');
     offered = (json.tools || []).map((tool) => tool.function && tool.function.name);
     const next = script[turns];
     if (!next) {
@@ -3926,9 +3929,17 @@ test('platform: the six new stations run, and the profiler samples only when it 
   const granted = await fetchJson(base + '/api/agents/' + agentId, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ skills: ['files', 'runs', 'tasks', 'plan', 'notes', 'budget', 'diff'] }),
+    body: JSON.stringify({ skills: ['files', 'runs', 'tasks', 'plan', 'notes', 'budget', 'diff'], style: 'terse' }),
   });
   assert.equal(granted.status, 200, JSON.stringify(granted.json));
+  assert.equal(granted.json.agent.style, 'terse', 'the reply style is saved on the agent');
+  const badStyle = await fetchJson(base + '/api/agents/' + agentId, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ style: 'shouty' }),
+  });
+  assert.equal(badStyle.status, 400, 'an unknown reply style is refused');
+  assert.match(badStyle.json.error, /normal, brief or terse/);
 
   const task = await post('/api/tasks', { name: 'stations task', goal: 'Check every station.', agentId });
   assert.equal(task.status, 201, JSON.stringify(task.json));
@@ -3939,6 +3950,8 @@ test('platform: the six new stations run, and the profiler samples only when it 
     return got.json.run && ['completed', 'failed', 'cancelled', 'capped'].includes(got.json.run.status) ? got.json.run : null;
   }, 30000, 'stations run');
   assert.equal(done.status, 'completed', JSON.stringify(done.steps) + ' / ' + done.error);
+  assert.match(systemPrompt, /Reply style: TERSE/, 'the agent\'s reply style reaches the system prompt');
+  assert.match(systemPrompt, /exactly as they are/, 'the block keeps code and errors exact');
 
   for (const name of script.map((entry) => entry.name)) {
     assert.ok(offered.includes(name), `${name} was offered to the model`);
@@ -3981,5 +3994,37 @@ test('platform: the six new stations run, and the profiler samples only when it 
   const frozen = cpuPoints(stopped);
   await sleep(1200);
   assert.equal(cpuPoints(await fetchJson(`${base}/api/profiler`)), frozen, 'no sample lands once it is off');
-  assert.equal(stderr.join('').includes('Error'), false, stderr.join(''));
+  // The refused style above logs one deliberate 400; any other error line is real.
+  const unexpected = stderr.join('').split('\n').filter((line) => /Error/.test(line) && !/style` must be normal/.test(line));
+  assert.deepEqual(unexpected, [], stderr.join(''));
+});
+
+test('platform: a reply style adds its short block, and normal adds nothing', () => {
+  const normal = buildSystemPrompt({ scope: 'machine', instructions: 'Keep the ledger tidy.' });
+  assert.ok(!/Reply style/i.test(normal), 'normal is the prompt agents had before');
+  assert.equal(styleBlock('normal'), '');
+  assert.equal(styleBlock('shouty'), '', 'an unknown style adds nothing');
+
+  const brief = buildSystemPrompt({ scope: 'machine', instructions: 'Keep the ledger tidy.', style: 'brief' });
+  assert.match(brief, /Reply style: BRIEF/);
+  assert.ok(!/TERSE/.test(brief));
+
+  const terse = buildSystemPrompt({ scope: 'machine', instructions: 'Keep the ledger tidy.', style: 'terse' });
+  assert.match(terse, /Reply style: TERSE/);
+  assert.match(terse, /exactly as they are/, 'paths, numbers and errors stay exact');
+  assert.match(terse, /keep every negation/);
+  assert.ok(terse.length > normal.length, 'the block is added, not swapped in');
+  assert.ok(terse.length - normal.length < 900, 'the block stays short');
+  assert.ok(terse.indexOf('Agent instructions:') < terse.indexOf('Reply style:'), 'the agent\'s own instructions come first');
+
+  // The style travels in a backup, and a file from before styles imports as normal.
+  const old = agentBackup([{ name: 'Old', provider: 'local', model: 'm', scope: 'machine', instructions: '', effort: 'auto', contextTokens: 32768, maxSteps: 12, memory: '' }], []);
+  assert.equal(old.agents[0].style, 'normal');
+  const styled = agentBackup([{ name: 'Terse', provider: 'local', model: 'm', scope: 'machine', instructions: '', effort: 'auto', contextTokens: 32768, maxSteps: 12, memory: '', style: 'terse' }], []);
+  assert.equal(styled.agents[0].style, 'terse');
+  const back = parseAgentBackup(styled, { workspaces: [] });
+  assert.equal(back.agents[0].style, 'terse');
+  const legacy = JSON.parse(JSON.stringify(styled));
+  delete legacy.agents[0].style;
+  assert.equal(parseAgentBackup(legacy, { workspaces: [] }).agents[0].style, 'normal');
 });

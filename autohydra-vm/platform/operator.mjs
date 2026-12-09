@@ -15,6 +15,38 @@ export class Cancelled extends Error {
 
 export const SYSTEM_PROMPT = `You are the operator of a real Linux desktop: Debian 12 with XFCE at 1440x900, running in a local Docker container. You act only through the tools you are given.`;
 
+/**
+ * Reply styles: how much ceremony an agent puts around its work.
+ *
+ * `normal` adds nothing. `brief` and `terse` add a short block at the end of the
+ * system prompt, so the agent's own instructions still come first and still win.
+ * Every style keeps code, commands, paths, numbers and errors exact: a saved
+ * token is never worth a changed fact. Only output shrinks; input does not.
+ */
+export const REPLY_STYLES = ['normal', 'brief', 'terse'];
+
+const STYLE_BLOCKS = {
+  brief: [
+    'Reply style: BRIEF.',
+    '- Answer first, then the reason, then the next step. No greeting, no recap, no closer.',
+    '- One short sentence per idea. Cut filler words: just, really, basically, simply.',
+    '- Keep code, commands, paths, numbers and error text exactly as they are, and never drop not, never, no, only or except.',
+  ],
+  terse: [
+    'Reply style: TERSE.',
+    '- Answer first, in one line when one line is enough. No greeting, no hedging, no recap, no closer.',
+    '- Use the shortest accurate word. Do not invent abbreviations: cfg, impl and fn read worse than the word.',
+    '- Write full sentences for a warning, an irreversible step, or a question to the user.',
+    '- Keep code, commands, paths, numbers and error text exactly as they are, and keep every negation. A saved token is never worth a changed fact.',
+  ],
+};
+
+/** The block for a style, or an empty string for `normal` and anything unknown. */
+export function styleBlock(style) {
+  const key = REPLY_STYLES.includes(style) ? style : 'normal';
+  return key === 'normal' ? '' : STYLE_BLOCKS[key].join('\n');
+}
+
 export function buildSystemPrompt({
   scope = 'vm',
   workspace = null,
@@ -24,6 +56,7 @@ export function buildSystemPrompt({
   session = '',
   learning = '',
   skills = null,
+  style = 'normal',
 } = {}) {
   const lines = [
     'You are an autonomous agent working on the user\'s local computer. You act only through the tools you are given.',
@@ -122,6 +155,10 @@ export function buildSystemPrompt({
   if (instructions && String(instructions).trim()) {
     lines.push('', 'Agent instructions:', String(instructions).trim());
   }
+
+  // Last word on voice, so it applies to the summary and not to the work itself.
+  const styleText = styleBlock(style);
+  if (styleText) lines.push('', styleText);
   return lines.filter(Boolean).join('\n');
 }
 
@@ -1051,12 +1088,13 @@ export async function runAgent({
   session = '',
   learning = '',
   skills = null,
+  style = 'normal',
 }) {
   const base = String(baseUrl || '').replace(/\/$/, '');
   if (!base) throw new Error('No model endpoint configured.');
   if (!model) throw new Error('No model selected for this agent.');
   const granted = Array.isArray(skills) ? skills : ALL_SKILLS;
-  const systemPrompt = buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session, learning, skills: granted });
+  const systemPrompt = buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session, learning, skills: granted, style });
   const tools = [...toolsFor(scope, granted), ...(hasSkill(granted, 'connectors') ? extraTools : [])];
   const shared = { baseUrl: base, model, goal, execute, record, run, maxSteps, systemPrompt, tools, effort };
 
