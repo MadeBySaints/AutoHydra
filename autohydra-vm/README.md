@@ -325,10 +325,14 @@ Everything about models lives in one place:
   **Installed** models are cards with size, context, fit and what the model does well (Ollama’s
   capabilities plus what the name says: code, images, reasoning, small and fast); a model that
   cannot call tools carries a small *chat only* tag beside those strengths. **Browse** switches
-  between the **Ollama library** (fit badges, sizes, download) and **HuggingFace GGUF**, which
-  calls `GET /api/ollama/hub?q=` and offers each repository as `hf.co/<repo>:Q4_K_M` so Ollama
-  pulls it from the site. The tag box still pulls any exact name (`llama3.1:8b`, a fine-tune, a
-  quant). `OLLAMA_HUB_URL` points the search at another host.
+  between the   **Ollama library** (fit badges, sizes, download) and **HuggingFace GGUF**, which
+  calls `GET /api/ollama/hub?q=`, reads each repository's file list (`?blobs=true`) and shows one
+  line per quantisation: the real size, how many parts it is split into, how many variants the repo
+  ships, and the same fit badge the advisor uses (`fitForSizeOn()` against this machine's GPU, RAM
+  and server context). **download** pulls `hf.co/<repo>:<quant>` from the site. A repository whose
+  file list does not answer keeps its card and says the size is not listed. The tag box still pulls
+  any exact name (`llama3.1:8b`, a fine-tune, a quant). `OLLAMA_HUB_URL` points the search at
+  another host.
 - **Ollama runtime** — the models folder, the server context, restart, and pull progress.
 - **Default model** — the route, model and effort new agents and tasks inherit; the model field is
   a dropdown of the route’s models, matching an agent’s model field.

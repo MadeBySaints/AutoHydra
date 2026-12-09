@@ -314,6 +314,9 @@
   .model-card .actions{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:auto}
   .strength{font-size:10px;padding:1px 6px;border-radius:999px;border:1px solid #2c4a3a;background:#0f2218;color:#9ff0c0;white-space:nowrap}
   .src-row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 0}
+  .quants{display:flex;flex-direction:column;gap:3px}
+  .quant{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:11px}
+  .quant .qname{font:11px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c1d1}
   .src-row button.on{border-color:#3d5a8c;background:#182338;color:#cfe0ff}
   .chat-card{width:min(760px,100%);display:flex;flex-direction:column;max-height:90vh}
   .chat-log{flex:1;min-height:200px;max-height:56vh;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;background:#0a0d13}
@@ -612,6 +615,7 @@
         <input id="adv-search" placeholder="What must it do? code, reasoning, images, a small model…" spellcheck="false" autocomplete="off" />
         <button id="adv-search-go">Search</button>
       </div>
+      <div class="hint" id="adv-fit-note" style="margin:6px 0 0"></div>
       <div class="model-grid" id="adv-list"></div>
       <div class="inline" style="margin:8px 0 0">
         <input id="adv-tag" placeholder="Any exact tag, e.g. llama3.1:8b or hf.co/user/repo:Q4_K_M" spellcheck="false" autocomplete="off" />
@@ -3244,6 +3248,7 @@ let advisorSource = 'ollama';
 let hubResults = [];
 let hubBusy = false;
 let hubError = '';
+let hubFit = null;
 const fmtGB = (bytes) => {
   const value = Number(bytes) / 1024 ** 3;
   if (!Number.isFinite(value) || value <= 0) return '0 GB';
@@ -3269,13 +3274,28 @@ function hubCards() {
   if (!hubResults.length) {
     return '<div class="tiny muted">Type what the model must do, then press Search. Only GGUF repositories Ollama can pull are listed.</div>';
   }
-  return hubResults.map((row) => `
+  // Every quant file carries its own size and fit badge, so a download is a choice
+  // made on facts, not a guess.
+  return hubResults.map((row) => {
+    const quants = row.quants || [];
+    const rows = quants.length ? quants.map((q) => `
+        <div class="quant">
+          <span class="fit ${esc(q.fit)}">${esc(FIT_LABELS[q.fit] || q.fit)}</span>
+          <span class="qname">${esc(q.quant)}</span>
+          <span class="tiny muted">${esc(String(q.sizeGB))} GB${Number(q.parts) > 1 ? ` · ${Number(q.parts)} parts` : ''}${Number(q.variants) > 1 ? ` · ${Number(q.variants)} variants` : ''}</span>
+          <span class="spacer"></span>
+          <button class="ghost tiny" data-adv-download="${esc(q.pull)}" title="${esc(q.pull)}">download</button>
+        </div>`).join('') + (Number(row.quantCount) > quants.length
+        ? `<div class="tiny muted">showing ${quants.length} of ${Number(row.quantCount)} quantisations</div>`
+        : '')
+      : `<div class="quant"><span class="tiny muted">Size not listed by HuggingFace — check it after the download</span><span class="spacer"></span><button class="ghost tiny" data-adv-download="${esc(row.pull)}" title="${esc(row.pull)}">download ${esc(row.pull || '').split(':')[1] || ''}</button></div>`;
+    return `
     <div class="model-card">
-      <div class="top"><span class="mname" title="${esc(row.id)}">${esc(row.id)}</span></div>
+      <div class="top"><span class="mname" title="${esc(row.id)}">${esc(row.id)}</span><span class="spacer"></span><span class="tag">GGUF</span></div>
       <div class="meta">${row.downloads.toLocaleString()} downloads${row.likes ? ` · ${row.likes} likes` : ''}${row.updated ? ` · updated ${esc(row.updated.slice(0, 10))}` : ''}</div>
-      <div class="good"><span class="strength">${esc(row.quant)}</span><span class="tag">GGUF</span></div>
-      <div class="actions"><button class="primary tiny" data-adv-download="${esc(row.pull)}" title="${esc(row.pull)}">download</button></div>
-    </div>`).join('');
+      <div class="quants">${rows}</div>
+    </div>`;
+  }).join('');
 }
 
 function renderAdvisor() {
@@ -3351,6 +3371,12 @@ function renderAdvisor() {
   $('adv-source-note').textContent = advisorSource === 'hub'
     ? 'GGUF repositories on HuggingFace'
     : `${downloads.length}${needle ? ` of ${library.length}` : ''} in the Ollama library`;
+  if ($('adv-fit-note')) {
+    const fit = hubFit || ollamaData.fit;
+    $('adv-fit-note').textContent = advisorSource === 'hub' && fit
+      ? `Fit is checked against ${fit.vramGB ? `${fit.vramGB} GB VRAM` : 'no GPU'} and ${fit.ramGB || '?'} GB RAM at ${Math.round((fit.contextLength || 32768) / 1024)}k context. GPU + RAM means Ollama splits the model and runs it slower; too large means it will not load.`
+      : '';
+  }
   $('adv-src-ollama').classList.toggle('on', advisorSource === 'ollama');
   $('adv-src-hub').classList.toggle('on', advisorSource === 'hub');
 
@@ -3498,8 +3524,9 @@ async function searchHub() {
   hubError = '';
   renderAdvisor();
   try {
-    const result = await api('/api/ollama/hub?q=' + encodeURIComponent(query));
+    const result = await api('/api/ollama/hub?q=' + encodeURIComponent(query) + '&limit=12');
     hubResults = result.models || [];
+    hubFit = result.fit || null;
     if (!hubResults.length) hubError = 'No GGUF repository matched that search.';
   } catch (error) {
     hubResults = [];
