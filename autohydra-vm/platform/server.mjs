@@ -53,7 +53,7 @@ import { createVault } from './vault.mjs';
 import { createConnectorManager, queryPostgres } from './connectors.mjs';
 import { pickVisionModel, visionHint, describeImage, imageMediaType, seesImages } from './vision.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
-import { createOllamaManager, hubSearch, probeHardware } from './ollama.mjs';
+import { createOllamaManager, hubRepoFiles, hubSearch, probeHardware } from './ollama.mjs';
 import { createTelegramManager } from './telegram.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
 import { createLibrary } from './library.mjs';
@@ -116,6 +116,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (n, min, max) => Math.max(min, Math.min(max, Number(n) || min));
 // Codex and OpenCode are agent CLIs of their own: the model comes from their config.
 const modelOptional = (provider) => provider === 'codex' || provider === 'opencode';
+
+/** The machine facts a fit badge is measured against, for the dashboard. */
+function machineFit(hardware, contextLength) {
+  return {
+    vramGB: Math.round(Math.max(0, ...(hardware.gpus || []).map((gpu) => Number(gpu.vramBytes) / 1024 ** 3 || 0)) * 10) / 10,
+    ramGB: Math.round(((Number(hardware.memory?.totalBytes) || 0) / 1024 ** 3) * 10) / 10,
+    contextLength,
+  };
+}
 
 /** The context an agent on this route asks for unless its own field says otherwise. */
 function routeContext(provider) {
@@ -3032,12 +3041,23 @@ async function handle(req, res) {
         query,
         count: models.length,
         models,
-        fit: {
-          vramGB: Math.round(Math.max(0, ...(hardware.gpus || []).map((gpu) => Number(gpu.vramBytes) / 1024 ** 3 || 0)) * 10) / 10,
-          ramGB: Math.round((Number(hardware.memory?.totalBytes) || 0) / 1024 ** 3 * 10) / 10,
-          contextLength,
-        },
+        fit: machineFit(hardware, contextLength),
       });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // One repository in full: every GGUF file, so the dialog can list all the
+  // quantisations and variants the card has no room for.
+  if (req.method === 'GET' && pathname === '/api/ollama/hub/files') {
+    const repo = url.searchParams.get('repo') || '';
+    try {
+      const hardware = await probeHardware({ modelsDir: ollama.currentModelsDir() });
+      const contextLength = Number(store.data.settings.ollama?.contextLength) || 32768;
+      const files = await hubRepoFiles({ repo, hardware, contextLength });
+      sendJson(res, 200, { ok: true, repo, count: files.length, files, fit: machineFit(hardware, contextLength) });
     } catch (error) {
       sendJson(res, error.status || 502, { ok: false, error: error.message });
     }

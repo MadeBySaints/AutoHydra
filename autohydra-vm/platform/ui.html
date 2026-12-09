@@ -317,6 +317,15 @@
   .quants{display:flex;flex-direction:column;gap:3px}
   .quant{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:11px}
   .quant .qname{font:11px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c1d1}
+  /* A browser card opens the full file list, so it reads as clickable. */
+  .model-card[data-hub-open]{cursor:pointer}
+  .model-card .more{font-size:11px;color:#9fe4ff}
+  .hub-list{max-height:58vh;overflow:auto;display:flex;flex-direction:column;gap:2px}
+  .hub-item{padding:5px 0;border-bottom:1px solid var(--line)}
+  .hub-item:last-child{border-bottom:0}
+  .hub-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .hub-row .qname{font:11px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c1d1}
+  .hub-file{font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--dim);overflow-wrap:anywhere;margin-top:2px}
   .src-row button.on{border-color:#3d5a8c;background:#182338;color:#cfe0ff}
   .chat-card{width:min(760px,100%);display:flex;flex-direction:column;max-height:90vh}
   .chat-log{flex:1;min-height:200px;max-height:56vh;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;background:#0a0d13}
@@ -827,6 +836,14 @@
       <button id="prof-warn-no">Don't enable profiler right now</button>
       <button class="primary" id="prof-warn-yes">Start profiler</button>
     </div>
+  </div>
+</div>
+
+<div class="modal" id="hub-modal" hidden>
+  <div class="modal-card" style="width:min(720px,100%)">
+    <div class="head"><h3 id="hub-modal-title">Model</h3><span class="spacer"></span><button class="ghost" id="hub-modal-close" title="Close">✕</button></div>
+    <div class="body" id="hub-modal-body"></div>
+    <div class="modal-actions"><button id="hub-modal-cancel">Close</button></div>
   </div>
 </div>
 
@@ -3289,13 +3306,64 @@ function hubCards() {
         ? `<div class="tiny muted">showing ${quants.length} of ${Number(row.quantCount)} quantisations</div>`
         : '')
       : `<div class="quant"><span class="tiny muted">Size not listed by HuggingFace — check it after the download</span><span class="spacer"></span><button class="ghost tiny" data-adv-download="${esc(row.pull)}" title="${esc(row.pull)}">download ${esc(row.pull || '').split(':')[1] || ''}</button></div>`;
+    const total = Number(row.quantCount) || quants.length;
     return `
-    <div class="model-card">
+    <div class="model-card" data-hub-open="${esc(row.id)}" title="See every quantisation and variant in this repository">
       <div class="top"><span class="mname" title="${esc(row.id)}">${esc(row.id)}</span><span class="spacer"></span><span class="tag">GGUF</span></div>
       <div class="meta">${row.downloads.toLocaleString()} downloads${row.likes ? ` · ${row.likes} likes` : ''}${row.updated ? ` · updated ${esc(row.updated.slice(0, 10))}` : ''}</div>
       <div class="quants">${rows}</div>
+      <div class="more">${total > quants.length ? `showing ${quants.length} of ${total} — see all quantisations and variants →` : 'see all quantisations and variants →'}</div>
     </div>`;
   }).join('');
+}
+
+// The whole repository, not the five the card has room for. This is where the
+// other quantisations and the other variants of one quant are listed.
+let hubModalRepo = '';
+
+async function openHubModel(repo) {
+  hubModalRepo = repo;
+  $('hub-modal-title').textContent = repo;
+  $('hub-modal-body').innerHTML = '<div class="tiny muted">Reading the file list from HuggingFace…</div>';
+  $('hub-modal').hidden = false;
+  try {
+    const result = await api('/api/ollama/hub/files?repo=' + encodeURIComponent(repo));
+    if (hubModalRepo !== repo) return;
+    renderHubModel(result);
+  } catch (error) {
+    if (hubModalRepo !== repo) return;
+    $('hub-modal-body').innerHTML = `<div class="tiny muted">${esc(error.message)}</div>`;
+  }
+}
+
+function closeHubModel() {
+  $('hub-modal').hidden = true;
+  hubModalRepo = '';
+  $('hub-modal-body').innerHTML = '';
+}
+
+function renderHubModel(result) {
+  const files = result.files || [];
+  const fit = result.fit || {};
+  if (!files.length) {
+    $('hub-modal-body').innerHTML = '<div class="tiny muted">HuggingFace lists no GGUF files in this repository.</div>';
+    return;
+  }
+  const quants = new Set(files.map((file) => file.quant));
+  const rows = files.map((file) => `
+    <div class="hub-item">
+      <div class="hub-row">
+        ${file.fit ? `<span class="fit ${esc(file.fit)}">${esc(FIT_LABELS[file.fit] || file.fit)}</span>` : ''}
+        <span class="qname">${esc(file.quant)}</span>
+        <span class="tiny muted">${esc(String(file.sizeGB))} GB${Number(file.parts) > 1 ? ` · ${Number(file.parts)} parts` : ''}</span>
+        <span class="spacer"></span>
+        <button class="primary tiny" data-adv-download="${esc(file.pull)}" title="${esc(file.pull)}">download</button>
+      </div>
+      <div class="hub-file">${esc(file.file)}</div>
+    </div>`).join('');
+  $('hub-modal-body').innerHTML = `
+    <div class="hint" style="margin:0 0 8px">${files.length} file${files.length === 1 ? '' : 's'} across ${quants.size} quantisation${quants.size === 1 ? '' : 's'}, smallest first. Fit is checked against ${fit.vramGB ? `${fit.vramGB} GB VRAM` : 'no GPU'} and ${fit.ramGB || '?'} GB RAM at ${Math.round((fit.contextLength || 32768) / 1024)}k context.</div>
+    <div class="hub-list">${rows}</div>`;
 }
 
 function renderAdvisor() {
@@ -3556,7 +3624,9 @@ function advisorAction(event) {
   const use = event.target.closest('[data-adv-use]');
   if (use) { applyModelDefault(use.dataset.advUse); return; }
   const download = event.target.closest('[data-adv-download]');
-  if (download && !download.disabled) downloadModel(download.dataset.advDownload);
+  if (download && !download.disabled) { downloadModel(download.dataset.advDownload); return; }
+  const hub = event.target.closest('[data-hub-open]');
+  if (hub) void openHubModel(hub.dataset.hubOpen);
 }
 
 function pickModel(model) {
@@ -4864,6 +4934,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (tourOpen()) { closeTour(); return; }
   if (!$('dir-modal').hidden) { closeDirPicker(''); return; }
+  if (!$('hub-modal').hidden) { closeHubModel(); return; }
   if (!$('profile-modal').hidden) { closeProfileModal(); return; }
   if (!$('modal').hidden) closeModal();
 });
@@ -4957,6 +5028,10 @@ $('adv-src-hub').addEventListener('click', async () => {
   renderAdvisor();
   if (!hubResults.length && $('adv-search').value.trim()) await searchHub();
 });
+$('hub-modal-close').addEventListener('click', closeHubModel);
+$('hub-modal-cancel').addEventListener('click', closeHubModel);
+closeOnBackdrop($('hub-modal'), closeHubModel);
+$('hub-modal-body').addEventListener('click', advisorAction);
   $('adv-tag-pull').addEventListener('click', () => {
     const tag = $('adv-tag').value.trim();
     if (!tag) { toast('Type a model tag first, e.g. llama3.1:8b.'); return; }

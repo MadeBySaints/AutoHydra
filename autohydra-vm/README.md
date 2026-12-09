@@ -329,8 +329,11 @@ Everything about models lives in one place:
   calls `GET /api/ollama/hub?q=`, reads each repository's file list (`?blobs=true`) and shows one
   line per quantisation: the real size, how many parts it is split into, how many variants the repo
   ships, and the same fit badge the advisor uses (`fitForSizeOn()` against this machine's GPU, RAM
-  and server context). **download** pulls `hf.co/<repo>:<quant>` from the site. A repository whose
-  file list does not answer keeps its card and says the size is not listed. The tag box still pulls
+  and server context). A card shows five quantisations; **click it** and `GET /api/ollama/hub/files?repo=`
+  lists every GGUF file in that repository, smallest first, each with its size, parts and fit, so the
+  rest of the quantisations and the other variants of one quant are one press away. **download** pulls
+  `hf.co/<repo>:<quant>` from the site. A repository whose file list does not answer keeps its card
+  and says the size is not listed. The tag box still pulls
   any exact name (`llama3.1:8b`, a fine-tune, a quant). `OLLAMA_HUB_URL` points the search at
   another host.
 - **Ollama runtime** — the models folder, the server context, restart, and pull progress.
