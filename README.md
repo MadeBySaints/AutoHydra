@@ -88,13 +88,17 @@ the start whenever you want.
 ### The dashboard
 
 The left column is your setup: **Runtime** (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude, OpenCode — with
-*Set up*, *Update*, *Launch* and *Restart VM* buttons), a live preview of the desktop, your
-workspaces, the *New task* form and scheduled tasks. The right column is **Runs**: every
-run streams its steps there, with screenshots, approvals and delivered files.
+*Set up*, *Update*, *Launch* and *Restart VM* buttons), a live preview of the desktop, and your
+workspaces. The right column is **Runs**: every run streams its steps there, with screenshots,
+approvals and delivered files.
 
-**Agents** has a tab of its own beside Dashboard: every agent you have made, with its model, scope
-and level, and chat, skills, edit and delete for each. With a lot of agents the dashboard stays
-setup plus tasks, and the list has room to breathe.
+**Tasks** has a tab of its own: the *New task* form in the left column, then one card per task on the
+right. A card holds the name, the goal, the agent and model, the tool-step budget, the cadence, when
+it ran last, and **Run**, **Edit** and **Delete**. Cards flow into a grid, so a long list stays
+short on the page instead of turning into one endless row of text.
+
+**Agents** has a tab too: every agent you have made, with its model, scope and level, and chat,
+skills, edit and delete for each. Every feature keeps its own tab, so the Dashboard stays setup.
 
 ### Create an agent
 
