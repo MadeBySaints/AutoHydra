@@ -1769,22 +1769,45 @@ function stepTitle(step) {
   return step.type || 'step';
 }
 
+// A read is reported as one line, not as the file's contents: the transcript
+// says what was read and lets the file speak for itself. The model still gets
+// the whole file; only the run log drops the body.
+function isReadStep(step) {
+  return /(^|_)read_file$/.test(String((step && step.tool) || ''));
+}
+
+// The one place that turns a tool result into log text, so the step list and the
+// terminal view can never disagree about what a read shows.
+function stepResultText(step, r) {
+  const result = r || {};
+  if (isReadStep(step)) {
+    const path = String((step.args && step.args.path) || '');
+    const content = typeof result.content === 'string' ? result.content : '';
+    const size = content ? ` (${content.split('\n').length} lines · ${content.length} chars)` : '';
+    const tail = result.error ? ` — ${String(result.error)}` : size;
+    return `read file: ${path}${tail}`;
+  }
+  const lines = [];
+  if (result.stdout) lines.push(result.stdout);
+  if (result.stderr) lines.push(result.stderr);
+  if (result.content) lines.push(result.content);
+  if (result.entries) lines.push(result.entries.map((e) => `${e.type === 'dir' ? 'd' : '-'} ${e.name}${e.bytes !== undefined ? ` (${e.bytes}b)` : ''}`).join('\n'));
+  if (result.error) lines.push(String(result.error));
+  if (!lines.length) lines.push(JSON.stringify(result));
+  return lines.join('\n').slice(0, 4000);
+}
+
 function renderStep(step, runId) {
   const kind = step.type === 'tool' ? 'tool' : step.type === 'error' ? 'error' : step.type === 'thought' ? 'thought' : '';
   let body = '';
   if (step.type === 'tool') {
     const args = step.args || {};
-    const argLine = args.command ? `$ ${args.command}` : JSON.stringify(args);
-    body += `<pre>${esc(argLine)}</pre>`;
     const r = step.result || {};
-    const lines = [];
-    if (r.stdout) lines.push(r.stdout);
-    if (r.stderr) lines.push(r.stderr);
-    if (r.content) lines.push(r.content);
-    if (r.entries) lines.push(r.entries.map((e) => `${e.type === 'dir' ? 'd' : '-'} ${e.name}${e.bytes !== undefined ? ` (${e.bytes}b)` : ''}`).join('\n'));
-    if (r.error) lines.push(String(r.error));
-    if (!lines.length) lines.push(JSON.stringify(r));
-    body += `<pre>${esc(lines.join('\n').slice(0, 4000))}</pre>`;
+    if (!isReadStep(step)) {
+      const argLine = args.command ? `$ ${args.command}` : JSON.stringify(args);
+      body += `<pre>${esc(argLine)}</pre>`;
+    }
+    body += `<pre>${esc(stepResultText(step, r))}</pre>`;
     if (step.screenshot) body += `<img src="/api/files/${esc(runId)}/${esc(step.screenshot)}" alt="screenshot" />`;
   } else if (step.type === 'notice') {
     body = `<pre>${esc(step.text || '')}</pre>`;
@@ -1885,16 +1908,13 @@ function runTerminalText(run) {
     const kind = step.type || 'step';
     if (step.type === 'tool') {
       const args = step.args || {};
-      lines.push(`${stamp(step.at)}${step.tool || 'tool'}  ${args.command ? '$ ' + args.command : JSON.stringify(args)}`);
       const r = step.result || {};
-      const out = [];
-      if (r.stdout) out.push(r.stdout);
-      if (r.stderr) out.push(r.stderr);
-      if (r.content) out.push(r.content);
-      if (r.entries) out.push(r.entries.map((e) => `${e.type === 'dir' ? 'd' : '-'} ${e.name}${e.bytes !== undefined ? ` (${e.bytes}b)` : ''}`).join('\n'));
-      if (r.error) out.push(String(r.error));
-      if (!out.length) out.push(JSON.stringify(r));
-      lines.push(out.join('\n').slice(0, 4000));
+      if (isReadStep(step)) {
+        lines.push(`${stamp(step.at)}${stepResultText(step, r)}`);
+      } else {
+        lines.push(`${stamp(step.at)}${step.tool || 'tool'}  ${args.command ? '$ ' + args.command : JSON.stringify(args)}`);
+        lines.push(stepResultText(step, r));
+      }
       if (step.screenshot) lines.push(`[screenshot] /api/files/${run.id}/${step.screenshot}`);
     } else {
       lines.push(`${stamp(step.at)}${kind}  ${step.text || ''}`);
