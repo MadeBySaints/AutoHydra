@@ -85,22 +85,35 @@ the start whenever you want.
 
 ## Using AutoHydra
 
-### The dashboard
+### The tabs
 
-The left column is your setup: **Runtime** (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude, OpenCode — with
-*Set up*, *Update*, *Launch* and *Restart VM* buttons), a live preview of the desktop, and your
-workspaces. The right column is **Runs**: every run streams its steps there, with screenshots,
-approvals and delivered files.
+Every job has a tab of its own, so no page turns into a long scroll.
 
-**Tasks** has a tab of its own: the *New task* form in the left column, then one card per task on the
-right. A card holds the name, the goal, the agent and model, the tool-step budget, the cadence, when
-it ran last, and **Run**, **Edit** and **Delete**. Cards flow into a grid, so a long list stays
-short on the page instead of turning into one endless row of text.
+- **Dashboard** is setup only: the **Automation** card (scheduled runs on or off, emergency stop,
+  reset stop) and the **Runtime** card (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude, OpenCode,
+  with *Set up*, *Update*, *Launch* and *Restart VM* where they apply).
+- **Tasks**: the *New task* form on the left, one card per task on the right. A card holds the name,
+  the goal, the agent and model, the tool-step budget, the cadence, when it ran last, and **Run**,
+  **Edit** and **Delete**. Cards flow into a grid, so a long list stays short on the page.
+- **Runs**: every run, with its live step log, screenshots, approvals and delivered files. Pressing
+  **Run** on a task brings you here.
+- **Machine**: the live Linux desktop at full size, with *open full screen* for the desktop's own
+  window.
+- **Workspaces**: one card per workspace folder, with **chat**, **edit** and **delete**.
+- **Agents**: every agent you have made, with its model, scope and level, and chat, skills, stats,
+  edit and delete for each.
+- **Profiles**, **Skills**, **Models**, **Options**, **Connectors**: the profile catalog, the tool
+  stations and their environments, the routes and keys, the defaults, and the outside apps.
+
+![The Dashboard: Automation and Runtime only](docs/screenshots/dashboard.png)
 
 ![The Tasks tab: the form on the left, one card per task](docs/screenshots/tasks.png)
 
-**Agents** has a tab too: every agent you have made, with its model, scope and level, and chat,
-skills, edit and delete for each. Every feature keeps its own tab, so the Dashboard stays setup.
+![The Runs tab: the run list and the selected run](docs/screenshots/runs.png)
+
+![The Machine tab: the live Linux desktop](docs/screenshots/machine.png)
+
+![The Workspaces tab: one card per workspace](docs/screenshots/workspaces.png)
 
 ### Create an agent
 

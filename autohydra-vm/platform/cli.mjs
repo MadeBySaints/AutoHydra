@@ -15,7 +15,7 @@
 import process from 'node:process';
 import readline from 'node:readline';
 
-const VERSION = '0.24.0';
+const VERSION = '0.25.0';
 const TERMINAL = ['completed', 'failed', 'cancelled', 'capped'];
 import { MAX_STEPS } from './limits.mjs';
 
