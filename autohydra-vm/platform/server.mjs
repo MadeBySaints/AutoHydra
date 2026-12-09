@@ -53,7 +53,7 @@ import { createVault } from './vault.mjs';
 import { createConnectorManager, queryPostgres } from './connectors.mjs';
 import { pickVisionModel, visionHint, describeImage, imageMediaType, seesImages } from './vision.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
-import { createOllamaManager, hubSearch } from './ollama.mjs';
+import { createOllamaManager, hubSearch, probeHardware } from './ollama.mjs';
 import { createTelegramManager } from './telegram.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
 import { createLibrary } from './library.mjs';
@@ -3022,8 +3022,22 @@ async function handle(req, res) {
   if (req.method === 'GET' && pathname === '/api/ollama/hub') {
     const query = url.searchParams.get('q') || '';
     try {
-      const models = await hubSearch({ query, limit: url.searchParams.get('limit') });
-      sendJson(res, 200, { ok: true, query, count: models.length, models });
+      // The machine's own facts go with the search, so every card can say whether
+      // that download runs here before the user starts it.
+      const hardware = await probeHardware({ modelsDir: ollama.currentModelsDir() });
+      const contextLength = Number(store.data.settings.ollama?.contextLength) || 32768;
+      const models = await hubSearch({ query, limit: url.searchParams.get('limit'), hardware, contextLength });
+      sendJson(res, 200, {
+        ok: true,
+        query,
+        count: models.length,
+        models,
+        fit: {
+          vramGB: Math.round(Math.max(0, ...(hardware.gpus || []).map((gpu) => Number(gpu.vramBytes) / 1024 ** 3 || 0)) * 10) / 10,
+          ramGB: Math.round((Number(hardware.memory?.totalBytes) || 0) / 1024 ** 3 * 10) / 10,
+          contextLength,
+        },
+      });
     } catch (error) {
       sendJson(res, error.status || 502, { ok: false, error: error.message });
     }

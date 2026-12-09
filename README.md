@@ -295,9 +295,13 @@ Under the cards is the **model browser**:
   and fast. A model that cannot call tools says *chat only* beside those strengths, so you see what
   it is for instead of what it is not.
 - **Browse** has two sources. **Ollama library** lists known models with their size and a download
-  button, filtered by what you type. **HuggingFace GGUF** searches that site for GGUF repositories
-  and offers each one as `hf.co/<repo>:Q4_K_M`; Ollama pulls it straight from HuggingFace into the
-  same models folder.
+  button, filtered by what you type. **HuggingFace GGUF** searches that site for GGUF repositories,
+  and each result lists its quantisations with the real file size and a fit badge: *fits GPU*,
+  *GPU + RAM*, *RAM only* or *too large*. The badge is measured against your own card and memory at
+  the context you chose, so you know before the download whether it will run. Split files count as
+  one download, a vision projector is not counted as weights, and a repository with several
+  variants of one quant says so. **download** pulls `hf.co/<repo>:<quant>` straight from
+  HuggingFace into the same models folder.
 - A **recommendation** at the top reads your CPU, RAM, GPU and free disk, explains why a model fits,
   and downloads it in one press.
 

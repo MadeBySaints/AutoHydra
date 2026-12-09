@@ -17,7 +17,7 @@ import { listModels, PROVIDERS } from './providers.mjs';
 import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml, queryPostgres } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
-import { hubSearch, modelTraits, planRecommendations, probeHardware } from './ollama.mjs';
+import { fitForSizeOn, hubSearch, modelTraits, planRecommendations, probeHardware } from './ollama.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
 import { WINGET_IDS, childEnv, createProgress, dockerDashboardOpens, dockerRunArgs, guestInfoFrom, nestedWarning, quietDockerDashboard, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
@@ -4073,8 +4073,27 @@ test('model browser: strengths, and a HuggingFace search that stays local', asyn
 
   await assert.rejects(() => hubSearch({ query: '' }), /Type what the model must do/);
 
+  // The fit rule is one function, so a HuggingFace file and the advisor agree.
+  assert.equal(fitForSizeOn(5, { gpus: [{ vramBytes: 16 * GB }], memory: { totalBytes: 32 * GB } }, 32768), 'gpu');
+  assert.equal(fitForSizeOn(60, { gpus: [], memory: { totalBytes: 16 * GB } }, 32768), 'too-large');
+  assert.equal(fitForSizeOn(0, {}, 32768), 'too-large', 'an unknown size is never called a fit');
+
   const hub = await listen(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/api/models/acme/tiny-qwen-gguf') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ siblings: [
+        { rfilename: 'README.md', size: 1200 },
+        { rfilename: 'tiny-qwen-Q8_0.gguf', size: 9 * GB },
+        { rfilename: 'tiny-qwen-Q4_K_M.gguf', size: 5 * GB },
+        { rfilename: 'tiny-qwen-MTP-Q4_K_M.gguf', size: 7 * GB },
+        { rfilename: 'tiny-qwen-Q2_K-00001-of-00002.gguf', size: 1 * GB },
+        { rfilename: 'tiny-qwen-Q2_K-00002-of-00002.gguf', size: 2 * GB },
+        { rfilename: 'tiny-qwen-f16.gguf', lfs: { size: 15 * GB } },
+        { rfilename: 'mmproj-f16.gguf', size: 0.9 * GB },
+      ] }));
+      return;
+    }
     if (url.pathname !== '/api/models') { res.writeHead(404); res.end('{}'); return; }
     assert.match(url.search, /filter=gguf/, 'the search asks for GGUF only');
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -4092,6 +4111,26 @@ test('model browser: strengths, and a HuggingFace search that stays local', asyn
     assert.equal(rows[0].id, 'acme/tiny-qwen-gguf');
     assert.equal(rows[0].pull, 'hf.co/acme/tiny-qwen-gguf:Q4_K_M', 'the pull name is what Ollama takes');
     assert.equal(rows[1].id, 'other/repo-GGUF', 'modelId is read as well as id');
+
+    // With the machine's facts each quant file says whether it runs here.
+    const fitted = await hubSearch({
+      query: 'qwen gguf',
+      hardware: { gpus: [{ vramBytes: 16 * GB }], memory: { totalBytes: 32 * GB } },
+      contextLength: 32768,
+    });
+    const quants = fitted[0].quants || [];
+    assert.deepEqual(quants.map((q) => q.quant), ['Q4_K_M', 'Q2_K', 'Q8_0', 'F16'], 'Q4_K_M leads, then by size');
+    assert.equal(quants[0].sizeGB, 7, 'the largest variant of a quant is the one measured, so a fit is never too generous');
+    assert.equal(quants[0].variants, 2, 'a second variant of the same quant is counted, not added');
+    assert.equal(quants[0].fit, 'gpu', '5 GB fits a 16 GB card');
+    assert.equal(quants[0].pull, 'hf.co/acme/tiny-qwen-gguf:Q4_K_M');
+    assert.equal(quants[1].sizeGB, 3, 'split shards of one quant are added up');
+    assert.equal(quants[1].parts, 2);
+    assert.equal(quants[2].fit, 'gpu', '9 GB still fits the VRAM budget at 32k');
+    assert.equal(quants[3].fit, 'shared', '15 GB spills into RAM');
+    assert.equal(quants[3].sizeGB, 15, 'the vision projector beside the weights is not counted');
+    assert.equal(fitted[0].quantCount, 4, 'only one entry per quantisation');
+    assert.equal(fitted[1].quants.length, 0, 'a repo that did not answer keeps its place');
 
     const failed = await listen(async (req, res) => { res.writeHead(500); res.end('{}'); });
     process.env.OLLAMA_HUB_URL = `http://127.0.0.1:${failed.address().port}`;
