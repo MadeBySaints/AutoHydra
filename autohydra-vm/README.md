@@ -302,7 +302,12 @@ in the log and on the dashboard.
 
 Everything about models lives in one place:
 
-- **Endpoints** — one card per route. Local LLM, Claude and OpenRouter keep their key fields;
+- **Endpoints** — one card per route, and every card answers the same four questions: its model
+  count, its default model, whether a key is saved or you are signed in (green or red), and a
+  context selector. The selector saves one number per route in `settings.routeContext`
+  (`POST /api/providers/context`), which a new agent on that route inherits; an existing agent
+  keeps its own `contextTokens`. Delegates say *own config* for both, because the CLI decides.
+  Local LLM, Claude and OpenRouter keep their key fields;
   **OpenAI-compatible** adds a base URL and a key, so a FreeLLMAPI router, LM Studio or a vLLM
   box becomes a normal route that agents and tasks can pick. The field shows the URL you saved and
   uses the detected one only as its placeholder; **auto** clears it, and the port search runs again.
@@ -316,15 +321,21 @@ Everything about models lives in one place:
   how long it took, and every model it lists, grouped by upstream provider with a filter. **use** makes a
   model the OpenAI-compatible default. The address and key are edited once, in the Endpoints card;
   **edit it there** jumps to that field.
-- **Local model advisor** — this machine’s CPU/RAM/GPU, a recommendation, every installed model,
-  and a searchable **library** of downloadable Ollama models with fit badges and sizes. The filter
-  box narrows it; the tag box pulls any model by name (`llama3.1:8b`, a fine-tune, a quant).
+- **Model browser** — this machine’s CPU/RAM/GPU, a recommendation, and two sources of models.
+  **Installed** models are cards with size, context, fit and what the model does well (Ollama’s
+  capabilities plus what the name says: code, images, reasoning, small and fast); a model that
+  cannot call tools carries a small *chat only* tag beside those strengths. **Browse** switches
+  between the **Ollama library** (fit badges, sizes, download) and **HuggingFace GGUF**, which
+  calls `GET /api/ollama/hub?q=` and offers each repository as `hf.co/<repo>:Q4_K_M` so Ollama
+  pulls it from the site. The tag box still pulls any exact name (`llama3.1:8b`, a fine-tune, a
+  quant). `OLLAMA_HUB_URL` points the search at another host.
 - **Ollama runtime** — the models folder, the server context, restart, and pull progress.
 - **Default model** — the route, model and effort new agents and tasks inherit; the model field is
   a dropdown of the route’s models, matching an agent’s model field.
 
-Downloads stream through `POST /api/ollama/pull` and land in the configured models folder; an
-installed model appears under Installed immediately and can be picked as a default or per agent.
+Downloads stream through `POST /api/ollama/pull` and land in the configured models folder, whatever
+source they came from; an installed model appears under Installed immediately and can be picked as
+a default or per agent.
 
 ### Installing and updating the tools
 
