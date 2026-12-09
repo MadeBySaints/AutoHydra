@@ -146,6 +146,9 @@
   .step .stitle{font-weight:600;margin-bottom:3px}
   .step pre{margin:0;background:#0b0e15;border:1px solid var(--line);border-radius:7px;padding:8px 10px;white-space:pre-wrap;word-break:break-word;color:#b9c1d1;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:260px;overflow:auto}
   .step img{max-width:100%;border:1px solid var(--line);border-radius:8px;margin-top:6px;display:block}
+  .outbar{display:flex;align-items:center;gap:8px;margin:0 0 10px;flex-wrap:wrap}
+  .outbar select{width:auto;padding:3px 8px;font-size:12px}
+  .term{margin:0;background:#0b0e15;border:1px solid var(--line);border-radius:8px;padding:10px 12px;color:#c9d1e0;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:64vh;overflow:auto;tab-size:2}
   .approval{border:1px solid #6b5520;background:#211a0e;border-radius:10px;padding:12px;margin:12px 0}
   .approval .head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
   .approval pre{margin:6px 0;background:#120f08;border:1px solid #4a3d1c;border-radius:7px;padding:8px 10px;white-space:pre-wrap;word-break:break-word;color:#ffe0a3;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:180px;overflow:auto}
@@ -1338,8 +1341,53 @@ function renderTasks() {
   }).join('');
 }
 
+/* ---------------------------- scroll holding ---------------------------- */
+// Both run views are rebuilt from scratch on each poll: the list every 2 s, the
+// detail card every 1.5 s. A rebuild drops every scroll offset inside the card,
+// so the owner lost their place in a long tool output mid-read. Remember the
+// offsets by DOM order and put them back after the rebuild.
+function scrollSnapshot(root) {
+  const offsets = new Map();
+  if (!root) return offsets;
+  const nodes = root.querySelectorAll('*');
+  for (let i = 0; i < nodes.length; i += 1) {
+    const el = nodes[i];
+    if (el.scrollTop || el.scrollLeft) {
+      // A box the owner scrolled to the end keeps following the end, like a terminal.
+      const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop <= 4;
+      offsets.set(i, { top: el.scrollTop, left: el.scrollLeft, atEnd });
+    }
+  }
+  return offsets;
+}
+
+function scrollRestore(root, offsets) {
+  if (!root || !offsets || !offsets.size) return;
+  const nodes = root.querySelectorAll('*');
+  for (const [index, pos] of offsets) {
+    const el = nodes[index];
+    if (!el) continue;
+    el.scrollTop = pos.atEnd ? el.scrollHeight : pos.top;
+    el.scrollLeft = pos.left;
+  }
+}
+
+// The render signatures are the cheap guard: an unchanged poll paints nothing.
+let runsSignature = '';
+let detailSignature = '';
+// 'list' draws one card per step, 'terminal' one plain log for the whole run.
+let outputView = 'list';
+try {
+  if (localStorage.getItem('autohydra.outputView') === 'terminal') outputView = 'terminal';
+} catch { /* storage off */ }
+
 function renderRuns() {
   const runs = state?.runs || [];
+  // Skip the rewrite when the list did not move, so a hover or a scroll here
+  // survives the poll.
+  const signature = JSON.stringify(runs);
+  if (signature === runsSignature) return;
+  runsSignature = signature;
   if (!runs.length) { $('runs').innerHTML = '<div class="empty">no runs yet</div>'; return; }
   $('runs').innerHTML = runs.map((r) => `
     <div class="run" data-id="${esc(r.id)}">
@@ -1530,10 +1578,52 @@ function leashLine(run) {
   return `<div class="hint">Night Shift leash: ${esc(parts.join(' · '))}${run.leash.hit ? ` · stopped by ${esc(run.leash.hit)}` : ''}</div>`;
 }
 
+// One plain log for the whole run: the list view gives every step its own card
+// and scroller, which is slow to read when a run is long.
+function runTerminalText(run) {
+  const stamp = (at) => (at ? `[${new Date(at).toLocaleTimeString([], { hour12: false })}] ` : '');
+  const lines = [];
+  for (const step of run.steps || []) {
+    const kind = step.type || 'step';
+    if (step.type === 'tool') {
+      const args = step.args || {};
+      lines.push(`${stamp(step.at)}${step.tool || 'tool'}  ${args.command ? '$ ' + args.command : JSON.stringify(args)}`);
+      const r = step.result || {};
+      const out = [];
+      if (r.stdout) out.push(r.stdout);
+      if (r.stderr) out.push(r.stderr);
+      if (r.content) out.push(r.content);
+      if (r.entries) out.push(r.entries.map((e) => `${e.type === 'dir' ? 'd' : '-'} ${e.name}${e.bytes !== undefined ? ` (${e.bytes}b)` : ''}`).join('\n'));
+      if (r.error) out.push(String(r.error));
+      if (!out.length) out.push(JSON.stringify(r));
+      lines.push(out.join('\n').slice(0, 4000));
+      if (step.screenshot) lines.push(`[screenshot] /api/files/${run.id}/${step.screenshot}`);
+    } else {
+      lines.push(`${stamp(step.at)}${kind}  ${step.text || ''}`);
+    }
+    lines.push('');
+  }
+  if (run.error) lines.push(`failed  ${run.error}`);
+  if (run.output) lines.push(`result\n${run.output}`);
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() || 'waiting for the first step…';
+}
+
+function outputHtml(run, steps) {
+  if (outputView === 'terminal') return `<pre class="term" id="run-term">${esc(runTerminalText(run))}</pre>`;
+  return (steps || '<div class="empty">waiting for the first step…</div>')
+    + (run.output ? `<div class="step"><div class="ico">✓</div><div><div class="stitle">result</div><div class="muted" style="white-space:pre-wrap">${esc(run.output)}</div></div></div>` : '');
+}
+
 function renderDetail() {
   const card = $('detail-card');
-  if (!selected || !detail) { card.hidden = true; return; }
+  if (!selected || !detail) { card.hidden = true; detailSignature = ''; return; }
   const run = detail.run || {};
+  // Nothing new since the last poll and the same view chosen: leave the card
+  // alone. The answer draft, the caret and every scroll offset stay as they are.
+  const signature = JSON.stringify(run) + '|' + outputView;
+  if (!card.hidden && signature === detailSignature) return;
+  detailSignature = signature;
+  const offsets = scrollSnapshot($('detail'));
   card.hidden = false;
   // The run is polled every 1.5 s and this card is rebuilt each time, so the
   // answer box keeps its draft and caret instead of being wiped mid-sentence.
@@ -1561,9 +1651,31 @@ function renderDetail() {
     ${['running', 'queued', 'waiting_approval', 'awaiting_input'].includes(run.status) ? '' : rateRow(run.agentId, 'run:' + run.id, 'rate this run')}
     ${usage}
     ${run.error ? `<div class="step error"><div class="ico">!</div><div><div class="stitle">failed</div><pre>${esc(run.error)}</pre></div></div>` : ''}
-    ${steps || '<div class="empty">waiting for the first step…</div>'}
-    ${run.output ? `<div class="step"><div class="ico">✓</div><div><div class="stitle">result</div><div class="muted" style="white-space:pre-wrap">${esc(run.output)}</div></div></div>` : ''}`;
+    <div class="outbar">
+      <span class="tiny muted">output view</span>
+      <select id="out-view" aria-label="Output view">
+        <option value="list">list</option>
+        <option value="terminal">terminal</option>
+      </select>
+      <span class="spacer"></span>
+      <span class="tiny muted">${(run.steps || []).length} step${(run.steps || []).length === 1 ? '' : 's'}</span>
+    </div>
+    <div id="run-output">${outputHtml(run, steps)}</div>
+`;
 
+  scrollRestore($('detail'), offsets);
+  const viewPick = $('out-view');
+  if (viewPick) {
+    viewPick.value = outputView;
+    viewPick.onchange = () => {
+      outputView = viewPick.value === 'terminal' ? 'terminal' : 'list';
+      try { localStorage.setItem('autohydra.outputView', outputView); } catch { /* storage off */ }
+      detailSignature = '';
+      renderDetail();
+      const term = $('run-term');
+      if (term) term.scrollTop = term.scrollHeight;
+    };
+  }
   $('back').onclick = () => { selected = null; detail = null; renderDetail(); };
   const cancel = $('cancel');
   if (cancel) cancel.onclick = async () => {
