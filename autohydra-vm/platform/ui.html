@@ -117,6 +117,17 @@
   .ws-card .name{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .ws-card .path{font:11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--dim);overflow-wrap:anywhere}
   .ws-card .actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto}
+  /* The Agents tab: one card per agent, grouped under the owner's own categories. */
+  .agent-groups{display:flex;flex-direction:column;gap:18px;padding:12px}
+  .agent-group .group-head{display:flex;align-items:center;gap:8px;margin:0 0 9px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  .agent-group .group-head .rule{flex:1;height:1px;background:var(--line)}
+  .agent-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:11px}
+  .agent-card{display:flex;flex-direction:column;gap:7px;min-width:0;background:#0d1017;border:1px solid var(--line);border-radius:11px;padding:12px}
+  .agent-card:hover{border-color:#3a4a6b}
+  .agent-card .top{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .agent-card .name{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .agent-card .meta{color:var(--muted);font-size:12px}
+  .agent-card .actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto}
   .task-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:11px;padding:12px}
   .task-grid>.empty{grid-column:1/-1}
   .task{display:flex;flex-direction:column;min-width:0;background:#0d1017;border:1px solid var(--line);border-radius:11px;padding:12px}
@@ -1332,11 +1343,30 @@ function renderAgentStats(a) {
   </div>`;
 }
 
-function renderAgents() {
-  const list = state?.agents || [];
-  if (!list.length) { $('agents').innerHTML = '<div class="empty">no agents yet — create a workspace, then an agent</div>'; return; }
-  $('agents').innerHTML = list.map((a) => `
-    <div class="item" data-id="${esc(a.id)}">
+/** An agent's own category, or '' when the owner gave it none. */
+function agentCategory(agent) {
+  return String(agent?.category || '').trim();
+}
+
+/** The categories in use, alphabetical, each with the agents that carry it. */
+function agentGroups(list = []) {
+  const groups = new Map();
+  for (const agent of list) {
+    const key = agentCategory(agent);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(agent);
+  }
+  const keys = [...groups.keys()]
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  // Agents with no category come last, so a new one is easy to spot.
+  if (groups.has('')) keys.push('');
+  return keys.map((key) => ({ key, agents: groups.get(key) }));
+}
+
+function agentCard(a) {
+  return `
+    <div class="agent-card" data-id="${esc(a.id)}">
       <div class="top">
         <span class="name">${esc(a.name)}</span>
         <span class="badge ${esc(a.scope)}">${esc(a.scope)}</span>
@@ -1353,7 +1383,17 @@ function renderAgents() {
       </div>
       ${statsOpen.has(a.id) ? renderAgentStats(a) : ''}
       ${!statsOpen.has(a.id) && a.retrain?.suggested ? `<div class="retrain"><strong>Retraining suggested</strong> — ${esc(a.retrain.reason)}.<button class="ghost tiny" data-agent-act="retrain">open the editor</button></div>` : ''}
-    </div>`).join('');
+    </div>`;
+}
+
+function renderAgents() {
+  const list = state?.agents || [];
+  if (!list.length) { $('agents').innerHTML = '<div class="empty">no agents yet — create a workspace, then an agent</div>'; return; }
+  $('agents').innerHTML = `<div class="agent-groups">${agentGroups(list).map(({ key, agents }) => `
+    <section class="agent-group">
+      <div class="group-head"><span>${key ? esc(key) : 'uncategorised'}</span><span class="rule"></span><span class="tiny muted">${agents.length} agent${agents.length === 1 ? '' : 's'}</span></div>
+      <div class="agent-grid">${agents.map(agentCard).join('')}</div>
+    </section>`).join('')}</div>`;
 }
 
 function populateAgents() {
@@ -4138,7 +4178,7 @@ function renderAgentForm(id) {
     effort: profile?.effort || settings.defaultEffort || 'auto',
     scope: profile?.scope || 'workspace', workspaceId: (state?.workspaces || [])[0]?.id || '',
     contextTokens: profile?.contextTokens || 32768, maxSteps: profile?.maxSteps || 12,
-    memory: '', dailyTokens: 0, style: 'normal',
+    memory: '', dailyTokens: 0, style: 'normal', category: '',
   };
   const profileNote = profile
     ? `<div class="hint" style="margin:0 0 10px">Prefilled from ${modalProfile === IMPORT_PROFILE_ID
@@ -4147,7 +4187,11 @@ function renderAgentForm(id) {
     : '';
   const wsOptions = (state?.workspaces || []).map((w) => `<option value="${esc(w.id)}" ${w.id === a.workspaceId ? 'selected' : ''}>${esc(w.name)}</option>`).join('');
   $('modal-body').innerHTML = `${profileNote}
-    <div class="field"><label for="a-name">Name</label><input id="a-name" value="${esc(a.name)}" placeholder="e.g. Docs editor" /></div>
+    <div class="row">
+      <div class="field"><label for="a-name">Name</label><input id="a-name" value="${esc(a.name)}" placeholder="e.g. Docs editor" /></div>
+      <div class="field"><label for="a-category">Category <span class="tiny muted">(optional; groups the card)</span></label><input id="a-category" list="a-category-list" maxlength="40" value="${esc(a.category || '')}" placeholder="e.g. Crownsworn" /></div>
+    </div>
+    <datalist id="a-category-list">${[...new Set((state?.agents || []).map(agentCategory).filter(Boolean))].sort((x, y) => x.localeCompare(y, undefined, { sensitivity: 'base' })).map((name) => `<option value="${esc(name)}"></option>`).join('')}</datalist>
     <div class="field"><label for="a-instructions">Instructions</label><textarea id="a-instructions" rows="3" placeholder="Project rules, tone, what to avoid…">${esc(a.instructions || '')}</textarea></div>
     <div class="row">
       <div class="field"><label for="a-provider">Route</label>
@@ -4352,6 +4396,7 @@ async function saveModal() {
     if (modalKind === 'agent') {
       const body = {
         name: $('a-name').value.trim(),
+        category: $('a-category').value.trim(),
         instructions: $('a-instructions').value,
         provider: $('a-provider').value,
         model: $('a-model').value.trim(),
@@ -4492,7 +4537,7 @@ document.addEventListener('click', (event) => {
 
   const agentBtn = event.target.closest('[data-agent-act]');
   if (agentBtn) {
-    const id = agentBtn.closest('.item').dataset.id;
+    const id = agentBtn.closest('[data-id]').dataset.id;
     if (agentBtn.dataset.agentAct === 'chat') openChat(id);
     else if (agentBtn.dataset.agentAct === 'skills') { skillsAgentId = id; setView('skills'); renderSkills(); }
     else if (agentBtn.dataset.agentAct === 'stats') {

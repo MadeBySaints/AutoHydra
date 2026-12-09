@@ -24,7 +24,7 @@ export const BACKUP_FIELDS = [
 ];
 // Carried when set, never required: an agent's own endpoint, its stations and
 // its reply style (a file from before styles imports as `normal`).
-export const BACKUP_EXTRAS = ['baseUrl', 'skills', 'style'];
+export const BACKUP_EXTRAS = ['baseUrl', 'skills', 'style', 'category'];
 
 const ROUTES = ['local', 'anthropic', 'openrouter', 'compatible', 'codex', 'opencode'];
 const DELEGATES = ['codex', 'opencode'];
@@ -75,6 +75,7 @@ export function agentBackup(agents = [], workspaces = []) {
     baseUrl: text(agent.baseUrl),
     skills: Array.isArray(agent.skills) ? agent.skills : null,
     style: text(agent.style) || 'normal',
+    category: text(agent.category).slice(0, 40),
   }));
   return {
     format: BACKUP_FORMAT,
@@ -165,6 +166,7 @@ function validRow(row, index, workspaces) {
   const skills = Array.isArray(row.skills) ? row.skills.map(text).filter(Boolean) : null;
   const style = text(row.style) || 'normal';
   if (!REPLY_STYLES.includes(style)) throw fail(`${who}: \`style\` must be normal, brief or terse.`);
+  const category = text(row.category).slice(0, 40);
   // A keyless local route or a saved gateway: only carried when it is written.
   const baseUrl = text(row.baseUrl);
   if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
@@ -189,6 +191,7 @@ function validRow(row, index, workspaces) {
       baseUrl,
       skills,
       style,
+      category,
     },
   };
 }

@@ -3929,10 +3929,11 @@ test('platform: the six new stations run, and the profiler samples only when it 
   const granted = await fetchJson(base + '/api/agents/' + agentId, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ skills: ['files', 'runs', 'tasks', 'plan', 'notes', 'budget', 'diff'], style: 'terse' }),
+    body: JSON.stringify({ skills: ['files', 'runs', 'tasks', 'plan', 'notes', 'budget', 'diff'], style: 'terse', category: 'Crownsworn' }),
   });
   assert.equal(granted.status, 200, JSON.stringify(granted.json));
   assert.equal(granted.json.agent.style, 'terse', 'the reply style is saved on the agent');
+  assert.equal(granted.json.agent.category, 'Crownsworn', 'the owner\'s category is saved on the agent');
   const badStyle = await fetchJson(base + '/api/agents/' + agentId, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
@@ -4020,10 +4021,12 @@ test('platform: a reply style adds its short block, and normal adds nothing', ()
   // The style travels in a backup, and a file from before styles imports as normal.
   const old = agentBackup([{ name: 'Old', provider: 'local', model: 'm', scope: 'machine', instructions: '', effort: 'auto', contextTokens: 32768, maxSteps: 12, memory: '' }], []);
   assert.equal(old.agents[0].style, 'normal');
-  const styled = agentBackup([{ name: 'Terse', provider: 'local', model: 'm', scope: 'machine', instructions: '', effort: 'auto', contextTokens: 32768, maxSteps: 12, memory: '', style: 'terse' }], []);
+  const styled = agentBackup([{ name: 'Terse', provider: 'local', model: 'm', scope: 'machine', instructions: '', effort: 'auto', contextTokens: 32768, maxSteps: 12, memory: '', style: 'terse', category: 'Crownsworn' }], []);
   assert.equal(styled.agents[0].style, 'terse');
+  assert.equal(styled.agents[0].category, 'Crownsworn');
   const back = parseAgentBackup(styled, { workspaces: [] });
   assert.equal(back.agents[0].style, 'terse');
+  assert.equal(back.agents[0].category, 'Crownsworn', 'the category travels in a backup');
   const legacy = JSON.parse(JSON.stringify(styled));
   delete legacy.agents[0].style;
   assert.equal(parseAgentBackup(legacy, { workspaces: [] }).agents[0].style, 'normal');
