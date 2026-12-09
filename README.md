@@ -302,10 +302,16 @@ Under the cards is the **model browser**:
   one download, a vision projector is not counted as weights, and a repository with several
   variants of one quant says so. **download** pulls `hf.co/<repo>:<quant>` straight from
   HuggingFace into the same models folder.
+- **Click a HuggingFace card** and it opens the whole repository: every GGUF file, smallest first,
+  each with its size, its parts and its own fit badge. That is where the quantisations the card had
+  no room for, and the other variants of one quant (*MTP*, *LOW-MTP*, the plain file), are listed
+  with the file name that tells them apart. Download any of them from there.
 - A **recommendation** at the top reads your CPU, RAM, GPU and free disk, explains why a model fits,
   and downloads it in one press.
 
 ![The model browser: installed models as cards, and a HuggingFace GGUF search](docs/screenshots/models-browser.png)
+
+![One HuggingFace repository in full: every file, its size, its parts and its fit](docs/screenshots/models-dialog.png)
 
 **Codex** and **OpenCode** are delegates: the CLI is the agent, signed in with its own account, and
 the model and context come from its own config — so their cards say *own config* instead of a list.
