@@ -69,6 +69,16 @@
   .inline{display:flex;gap:6px}
   .inline input{flex:1}
   .tag{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+  .stat{margin-top:9px;padding-top:9px;border-top:1px dashed var(--line)}
+  .stat .line{display:flex;align-items:center;gap:8px;margin:5px 0}
+  .stat .line>.lbl{width:104px;flex:none;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .stat .bar{flex:1;height:7px;border-radius:4px;background:#0d1017;border:1px solid var(--line);overflow:hidden}
+  .stat .bar>i{display:block;height:100%;background:linear-gradient(90deg,#22d3ee,#6366f1)}
+  .stat .bar>i.good{background:linear-gradient(90deg,#34d399,#22d3ee)}
+  .stat .bar>i.warn{background:linear-gradient(90deg,#f59e0b,#ef4444)}
+  .stat .val{width:64px;flex:none;text-align:right;font-size:11px;color:var(--dim)}
+  .stat .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+  .retrain{margin-top:9px;padding:8px 10px;border:1px solid #4a3d1c;background:#241d0e;border-radius:8px;font-size:11px;color:#ffd08a;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .model-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px;max-height:112px;overflow:auto}
   .model-chip{font:11px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;padding:2px 7px;border-radius:999px;background:#10151f;border:1px solid var(--line);color:#b9c1d1}
   .model-chip:hover{border-color:#3a4a6b;color:#fff}
@@ -281,7 +291,7 @@
     </section>
 
     <section class="card">
-      <h2>New task</h2>
+      <h2 id="task-form-title">New task</h2>
       <div class="body">
         <form id="new-task">
           <div class="field"><label for="f-agent">Agent</label><select id="f-agent"></select></div>
@@ -306,10 +316,16 @@
               <select id="f-enabled"><option value="0">off</option><option value="1">on</option></select>
             </div>
           </div>
-          <div class="field"><label for="f-next">Then run (chain)</label>
-            <select id="f-next"><option value="">— nothing —</option></select>
+          <div class="row">
+            <div class="field"><label for="f-next">Then run (chain)</label>
+              <select id="f-next"><option value="">— nothing —</option></select>
+            </div>
+            <div class="field"><label for="f-steps">Tool steps (1–500)</label><input id="f-steps" type="number" min="1" max="500" placeholder="the agent's own" /></div>
           </div>
-          <button class="primary" type="submit" style="width:100%">Create task</button>
+          <div class="inline">
+            <button class="primary" type="submit" id="task-save" style="flex:1">Create task</button>
+            <button class="ghost" type="button" id="task-cancel" hidden>cancel edit</button>
+          </div>
         </form>
       </div>
     </section>
@@ -1139,6 +1155,53 @@ function useImportedAgent(index) {
   openModal('agent', null, IMPORT_PROFILE_ID);
 }
 
+// Which agents have their lifetime panel open. It is page state, not agent
+// state: the server counts, the page only chooses what to show.
+const statsOpen = new Set();
+
+function statBar(label, value, max, text, tone = '') {
+  const pct = max > 0 ? Math.max(2, Math.min(100, Math.round((value / max) * 100))) : 2;
+  return `<div class="line"><span class="lbl">${esc(label)}</span><span class="bar"><i class="${tone}" style="width:${pct}%"></i></span><span class="val">${esc(text)}</span></div>`;
+}
+
+// The panel behind an agent's "stats" button: level progress, pass rate, how
+// much work it has done, which powers it leans on, and whether it needs
+// retraining. Everything comes from agent.stats, which finishRun() increments.
+function renderAgentStats(a) {
+  const s = a.stats || {};
+  const xp = Number(a.learning?.xp) || 0;
+  const level = 1 + Math.floor(xp / 100);
+  const judged = (s.completed || 0) + (s.failed || 0);
+  const rate = judged ? Math.round(((s.completed || 0) / judged) * 100) : 0;
+  const tools = Object.entries(s.tools || {}).sort((x, y) => y[1] - x[1]).slice(0, 6);
+  const skills = Object.entries(s.skills || {}).sort((x, y) => y[1] - x[1]).slice(0, 4);
+  const toolMax = tools.length ? tools[0][1] : 1;
+  const skillMax = skills.length ? skills[0][1] : 1;
+  const ratings = a.learning?.ratings || {};
+  const rated = (ratings.star || 0) + (ratings.up || 0) + (ratings.down || 0) + (ratings.puke || 0);
+  return `<div class="stat">
+    ${statBar(`level ${level}`, xp % 100, 100, `${xp} xp`, 'good')}
+    ${statBar('runs passed', rate, 100, judged ? `${rate}%` : '—', rate >= 60 ? 'good' : 'warn')}
+    ${skills.map(([skill, n]) => statBar(skill, n, skillMax, String(n))).join('')}
+    ${tools.map(([tool, n]) => statBar(tool, n, toolMax, `×${n}`)).join('')}
+    <div class="chips">
+      <span class="tag">${s.runs || 0} runs</span>
+      <span class="tag">${s.completed || 0} done</span>
+      <span class="tag">${s.failed || 0} failed</span>
+      <span class="tag">${s.cancelled || 0} stopped</span>
+      <span class="tag">${s.capped || 0} capped</span>
+      <span class="tag">${s.steps || 0} steps</span>
+      <span class="tag">${s.toolCalls || 0} tool calls</span>
+      <span class="tag">${s.outbox || 0} files out</span>
+      <span class="tag">${Number(s.tokens || 0).toLocaleString()} tokens</span>
+      <span class="tag">${rated} ratings</span>
+      ${s.lastAt ? `<span class="tag">last ${esc(fmtTime(s.lastAt))}</span>` : ''}
+    </div>
+    ${!s.runs ? '<div class="hint">No finished run yet. A completed run pays 10 xp; a failed one pays none.</div>' : ''}
+    ${a.retrain?.suggested ? `<div class="retrain"><strong>Retraining suggested</strong> — ${esc(a.retrain.reason)}.<button class="ghost tiny" data-agent-act="retrain">open the editor</button></div>` : ''}
+  </div>`;
+}
+
 function renderAgents() {
   const list = state?.agents || [];
   if (!list.length) { $('agents').innerHTML = '<div class="empty">no agents yet — create a workspace, then an agent</div>'; return; }
@@ -1152,11 +1215,14 @@ function renderAgents() {
       <div class="meta">${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''}${effortTag(a.effort)}${a.workspaceId ? ' · ' + esc(workspaceName(a.workspaceId)) : ''}</div>
       ${a.dailyTokens ? `<div class="meta">today ${Number(a.spendTokensToday || 0).toLocaleString()} / ${Number(a.dailyTokens).toLocaleString()} tokens</div>` : ''}
       <div class="actions">
+        <button class="ghost tiny" data-agent-act="stats" title="Lifetime counters for this agent">${statsOpen.has(a.id) ? 'hide stats' : 'stats'}</button>
         <button class="ghost tiny" data-agent-act="chat" title="Open this agent's chat">chat</button>
         <button class="ghost tiny" data-agent-act="skills" title="Choose which tools this agent is given">skills</button>
         <button class="ghost tiny" data-agent-act="edit">edit</button>
         <button class="ghost tiny danger" data-agent-act="delete">delete</button>
       </div>
+      ${statsOpen.has(a.id) ? renderAgentStats(a) : ''}
+      ${!statsOpen.has(a.id) && a.retrain?.suggested ? `<div class="retrain"><strong>Retraining suggested</strong> — ${esc(a.retrain.reason)}.<button class="ghost tiny" data-agent-act="retrain">open the editor</button></div>` : ''}
     </div>`).join('');
 }
 
@@ -1265,6 +1331,7 @@ function renderTasks() {
         ${t.nextTaskId ? `<span class="tag">then → ${esc((tasks.find((x) => x.id === t.nextTaskId) || {}).name || 'deleted task')}</span>` : ''}
         <span class="spacer" style="flex:1"></span>
         <button class="primary" data-act="run">Run</button>
+        <button class="ghost" data-act="edit">Edit</button>
         <button class="ghost danger" data-act="delete">Delete</button>
       </div>
     </div>`;
@@ -1920,11 +1987,42 @@ async function refreshDetail() {
   try { detail = await api(`/api/runs/${selected}`); renderDetail(); } catch { /* pruned */ }
 }
 
+// The same form makes a task and edits one. `editingTaskId` is the only state:
+// a blank id means the submit creates, anything else PATCHes that task.
+let editingTaskId = '';
+
+function startTaskEdit(task) {
+  editingTaskId = task.id;
+  $('task-form-title').textContent = 'Edit task';
+  $('task-save').textContent = 'Save task';
+  $('task-cancel').hidden = false;
+  $('f-name').value = task.name || '';
+  $('f-goal').value = task.goal || '';
+  $('f-agent').value = task.agentId || '';
+  $('f-every').value = Number(task.everyMinutes) || 0;
+  $('f-enabled').value = task.enabled ? '1' : '0';
+  $('f-next').value = task.nextTaskId || '';
+  $('f-steps').value = Number(task.maxSteps) || '';
+  $('f-goal').scrollIntoView({ block: 'center' });
+  $('f-goal').focus();
+}
+
+function endTaskEdit() {
+  editingTaskId = '';
+  $('task-form-title').textContent = 'New task';
+  $('task-save').textContent = 'Create task';
+  $('task-cancel').hidden = true;
+  $('new-task').reset();
+  $('f-next').value = '';
+  $('f-steps').value = '';
+}
+
 async function createTask(event) {
   event.preventDefault();
   const goal = $('f-goal').value.trim();
   if (!goal) return toast('A goal is required.');
   const agentId = $('f-agent').value;
+  const steps = Number($('f-steps').value) || 0;
   const body = {
     name: $('f-name').value.trim(),
     goal,
@@ -1933,18 +2031,26 @@ async function createTask(event) {
     enabled: $('f-enabled').value === '1',
     nextTaskId: $('f-next').value,
   };
+  // Blank means "keep the agent's own budget", so the field is left out rather
+  // than sent as 0.
+  if (steps > 0) body.maxSteps = steps;
   if (!agentId) {
     body.provider = $('f-provider').value;
     body.model = $('f-model').value.trim();
   }
+  const editing = editingTaskId;
   try {
-    await api('/api/tasks', { method: 'POST', body: JSON.stringify(body) });
-    $('new-task').reset();
+    if (editing) {
+      await api(`/api/tasks/${editing}`, { method: 'PATCH', body: JSON.stringify(body) });
+      toast('Task saved.');
+    } else {
+      await api('/api/tasks', { method: 'POST', body: JSON.stringify(body) });
+      toast('Task created.');
+    }
+    endTaskEdit();
     $('f-agent').dataset.key = '';
-    $('f-next').value = '';
     populateAgents();
     applyProviderDefaults();
-    toast('Task created.');
     await refreshState();
   } catch (e) { toast(e.message); }
 }
@@ -1960,6 +2066,9 @@ async function taskAction(event) {
       const res = await api(`/api/tasks/${id}/run`, { method: 'POST' });
       selected = res.run_id;
       await refreshState(); await refreshDetail();
+    } else if (btn.dataset.act === 'edit') {
+      const task = (state?.tasks || []).find((t) => t.id === id);
+      if (task) startTaskEdit(task);
     } else if (btn.dataset.act === 'delete') {
       if (!confirm('Delete this task?')) return;
       await api(`/api/tasks/${id}`, { method: 'DELETE' });
@@ -3666,7 +3775,7 @@ function renderAgentForm(id) {
         <select id="a-effort">${effortOptions().map((effort) => `<option value="${esc(effort)}">${esc(EFFORT_LABELS[effort] || effort)}</option>`).join('')}</select>
       </div>
       <div class="field"><label for="a-context">Context tokens (local)</label><input id="a-context" type="number" min="4096" max="131072" step="4096" value="${Number(a.contextTokens) || 32768}" /></div>
-      <div class="field"><label for="a-steps">Max tool steps (1–200)</label><input id="a-steps" type="number" min="1" max="200" value="${Number(a.maxSteps) || 12}" /></div>
+      <div class="field"><label for="a-steps">Max tool steps (1–500)</label><input id="a-steps" type="number" min="1" max="500" value="${Number(a.maxSteps) || 12}" /></div>
       <div class="field"><label for="a-budget">Daily tokens</label><input id="a-budget" type="number" min="0" step="1000" value="${Number(a.dailyTokens) || 0}" /></div>
     </div>
     <div class="field"><label for="a-memory">Memory <span class="tiny muted">(carried into every run; the agent can append with <code>remember</code>)</span></label><textarea id="a-memory" rows="3" placeholder="Durable facts this agent should keep between runs…">${esc(a.memory || '')}</textarea></div>
@@ -3976,6 +4085,12 @@ document.addEventListener('click', (event) => {
     const id = agentBtn.closest('.item').dataset.id;
     if (agentBtn.dataset.agentAct === 'chat') openChat(id);
     else if (agentBtn.dataset.agentAct === 'skills') { skillsAgentId = id; setView('skills'); renderSkills(); }
+    else if (agentBtn.dataset.agentAct === 'stats') {
+      if (statsOpen.has(id)) statsOpen.delete(id);
+      else statsOpen.add(id);
+      renderAgents();
+    }
+    else if (agentBtn.dataset.agentAct === 'retrain') openModal('agent', id);
     else if (agentBtn.dataset.agentAct === 'edit') openModal('agent', id);
     else if (agentBtn.dataset.agentAct === 'delete') {
       if (!confirm('Delete this agent? Its tasks must be deleted or reassigned first.')) return;
@@ -4010,6 +4125,7 @@ $('tasks').addEventListener('change', async (e) => {
 });
 $('providers').addEventListener('click', providerAction);
 $('new-task').addEventListener('submit', createTask);
+$('task-cancel').addEventListener('click', () => { endTaskEdit(); $('f-agent').dataset.key = ''; populateAgents(); applyProviderDefaults(); });
 $('f-agent').addEventListener('change', syncTaskModelFields);
 $('f-provider').addEventListener('change', applyProviderDefaults);
 $('new-agent').addEventListener('click', () => openModal('agent'));

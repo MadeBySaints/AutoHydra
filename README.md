@@ -199,7 +199,16 @@ the provider you configured.
 4. Results and files it chooses to keep land in the run's **OUTBOX** and can be downloaded.
 
 Tasks can be scheduled (*Repeat every N minutes*), queued one at a time to protect VRAM, and
-cancelled while queued or running.
+cancelled while queued or running. Press **Edit** on a task to change its goal, agent, cadence,
+chain link or tool-step budget; **cancel edit** leaves it as it was.
+
+### Lifetime stats and retraining
+
+Every agent keeps lifetime counters: runs by status, steps, tool calls, files delivered, tokens
+spent, and how often it used each tool and each skill. Press **stats** on the Agents tab to see
+them as bars beside its level. A completed run earns 10 XP, and the first use of a skill earns 5
+more; a failed, cancelled or capped run earns nothing. When you rate an agent weak three times, or
+most of its finished runs failed, its card asks for a retraining and opens the editor for you.
 
 ### Chat with an agent
 
