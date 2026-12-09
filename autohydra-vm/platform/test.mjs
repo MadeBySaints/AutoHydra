@@ -17,7 +17,7 @@ import { listModels, PROVIDERS } from './providers.mjs';
 import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml, queryPostgres } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
-import { fitForSizeOn, hubSearch, modelTraits, planRecommendations, probeHardware } from './ollama.mjs';
+import { fitForSizeOn, hubRepoFiles, hubSearch, modelTraits, planRecommendations, probeHardware } from './ollama.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
 import { WINGET_IDS, childEnv, createProgress, dockerDashboardOpens, dockerRunArgs, guestInfoFrom, nestedWarning, quietDockerDashboard, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
@@ -4131,6 +4131,21 @@ test('model browser: strengths, and a HuggingFace search that stays local', asyn
     assert.equal(quants[3].sizeGB, 15, 'the vision projector beside the weights is not counted');
     assert.equal(fitted[0].quantCount, 4, 'only one entry per quantisation');
     assert.equal(fitted[1].quants.length, 0, 'a repo that did not answer keeps its place');
+
+    // The dialog view lists every family, which is more than the card shows.
+    const every = await hubRepoFiles({
+      repo: 'acme/tiny-qwen-gguf',
+      hardware: { gpus: [{ vramBytes: 16 * GB }], memory: { totalBytes: 32 * GB } },
+      contextLength: 32768,
+    });
+    assert.deepEqual(every.map((f) => f.quant), ['Q2_K', 'Q4_K_M', 'Q4_K_M', 'Q8_0', 'F16'], 'every quantisation and variant, smallest first');
+    assert.match(every[2].file, /MTP/, 'the second Q4_K_M is the MTP variant');
+    assert.equal(every[0].sizeGB, 3, 'a shard set is one file family');
+    assert.equal(every[0].parts, 2);
+    assert.equal(every[0].pull, 'hf.co/acme/tiny-qwen-gguf:Q2_K');
+    assert.equal(every[0].fit, 'gpu');
+    assert.equal(every[4].fit, 'shared', 'the biggest file says it spills into RAM');
+    await assert.rejects(() => hubRepoFiles({ repo: 'not-a-repo' }), /owner\/name/);
 
     const failed = await listen(async (req, res) => { res.writeHead(500); res.end('{}'); });
     process.env.OLLAMA_HUB_URL = `http://127.0.0.1:${failed.address().port}`;
