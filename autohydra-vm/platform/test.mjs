@@ -19,7 +19,7 @@ import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml, queryPost
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
-import { WINGET_IDS, childEnv, createProgress, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
+import { WINGET_IDS, childEnv, createProgress, dockerDashboardOpens, dockerRunArgs, quietDockerDashboard, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
 import { NEW_TOOL_XP, STAT_TOOL_LIMIT, WORK_XP, normalizeStats, retrainSuggestion, statsAfterRun, workXp } from './agent-stats.mjs';
@@ -474,6 +474,27 @@ test('platform: docker plan matches start.sh and winget installs are explicit', 
   assert.ok(script.includes("'Docker.DockerDesktop'"), 'quoted package id');
   assert.ok(script.includes("'--accept-package-agreements'"));
   assert.ok(script.includes('exit $p.ExitCode'), 'returns the elevated exit code');
+});
+
+test('platform: docker starts in the tray instead of over the dashboard', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-docker-settings-'));
+  const file = path.join(dir, 'settings-store.json');
+  try {
+    assert.equal(dockerDashboardOpens(file), false, 'no settings file means nothing to open');
+    assert.equal(quietDockerDashboard(file), '', 'nothing to quiet without a file');
+
+    fs.writeFileSync(file, JSON.stringify({ AutoStart: true, SettingsVersion: 3 }), 'utf8');
+    assert.equal(dockerDashboardOpens(file), true, 'Docker opens its dashboard by default');
+    assert.equal(quietDockerDashboard(file), file, 'the launch turns the window off');
+    assert.equal(dockerDashboardOpens(file), false);
+
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(saved.openUIOnStartupDisabled, true);
+    assert.equal(saved.AutoStart, true, "the owner's other Docker settings stay");
+    assert.equal(quietDockerDashboard(file), '', 'already quiet, nothing to write');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('platform: every bring-your-own tool has a winget install and an upgrade', () => {
