@@ -1323,7 +1323,7 @@ function renderAgents() {
         <span class="badge ${esc(a.scope)}">${esc(a.scope)}</span>
         ${Number(a.learning?.xp) ? `<span class="tag" title="${Number(a.learning.xp)} experience points">lv ${1 + Math.floor(Number(a.learning.xp) / 100)} · ${Number(a.learning.xp)} xp</span>` : ''}
       </div>
-      <div class="meta">${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''}${effortTag(a.effort)}${a.workspaceId ? ' · ' + esc(workspaceName(a.workspaceId)) : ''}</div>
+      <div class="meta">${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''}${effortTag(a.effort)}${a.style && a.style !== 'normal' ? ' · ' + esc(a.style) + ' replies' : ''}${a.workspaceId ? ' · ' + esc(workspaceName(a.workspaceId)) : ''}</div>
       ${a.dailyTokens ? `<div class="meta">today ${Number(a.spendTokensToday || 0).toLocaleString()} / ${Number(a.dailyTokens).toLocaleString()} tokens</div>` : ''}
       <div class="actions">
         <button class="ghost tiny" data-agent-act="stats" title="Lifetime counters for this agent">${statsOpen.has(a.id) ? 'hide stats' : 'stats'}</button>
@@ -4119,7 +4119,7 @@ function renderAgentForm(id) {
     effort: profile?.effort || settings.defaultEffort || 'auto',
     scope: profile?.scope || 'workspace', workspaceId: (state?.workspaces || [])[0]?.id || '',
     contextTokens: profile?.contextTokens || 32768, maxSteps: profile?.maxSteps || 12,
-    memory: '', dailyTokens: 0,
+    memory: '', dailyTokens: 0, style: 'normal',
   };
   const profileNote = profile
     ? `<div class="hint" style="margin:0 0 10px">Prefilled from ${modalProfile === IMPORT_PROFILE_ID
@@ -4150,6 +4150,16 @@ function renderAgentForm(id) {
       <div class="field"><label for="a-workspace">Workspace <span id="a-ws-optional"></span></label><select id="a-workspace"><option value="">— none —</option>${wsOptions}</select></div>
     </div>
     <div class="row">
+      <div class="field"><label for="a-style">Reply style</label>
+        <select id="a-style">
+          <option value="normal">normal — full sentences</option>
+          <option value="brief">brief — answer first, fewer words</option>
+          <option value="terse">terse — shortest accurate wording</option>
+        </select>
+      </div>
+      <div class="field"><label>&nbsp;</label><div class="hint" style="margin:0">A shorter style saves output tokens. Code, paths, numbers and errors stay exact in every style. It applies to runs; chat is unchanged.</div></div>
+    </div>
+    <div class="row">
       <div class="field"><label for="a-effort">Effort</label>
         <select id="a-effort">${effortOptions().map((effort) => `<option value="${esc(effort)}">${esc(EFFORT_LABELS[effort] || effort)}</option>`).join('')}</select>
       </div>
@@ -4166,6 +4176,7 @@ function renderAgentForm(id) {
   $('a-scope').value = a.scope;
   $('a-workspace').value = a.workspaceId || '';
   $('a-effort').value = a.effort || settings.defaultEffort || 'auto';
+  $('a-style').value = a.style || 'normal';
   syncAgentForm(a.model || '');
 }
 
@@ -4326,6 +4337,7 @@ async function saveModal() {
         provider: $('a-provider').value,
         model: $('a-model').value.trim(),
         effort: $('a-effort').value,
+        style: $('a-style').value,
         scope: $('a-scope').value,
         workspaceId: $('a-workspace').value,
         contextTokens: Number($('a-context').value) || 32768,
