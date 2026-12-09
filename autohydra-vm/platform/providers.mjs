@@ -395,6 +395,7 @@ export async function providerStatus(store) {
       defaultModel: ANTHROPIC_DEFAULT_MODEL,
       hasKey: false,
       keySource: null,
+      models: [],
     },
     openrouter: {
       ok: false,
@@ -427,6 +428,16 @@ export async function providerStatus(store) {
   const key = anthropicKey(store);
   status.anthropic.hasKey = !!key.key;
   status.anthropic.keySource = key.source;
+  // The Models tab shows a model count on every endpoint card, so the Claude row
+  // asks its own list. One read per status cache window, and only with a key.
+  if (key.key) {
+    try {
+      status.anthropic.models = await listModels('anthropic', { store });
+      status.anthropic.ok = status.anthropic.models.length > 0;
+    } catch (e) {
+      status.anthropic.error = e.message;
+    }
+  }
 
   const orKey = openRouterKey(store);
   status.openrouter.hasKey = !!orKey.key;

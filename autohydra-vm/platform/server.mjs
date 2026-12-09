@@ -74,6 +74,9 @@ const LEASH_MAX_MINUTES = 720;
 const LEASH_MAX_TOKENS = 500000000;
 // A chain is acyclic by validation; the depth cap is the seatbelt.
 const CHAIN_MAX_DEPTH = 20;
+// The context a route asks for by default, set on the Models tab's endpoint cards.
+const CONTEXT_ROUTES = ['local', 'anthropic', 'openrouter', 'compatible'];
+const DEFAULT_CONTEXT_TOKENS = 32768;
 // Session continuity: each agent carries the outcome of its last few runs.
 const SESSION_ENTRIES = 6;
 const SESSION_MAX_CHARS = 4000;
@@ -114,6 +117,12 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, Number(n) || min));
 // Codex and OpenCode are agent CLIs of their own: the model comes from their config.
 const modelOptional = (provider) => provider === 'codex' || provider === 'opencode';
 
+/** The context an agent on this route asks for unless its own field says otherwise. */
+function routeContext(provider) {
+  const saved = Number((store.data.settings.routeContext || {})[provider]);
+  return Math.max(4096, Math.min(131072, saved || DEFAULT_CONTEXT_TOKENS));
+}
+
 function log(line) {
   try {
     process.stderr.write(`[autohydra] ${line}\n`);
@@ -147,6 +156,14 @@ store.data.settings.ollama.contextLength = Math.max(
   4096,
   Math.min(131072, Number(store.data.settings.ollama.contextLength) || 32768),
 );
+// One context per route: a new agent on that route inherits it, so the Models tab
+// can set the number once instead of on every agent. A stored agent keeps its own.
+const savedRouteContext = store.data.settings.routeContext || {};
+store.data.settings.routeContext = CONTEXT_ROUTES.reduce((acc, route) => {
+  const saved = Number(savedRouteContext[route]);
+  acc[route] = Math.max(4096, Math.min(131072, saved || DEFAULT_CONTEXT_TOKENS));
+  return acc;
+}, {});
 if (!String(store.data.settings.defaultModel || '').trim() && !modelOptional(store.data.settings.defaultRoute)) {
   store.data.settings.defaultModel = PROVIDERS[store.data.settings.defaultRoute].defaultModel;
 }
@@ -861,7 +878,7 @@ function validAgent(body, existing = {}) {
   const instructions = String(body.instructions ?? existing.instructions ?? '').slice(0, 12000);
   const memory = String(body.memory ?? existing.memory ?? '').slice(0, 8000);
   const dailyTokens = clamp(body.dailyTokens ?? existing.dailyTokens ?? 0, 0, 500000000);
-  const contextTokens = clamp(body.contextTokens ?? existing.contextTokens ?? 32768, 4096, 131072);
+  const contextTokens = clamp(body.contextTokens ?? existing.contextTokens ?? routeContext(provider), 4096, 131072);
   const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? 12, MIN_STEPS, MAX_STEPS);
   const effort = validEffort(body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
   const style = String(body.style ?? existing.style ?? 'normal');
@@ -1168,7 +1185,7 @@ function resolveConfig(task) {
     dailyTokens: Number(agent?.dailyTokens) || 0,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     style: REPLY_STYLES.includes(agent?.style) ? agent.style : 'normal',
-    contextTokens: agent?.contextTokens || 32768,
+    contextTokens: agent?.contextTokens || routeContext(provider),
     maxSteps: Number(agent?.maxSteps || task.maxSteps) || 12,
   };
 }
@@ -2580,13 +2597,18 @@ function providerPayload(status) {
     ok: true,
     providers: status,
     defaults: {
-      local: { model: LOCAL_DEFAULT_MODEL, baseUrl: LOCAL_BASE, contextTokens: 32768 },
-      anthropic: { model: ANTHROPIC_DEFAULT_MODEL, baseUrl: ANTHROPIC_BASE },
-      openrouter: { model: OPENROUTER_DEFAULT_MODEL, baseUrl: OPENROUTER_BASE, contextTokens: 32768 },
-      compatible: { model: COMPATIBLE_DEFAULT_MODEL, baseUrl: compatibleBase(store), contextTokens: 32768 },
+      local: { model: LOCAL_DEFAULT_MODEL, baseUrl: LOCAL_BASE, contextTokens: routeContext('local') },
+      anthropic: { model: ANTHROPIC_DEFAULT_MODEL, baseUrl: ANTHROPIC_BASE, contextTokens: routeContext('anthropic') },
+      openrouter: { model: OPENROUTER_DEFAULT_MODEL, baseUrl: OPENROUTER_BASE, contextTokens: routeContext('openrouter') },
+      compatible: { model: COMPATIBLE_DEFAULT_MODEL, baseUrl: compatibleBase(store), contextTokens: routeContext('compatible') },
       codex: { model: '' },
       opencode: { model: '' },
     },
+    // What each route asks for by default; a delegate takes its own config.
+    context: CONTEXT_ROUTES.reduce((acc, route) => {
+      acc[route] = routeContext(route);
+      return acc;
+    }, {}),
     efforts: EFFORTS,
   };
 }
@@ -2822,6 +2844,32 @@ async function handle(req, res) {
   if (req.method === 'GET' && pathname === '/api/providers') {
     const status = await cachedStatus();
     sendJson(res, 200, providerPayload(status));
+    return;
+  }
+
+  // The context selector on each endpoint card: one number per route, inherited by
+  // new agents on that route. An existing agent keeps its own field.
+  if (req.method === 'POST' && pathname === '/api/providers/context') {
+    const body = await readJson(req);
+    const provider = String(body.provider || '');
+    if (!CONTEXT_ROUTES.includes(provider)) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: '`provider` must be local, anthropic, openrouter or compatible.',
+      });
+    }
+    const value = Number(body.contextTokens);
+    if (!Number.isFinite(value) || value < 4096 || value > 131072) {
+      return sendJson(res, 400, { ok: false, error: '`contextTokens` must be between 4096 and 131072.' });
+    }
+    store.data.settings.routeContext[provider] = Math.round(value);
+    store.save();
+    sendJson(res, 200, {
+      ok: true,
+      provider,
+      contextTokens: routeContext(provider),
+      context: providerPayload(null).context,
+    });
     return;
   }
 
