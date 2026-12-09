@@ -19,9 +19,10 @@ import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml, queryPost
 import { McpClient } from './mcp-client.mjs';
 import { planRecommendations, probeHardware } from './ollama.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
-import { WINGET_IDS, childEnv, createProgress, dockerRunArgs, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
+import { WINGET_IDS, childEnv, createProgress, dockerDashboardOpens, dockerRunArgs, quietDockerDashboard, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
+import { NEW_TOOL_XP, STAT_TOOL_LIMIT, WORK_XP, normalizeStats, retrainSuggestion, statsAfterRun, workXp } from './agent-stats.mjs';
 import { normalizeSkills, SKILLS } from './operator.mjs';
 import { describeImage, imageMediaType, pickVisionModel, seesImages, visionHint } from './vision.mjs';
 
@@ -473,6 +474,27 @@ test('platform: docker plan matches start.sh and winget installs are explicit', 
   assert.ok(script.includes("'Docker.DockerDesktop'"), 'quoted package id');
   assert.ok(script.includes("'--accept-package-agreements'"));
   assert.ok(script.includes('exit $p.ExitCode'), 'returns the elevated exit code');
+});
+
+test('platform: docker starts in the tray instead of over the dashboard', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-docker-settings-'));
+  const file = path.join(dir, 'settings-store.json');
+  try {
+    assert.equal(dockerDashboardOpens(file), false, 'no settings file means nothing to open');
+    assert.equal(quietDockerDashboard(file), '', 'nothing to quiet without a file');
+
+    fs.writeFileSync(file, JSON.stringify({ AutoStart: true, SettingsVersion: 3 }), 'utf8');
+    assert.equal(dockerDashboardOpens(file), true, 'Docker opens its dashboard by default');
+    assert.equal(quietDockerDashboard(file), file, 'the launch turns the window off');
+    assert.equal(dockerDashboardOpens(file), false);
+
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(saved.openUIOnStartupDisabled, true);
+    assert.equal(saved.AutoStart, true, "the owner's other Docker settings stay");
+    assert.equal(quietDockerDashboard(file), '', 'already quiet, nothing to write');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('platform: every bring-your-own tool has a winget install and an upgrade', () => {
@@ -3668,14 +3690,66 @@ test('platform: an agent backup round-trips and refuses a field left out', () =>
   assert.throws(() => refuse({ name: '' }), /name/, 'every agent needs a name');
   assert.throws(() => refuse({ effort: 'galaxy' }), /effort/, 'effort is one of four values');
   assert.throws(() => refuse({ contextTokens: 2048 }), /contextTokens/, 'context tokens stay inside the range');
-  assert.equal(refuse({ maxSteps: 120 }).agents[0].maxSteps, 120, 'a long local run keeps its step budget');
-  assert.throws(() => refuse({ maxSteps: 201 }), /maxSteps/, 'tool steps stay inside the range');
+  assert.equal(refuse({ maxSteps: 500 }).agents[0].maxSteps, 500, 'a long local run keeps its step budget');
+  assert.throws(() => refuse({ maxSteps: 501 }), /maxSteps/, 'tool steps stay inside the range');
   assert.throws(() => parseAgentBackup({ format: 'starnet', agents: [row] }, { workspaces }), /not an AutoHydra agent backup/, 'another format is named, not guessed');
   assert.throws(() => parseAgentBackup({ agents: [] }, { workspaces }), /no agents/i, 'an empty backup is refused');
   assert.throws(() => parseAgentBackup('not json'), /not JSON/, 'a non-JSON paste is refused');
 
   const warned = parseAgentBackup({ agents: [{ ...row, role: 'extra' }] }, { workspaces });
   assert.match(warned.warnings.join(' '), /role/, 'a field this build does not use is reported');
+});
+
+// An agent's lifetime counters are what the panel draws and what its learning
+// pays for: a completed run pays, a failed one pays nothing, and enough trouble
+// asks the owner to retrain it.
+test('platform: an agent keeps lifetime counters and trouble earns no experience', () => {
+  const run = (status, tools, opts = {}) => ({
+    status,
+    startedAt: '2026-12-09T00:00:00.000Z',
+    endedAt: '2026-12-09T00:05:00.000Z',
+    usage: { total_tokens: opts.tokens || 0 },
+    outbox: opts.outbox || [],
+    steps: tools.map((tool) => ({ type: 'tool', tool, args: {} })).concat([{ type: 'notice', text: 'working' }]),
+  });
+  const skillFor = (tool) => (tool === 'write_file' ? 'files' : tool === 'shell' ? 'terminal' : '');
+
+  const empty = normalizeStats(null);
+  assert.equal(empty.runs, 0, 'a new agent starts at zero');
+  assert.deepEqual(empty.tools, {});
+
+  const first = statsAfterRun(empty, run('failed', ['shell'], { tokens: 900 }), skillFor);
+  assert.equal(first.runs, 1);
+  assert.equal(first.failed, 1);
+  assert.equal(first.toolCalls, 1, 'one tool call');
+  assert.equal(first.steps, 2, 'every step counts, not only the tool call');
+  assert.deepEqual(first.skills, { terminal: 1 }, 'the station that owns the tool is counted');
+  assert.equal(first.tokens, 900);
+  assert.equal(workXp(empty, first), 0, 'a failed run earns nothing');
+  assert.match(first.lastAt, /2026-12-09T00:05/);
+
+  const second = statsAfterRun(first, run('completed', ['shell', 'write_file']), skillFor);
+  assert.equal(second.completed, 1);
+  assert.equal(second.toolCalls, 3);
+  assert.equal(second.tools.shell, 2);
+  assert.equal(workXp(first, second), WORK_XP + NEW_TOOL_XP, 'a completed run pays, and write_file is a station used for the first time');
+
+  const third = statsAfterRun(second, run('completed', ['shell']), skillFor);
+  assert.equal(workXp(second, third), WORK_XP, 'a completed run with no new tool pays the base amount only');
+  assert.equal(workXp(third, third), 0, 'counting nothing earns nothing');
+
+  assert.equal(retrainSuggestion(second, { ratings: { down: 0, puke: 0 } }).suggested, false, 'one failure in two runs is not a pattern');
+  const twoFails = statsAfterRun(first, run('failed', []), skillFor);
+  assert.equal(retrainSuggestion(twoFails, { ratings: {} }).suggested, true, 'a run of failures asks for retraining');
+  assert.match(retrainSuggestion(twoFails, { ratings: {} }).reason, /failed/);
+  assert.equal(retrainSuggestion(second, { ratings: { down: 3, puke: 0 } }).suggested, true, 'three weak ratings ask for retraining');
+  assert.match(retrainSuggestion(second, { ratings: { down: 1, puke: 2 } }).reason, /weak/);
+
+  const negative = normalizeStats({ runs: -4, tokens: -1, tools: { shell: -2 } });
+  assert.equal(negative.runs, 0, 'no counter goes negative');
+  assert.equal(negative.tokens, 0);
+  const many = normalizeStats({ tools: Object.fromEntries(Array.from({ length: 80 }, (_, i) => ['tool' + i, 1])) });
+  assert.equal(Object.keys(many.tools).length, STAT_TOOL_LIMIT, 'the tool list stays bounded');
 });
 
 // The station only works if the model actually sees: the resolver has to know

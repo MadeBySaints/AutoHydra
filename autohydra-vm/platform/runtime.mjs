@@ -141,6 +141,84 @@ export async function findDockerCli() {
   return '';
 }
 
+/**
+ * Docker Desktop has no "start minimised" switch (docker/roadmap#502) and its
+ * dashboard window lands on top of whatever the owner was doing. AutoHydra only
+ * needs the engine, so the launch below turns off the window Docker would open at
+ * startup: the whale stays in the tray and only the engine comes up.
+ */
+export function dockerSettingsFile() {
+  const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  return path.join(appData, 'Docker', 'settings-store.json');
+}
+
+function readDockerSettings(file) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when Docker Desktop would open its dashboard window at startup. */
+export function dockerDashboardOpens(file = dockerSettingsFile()) {
+  const settings = readDockerSettings(file);
+  return Boolean(settings) && settings.openUIOnStartupDisabled !== true;
+}
+
+/**
+ * Ask Docker Desktop to stay in the tray the next time it starts. Returns the
+ * file it changed, or '' when the settings are missing or already quiet. Only
+ * called while the daemon is down, so a running Docker cannot write its own copy
+ * of the file back over this.
+ */
+export function quietDockerDashboard(file = dockerSettingsFile()) {
+  const settings = readDockerSettings(file);
+  if (!settings || settings.openUIOnStartupDisabled === true) return '';
+  settings.openUIOnStartupDisabled = true;
+  try {
+    fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
+    return file;
+  } catch {
+    return '';
+  }
+}
+
+/**
+* runCommand with a clean environment: an app this process starts must never
+* inherit ELECTRON_RUN_AS_NODE, or Docker Desktop boots as plain Node and exits.
+ */
+export function runCommandClean(file, args, timeout = 30000) {
+  return new Promise((resolve) => {
+    const child = spawn(file, args, { env: childEnv(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let done = false;
+    const finish = (code, fallback = '') => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr: stderr || fallback });
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        /* already gone */
+      }
+    }, timeout);
+    child.stdout.on('data', (chunk) => {
+      if (stdout.length < 65536) stdout += String(chunk);
+    });
+    child.stderr.on('data', (chunk) => {
+      if (stderr.length < 65536) stderr += String(chunk);
+    });
+    child.on('error', (error) => finish(1, error.message));
+    child.on('close', (code) => finish(typeof code === 'number' ? code : 1));
+  });
+}
+
 export function findDockerDesktop() {
   return DESKTOP_PATHS.find(exists) || '';
 }
@@ -618,17 +696,38 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
     };
   }
 
-  async function startDaemon(cli) {
-    if (await daemonUp(cli)) return;
-    const desktop = findDockerDesktop();
-    if (!desktop) {
-      throw new Error('Docker is installed, but Docker Desktop was not found. Start Docker yourself, or press Set up Docker to reinstall it.');
+  /**
+   * Start Docker Desktop for its engine alone: turn the dashboard window off,
+   * then let the Desktop CLI bring it up (4.37+). An older install gets its exe,
+   * which is asked to start minimised.
+   */
+  async function startDockerDesktop(cli) {
+    if (quietDockerDashboard()) appendLog("dashboard window turned off for the next Docker Desktop start");
+    const viaCli = await runCommandClean(cli, ['desktop', 'start', '--detach'], 60000);
+    if (viaCli.code === 0) {
+      appendLog('Docker Desktop started through its CLI');
+      return true;
     }
-    setPhase('launching', 'Opening Docker Desktop…');
-    const child = spawn(desktop, [], { detached: true, stdio: 'ignore', windowsHide: true });
+    const desktop = findDockerDesktop();
+    if (!desktop) return false;
+    const child = spawn(desktop, ['--minimized'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: childEnv(),
+    });
     child.on('error', (error) => appendLog(`could not open Docker Desktop: ${error.message}`));
     child.unref();
+    appendLog('Docker Desktop started from its exe');
+    return true;
+  }
 
+  async function startDaemon(cli) {
+    if (await daemonUp(cli)) return;
+    setPhase('launching', 'Starting Docker Desktop in the tray…');
+    if (!(await startDockerDesktop(cli))) {
+      throw new Error('Docker is installed, but Docker Desktop was not found. Start Docker yourself, or press Set up Docker to reinstall it.');
+    }
     const deadline = Date.now() + 180000;
     let last = '';
     while (Date.now() < deadline) {
