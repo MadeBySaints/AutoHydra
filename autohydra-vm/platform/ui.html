@@ -94,6 +94,20 @@
   .dir-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border:0;border-radius:0;background:transparent;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .dir-item:hover{background:#141925;border-color:transparent}
   .hint{color:var(--muted);font-size:11px;line-height:1.4;margin:-2px 0 9px}
+  /* One tab, one job: the Dashboard is only the two setup cards, side by side when
+     there is room, and every other view owns its own page. */
+  main#view-dashboard{display:block}
+  main.wide{max-width:1200px}
+  .dash-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px;align-items:start}
+  #store-warn{margin-bottom:14px}
+  .ws-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:11px;padding:12px}
+  .ws-grid>.empty{grid-column:1/-1}
+  .ws-card{display:flex;flex-direction:column;gap:7px;min-width:0;background:#0d1017;border:1px solid var(--line);border-radius:11px;padding:12px}
+  .ws-card:hover{border-color:#3a4a6b}
+  .ws-card .top{display:flex;align-items:center;gap:8px}
+  .ws-card .name{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ws-card .path{font:11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--dim);overflow-wrap:anywhere}
+  .ws-card .actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto}
   .task-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:11px;padding:12px}
   .task-grid>.empty{grid-column:1/-1}
   .task{display:flex;flex-direction:column;min-width:0;background:#0d1017;border:1px solid var(--line);border-radius:11px;padding:12px}
@@ -239,6 +253,9 @@
   <nav class="tabbar" aria-label="Main views">
     <button class="tab active" type="button" data-view="dashboard">Dashboard</button>
     <button class="tab" type="button" data-view="tasks">Tasks</button>
+    <button class="tab" type="button" data-view="runs">Runs</button>
+    <button class="tab" type="button" data-view="machine">Machine</button>
+    <button class="tab" type="button" data-view="workspaces">Workspaces</button>
     <button class="tab" type="button" data-view="agents">Agents</button>
     <button class="tab" type="button" data-view="profiles">Profiles</button>
     <button class="tab" type="button" data-view="skills">Skills</button>
@@ -257,12 +274,12 @@
 </header>
 
 <main id="view-dashboard">
-  <div class="col">
-    <section class="card" id="store-warn" hidden>
-      <h2>Store recovered</h2>
-      <div class="body" id="store-warn-text"></div>
-    </section>
+  <section class="card" id="store-warn" hidden>
+    <h2>Store recovered</h2>
+    <div class="body" id="store-warn-text"></div>
+  </section>
 
+  <div class="dash-grid">
     <section class="card" id="auto-card">
       <h2>Automation <span class="spacer"></span><span class="tiny muted" id="auto-state">…</span></h2>
       <div class="body">
@@ -277,35 +294,9 @@
       </div>
     </section>
 
-    <section class="card">
-    <section class="card">
+    <section class="card" id="runtime-card">
       <h2>Runtime <span class="spacer"></span><span class="tiny muted" id="rt-note"></span></h2>
       <div class="body" id="runtime"><div class="empty">checking docker and ollama…</div></div>
-    </section>
-
-    <section class="card">
-      <h2>Machine <span class="spacer"></span><a class="tiny muted" id="machine-link" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">full screen</a></h2>
-      <div class="screenwrap">
-        <img class="screen" id="screen" alt="desktop preview" />
-        <a class="open tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">view</a>
-      </div>
-    </section>
-
-
-    <section class="card">
-      <h2>Workspaces <span class="spacer"></span><button class="ghost tiny" id="new-workspace">+ new</button></h2>
-      <div id="workspaces"><div class="empty">no workspaces yet</div></div>
-    </section>
-
-  </div>
-
-  <div class="col">
-    <section class="card">
-      <h2>Runs <span class="spacer"></span><span class="tiny muted" id="queue-label"></span></h2>
-      <div id="runs"><div class="empty">no runs yet</div></div>
-    </section>
-    <section class="card" id="detail-card" hidden>
-      <div class="detail" id="detail"></div>
     </section>
   </div>
 </main>
@@ -360,6 +351,36 @@
       <div class="task-grid" id="tasks"><div class="empty">no tasks yet</div></div>
     </section>
   </div>
+</main>
+
+<main id="view-runs" class="options wide" hidden>
+  <div class="col">
+    <section class="card">
+      <h2>Runs <span class="spacer"></span><span class="tiny muted" id="queue-label"></span></h2>
+      <div id="runs"><div class="empty">no runs yet</div></div>
+    </section>
+    <section class="card" id="detail-card" hidden>
+      <div class="detail" id="detail"></div>
+    </section>
+  </div>
+</main>
+
+<main id="view-machine" class="options wide" hidden>
+  <section class="card">
+    <h2>Machine <span class="spacer"></span><span class="tiny muted">the Linux desktop the agents work in</span><a class="tiny muted" id="machine-link" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">open full screen ↗</a></h2>
+    <div class="screenwrap">
+      <img class="screen" id="screen" alt="desktop preview" />
+      <a class="open tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">view</a>
+    </div>
+    <div class="body"><div class="hint">A GUI step draws its screenshot into the run it belongs to. This is the live desktop, refreshed while the VM is up.</div></div>
+  </section>
+</main>
+
+<main id="view-workspaces" class="options wide" hidden>
+  <section class="card">
+    <h2>Workspaces <span class="spacer"></span><span class="tiny muted">a folder agents may write to, with a chat room</span><button class="ghost tiny" id="new-workspace">+ new</button></h2>
+    <div class="ws-grid" id="workspaces"><div class="empty">no workspaces yet</div></div>
+  </section>
 </main>
 
 <main id="view-agents" class="options" hidden>
@@ -819,12 +840,15 @@ function renderWorkspaces() {
   const list = state?.workspaces || [];
   if (!list.length) { $('workspaces').innerHTML = '<div class="empty">no workspaces yet</div>'; return; }
   $('workspaces').innerHTML = list.map((w) => `
-    <div class="item" data-id="${esc(w.id)}">
-      <div class="top"><span class="name">${esc(w.name)}</span><span class="badge workspace">${(w.readOnlyDirs || []).length} ro</span></div>
-      <div class="meta" title="${esc(w.hostPath)}">${esc(w.hostPath)}</div>
+    <div class="ws-card" data-id="${esc(w.id)}">
+      <div class="top">
+        <span class="name" title="${esc(w.name)}">${esc(w.name)}</span>
+        <span class="spacer" style="flex:1"></span>
+        <span class="badge workspace">${(w.readOnlyDirs || []).length} read-only</span>
+      </div>
+      <div class="path" title="${esc(w.hostPath)}">${esc(w.hostPath)}</div>
       <div class="actions">
         <button class="ghost tiny" data-ws-act="chat">chat</button>
-      <div class="actions">
         <button class="ghost tiny" data-ws-act="edit">edit</button>
         <button class="ghost tiny danger" data-ws-act="delete">delete</button>
       </div>
@@ -2204,7 +2228,10 @@ async function taskAction(event) {
     if (btn.dataset.act === 'run') {
       const res = await api(`/api/tasks/${id}/run`, { method: 'POST' });
       selected = res.run_id;
-      await refreshState(); await refreshDetail();
+      await refreshState();
+      // The run view has its own tab, so a Run press takes the owner there.
+      setView('runs');
+      await refreshDetail();
     } else if (btn.dataset.act === 'edit') {
       const task = (state?.tasks || []).find((t) => t.id === id);
       if (task) startTaskEdit(task);
@@ -3410,6 +3437,9 @@ function setView(view) {
   document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === view));
   $('view-dashboard').hidden = view !== 'dashboard';
   $('view-tasks').hidden = view !== 'tasks';
+  $('view-runs').hidden = view !== 'runs';
+  $('view-machine').hidden = view !== 'machine';
+  $('view-workspaces').hidden = view !== 'workspaces';
   $('view-agents').hidden = view !== 'agents';
   $('view-models').hidden = view !== 'models';
   $('view-options').hidden = view !== 'options';
@@ -3419,6 +3449,8 @@ function setView(view) {
   if (view === 'profiles') { renderProfiles(); if (!libraryData.catalog) void loadLibrary(); else renderLibrary(); }
   if (view === 'dashboard') { refreshRuntime(); if (!providers) refreshProviders(); }
   if (view === 'tasks') renderTasks();
+  if (view === 'runs') { renderRuns(); if (selected) void refreshDetail(); }
+  if (view === 'workspaces') renderWorkspaces();
   if (view === 'agents') renderAgents();
   if (view === 'skills') { renderSkills(); renderSkillScopes(); void loadDatabase(); }
   if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
@@ -3668,13 +3700,13 @@ const TOUR_STEPS = [
   },
   {
     title: '10 · Watch it work',
-    view: 'dashboard',
+    view: 'runs',
     target: '#runs',
     body: 'A run streams its steps live. Anything that touches payments, databases, secrets or system state asks first, with the risk named; <b>ask a question</b> pauses the run until you answer. Finished files land in the <b>OUTBOX</b>, and <b>stop</b> cancels mid-flight.',
   },
   {
     title: '11 · Workspaces and their chat',
-    view: 'dashboard',
+    view: 'workspaces',
     target: '#workspaces',
     body: 'A workspace is a folder agents may write to, with a chat room for the team assigned to it. Invite agents, let them answer in turn, and set one as the <b>coordinator</b>: it turns the conversation into task cards and can put the ones you ask for on a cadence.',
   },
@@ -4241,11 +4273,11 @@ document.addEventListener('click', (event) => {
 
   const wsBtn = event.target.closest('[data-ws-act]');
   if (wsBtn) {
-    const id = wsBtn.closest('.item').dataset.id;
-    if (wsBtn.dataset.wsAct === 'chat') openWorkspaceChat(id);
-    else if (wsBtn.dataset.wsAct === 'edit') openModal('workspace', id);
-    if (wsBtn.dataset.wsAct === 'edit') openModal('workspace', id);
-    else if (wsBtn.dataset.wsAct === 'delete') {
+    const id = wsBtn.closest('.ws-card').dataset.id;
+    const act = wsBtn.dataset.wsAct;
+    if (act === 'chat') openWorkspaceChat(id);
+    else if (act === 'edit') openModal('workspace', id);
+    else if (act === 'delete') {
       if (!confirm('Delete this workspace? Files on disk are not touched.')) return;
       api(`/api/workspaces/${id}`, { method: 'DELETE' }).then(refreshState).catch((e) => toast(e.message));
     }
@@ -4455,7 +4487,7 @@ document.addEventListener('keydown', (event) => {
 refreshState(); refreshProviders(); refreshOllama(); refreshFreeLLMAPI(); refreshRuntime();
 refreshConnectors();
 window.addEventListener('focus', () => { if (!$('view-connectors').hidden) refreshConnectors(); });
-$('screen').src = `${vmBase}/screenshot.png?width=560&t=${Date.now()}`;
+$('screen').src = `${vmBase}/screenshot.png?width=1100&t=${Date.now()}`;
 setInterval(refreshState, 2000);
 setInterval(refreshProviders, 15000);
 setInterval(refreshRuntime, 15000);
