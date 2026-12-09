@@ -27,26 +27,90 @@ export const OLLAMA_BASE = 'http://127.0.0.1:11434';
  * `tools` matters because an agent that cannot call tools cannot act.
  */
 export const MODEL_CATALOG = [
-  { model: 'qwen3:4b', label: 'Qwen3 4B', params: 4, sizeGB: 2.5, context: 40960, tools: true, tier: 2, note: 'Fast and light' },
-  { model: 'qwen3:8b', label: 'Qwen3 8B', params: 8, sizeGB: 5.2, context: 40960, tools: true, tier: 2, note: 'Everyday agent work' },
-  { model: 'qwen3:14b', label: 'Qwen3 14B', params: 14, sizeGB: 9.3, context: 40960, tools: true, tier: 3, note: 'Stronger reasoning on a 12 GB+ GPU' },
-  { model: 'qwen3:30b', label: 'Qwen3 30B (MoE)', params: 30, active: 3.3, sizeGB: 19, context: 262144, tools: true, tier: 4, note: 'MoE: fast for its size, wants 24 GB VRAM' },
-  { model: 'qwen3-coder:30b', label: 'Qwen3 Coder 30B', params: 30, active: 3.3, sizeGB: 18.5, context: 262144, tools: true, tier: 4, note: 'Coding specialist' },
-  { model: 'gpt-oss:20b', label: 'GPT-OSS 20B', params: 20, active: 3.6, sizeGB: 13.8, context: 131072, tools: true, tier: 4, note: 'Reliable tool calling; 16 GB VRAM recommended' },
-  { model: 'mistral-small3.2:24b', label: 'Mistral Small 3.2 24B', params: 24, sizeGB: 15, context: 131072, tools: true, tier: 3, note: 'Long context, good tool use' },
-  { model: 'gemma3:12b', label: 'Gemma 3 12B', params: 12, sizeGB: 8.1, context: 131072, tools: false, tier: 1, note: 'Chat only, no tool calling' },
-  { model: 'gemma3:27b', label: 'Gemma 3 27B', params: 27, sizeGB: 17, context: 131072, tools: false, tier: 1, note: 'Chat only, no tool calling' },
-  { model: 'llama3.3:70b', label: 'Llama 3.3 70B', params: 70, sizeGB: 43, context: 131072, tools: true, tier: 3, note: 'Needs a 48 GB GPU or heavy RAM offload' },
-  { model: 'deepseek-r1:14b', label: 'DeepSeek R1 14B', params: 14, sizeGB: 9, context: 131072, tools: false, tier: 1, note: 'Reasoning chat, no tool calling' },
-  { model: 'qwen2.5-coder:14b', label: 'Qwen2.5 Coder 14B', params: 14, sizeGB: 9, context: 32768, tools: true, tier: 2, note: 'Older coding model' },
-  { model: 'llama3.2:3b', label: 'Llama 3.2 3B', params: 3, sizeGB: 2, context: 131072, tools: true, tier: 1, note: 'Smallest useful tool caller' },
-  { model: 'phi4:14b', label: 'Phi 4 14B', params: 14, sizeGB: 9.1, context: 16384, tools: false, tier: 1, note: 'Chat only, no tool calling' },
-  { model: 'llama3.1:8b', label: 'Llama 3.1 8B', params: 8, sizeGB: 4.9, context: 131072, tools: true, tier: 2, note: 'Steady general tool caller' },
-  { model: 'mistral-nemo:12b', label: 'Mistral Nemo 12B', params: 12, sizeGB: 7.1, context: 131072, tools: true, tier: 2, note: 'Long context in a small download' },
-  { model: 'deepseek-r1:8b', label: 'DeepSeek R1 8B', params: 8, sizeGB: 4.9, context: 131072, tools: false, tier: 1, note: 'Reasoning chat, no tool calling' },
-  { model: 'qwen3:32b', label: 'Qwen3 32B', params: 32, sizeGB: 20, context: 40960, tools: true, tier: 4, note: 'Dense 32B: wants 24 GB VRAM' },
-  { model: 'gpt-oss:120b', label: 'GPT-OSS 120B', params: 120, active: 5.1, sizeGB: 65, context: 131072, tools: true, tier: 4, note: 'MoE: server-class memory' },
+  { model: 'qwen3:4b', label: 'Qwen3 4B', params: 4, sizeGB: 2.5, context: 40960, tools: true, tier: 2, note: 'Fast and light', good: ['quick answers', 'tool calling', 'small and fast'] },
+  { model: 'qwen3:8b', label: 'Qwen3 8B', params: 8, sizeGB: 5.2, context: 40960, tools: true, tier: 2, note: 'Everyday agent work', good: ['everyday agent work', 'tool calling'] },
+  { model: 'qwen3:14b', label: 'Qwen3 14B', params: 14, sizeGB: 9.3, context: 40960, tools: true, tier: 3, note: 'Stronger reasoning on a 12 GB+ GPU', good: ['reasoning', 'tool calling'] },
+  { model: 'qwen3:30b', label: 'Qwen3 30B (MoE)', params: 30, active: 3.3, sizeGB: 19, context: 262144, tools: true, tier: 4, note: 'MoE: fast for its size, wants 24 GB VRAM', good: ['reasoning', 'tool calling', 'long context'] },
+  { model: 'qwen3-coder:30b', label: 'Qwen3 Coder 30B', params: 30, active: 3.3, sizeGB: 18.5, context: 262144, tools: true, tier: 4, note: 'Coding specialist', good: ['code', 'long files', 'tool calling'] },
+  { model: 'gpt-oss:20b', label: 'GPT-OSS 20B', params: 20, active: 3.6, sizeGB: 13.8, context: 131072, tools: true, tier: 4, note: 'Reliable tool calling; 16 GB VRAM recommended', good: ['tool calling', 'reasoning'] },
+  { model: 'mistral-small3.2:24b', label: 'Mistral Small 3.2 24B', params: 24, sizeGB: 15, context: 131072, tools: true, tier: 3, note: 'Long context, good tool use', good: ['long context', 'tool calling', 'writing'] },
+  { model: 'gemma3:12b', label: 'Gemma 3 12B', params: 12, sizeGB: 8.1, context: 131072, tools: false, tier: 1, note: 'Chat only, no tool calling', good: ['writing', 'images', 'chat'] },
+  { model: 'gemma3:27b', label: 'Gemma 3 27B', params: 27, sizeGB: 17, context: 131072, tools: false, tier: 1, note: 'Chat only, no tool calling', good: ['writing', 'images', 'chat'] },
+  { model: 'llama3.3:70b', label: 'Llama 3.3 70B', params: 70, sizeGB: 43, context: 131072, tools: true, tier: 3, note: 'Needs a 48 GB GPU or heavy RAM offload', good: ['long documents', 'general work'] },
+  { model: 'deepseek-r1:14b', label: 'DeepSeek R1 14B', params: 14, sizeGB: 9, context: 131072, tools: false, tier: 1, note: 'Reasoning chat, no tool calling', good: ['step-by-step reasoning', 'maths'] },
+  { model: 'qwen2.5-coder:14b', label: 'Qwen2.5 Coder 14B', params: 14, sizeGB: 9, context: 32768, tools: true, tier: 2, note: 'Older coding model', good: ['code'] },
+  { model: 'llama3.2:3b', label: 'Llama 3.2 3B', params: 3, sizeGB: 2, context: 131072, tools: true, tier: 1, note: 'Smallest useful tool caller', good: ['fast tool calling', 'small and fast'] },
+  { model: 'phi4:14b', label: 'Phi 4 14B', params: 14, sizeGB: 9.1, context: 16384, tools: false, tier: 1, note: 'Chat only, no tool calling', good: ['maths', 'compact reasoning'] },
+  { model: 'llama3.1:8b', label: 'Llama 3.1 8B', params: 8, sizeGB: 4.9, context: 131072, tools: true, tier: 2, note: 'Steady general tool caller', good: ['general work', 'tool calling'] },
+  { model: 'mistral-nemo:12b', label: 'Mistral Nemo 12B', params: 12, sizeGB: 7.1, context: 131072, tools: true, tier: 2, note: 'Long context in a small download', good: ['long context', 'writing'] },
+  { model: 'deepseek-r1:8b', label: 'DeepSeek R1 8B', params: 8, sizeGB: 4.9, context: 131072, tools: false, tier: 1, note: 'Reasoning chat, no tool calling', good: ['step-by-step reasoning', 'small and fast'] },
+  { model: 'qwen3:32b', label: 'Qwen3 32B', params: 32, sizeGB: 20, context: 40960, tools: true, tier: 4, note: 'Dense 32B: wants 24 GB VRAM', good: ['reasoning', 'tool calling'] },
+  { model: 'gpt-oss:120b', label: 'GPT-OSS 120B', params: 120, active: 5.1, sizeGB: 65, context: 131072, tools: true, tier: 4, note: 'MoE: server-class memory', good: ['reasoning', 'tool calling', 'long context'] },
 ];
+
+/**
+ * What a model is good at, in words the owner can act on. Ollama reports
+ * capabilities (`tools`, `vision`, `thinking`, `embedding`) and the name fills in
+ * the rest. The point is to say what the model does, not only what it cannot do.
+ */
+const GOOD_HINTS = [
+  [/coder|codellama|starcoder|code[-_]/i, 'code'],
+  [/vl\b|vision|llava|moondream|minicpm-v|gemma3/i, 'images'],
+  [/embed|bge[-_]|nomic/i, 'search and memory'],
+  [/r1|reason|qwq|think/i, 'step-by-step reasoning'],
+  [/math|phi/i, 'maths'],
+];
+
+export function modelTraits(raw = {}) {
+  const name = String(raw.name || raw.model || '');
+  const capabilities = Array.isArray(raw.capabilities) ? raw.capabilities : [];
+  const good = [];
+  const add = (label) => {
+    if (label && !good.includes(label)) good.push(label);
+  };
+  if (raw.tools === true || capabilities.includes('tools')) add('tool calling');
+  if (capabilities.includes('vision')) add('images');
+  if (capabilities.includes('thinking')) add('step-by-step reasoning');
+  if (capabilities.includes('embedding')) add('search and memory');
+  for (const [pattern, label] of GOOD_HINTS) if (pattern.test(name)) add(label);
+  const params = Number(raw.params) || 0;
+  if (params && params <= 8) add('small and fast');
+  if (params >= 30) add('strong reasoning');
+  if (!good.length) add('general chat');
+  return good;
+}
+
+/**
+ * Ollama-compatible GGUF repositories on HuggingFace. Read-only search: Ollama
+ * pulls one with `hf.co/<repo>:<quant>`, so the tag is part of the answer.
+ * `OLLAMA_HUB_URL` points the search at another host (the tests use a fake one).
+ */
+export async function hubSearch({ query = '', limit = 24 } = {}) {
+  const term = String(query || '').trim().slice(0, 80);
+  if (!term) throw Object.assign(new Error('Type what the model must do, for example qwen3 coder.'), { status: 400 });
+  const base = (process.env.OLLAMA_HUB_URL || 'https://huggingface.co').replace(/\/$/, '');
+  const size = Math.max(1, Math.min(50, Number(limit) || 24));
+  const url = `${base}/api/models?search=${encodeURIComponent(term)}&filter=gguf&sort=downloads&direction=-1&limit=${size}`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw Object.assign(new Error(`HuggingFace answered ${response.status}.`), { status: 502 });
+  const rows = await response.json().catch(() => []);
+  return (Array.isArray(rows) ? rows : [])
+    .map((row) => {
+      const id = String(row?.id || row?.modelId || '').trim();
+      // Only `owner/repo` is pullable; anything else is not a model name.
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) return null;
+      const quant = 'Q4_K_M';
+      return {
+        id,
+        pull: `hf.co/${id}:${quant}`,
+        quant,
+        downloads: Number(row.downloads) || 0,
+        likes: Number(row.likes) || 0,
+        updated: String(row.lastModified || ''),
+      };
+    })
+    .filter(Boolean);
+}
 
 export function defaultModelsDir() {
   const configured = String(process.env.OLLAMA_MODELS || '').trim();
@@ -243,6 +307,7 @@ export function planRecommendations({ hardware = {}, models = [], contextLength 
       installed: Boolean(hit),
       curated: true,
       note: entry.note || '',
+      good: entry.good || modelTraits({ name: entry.model, tools, params: entry.params }),
     });
   }
 
@@ -261,6 +326,7 @@ export function planRecommendations({ hardware = {}, models = [], contextLength 
       installed: true,
       curated: false,
       note: 'Installed on this machine',
+      good: modelTraits({ ...hit, tools: hit.tools }),
     });
   }
 
@@ -479,6 +545,7 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
           quantization: raw?.details?.quantization_level || '',
           contextLength: shaped.context,
           capabilities: shaped.capabilities,
+          good: modelTraits(shaped),
         };
       }),
       hardware,

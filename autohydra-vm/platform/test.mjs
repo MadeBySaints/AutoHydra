@@ -17,7 +17,7 @@ import { listModels, PROVIDERS } from './providers.mjs';
 import { createVault } from './vault.mjs';
 import { authorizeUrl, gmailPayloadText, parseIcsEvents, parseFeedXml, queryPostgres } from './connectors.mjs';
 import { McpClient } from './mcp-client.mjs';
-import { planRecommendations, probeHardware } from './ollama.mjs';
+import { hubSearch, modelTraits, planRecommendations, probeHardware } from './ollama.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
 import { WINGET_IDS, childEnv, createProgress, dockerDashboardOpens, dockerRunArgs, guestInfoFrom, nestedWarning, quietDockerDashboard, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
@@ -4054,6 +4054,54 @@ test('platform: a reply style adds its short block, and normal adds nothing', ()
   const legacy = JSON.parse(JSON.stringify(styled));
   delete legacy.agents[0].style;
   assert.equal(parseAgentBackup(legacy, { workspaces: [] }).agents[0].style, 'normal');
+});
+
+// The model browser: every card says what a model does well, and the HuggingFace
+// search only offers repositories Ollama can pull.
+test('model browser: strengths, and a HuggingFace search that stays local', async () => {
+  const coded = modelTraits({ name: 'qwen3-coder:30b', tools: true, params: 30, capabilities: ['completion', 'tools'] });
+  assert.ok(coded.includes('code'), coded.join(','));
+  assert.ok(coded.includes('tool calling'), 'a tool-capable model says so');
+  assert.ok(coded.includes('strong reasoning'));
+
+  const vision = modelTraits({ name: 'gemma3:12b', tools: false, params: 12, capabilities: ['completion', 'vision'] });
+  assert.ok(vision.includes('images'), vision.join(','));
+  assert.ok(!vision.includes('tool calling'), 'a chat-only model is not sold as a tool caller');
+
+  assert.deepEqual(modelTraits({ name: 'my-finetune', tools: null }), ['general chat'], 'an unknown model still says what it is for');
+  assert.ok(modelTraits({ name: 'nomic-embed-text', capabilities: ['embedding'] }).includes('search and memory'));
+
+  await assert.rejects(() => hubSearch({ query: '' }), /Type what the model must do/);
+
+  const hub = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname !== '/api/models') { res.writeHead(404); res.end('{}'); return; }
+    assert.match(url.search, /filter=gguf/, 'the search asks for GGUF only');
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify([
+      { id: 'acme/tiny-qwen-gguf', downloads: 1200, likes: 7, lastModified: '2026-11-30T10:00:00.000Z' },
+      { id: 'bad name/../../etc', downloads: 1 },
+      { modelId: 'other/repo-GGUF', downloads: 3 },
+    ]));
+  });
+  const previous = process.env.OLLAMA_HUB_URL;
+  process.env.OLLAMA_HUB_URL = `http://127.0.0.1:${hub.address().port}`;
+  try {
+    const rows = await hubSearch({ query: 'qwen gguf' });
+    assert.equal(rows.length, 2, 'only owner/repo ids are kept');
+    assert.equal(rows[0].id, 'acme/tiny-qwen-gguf');
+    assert.equal(rows[0].pull, 'hf.co/acme/tiny-qwen-gguf:Q4_K_M', 'the pull name is what Ollama takes');
+    assert.equal(rows[1].id, 'other/repo-GGUF', 'modelId is read as well as id');
+
+    const failed = await listen(async (req, res) => { res.writeHead(500); res.end('{}'); });
+    process.env.OLLAMA_HUB_URL = `http://127.0.0.1:${failed.address().port}`;
+    await assert.rejects(() => hubSearch({ query: 'x' }), /HuggingFace answered 500/);
+    await new Promise((resolve) => failed.close(resolve));
+  } finally {
+    if (previous === undefined) delete process.env.OLLAMA_HUB_URL;
+    else process.env.OLLAMA_HUB_URL = previous;
+    await new Promise((resolve) => hub.close(resolve));
+  }
 });
 
 // Running inside a VM: Docker Desktop needs a hypervisor of its own, so the card
