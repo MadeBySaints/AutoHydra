@@ -856,6 +856,8 @@ function validAgent(body, existing = {}) {
   }
 
   const skills = normalizeSkills(body.skills ?? existing.skills);
+  // The owner's own grouping label for the Agents tab: free text, short, optional.
+  const category = String(body.category ?? existing.category ?? '').trim().slice(0, 40);
   const instructions = String(body.instructions ?? existing.instructions ?? '').slice(0, 12000);
   const memory = String(body.memory ?? existing.memory ?? '').slice(0, 8000);
   const dailyTokens = clamp(body.dailyTokens ?? existing.dailyTokens ?? 0, 0, 500000000);
@@ -867,7 +869,7 @@ function validAgent(body, existing = {}) {
     throw Object.assign(new Error('`style` must be normal, brief or terse.'), { status: 400 });
   }
 
-  return { name, provider, model, baseUrl, scope, workspaceId, instructions, memory, contextTokens, maxSteps, effort, style, dailyTokens, skills };
+  return { name, category, provider, model, baseUrl, scope, workspaceId, instructions, memory, contextTokens, maxSteps, effort, style, dailyTokens, skills };
 }
 
 /**
