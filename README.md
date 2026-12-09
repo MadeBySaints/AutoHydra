@@ -101,8 +101,9 @@ Every job has a tab of its own, so no page turns into a long scroll.
 - **Machine**: the live Linux desktop at full size, with *open full screen* for the desktop's own
   window.
 - **Workspaces**: one card per workspace folder, with **chat**, **edit** and **delete**.
-- **Agents**: every agent you have made, with its model, scope and level, and chat, skills, stats,
-  edit and delete for each.
+- **Agents**: one card per agent, grouped under a category you give it (your own word: *Canon*,
+  *Draft*, *Research* …). A card holds the model, scope, level and reply style, with chat, skills,
+  stats, edit and delete. Agents with no category sit last, under **uncategorised**.
 - **Profiles**, **Skills**, **Models**, **Options**, **Connectors**: the profile catalog, the tool
   stations and their environments, the routes and keys, the defaults, and the outside apps.
 
@@ -128,6 +129,9 @@ wording). A shorter style adds a short rules block to the run's system prompt, s
 tokens without editing the agent's instructions. Every style keeps code, commands, paths, numbers
 and errors exact, and every negation stays. Chat replies are not changed. The agent card shows the
 style when it is not normal.
+
+A **category** is a short word of your own that groups the agent cards. Type it in the agent form, or
+pick one you already used; leave it blank and the agent sits under **uncategorised**.
 
 The **Profiles** tab ships
 twenty ready-made agents — inbox organizer, video game developer, QA tester, DevOps engineer, data
