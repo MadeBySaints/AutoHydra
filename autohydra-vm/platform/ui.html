@@ -442,7 +442,15 @@
   <section class="card">
     <h2>Agent profiles <span class="spacer"></span><span class="tiny muted">click one for details · nothing is saved until you press Save</span></h2>
     <div class="body" style="padding-bottom:0">
-      <input id="profile-filter" placeholder="Filter: email, game, audio, docs…" spellcheck="false" />
+      <div class="inline">
+        <input id="profile-filter" placeholder="Filter: email, game, audio, docs…" spellcheck="false" />
+        <select id="profile-source" aria-label="Show which profiles" style="max-width:210px" title="Built-in or downloaded">
+          <option value="all">all profiles</option>
+          <option value="installed">installed only</option>
+          <option value="builtin">built-in only</option>
+        </select>
+        <span class="tiny muted" id="profile-note"></span>
+      </div>
     </div>
     <div class="profile-grid" id="profiles"><div class="empty">loading…</div></div>
   </section>
@@ -922,16 +930,27 @@ function renderProfiles() {
   if (!el) return;
   const list = state?.profiles || [];
   if (!list.length) { el.innerHTML = '<div class="empty">no profiles available</div>'; return; }
+  // Built-in profiles ship with the app; the others were downloaded into the
+  // store, and that flag is the only difference between them.
+  const source = $('profile-source')?.value || 'all';
+  const pool = source === 'installed' ? list.filter((p) => p.installed)
+    : source === 'builtin' ? list.filter((p) => !p.installed)
+      : list;
   const query = String($('profile-filter')?.value || '').trim().toLowerCase();
   const shown = query
-    ? list.filter((p) => [p.name, p.category, p.summary, (p.tags || []).join(' ')].join(' ').toLowerCase().includes(query))
-    : list;
+    ? pool.filter((p) => [p.name, p.category, p.summary, (p.tags || []).join(' ')].join(' ').toLowerCase().includes(query))
+    : pool;
+  const note = $('profile-note');
+  if (note) note.textContent = `${shown.length} of ${list.length}`;
   el.innerHTML = shown.length ? shown.map((p) => `
     <button type="button" class="profile-card" data-profile-open="${esc(p.id)}">
       <div class="prow"><span class="profile-icon">${esc(p.icon || '•')}</span><span class="pname">${esc(p.name)}</span><span class="spacer" style="flex:1"></span><span class="badge">${esc(p.category)}</span></div>
       <div class="profile-summary">${esc(p.summary)}</div>
       <div class="profile-tags">${(p.tags || []).slice(0, 3).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}<span class="spacer" style="flex:1"></span><span class="tiny muted">${esc(p.scope)}</span></div>
-    </button>`).join('') : '<div class="empty">no profile matches that filter</div>';
+    </button>`).join('')
+    : `<div class="empty">${source === 'installed' ? 'no profile downloaded yet — install one from the library below'
+      : source === 'builtin' ? 'no built-in profile matches that filter'
+        : 'no profile matches that filter'}</div>`;
 }
 
 /* ---------------------------- profile library --------------------------- */
@@ -4538,6 +4557,7 @@ $('sk-cards').addEventListener('click', (event) => {
   if (scopeToggle) toggleScopeSkill(scopeToggle.dataset.scopeToggle);
 });
 $('profile-filter').addEventListener('input', renderProfiles);
+$('profile-source').addEventListener('change', renderProfiles);
 $('lib-refresh').addEventListener('click', () => loadLibrary(true));
 $('sn-read').addEventListener('click', readStarNetBackup);
 $('sn-file').addEventListener('change', async (event) => {
