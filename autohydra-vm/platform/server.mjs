@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 const execFileAsync = promisify(execFile);
 import { createStore } from './store.mjs';
 import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
+import { normalizeStats, statsAfterRun, workXp, retrainSuggestion } from './agent-stats.mjs';
 import {
   PROVIDERS,
   LOCAL_BASE,
@@ -157,6 +158,8 @@ for (const agent of store.data.agents) {
     updatedAt: String(session.updatedAt || ''),
   };
   agent.learning = normalizeLearning(agent.learning);
+  // Lifetime counters: the run list is capped at 50, so the totals live here.
+  agent.stats = normalizeStats(agent.stats);
 }
 // The ratings are also written where the owner can read them.
 writePreferences();
@@ -887,6 +890,18 @@ function updateAgentSession(run) {
     runs: (Number(session.runs) || 0) + 1,
     updatedAt: now(),
   };
+  // The same finished run feeds the lifetime counters and the experience the
+  // panel shows. A failure earns none: workXp() pays only for a completed run.
+  const before = normalizeStats(agent.stats);
+  const after = statsAfterRun(before, run, (name) => skillForTool(name) || 'connectors');
+  agent.stats = after;
+  const learning = normalizeLearning(agent.learning);
+  const earned = workXp(before, after);
+  if (earned > 0) {
+    learning.xp = Math.max(0, Number(learning.xp) || 0) + earned;
+    learning.updatedAt = now();
+  }
+  agent.learning = learning;
 }
 
 /* -------------------------------- learning ------------------------------ */
@@ -2471,7 +2486,12 @@ async function handle(req, res) {
       profiles: allProfiles(),
       skills: SKILLS,
       skillScopes: (store.data.settings && store.data.settings.skills) || {},
-      agents: store.data.agents.map((agent) => ({ ...agent, spendTokensToday: agentTokensToday(agent.id) })),
+      agents: store.data.agents.map((agent) => ({
+        ...agent,
+        stats: normalizeStats(agent.stats),
+        retrain: retrainSuggestion(agent.stats, agent.learning),
+        spendTokensToday: agentTokensToday(agent.id),
+      })),
       workspaces: store.data.workspaces,
       tasks: store.data.tasks,
       runs: store.data.runs.map(summarize),

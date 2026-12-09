@@ -88,13 +88,19 @@ the start whenever you want.
 ### The dashboard
 
 The left column is your setup: **Runtime** (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude, OpenCode — with
-*Set up*, *Update*, *Launch* and *Restart VM* buttons), a live preview of the desktop, your
-workspaces, the *New task* form and scheduled tasks. The right column is **Runs**: every
-run streams its steps there, with screenshots, approvals and delivered files.
+*Set up*, *Update*, *Launch* and *Restart VM* buttons), a live preview of the desktop, and your
+workspaces. The right column is **Runs**: every run streams its steps there, with screenshots,
+approvals and delivered files.
 
-**Agents** has a tab of its own beside Dashboard: every agent you have made, with its model, scope
-and level, and chat, skills, edit and delete for each. With a lot of agents the dashboard stays
-setup plus tasks, and the list has room to breathe.
+**Tasks** has a tab of its own: the *New task* form in the left column, then one card per task on the
+right. A card holds the name, the goal, the agent and model, the tool-step budget, the cadence, when
+it ran last, and **Run**, **Edit** and **Delete**. Cards flow into a grid, so a long list stays
+short on the page instead of turning into one endless row of text.
+
+![The Tasks tab: the form on the left, one card per task](docs/screenshots/tasks.png)
+
+**Agents** has a tab too: every agent you have made, with its model, scope and level, and chat,
+skills, edit and delete for each. Every feature keeps its own tab, so the Dashboard stays setup.
 
 ### Create an agent
 
@@ -199,7 +205,16 @@ the provider you configured.
 4. Results and files it chooses to keep land in the run's **OUTBOX** and can be downloaded.
 
 Tasks can be scheduled (*Repeat every N minutes*), queued one at a time to protect VRAM, and
-cancelled while queued or running.
+cancelled while queued or running. Press **Edit** on a task to change its goal, agent, cadence,
+chain link or tool-step budget; **cancel edit** leaves it as it was.
+
+### Lifetime stats and retraining
+
+Every agent keeps lifetime counters: runs by status, steps, tool calls, files delivered, tokens
+spent, and how often it used each tool and each skill. Press **stats** on the Agents tab to see
+them as bars beside its level. A completed run earns 10 XP, and the first use of a skill earns 5
+more; a failed, cancelled or capped run earns nothing. When you rate an agent weak three times, or
+most of its finished runs failed, its card asks for a retraining and opens the editor for you.
 
 ### Chat with an agent
 
