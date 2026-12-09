@@ -45,7 +45,7 @@ import {
   providerStatus,
   disconnectProvider,
 } from './providers.mjs';
-import { runAgent, chatToolTurn, Cancelled, SKILLS, grantedSkills, hasSkill, normalizeSkills, skillForTool } from './operator.mjs';
+import { runAgent, chatToolTurn, Cancelled, SKILLS, grantedSkills, hasSkill, normalizeSkills, skillForTool, REPLY_STYLES } from './operator.mjs';
 import { runCodex } from './codex.mjs';
 import { runOpencode } from './opencode.mjs';
 import * as WS from './workspaces.mjs';
@@ -195,6 +195,12 @@ store.data.settings.profiler = {
   enabled: Boolean((store.data.settings.profiler || {}).enabled),
   warnDismissed: Boolean((store.data.settings.profiler || {}).warnDismissed),
 };
+
+// A reply style is agent state with a safe default: a store from before it keeps
+// full replies until the owner picks a shorter one.
+for (const agent of store.data.agents || []) {
+  if (!REPLY_STYLES.includes(agent.style)) agent.style = 'normal';
+}
 
 store.data.settings.telegram = {
   enabled: Boolean(store.data.settings.telegram && store.data.settings.telegram.enabled),
@@ -856,8 +862,12 @@ function validAgent(body, existing = {}) {
   const contextTokens = clamp(body.contextTokens ?? existing.contextTokens ?? 32768, 4096, 131072);
   const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? 12, MIN_STEPS, MAX_STEPS);
   const effort = validEffort(body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
+  const style = String(body.style ?? existing.style ?? 'normal');
+  if (!REPLY_STYLES.includes(style)) {
+    throw Object.assign(new Error('`style` must be normal, brief or terse.'), { status: 400 });
+  }
 
-  return { name, provider, model, baseUrl, scope, workspaceId, instructions, memory, contextTokens, maxSteps, effort, dailyTokens, skills };
+  return { name, provider, model, baseUrl, scope, workspaceId, instructions, memory, contextTokens, maxSteps, effort, style, dailyTokens, skills };
 }
 
 /**
@@ -1155,6 +1165,7 @@ function resolveConfig(task) {
     skills: grantedSkills(normalizeSkills(agent?.skills), scopeSkillList(scope)),
     dailyTokens: Number(agent?.dailyTokens) || 0,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
+    style: REPLY_STYLES.includes(agent?.style) ? agent.style : 'normal',
     contextTokens: agent?.contextTokens || 32768,
     maxSteps: Number(agent?.maxSteps || task.maxSteps) || 12,
   };
@@ -2314,6 +2325,7 @@ function launchRun(run, task, cfg) {
           learning: cfg.learning,
           skills: cfg.skills,
           effort: cfg.effort,
+          style: cfg.style,
           contextTokens: cfg.contextTokens,
           extraTools: runtime.defs,
           connectorSummary,

@@ -13,6 +13,7 @@
  */
 
 import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
+import { REPLY_STYLES } from './operator.mjs';
 
 export const BACKUP_FORMAT = 'autohydra-agents';
 export const BACKUP_VERSION = 1;
@@ -21,8 +22,9 @@ export const BACKUP_FIELDS = [
   'name', 'instructions', 'route', 'model', 'scope', 'workspace',
   'effort', 'contextTokens', 'maxSteps', 'memory',
 ];
-// Carried when set, never required: an agent's own endpoint and its stations.
-export const BACKUP_EXTRAS = ['baseUrl', 'skills'];
+// Carried when set, never required: an agent's own endpoint, its stations and
+// its reply style (a file from before styles imports as `normal`).
+export const BACKUP_EXTRAS = ['baseUrl', 'skills', 'style'];
 
 const ROUTES = ['local', 'anthropic', 'openrouter', 'compatible', 'codex', 'opencode'];
 const DELEGATES = ['codex', 'opencode'];
@@ -72,6 +74,7 @@ export function agentBackup(agents = [], workspaces = []) {
     memory: text(agent.memory),
     baseUrl: text(agent.baseUrl),
     skills: Array.isArray(agent.skills) ? agent.skills : null,
+    style: text(agent.style) || 'normal',
   }));
   return {
     format: BACKUP_FORMAT,
@@ -160,6 +163,8 @@ function validRow(row, index, workspaces) {
   if (memory.length > MAX_MEMORY) throw fail(`${who}: \`memory\` is limited to ${MAX_MEMORY} characters.`);
 
   const skills = Array.isArray(row.skills) ? row.skills.map(text).filter(Boolean) : null;
+  const style = text(row.style) || 'normal';
+  if (!REPLY_STYLES.includes(style)) throw fail(`${who}: \`style\` must be normal, brief or terse.`);
   // A keyless local route or a saved gateway: only carried when it is written.
   const baseUrl = text(row.baseUrl);
   if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
@@ -183,6 +188,7 @@ function validRow(row, index, workspaces) {
       memory,
       baseUrl,
       skills,
+      style,
     },
   };
 }
