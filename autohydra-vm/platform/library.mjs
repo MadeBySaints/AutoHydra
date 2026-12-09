@@ -14,6 +14,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
 
 export const DEFAULT_LIBRARY_URL = 'https://raw.githubusercontent.com/MadeBySaints/AutoHydra-Profiles/main';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -48,7 +49,7 @@ export function validProfile(raw) {
     scope,
     effort: EFFORTS.includes(raw.effort) ? raw.effort : 'medium',
     contextTokens: Math.max(4096, Math.min(131072, Number(raw.contextTokens) || 32768)),
-    maxSteps: Math.max(1, Math.min(40, Number(raw.maxSteps) || 12)),
+    maxSteps: Math.max(MIN_STEPS, Math.min(MAX_STEPS, Number(raw.maxSteps) || 12)),
     tags: (Array.isArray(raw.tags) ? raw.tags : []).map(text).filter(Boolean).slice(0, 6),
     starters: (Array.isArray(raw.starters) ? raw.starters : []).map(text).filter(Boolean).slice(0, 5),
     instructions,
