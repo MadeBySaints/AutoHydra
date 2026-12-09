@@ -209,6 +209,10 @@ time. Turn it off and sampling stops at once; the points already taken stay on t
 
 ### Download agent profiles
 
+A filter above the grid narrows it two ways: the search box matches a name, category, summary or tag,
+and the list beside it shows **all profiles**, **installed only** or **built-in only**, with a count
+of what is on screen. A downloaded profile is the only kind marked `installed`.
+
 The **Profiles** tab opens with the twenty built-in starters, and under them a **Profile library**:
 a growing set of downloadable agents in ten categories — engineering, product, writing, data,
 marketing, operations, finance, research, creative and personal. Pick a category, press **download**
