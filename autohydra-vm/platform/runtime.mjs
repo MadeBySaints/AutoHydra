@@ -611,6 +611,63 @@ export async function wingetUpgradeWithRetry(id, { verify, timeout = 30 * 60 * 1
   return { installed: false, attempts, detail: describeAttempt(second) || describeAttempt(first) };
 }
 
+// Model and manufacturer strings the vendors print for a virtual machine. A
+// guest that also reports a hypervisor has its own hypervisor running, which is
+// exactly what nested virtualization gives it.
+const GUEST_HINTS = [
+  'vmware', 'virtualbox', 'innotek', 'parallels', 'qemu', 'kvm', 'xen', 'bhyve',
+  'hyper-v', 'virtual machine', 'virtual platform', 'nutanix', 'openstack',
+  'amazon ec2', 'google compute', 'bochs',
+];
+
+/** Turn one Win32_ComputerSystem read into the two facts the Runtime card needs. */
+export function guestInfoFrom(raw = {}) {
+  const manufacturer = String(raw.manufacturer || '').trim();
+  const model = String(raw.model || '').trim();
+  const words = `${manufacturer} ${model}`.toLowerCase();
+  return {
+    guest: GUEST_HINTS.some((hint) => words.includes(hint)),
+    hypervisor: Boolean(raw.hypervisor),
+    model: [manufacturer, model].filter(Boolean).join(' ').slice(0, 80),
+  };
+}
+
+/**
+ * The warning for a guest with no hypervisor of its own, or '' when there is
+ * nothing to say. Docker Desktop needs a hypervisor, and inside a VM that only
+ * works when the host passes VT-x/AMD-V through. The line names the fix, so a
+ * failed install does not read as our bug.
+ */
+export function nestedWarning(info) {
+  if (!info || !info.guest || info.hypervisor) return '';
+  const name = info.model ? ` (${info.model})` : '';
+  return `This Windows is itself a virtual machine${name} and no hypervisor runs inside it. `
+    + 'Docker Desktop needs one: enable nested virtualization on the VM host, or run AutoHydra on the host.';
+}
+
+let guestCache = { at: 0, value: null };
+
+/**
+ * Read the host once and keep it for ten minutes: PowerShell costs a second and
+ * the answer never changes while the app runs. A failed read reports nothing
+ * rather than a guess.
+ */
+export async function probeGuest() {
+  if (process.platform !== 'win32') return guestInfoFrom({});
+  if (guestCache.value && Date.now() - guestCache.at < 10 * 60 * 1000) return guestCache.value;
+  const script = '$cs = Get-CimInstance Win32_ComputerSystem; '
+    + '[pscustomobject]@{ manufacturer = $cs.Manufacturer; model = $cs.Model; hypervisor = [bool]$cs.HypervisorPresent } '
+    + '| ConvertTo-Json -Compress';
+  const got = await runCommand('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], 15000);
+  let raw = {};
+  if (got.code === 0) {
+    try { raw = JSON.parse(got.stdout.trim()); } catch { raw = {}; }
+  }
+  const value = guestInfoFrom(raw);
+  guestCache = { at: Date.now(), value };
+  return value;
+}
+
 export function createDockerManager({ root, dataDir, log = () => {}, autostart = true } = {}) {
   const logFile = path.join(dataDir, 'docker.log');
   let job = null;
@@ -658,8 +715,11 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
     const container = daemon ? await containerStatus(cli) : { exists: false, running: false };
     const registryRow = (await toolRegistry())[WINGET_IDS.docker] || {};
     const update = resolveUpdate({ row: registryRow });
+    const guest = await probeGuest();
     return {
       platform: process.platform,
+      guest,
+      guestWarning: nestedWarning(guest),
       installed: Boolean(cli),
       cliPath: cli,
       desktopExe: findDockerDesktop(),
