@@ -469,7 +469,7 @@
             <div class="field"><label for="f-next">Then run (chain)</label>
               <select id="f-next"><option value="">— nothing —</option></select>
             </div>
-            <div class="field"><label for="f-steps">Tool steps (1–500)</label><input id="f-steps" type="number" min="1" max="500" placeholder="the agent's own" /></div>
+            <div class="field"><label for="f-steps">Tool steps (1–1000)</label><input id="f-steps" type="number" min="1" max="1000" placeholder="the agent's own" /></div>
           </div>
           <div class="inline">
             <button class="primary" type="submit" id="task-save" style="flex:1">Create task</button>
@@ -4536,7 +4536,7 @@ function renderAgentForm(id) {
         <select id="a-effort">${effortOptions().map((effort) => `<option value="${esc(effort)}">${esc(EFFORT_LABELS[effort] || effort)}</option>`).join('')}</select>
       </div>
       <div class="field"><label for="a-context">Context tokens</label><input id="a-context" type="number" min="4096" max="131072" step="4096" value="${Number(a.contextTokens) || routeContextOf(a.provider)}" /></div>
-      <div class="field"><label for="a-steps">Max tool steps (1–500)</label><input id="a-steps" type="number" min="1" max="500" value="${Number(a.maxSteps) || 12}" /></div>
+      <div class="field"><label for="a-steps">Max tool steps (1–1000)</label><input id="a-steps" type="number" min="1" max="1000" value="${Number(a.maxSteps) || 12}" /></div>
       <div class="field"><label for="a-budget">Daily tokens</label><input id="a-budget" type="number" min="0" step="1000" value="${Number(a.dailyTokens) || 0}" /></div>
     </div>
     <div class="field"><label for="a-memory">Memory <span class="tiny muted">(carried into every run; the agent can append with <code>remember</code>)</span></label><textarea id="a-memory" rows="3" placeholder="Durable facts this agent should keep between runs…">${esc(a.memory || '')}</textarea></div>
