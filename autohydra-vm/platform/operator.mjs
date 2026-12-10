@@ -796,7 +796,9 @@ async function requestJson(url, { body, headers = {}, provider }) {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(Number(process.env.PLATFORM_MODEL_TIMEOUT_MS) || 300000),
+      // A long local chapter edit can write 4k+ tokens in one call. Five
+      // minutes cut those runs off mid-sentence, so the default is fifteen.
+      signal: AbortSignal.timeout(Number(process.env.PLATFORM_MODEL_TIMEOUT_MS) || 900000),
     });
   } catch (e) {
     const err = new Error(`Cannot reach the model endpoint at ${url}: ${(e && e.message) || e}`);
@@ -952,7 +954,9 @@ async function ollamaLoop({ baseUrl, model, goal, execute, record, run, maxSteps
       tools,
       stream: false,
       keep_alive: process.env.PLATFORM_OLLAMA_KEEP_ALIVE || '2m',
-      options: { num_ctx: numCtx, temperature: 0.2 },
+      // A cap keeps one rambling call from eating the whole run: 8k tokens is
+      // several times a 1,300-word scene, so real work never hits it.
+      options: { num_ctx: numCtx, temperature: 0.2, num_predict: Number(process.env.PLATFORM_MODEL_MAX_TOKENS) || 8192 },
     };
     if (effortActive) body.think = effort;
 

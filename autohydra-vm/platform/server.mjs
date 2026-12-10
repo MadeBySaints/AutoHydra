@@ -2406,10 +2406,12 @@ function finishRun(run) {
       `Run "${run.taskName}" ${run.status}${run.error ? ': ' + run.error : ''}${run.output ? '\n\n' + trim(run.output, 1200) : ''}`,
     );
   }
-  // A finished scheduled run may hand off to the next task in its chain. It goes
-  // through startRun() with trigger 'chain', so the switch and the emergency stop
-  // apply exactly as they do to any other scheduled work.
-  if (run.status === 'completed' && (run.trigger === 'schedule' || run.trigger === 'chain')) {
+  // A finished run may hand off to the next task in its chain. The "then run"
+  // link is the intent whether the scheduler, the chain itself or the owner's Run
+  // press started this run. The handover goes through startRun() with trigger
+  // 'chain', so the switch and the emergency stop apply exactly as they do to any
+  // other scheduled work. A one-shot CLI task is deleted above, so it cannot chain.
+  if (run.status === 'completed' && ['schedule', 'chain', 'manual'].includes(run.trigger)) {
     const finished = taskById(run.taskId);
     const nextId = finished ? String(finished.nextTaskId || '').trim() : '';
     if (nextId) {
@@ -2576,8 +2578,9 @@ function validTask(body, existing = {}) {
   const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? (agent?.maxSteps || 12), MIN_STEPS, MAX_STEPS);
   const effort = validEffort(agent?.effort ?? body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
 
-  // `nextTaskId` is the chain link: a finished scheduled task starts it. It must
-  // exist and must not loop back, so a chain always ends.
+  // `nextTaskId` is the chain link: a finished run of this task starts it (a
+  // scheduled, chained or manual run alike). It must exist and must not loop
+  // back, so a chain always ends.
   const nextTaskId = String(body.nextTaskId ?? existing.nextTaskId ?? '').trim();
   if (nextTaskId) {
     if (!taskById(nextTaskId)) {
