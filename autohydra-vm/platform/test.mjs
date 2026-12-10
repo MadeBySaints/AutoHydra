@@ -3320,6 +3320,24 @@ test('automation: a finished scheduled task starts its chain, and the stop halts
   assert.equal(secondRun.chainFrom && secondRun.chainFrom.name, 'first step', 'the chain records who handed over');
   assert.equal(secondRun.chainDepth, 1);
 
+  // The owner's own Run press hands over too: the "then run" link is the intent
+  // whether the scheduler or the person started the first task.
+  const manualFirst = await send('/api/tasks', { name: 'manual first', goal: 'do the manual first step', agentId });
+  const manualSecond = await send('/api/tasks', { name: 'manual second', goal: 'do the manual second step', agentId });
+  const manualLink = await send('/api/tasks/' + manualFirst.json.task.id, { nextTaskId: manualSecond.json.task.id }, 'PATCH');
+  assert.equal(manualLink.status, 200, JSON.stringify(manualLink.json));
+  const pressed = await fetchJson(base + '/api/tasks/' + manualFirst.json.task.id + '/run', { method: 'POST' });
+  assert.equal(pressed.status, 202, JSON.stringify(pressed.json));
+  await waitFor(async () => {
+    const st2 = (await fetchJson(base + '/api/state')).json;
+    return (st2.runs || []).some((r) => r.taskName === 'manual second' && r.status === 'completed');
+  }, 45000, 'a manual run hands over to its next task: ' + logs.join('').slice(-600));
+  const handed = ((await fetchJson(base + '/api/state')).json.runs || []).find((r) => r.taskName === 'manual second');
+  assert.ok(handed, 'the next task ran after a manual Run');
+  assert.equal(handed.trigger, 'chain', 'the handed-over task is a chain run');
+  assert.equal(handed.chainFrom && handed.chainFrom.name, 'manual first', 'the chain records the manual handover');
+  assert.equal(handed.chainDepth, 1);
+
   // The same brake stops a chain before its next link starts.
   const stopped = await send('/api/automation/stop', {});
   assert.equal(stopped.json.automation.stopped, true);

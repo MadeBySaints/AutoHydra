@@ -192,6 +192,14 @@
   .run:hover{background:#141925}
   .run .title{flex:1;min-width:0}
   .run .sub{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* Finished runs are a short scrolling list, not fifty full rows: one line
+     each with the step name, when it finished and its step count. */
+  .run-log{max-height:220px;overflow-y:auto;overscroll-behavior:contain}
+  .run-log .run{padding:7px 12px;gap:8px;font-size:12.5px}
+  .run-log .run .title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .run-log .run .when{color:var(--muted);font-size:11px;white-space:nowrap}
+  .run-log .run .pill{font-size:10px;padding:1px 6px}
+  .run.on{background:#141925;box-shadow:inset 2px 0 0 var(--accent)}
   .pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);text-transform:capitalize;white-space:nowrap}
   .pill.completed{color:#9ff0c0;background:#10251a;border-color:#1e4533}
   .pill.failed{color:#ffb3b3;background:#2a1418;border-color:#4a2a31}
@@ -492,8 +500,13 @@
 <main id="view-runs" class="options wide" hidden>
   <div class="col">
     <section class="card">
-      <h2>Runs <span class="spacer"></span><span class="tiny muted" id="queue-label"></span></h2>
-      <div id="runs"><div class="empty">no runs yet</div></div>
+      <h2>Current run <span class="spacer"></span><span class="tiny muted" id="queue-label"></span></h2>
+      <div id="runs"><div class="empty">no run in progress</div></div>
+    </section>
+    <section class="card" id="done-card" hidden>
+      <h2>Completed runs <span class="spacer"></span><span class="tiny muted" id="done-note"></span></h2>
+      <div class="run-log" id="done-runs"></div>
+      <div class="hint tiny" style="padding:8px 14px">Click a run to read its steps below.</div>
     </section>
     <section class="card" id="detail-card" hidden>
       <div class="detail" id="detail"></div>
@@ -1662,21 +1675,37 @@ try {
   if (localStorage.getItem('autohydra.outputView') === 'terminal') outputView = 'terminal';
 } catch { /* storage off */ }
 
+// A run is live while it is not settled; every other status has finished, so it
+// belongs in the short scrolling list instead of taking a full row above.
+const RUN_LIVE = ['queued', 'running', 'waiting_approval', 'awaiting_input'];
+
 function renderRuns() {
   const runs = state?.runs || [];
   // Skip the rewrite when the list did not move, so a hover or a scroll here
   // survives the poll.
-  const signature = JSON.stringify(runs);
+  const signature = JSON.stringify(runs) + '|' + (selected || '');
   if (signature === runsSignature) return;
   runsSignature = signature;
-  if (!runs.length) { $('runs').innerHTML = '<div class="empty">no runs yet</div>'; return; }
-  $('runs').innerHTML = runs.map((r) => `
-    <div class="run" data-id="${esc(r.id)}">
+  const live = runs.filter((r) => RUN_LIVE.includes(r.status));
+  const done = runs.filter((r) => !RUN_LIVE.includes(r.status));
+  $('runs').innerHTML = live.length
+    ? live.map((r) => `
+    <div class="run${r.id === selected ? ' on' : ''}" data-id="${esc(r.id)}">
       <span class="pill ${esc(r.status)}">${esc(r.status)}</span>
       <div class="title">
         <div>${esc(r.taskName)}</div>
         <div class="sub">${esc(r.agentName || r.provider)}${r.model ? ' · ' + esc(r.model) : ''}${effortTag(r.effort)}${r.scope ? ' · ' + esc(r.scope) : ''} · ${fmtTime(r.startedAt)} ${r.endedAt ? '· ' + fmtDuration(r.startedAt, r.endedAt) : ''}</div>
       </div>
+      <span class="tiny muted">${r.stepCount} step${r.stepCount === 1 ? '' : 's'}</span>
+    </div>`).join('')
+    : `<div class="empty">${runs.length ? 'no run in progress' : 'no runs yet'}</div>`;
+  $('done-card').hidden = !done.length;
+  $('done-note').textContent = done.length ? `${done.length} finished` : '';
+  $('done-runs').innerHTML = done.map((r) => `
+    <div class="run${r.id === selected ? ' on' : ''}" data-id="${esc(r.id)}">
+      <span class="pill ${esc(r.status)}">${esc(r.status)}</span>
+      <span class="title">${esc(r.taskName)}</span>
+      <span class="when">${esc(lastRunLabel(r.endedAt || r.startedAt).replace(/^ran /, ''))}</span>
       <span class="tiny muted">${r.stepCount} step${r.stepCount === 1 ? '' : 's'}</span>
     </div>`).join('');
 }
@@ -2023,7 +2052,7 @@ function renderDetail() {
       if (term) term.scrollTop = term.scrollHeight;
     };
   }
-  $('back').onclick = () => { selected = null; detail = null; renderDetail(); };
+  $('back').onclick = () => { selected = null; detail = null; runsSignature = ''; renderRuns(); renderDetail(); };
   const cancel = $('cancel');
   if (cancel) cancel.onclick = async () => {
     try { await api(`/api/runs/${run.id}/cancel`, { method: 'POST' }); toast('Cancelling…'); } catch (e) { toast(e.message); }
@@ -4252,7 +4281,7 @@ const TOUR_STEPS = [
     title: '6 · Runs',
     view: 'runs',
     target: '#runs',
-    body: 'Every run is here: a live step log, screenshots, approvals and the files it delivered. Pressing <b>Run</b> on a task brings you to this tab. Anything that touches payments, databases, secrets or system state asks first with the risk named, <b>ask a question</b> pauses the run, and <b>stop</b> cancels it mid-flight.',
+    body: 'The current run is on top, and finished runs are a short scrolling list — click one to read it. Every run has a live step log, screenshots, approvals and the files it delivered. Pressing <b>Run</b> on a task brings you to this tab. Anything that touches payments, databases, secrets or system state asks first with the risk named, <b>ask a question</b> pauses the run, and <b>stop</b> cancels it mid-flight.',
   },
   {
     title: '7 · Tasks',
@@ -4824,7 +4853,7 @@ document.addEventListener('click', (event) => {
   if (modelPick) { pickModel(modelPick.dataset.pickModel); return; }
 
   const run = event.target.closest('.run');
-  if (run) { selected = run.dataset.id; refreshDetail(); }
+  if (run) { selected = run.dataset.id; runsSignature = ''; renderRuns(); refreshDetail(); }
 
   const profileBtn = event.target.closest('[data-profile-use]');
   if (profileBtn) { openModal('agent', null, profileBtn.dataset.profileUse); return; }
