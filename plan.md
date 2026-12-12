@@ -51,27 +51,27 @@ The office view will have a HUD that is blank by default until a station or agen
 1. **Office becomes the top level.** The tree is
    `Office → Studio → Department → Crew → Agent → work`.
    A studio is still the existing workspace folder. An office is a new record above it.
-   A crew is a new record inside a department. **Approved.**
+   A crew is a new record inside a department.
 2. **A new Office tab** holds two modes of the same thing: the **Office HUD** (the visual
    view) and **Setup** (the tree editor). It replaces the Studios tab and the Departments
-   card. It becomes the landing tab. **Approved; the Dashboard is retired.**
+   card. It becomes the landing tab. **The Dashboard is retired.**
 3. **The Office HUD** is a full-window isometric office. It is empty of overlays until you
    select an agent, desk, room or station; then one compact panel opens in the upper left.
    It shows only real state. The office is a view, never a simulation: it cannot start,
    stop or change work.
 4. **Characters** come from Kenney CC0 assets, pre-rendered to 2D sprites. An agent gets a
    character, palette and accessory in a character creator with 12 base characters.
-   **Approved: isometric miniature, Mini Characters rendered to 2D plus the Furniture Kit's
-   2D renders.**
+   **The approved art direction is isometric miniature: Mini Characters rendered to 2D plus
+   the Furniture Kit's 2D renders.**
 5. **The bench** becomes a grid of cards with an Edit button, plus a bench lounge in the
    office.
 6. **Skills becomes Access.** One matrix shows agent, studio and environment permissions
    and the effective result, with a "why is this off?" answer. The database secret moves
-   there too. No fourth live permission layer. **Approved: keep the three live layers; a
-   crew preset is an explicit copy, not a gate.**
+   there too. No fourth live permission layer. **Chosen: keep the three live layers; a crew
+   preset is an explicit copy, not a gate.**
 7. **Connectors becomes the one external-services hub:** built-in services, custom APIs,
    Telegram, Discord (webhook first, bot second), MCP and outgoing webhooks. Telegram moves
-   out of Options. **Approved order: webhook first, then the bot. Webhooks are outgoing only
+   out of Options. **Chosen order: webhook first, then the bot. Webhooks are outgoing only
    for now.**
 8. **Options becomes the app's own settings:** theme, accent, density, motion, default
    model, behavior, system and About. The default model moves here from Models.
@@ -81,6 +81,8 @@ The office view will have a HUD that is blank by default until a station or agen
 10. **Ship in phases.** Each phase is usable and testable on its own. P1 starts only after
     the `feature/custom-connections` branch is merged and the remaining choices in §14 are
     closed. The future inbound listener is a separate card, not part of 0.40.0.
+
+The decision record is §17; §14 keeps the reasoning and the remaining open items.
 
 The one prerequisite already on the branch is the **Custom API** connector. It is the
 foundation for the weather example: a name, an API link, a token, a read tool (GET) and an
@@ -849,7 +851,9 @@ separate design with its own token and a deliberate exposure decision.
 - SSRF: the URL is the owner's own; still validate http(s), no userinfo, and do not follow
   redirects to another host (a redirect could leak the secret/signature). Keep the same
   origin rule as a custom API.
-- Delivery is outbound only. The platform never opens a listening socket for a webhook.
+- Delivery is outbound only. For 0.40.0 the platform never opens a listening socket for a
+  webhook. §8.6 is the separate future design, and it needs the owner's explicit exposure
+  decision.
 
 ### 8.6 Future: the inbound listener (not in 0.40.0)
 
@@ -873,15 +877,19 @@ surface.
 2. **Explicit exposure.** The owner chooses how the listener is reached: their own reverse
    proxy or a tunnel they control. AutoHydra does not open a tunnel, a public port or a
    router rule on its own.
-3. **Per-trigger secret.** Each trigger has a public id and a 32-byte secret shown once.
-   Store only a hash, compare in constant time, and never put the secret in state, a log, a
-   URL or a run step.
-4. **Signed request.** HMAC-SHA256 over the raw body plus a timestamp. Reject a timestamp
-   older than 5 minutes. Keep a short replay cache keyed by the signature and reject a
-   reused one.
-5. **Bounded action.** A trigger starts one named task, or one agent with a fixed prompt
-   template. It cannot choose a tool, model, path, shell command or connector write from the
-   request. The task's own limits, approvals and skills still apply.
+3. **Per-trigger signing secret.** Each trigger has a public `id` and a 32-byte signing
+   secret. The secret is shown once, stored encrypted in the connector vault (referenced as
+   `secretRef`), and never returned by the API or written to a log. It is **not hashed**: the
+   server must use it as the HMAC key. A hash cannot verify an HMAC.
+4. **Signed request.** The sender calls `POST /hooks/<triggerId>` on the listener with
+   `X-AutoHydra-Timestamp: <unix seconds>` and `X-AutoHydra-Signature: sha256=<hex>`. The
+   signed string is `<timestamp>.<raw body>`, HMAC-SHA256 with the trigger's secret, compared
+   in constant time. Reject a missing or malformed signature, an unknown or disabled trigger,
+   a timestamp more than 300 seconds from the server clock, a reused signature (10-minute
+   replay cache), a body over 64 KB, and a request over the per-trigger rate limit.
+5. **Bounded action.** v1 starts one named task only. The trigger record has `taskId` and no
+   agent, prompt, model, tool, path or shell field. A future agent-template trigger is a
+   separate feature. The task's own limits, approvals and skills still apply.
 6. **Rate limit.** Per trigger and per source. A small burst is allowed; the rest gets a
    429 with `Retry-After`. A global kill switch pauses every inbound trigger.
 7. **Approval policy.** A triggered task asks for approval in the normal way. A future option
@@ -892,22 +900,28 @@ surface.
    Generate button, the URL shown once, a curl example, a Test button, enable/pause and the
    delivery log.
 
-**Data model (draft):** `inboundTriggers { id, name, taskId, tokenHash, enabled, createdAt,
-lastUsedAt, rateLimit }`; `inboundDeliveries` is a capped view, not a payload store.
+**Data model (draft):** `inboundTriggers { id, name, taskId, secretRef, enabled, rateLimit,
+createdAt, lastUsedAt }`; the secret itself is in the vault, and `inboundDeliveries` is a
+capped view, not a payload store.
 
-**Routes (draft):** `POST /api/inbound/triggers`, `PATCH /api/inbound/triggers/:id`,
+**Routes (draft):** the dashboard port (8791) serves management only: `POST
+/api/inbound/triggers` (returns the secret once), `PATCH /api/inbound/triggers/:id`,
 `DELETE /api/inbound/triggers/:id`, `GET /api/inbound/deliveries`, `POST
-/hooks/:triggerId` (listener only), `POST /api/inbound/stop`.
+/api/inbound/stop`. The listener port (8792) serves one route only: `POST
+/hooks/:triggerId`. The dashboard never serves `/hooks`; the listener never serves
+management.
 
 **Acceptance criteria:**
 
 - Off by default; no listener socket unless the owner starts it.
-- A wrong token, a stale timestamp or a reused signature is refused.
+- A wrong signature, a stale timestamp, a reused signature, an unknown trigger or a body
+  over 64 KB is refused.
 - A request can only start its named task; it cannot choose a tool, model, path or shell.
 - The secret is shown once and never returned by the API or written to a log.
 - A burst is rate-limited; the kill switch stops every inbound start.
 - The delivery log shows the result without leaking the payload.
-- A fake sender test covers valid, wrong token, stale, replay, disabled and rate-limited.
+- A fake sender test covers valid, wrong signature, stale, replay, disabled, oversized and
+  rate-limited.
 - The guide and the security notes explain the exposure decision in plain words.
 
 **Depends on:** outgoing webhooks and their delivery log (0.40.0), a tunnel/reverse-proxy
@@ -1230,11 +1244,11 @@ reviewed and installed on its own.
 
 ## 14. Open questions (please answer these with the approval)
 
-**Recorded 2026-12-12.** The owner answered the five decisions in the review: isometric art
-(1), one crew per agent (2), Dashboard retired (3), Discord webhook first (5), outgoing-only
-webhooks (6), and three live permission layers plus a crew preset (7). Items 4 and 8–20 keep
-their recommendation and need one final "all remaining recommended" before P1. The build
-also waits for the custom-connection branch merge.
+**Recorded 2026-12-12.** The owner's five numbered answers settle plan questions 1, 2, 3,
+5, 6 and 7: isometric art, one crew per agent, Dashboard retired, Discord webhook before the
+bot, outgoing-only webhooks, and three live permission layers plus a crew preset. Items 4
+and 8–20 keep their recommendation and need one final "all remaining recommended" before
+P1. The build also waits for the custom-connection branch merge.
 
 1. **Art direction.** Isometric miniature (Mini Characters + Furniture Kit, pre-rendered) or
    pixel office (RPG Urban Pack)? **Answered: isometric miniature.** It gives 12 characters
@@ -1355,7 +1369,9 @@ Blender.
    large update; the branch is still local.
 2. Close the remaining choices in §14 (items 4 and 8–20). They all have a recommendation;
    one "all remaining recommended" is enough.
-3. Choose the first phase. The default is P1, Office Setup, followed by P3 and P4.
+3. Choose the first phase. The default order is P1 → P2 → P3 → P4 → P5. Within P5, the
+   Discord webhook ships before the bot. If you want P5 earlier, say so; "webhook first"
+   means before the bot, not necessarily before Office.
 
 Nothing in this file is built until those steps are done. The Custom API connector and the
 weather profile are already on `feature/custom-connections`; that branch is the prerequisite,
