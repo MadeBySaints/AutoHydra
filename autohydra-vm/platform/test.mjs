@@ -4011,6 +4011,7 @@ test('the tour points at things that exist', () => {
     assert.ok(ui.includes('id="view-' + view + '"'), 'tour stop switches to a tab that does not exist: ' + view);
   }
   assert.ok(ui.includes('id="tour-card"') && ui.includes('id="tour-ring"'), 'the tour layer and its spotlight');
+  assert.ok(!block.includes('Deleting a department removes its crews'), 'the tour does not promise a delete that answers 409');
   assert.ok(ui.includes("$('guide-open').addEventListener('click', () => openTour(0))"), 'the guide button reopens the tour');
   assert.ok(!ui.includes('GUIDE_STEPS'), 'the old text modal is gone');
 });
@@ -4936,6 +4937,10 @@ test('departments and crews: a department groups tasks, and a crew holds its age
   const outsider = await boot.makeAgent({ name: 'Outsider', scope: 'workspace', workspaceId: other.id });
   const refused = await boot.send('PATCH', `/api/crews/${crew.id}`, { agentIds: [outsider.id] });
   assert.equal(refused.status, 400, 'a member must work in this studio, or machine-wide');
+  const mixed = await boot.send('POST', '/api/tasks', {
+    name: 'mixed', goal: 'Mixed group', agentId: outsider.id, departmentId: department.id,
+  });
+  assert.equal(mixed.status, 400, 'a task cannot mix two studios');
 
   // A task joins one department, and an unknown id is refused.
   const task = await boot.send('POST', '/api/tasks', {
@@ -5018,6 +5023,40 @@ test('departments and crews: a studio copy brings its own department and crew, a
   assert.equal(final.tasks.length, after.tasks.length, 'no task was deleted');
 });
 
+test('migration: a filter pair and a task group stay coherent', async (t) => {
+  const stamp = new Date().toISOString();
+  const seed = {
+    version: 2,
+    settings: { activeOfficeId: 'office_a', activeWorkspaceId: 'ws_b' },
+    offices: [
+      { id: 'office_a', name: 'A', desc: '', accent: 'cyan', createdAt: stamp },
+      { id: 'office_b', name: 'B', desc: '', accent: 'violet', createdAt: stamp },
+    ],
+    workspaces: [
+      { id: 'ws_a', name: 'A studio', hostPath: 'C:/tmp/autohydra-a', officeId: 'office_a', createdAt: stamp },
+      { id: 'ws_b', name: 'B studio', hostPath: 'C:/tmp/autohydra-b', officeId: 'office_b', createdAt: stamp },
+    ],
+    agents: [
+      { id: 'agent_a', name: 'A writer', provider: 'local', model: 'fake', scope: 'workspace', workspaceId: 'ws_a', createdAt: stamp },
+      { id: 'agent_b', name: 'B writer', provider: 'local', model: 'fake', scope: 'workspace', workspaceId: 'ws_b', createdAt: stamp },
+    ],
+    departments: [{ id: 'dept_a', name: 'A team', desc: '', workspaceId: 'ws_a', createdAt: stamp }],
+    tasks: [{
+      id: 'task_mixed', name: 'Mixed', goal: 'Mixed', provider: 'local', model: 'fake',
+      agentId: 'agent_b', departmentId: 'dept_a', enabled: false, everyMinutes: 0,
+      maxSteps: 2, createdAt: stamp,
+    }],
+    runs: [], chats: [], workspaceChats: [], connections: [],
+  };
+  const boot = await bootStudio(t, { seed });
+  const state = await boot.state();
+  assert.equal(state.settings.activeOfficeId, 'office_a');
+  assert.equal(state.settings.activeWorkspaceId, '', 'a studio outside the open office is dropped');
+  const task = state.tasks.find((row) => row.id === 'task_mixed');
+  assert.equal(task.agentId, 'agent_b', 'the task keeps its agent');
+  assert.equal(task.departmentId, '', 'a group in another studio is dropped');
+});
+
 test('offices: a default, a filter, a studio move and a guarded delete', async (t) => {
   const boot = await bootStudio(t);
   const initial = await boot.state();
@@ -5040,9 +5079,19 @@ test('offices: a default, a filter, a studio move and a guarded delete', async (
   assert.equal((await boot.state()).settings.activeOfficeId, north.id);
   assert.equal((await boot.send('POST', '/api/offices/all/activate', {})).json.activeOfficeId, '');
 
+  await boot.send('POST', `/api/offices/${north.id}/activate`, {});
+  await boot.send('POST', `/api/workspaces/${alpha.id}/activate`, {});
+  const back = await boot.send('POST', `/api/offices/${defaultOffice.id}/activate`, {});
+  assert.equal(back.json.activeWorkspaceId, '', 'an office switch drops a studio from another office');
+  await boot.send('POST', `/api/offices/${north.id}/activate`, {});
+  const followed = await boot.send('POST', `/api/workspaces/${beta.id}/activate`, {});
+  assert.equal(followed.json.activeOfficeId, defaultOffice.id, 'a studio switch follows its own office');
+  await boot.send('POST', `/api/workspaces/${alpha.id}/activate`, {});
+
   const moved = await boot.send('POST', `/api/workspaces/${alpha.id}/office`, { officeId: defaultOffice.id });
   assert.equal(moved.status, 200, JSON.stringify(moved.json));
   assert.equal(moved.json.workspace.officeId, defaultOffice.id);
+  assert.equal(moved.json.activeOfficeId, defaultOffice.id, 'moving the open studio keeps it in view');
   const counts = (await boot.call('/api/offices')).json.offices;
   assert.equal(counts.find((row) => row.id === defaultOffice.id).studios, 2, 'the moved studio is counted once');
   assert.equal(counts.find((row) => row.id === north.id).studios, 0);
@@ -5102,6 +5151,32 @@ test('crews: one crew per agent, members move, and a studio change leaves the cr
   state = await boot.state();
   assert.ok(state.agents.some((row) => row.id === one.id), 'deleting a crew keeps its agents');
   assert.ok(state.tasks.some((row) => row.id === task.id), 'deleting a crew keeps its tasks');
+});
+
+test('tasks: a studio move clears the old group, and staffing cannot cross studios', async (t) => {
+  const boot = await bootStudio(t);
+  const alpha = await boot.makeStudio('Alpha');
+  const beta = await boot.makeStudio('Beta');
+  const alphaDept = (await boot.send('POST', '/api/departments', {
+    name: 'Alpha team', workspaceId: alpha.id,
+  })).json.department;
+  const agent = await boot.makeAgent({ name: 'Mover', scope: 'workspace', workspaceId: alpha.id });
+  const task = (await boot.send('POST', '/api/tasks', {
+    name: 'grouped', goal: 'Grouped work', agentId: agent.id, departmentId: alphaDept.id,
+  })).json.task;
+
+  const moved = await boot.send('PATCH', `/api/agents/${agent.id}`, { workspaceId: beta.id });
+  assert.equal(moved.status, 200, JSON.stringify(moved.json));
+  const state = await boot.state();
+  assert.equal(state.tasks.find((row) => row.id === task.id).departmentId, '', 'the old studio group is dropped');
+  assert.equal(state.tasks.find((row) => row.id === task.id).agentId, agent.id, 'the agent stays on the task');
+
+  const open = (await boot.send('POST', '/api/tasks', {
+    name: 'open', goal: 'Open seat', departmentId: alphaDept.id,
+  })).json.task;
+  const wrong = await boot.send('POST', `/api/workspaces/${beta.id}/staff`, { taskId: open.id });
+  assert.equal(wrong.status, 400, 'a task is staffed in its own studio only');
+  assert.match(wrong.json.error, /another studio/i);
 });
 
 test('migration: an old department roster becomes one crew without moving work', async (t) => {

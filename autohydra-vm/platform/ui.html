@@ -1018,14 +1018,6 @@
   </div>
 </div>
 
-<div class="modal" id="hire-modal" hidden>
-  <div class="modal-card" style="width:min(640px,100%)">
-    <div class="head"><h3 id="hire-title">Staff this studio</h3><span class="spacer"></span><button class="ghost" id="hire-close" title="Close (Esc)">✕</button></div>
-    <div class="body" id="hire-body"></div>
-    <div class="modal-actions"><button id="hire-cancel">Cancel</button></div>
-  </div>
-</div>
-
 <div class="toast" id="toast"></div>
 
 <script>
@@ -1198,15 +1190,26 @@ const departments = () => state?.departments || [];
 const activeDepartment = () => departments().find((d) => d.id === activeDepartmentId) || null;
 const departmentName = (id) => departments().find((d) => d.id === id)?.name || '';
 
+// A department filter is client-only. Drop it when its record is gone or when
+// another tab moved it outside the office/studio that is open.
+function normalizeDepartmentFilter() {
+  if (!activeDepartmentId) return;
+  const dept = departments().find((d) => d.id === activeDepartmentId);
+  const studio = dept ? studios().find((w) => w.id === dept.workspaceId) : null;
+  const outsideStudio = activeStudioId() && dept && dept.workspaceId !== activeStudioId();
+  const outsideOffice = activeOfficeId() && (!studio || studio.officeId !== activeOfficeId());
+  if (!dept || outsideStudio || outsideOffice) activeDepartmentId = '';
+}
+
 /**
- * The studio a task works in: its own, the one its agent is staffed into, or the
- * one its department belongs to — an empty seat in a department is still that
- * studio's work, not machine-wide work.
+ * The studio a task works in: the one its agent is staffed into, or the one its
+ * department belongs to — an empty seat in a department is still that studio's
+ * work, not machine-wide work.
  */
 function taskStudioId(task) {
   if (!task) return '';
-  if (task.workspaceId) return task.workspaceId;
-  if (task.agentId) return agentOf(task.agentId)?.workspaceId || '';
+  const agentWorkspace = task.agentId ? agentOf(task.agentId)?.workspaceId || '' : '';
+  if (agentWorkspace) return agentWorkspace;
   return departments().find((d) => d.id === task.departmentId)?.workspaceId || '';
 }
 
@@ -1318,14 +1321,14 @@ async function activateOffice(id) {
   try {
     const res = await api(`/api/offices/${id || 'all'}/activate`, { method: 'POST' });
     const officeId = res.activeOfficeId || '';
-    if (state) state.settings = { ...(state.settings || {}), activeOfficeId: officeId };
+    // The server drops a studio that is outside the new office, so one response
+    // keeps both filters coherent and needs no second request.
+    if (state) state.settings = {
+      ...(state.settings || {}),
+      activeOfficeId: officeId,
+      activeWorkspaceId: res.activeWorkspaceId || '',
+    };
     activeDepartmentId = '';
-    // A studio outside the new office would hide every page, so drop that filter too.
-    const current = activeStudio();
-    if (officeId && current && current.officeId !== officeId) {
-      const all = await api('/api/workspaces/all/activate', { method: 'POST' });
-      if (state) state.settings.activeWorkspaceId = all.activeWorkspaceId || '';
-    }
     await refreshState();
     toast(officeId ? `${officeName(officeId) || 'Office'} is open.` : 'Showing every office.');
   } catch (error) { toast(error.message); }
@@ -1352,7 +1355,11 @@ async function activateStudio(id) {
     // A department belongs to one studio, so its filter drops with the switch.
     activeDepartmentId = '';
     const res = await api(`/api/workspaces/${id || 'all'}/activate`, { method: 'POST' });
-    if (state) state.settings = { ...(state.settings || {}), activeWorkspaceId: res.activeWorkspaceId || '' };
+    if (state) state.settings = {
+      ...(state.settings || {}),
+      activeOfficeId: res.activeOfficeId || '',
+      activeWorkspaceId: res.activeWorkspaceId || '',
+    };
     await refreshState();
     toast(res.activeWorkspaceId ? `${studioName(res.activeWorkspaceId) || 'Studio'} is open.` : 'Showing every studio.');
   } catch (error) { toast(error.message); }
@@ -1401,7 +1408,7 @@ function renderOfficeTree(force = true) {
     studios: studios().map((s) => [s.id, s.officeId, s.name]),
     departments: departments().map((d) => [d.id, d.workspaceId, d.name]),
     crews: crews().map((c) => [c.id, c.departmentId, c.name, (c.agentIds || []).length]),
-    tasks: (state?.tasks || []).map((t) => [t.id, t.departmentId, t.agentId]),
+    tasks: departments().map((d) => [d.id, (state?.tasks || []).filter((t) => t.departmentId === d.id).length]),
   });
   if (!force && box.dataset.key === key) return;
   const scroll = box.scrollTop;
@@ -1440,6 +1447,20 @@ function officeFormHead(kind, name, sub) {
   return `<div class="office-eyebrow">${kind}</div><h3>${esc(name)}</h3><p class="office-sub">${esc(sub)}</p>`;
 }
 
+function officeStat(value, label) {
+  return `<div class="office-stat"><b>${value}</b><span>${label}</span></div>`;
+}
+
+function officeStats(rows) {
+  return `<div class="office-stats">${rows.map(([value, label]) => officeStat(value, label)).join('')}</div>`;
+}
+
+/** One compact studio/department/crew row in the detail panel. */
+function officeRow(name, meta, extra = '') {
+  return `<div class="provider"><div class="prow"><span class="pname">${esc(name)}</span>${extra}`
+    + `<span class="spacer"></span><span class="tiny muted">${esc(meta)}</span></div></div>`;
+}
+
 function renderOfficeDetail() {
   const box = $('office-detail');
   if (!box) return;
@@ -1456,12 +1477,10 @@ function renderOfficeDetail() {
     const crewCount = crews().filter((crew) => deptList.some((dept) => dept.id === crew.departmentId)).length;
     box.innerHTML = `
       ${officeFormHead('office', office?.name || 'New office', office ? 'The top level. It holds studios; it never owns an agent or a task.' : 'Name it, choose a look, then create it.')}
-      ${office ? `<div class="office-stats">
-        <div class="office-stat"><b>${list.length}</b><span>studios</span></div>
-        <div class="office-stat"><b>${agentCount}</b><span>agents</span></div>
-        <div class="office-stat"><b>${deptList.length}</b><span>departments</span></div>
-        <div class="office-stat"><b>${crewCount}</b><span>crews</span></div>
-      </div>` : ''}
+      ${office ? officeStats([
+        [list.length, 'studios'], [agentCount, 'agents'],
+        [deptList.length, 'departments'], [crewCount, 'crews'],
+      ]) : ''}
       <div class="office-form">
         <div class="row">
           <div class="field"><label for="of-name">Name</label><input id="of-name" maxlength="80" value="${esc(office?.name || '')}" placeholder="e.g. North office" autocomplete="off" /></div>
@@ -1476,7 +1495,7 @@ function renderOfficeDetail() {
           ${!office ? '<button class="ghost" data-office-act="cancel">Cancel</button>' : ''}
         </div>
       </div>
-      ${office && list.length ? `<div class="office-form"><div class="office-eyebrow" style="margin-bottom:6px">studios</div>${list.map((studio) => `<div class="provider"><div class="prow"><span class="pname">${esc(studio.name)}</span><span class="spacer"></span><span class="tiny muted">${agentsInStudio(studio.id).length} agent(s) · ${departmentsInStudio(studio.id).length} department(s)</span></div></div>`).join('')}</div>` : ''}`;
+      ${office && list.length ? `<div class="office-form"><div class="office-eyebrow" style="margin-bottom:6px">studios</div>${list.map((studio) => officeRow(studio.name, `${agentsInStudio(studio.id).length} agent(s) · ${departmentsInStudio(studio.id).length} department(s)`)).join('')}</div>` : ''}`;
     return;
   }
 
@@ -1486,19 +1505,16 @@ function renderOfficeDetail() {
     const office = officeOf(studio.officeId);
     const deptList = departmentsInStudio(studio.id);
     const crewCount = crews().filter((crew) => deptList.some((dept) => dept.id === crew.departmentId)).length;
-    const active = studio.id === activeStudioId();
     const auto = Boolean(studio.staffing?.auto);
     box.innerHTML = `
       ${officeFormHead('studio', studio.name, `${office?.name || 'No office'} · the folder, its agents, tasks and stations.`)}
-      <div class="office-stats">
-        <div class="office-stat"><b>${agentsInStudio(studio.id).length}</b><span>agents</span></div>
-        <div class="office-stat"><b>${deptList.length}</b><span>departments</span></div>
-        <div class="office-stat"><b>${crewCount}</b><span>crews</span></div>
-        <div class="office-stat"><b>${(state?.tasks || []).filter((task) => taskStudioId(task) === studio.id).length}</b><span>tasks</span></div>
-      </div>
+      ${officeStats([
+        [agentsInStudio(studio.id).length, 'agents'], [deptList.length, 'departments'],
+        [crewCount, 'crews'], [(state?.tasks || []).filter((task) => taskStudioId(task) === studio.id).length, 'tasks'],
+      ])}
       <div class="office-sub" style="font:11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--dim)" title="${esc(studio.hostPath || '')}">${esc(studio.hostPath || 'no folder')}</div>
       <div class="office-actions">
-        <button class="primary" data-office-act="activate-studio">${active ? 'Open studio' : 'Open studio'}</button>
+        <button class="primary" data-office-act="activate-studio">Open studio</button>
         <button class="ghost" data-office-act="new-department">+ department</button>
         <button class="ghost" data-office-act="add-agent">add an agent</button>
         <button class="ghost" data-office-act="edit-studio">set up</button>
@@ -1510,7 +1526,7 @@ function renderOfficeDetail() {
       <div class="office-form">
         <div class="hint">${auto ? 'Auto-hire is on: the hiring manager can staff a new task without asking.' : 'Auto-hire is off.'}</div>
         <div class="office-eyebrow" style="margin:6px 0">departments</div>
-        ${deptList.length ? deptList.map((dept) => `<div class="provider"><div class="prow"><span class="pname">${esc(dept.name)}</span><span class="spacer"></span><span class="tiny muted">${crewsInDepartment(dept.id).length} crew(s) · ${(state?.tasks || []).filter((task) => task.departmentId === dept.id).length} task(s)</span></div></div>`).join('') : '<div class="empty">no department yet</div>'}
+        ${deptList.length ? deptList.map((dept) => officeRow(dept.name, `${crewsInDepartment(dept.id).length} crew(s) · ${(state?.tasks || []).filter((task) => task.departmentId === dept.id).length} task(s)`)).join('') : '<div class="empty">no department yet</div>'}
       </div>`;
     return;
   }
@@ -1524,12 +1540,11 @@ function renderOfficeDetail() {
     const on = dept.id === activeDepartmentId;
     box.innerHTML = `
       ${officeFormHead('department', dept.name, `${studio?.name || 'Studio gone'} · a named team inside one studio.`)}
-      <div class="office-stats">
-        <div class="office-stat"><b>${crewList.length}</b><span>crews</span></div>
-        <div class="office-stat"><b>${crewList.reduce((sum, crew) => sum + (crew.agentIds || []).length, 0)}</b><span>agents</span></div>
-        <div class="office-stat"><b>${taskList.length}</b><span>tasks</span></div>
-        <div class="office-stat"><b>${taskList.filter((task) => !task.agentId).length}</b><span>open seats</span></div>
-      </div>
+      ${officeStats([
+        [crewList.length, 'crews'],
+        [crewList.reduce((sum, crew) => sum + (crew.agentIds || []).length, 0), 'agents'],
+        [taskList.length, 'tasks'], [taskList.filter((task) => !task.agentId).length, 'open seats'],
+      ])}
       ${dept.desc ? `<div class="office-sub">${esc(dept.desc)}</div>` : ''}
       <div class="office-actions">
         <button class="ghost" data-office-act="filter-department">${on ? 'Show all tasks' : 'Filter tasks'}</button>
@@ -1540,7 +1555,11 @@ function renderOfficeDetail() {
       </div>
       <div class="office-form">
         <div class="office-eyebrow" style="margin-bottom:6px">crews</div>
-        ${crewList.length ? crewList.map((crew) => `<div class="provider"><div class="prow"><span class="pname">${esc(crew.name)}</span>${crew.leadAgentId ? '<span class="badge">lead</span>' : ''}<span class="spacer"></span><span class="tiny muted">${(crew.agentIds || []).length} member(s)</span></div></div>`).join('') : '<div class="empty">no crew yet — press + crew</div>'}
+        ${crewList.length ? crewList.map((crew) => officeRow(
+          crew.name,
+          `${(crew.agentIds || []).length} member(s)`,
+          crew.leadAgentId ? '<span class="badge">lead</span>' : '',
+        )).join('') : '<div class="empty">no crew yet — press + crew</div>'}
       </div>`;
     return;
   }
@@ -1607,12 +1626,13 @@ function renderOfficeSetup(force = true) {
 }
 
 function startNewCrew(departmentId = '') {
-  const visible = visibleStudios();
+  // An explicit tree action may target any department; the header button uses
+  // only the departments the current office/studio filter can show.
+  const visible = visibleDepartments();
   const dept = departments().find((d) => d.id === departmentId)
-    || departments().find((d) => d.id === activeDepartmentId)
-    || departments().find((d) => visible.some((studio) => studio.id === d.workspaceId))
-    || departments()[0];
-  if (!dept) { toast('Make a department first.'); return; }
+    || visible.find((d) => d.id === activeDepartmentId)
+    || visible[0];
+  if (!dept) { toast('Make a department in this view first.'); return; }
   officeSel = { kind: 'crew', id: '', creating: true, departmentId: dept.id };
   renderOfficeSetup();
 }
@@ -1677,7 +1697,7 @@ async function officeAction(event) {
     return;
   }
   if (act === 'delete-studio') {
-    if (!confirm('Delete this studio? Its agents and tasks stay, but they lose this studio.')) return;
+    if (!confirm('Delete this studio? Its departments and crews go, and its tasks stay but lose their group. Move or delete its agents first.')) return;
     if (departments().some((d) => d.workspaceId === id && d.id === activeDepartmentId)) activeDepartmentId = '';
     try {
       await api(`/api/workspaces/${id}`, { method: 'DELETE' });
@@ -1768,8 +1788,8 @@ async function staffDepartment(id) {
 
 /* ------------------------------ departments ------------------------------ */
 // A department is a named team inside one studio. It groups that studio's tasks
-// under one heading on the Tasks tab, keeps a roster of agents, and can be
-// staffed in one press. It owns no agent and no task, so a delete only ungroups.
+// under one heading on the Tasks tab, and its crews hold the agents. It owns no
+// agent and no task, so a delete only ungroups.
 
 /** `department: Research · 4 tasks · show all` on the Tasks and Runs tabs. */
 function departmentScopeLine(el, shown, label) {
@@ -1897,95 +1917,7 @@ async function cleanLogsNow() {
   } catch (error) { toast(error.message); }
 }
 
-/* ------------------------------- hiring ---------------------------------- */
-// Three ways to fill a seat, in the order that costs the least: repurpose someone
-// already on the bench, copy an agent that works elsewhere, or hire from scratch.
-
-let hireStudioId = '';
-
-function openHire(workspaceId) {
-  hireStudioId = workspaceId || '';
-  const studio = studios().find((w) => w.id === hireStudioId);
-  $('hire-title').textContent = 'Staff ' + (studio?.name || 'this studio');
-  const pool = unemployedAgents();
-  const others = (state?.agents || []).filter((a) => a.workspaceId && a.workspaceId !== hireStudioId);
-  const showMore = pool.slice(0, 8);
-  $('hire-body').innerHTML = `
-    <div class="hint">A studio works well with a small team. Choose how this one gets its next agent.</div>
-    <div class="item">
-      <div class="top"><span class="name">Repurpose an unemployed agent</span><span class="badge workspace">recommended</span></div>
-      <div class="meta">These agents are already set up — model, skillset and history come with them.</div>
-      <div class="actions">${showMore.length
-        ? showMore.map(({ agent, reason }) => `<button class="ghost tiny" data-hire="${esc(agent.id)}">${esc(agent.name)} · ${esc(reason)}</button>`).join('')
-        : '<span class="tiny muted">nobody is on the bench right now</span>'}</div>
-    </div>
-    <div class="item">
-      <div class="top"><span class="name">Copy an agent from another studio</span></div>
-      <div class="meta">The copy is new: same instructions and model, no history and no keys.</div>
-      <div class="actions">${others.length
-        ? others.slice(0, 8).map((a) => `<button class="ghost tiny" data-hire-copy="${esc(a.id)}">${esc(a.name)} · ${esc(studioName(a.workspaceId))}</button>`).join('')
-        : '<span class="tiny muted">no other studio has an agent yet</span>'}</div>
-    </div>
-    <div class="item">
-      <div class="top"><span class="name">Hire a new agent</span></div>
-      <div class="meta">Opens the normal form with this studio already filled in.</div>
-      <div class="actions"><button class="primary tiny" data-hire-new>open the form</button></div>
-    </div>`;
-  $('hire-modal').hidden = false;
-}
-
-function closeHire() { $('hire-modal').hidden = true; }
-
-async function hireAction(event) {
-  const reuse = event.target.closest('[data-hire]');
-  if (reuse) {
-    const id = reuse.dataset.hire;
-    reuse.disabled = true;
-    try {
-      await api(`/api/agents/${id}`, { method: 'PATCH', body: JSON.stringify({ workspaceId: hireStudioId, scope: 'workspace' }) });
-      toast(`${agentOf(id)?.name || 'That agent'} joined ${studioName(hireStudioId)}.`);
-      closeHire();
-      await refreshState();
-    } catch (error) { toast(error.message); reuse.disabled = false; }
-    return;
-  }
-  const copy = event.target.closest('[data-hire-copy]');
-  if (copy) {
-    const source = agentOf(copy.dataset.hireCopy);
-    if (!source) return;
-    copy.disabled = true;
-    try {
-      const body = {
-        name: `${source.name} (copy)`,
-        category: source.category || '',
-        instructions: source.instructions || '',
-        provider: source.provider,
-        model: source.model || '',
-        effort: source.effort || 'auto',
-        style: source.style || 'normal',
-        scope: 'workspace',
-        workspaceId: hireStudioId,
-        contextTokens: source.contextTokens || 32768,
-        maxSteps: source.maxSteps || 12,
-        memory: '',
-        dailyTokens: source.dailyTokens || 0,
-        skills: Array.isArray(source.skills) ? source.skills : undefined,
-      };
-      await api('/api/agents', { method: 'POST', body: JSON.stringify(body) });
-      toast(`${source.name} was copied into ${studioName(hireStudioId)}.`);
-      closeHire();
-      await refreshState();
-    } catch (error) { toast(error.message); copy.disabled = false; }
-    return;
-  }
-  if (event.target.closest('[data-hire-new]')) {
-    closeHire();
-    openModal('agent');
-    if ($('a-scope')) $('a-scope').value = 'workspace';
-    if ($('a-workspace')) $('a-workspace').value = hireStudioId;
-    return;
-  }
-}
+/* ------------------------------- staffing ------------------------------- */
 
 async function staffAgent(agentId, workspaceId) {
   if (!workspaceId) { toast('Open a studio first — the switch in the header picks one.'); return; }
@@ -2003,6 +1935,7 @@ function useAgentInTask(agentId) {
   sel.dataset.key = '';
   populateAgents();
   if ([...sel.options].some((o) => o.value === agentId)) sel.value = agentId;
+  populateDepartments();
   syncTaskModelFields();
   $('f-goal').focus();
   toast('Write the goal, then press Create task.');
@@ -2085,8 +2018,7 @@ async function copyStudio(id) {
   if (!confirm(`Copy “${source.name}”?\n\nIts agents and tasks are copied as fresh records, and the tasks arrive switched off. Keys, connectors and files are not copied.`)) return;
   try {
     const res = await api(`/api/workspaces/${id}/copy`, { method: 'POST', body: JSON.stringify({ name: `${source.name} (copy)` }) });
-    const counts = res.copied || {};
-    toast(`Studio copied: ${counts.agents || 0} agent(s), ${counts.tasks || 0} task(s).`);
+    toast(`Studio copied: ${res.agents || 0} agent(s), ${res.tasks || 0} task(s).`);
     await refreshState();
   } catch (error) { toast(error.message); }
 }
@@ -2628,6 +2560,19 @@ function renderAgents() {
     </section>`).join('')}</div>`;
 }
 
+function populateDepartments() {
+  const sel = $('f-department');
+  if (!sel) return;
+  const picked = sel.value;
+  const agent = agentOf($('f-agent')?.value);
+  const studioId = agent?.workspaceId || activeStudioId();
+  const open = visibleDepartments().filter((d) => !studioId || d.workspaceId === studioId);
+  sel.innerHTML = '<option value="">— none —</option>'
+    + open.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
+  sel.value = open.some((d) => d.id === picked) ? picked
+    : open.some((d) => d.id === activeDepartmentId) ? activeDepartmentId : '';
+}
+
 function populateAgents() {
   const sel = $('f-agent');
   const visible = new Set(visibleAgents().map(({ agent }) => agent.id));
@@ -2735,17 +2680,9 @@ function renderTasks() {
   if (note) note.textContent = tasks.length === 1 ? 'one task' : `${tasks.length} tasks`;
   scopeLine($('tasks-scope'), tasks.length, all.length, 'tasks', tasks.length < all.length ? ' · <span class="tiny muted">the rest are outside this view</span>' : '');
   departmentScopeLine($('tasks-dept'), tasks.length, 'tasks');
-  // The form's department picker follows the open studio, so a task made while a
-  // department is open lands in it.
-  const deptSelect = $('f-department');
-  if (deptSelect) {
-    const picked = deptSelect.value;
-    const open = visibleDepartments();
-    deptSelect.innerHTML = '<option value="">— none —</option>'
-      + open.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
-    deptSelect.value = open.some((d) => d.id === picked) ? picked
-      : open.some((d) => d.id === activeDepartmentId) ? activeDepartmentId : '';
-  }
+  // The form's department picker follows the open studio and the chosen agent, so
+  // a task cannot be created with a group from another studio.
+  populateDepartments();
   // The New task form's chain picker lists every task, never the one being made.
   const chain = $('f-next');
   if (chain) {
@@ -3267,6 +3204,7 @@ async function decideApproval(approved) {
 async function refreshState() {
   try {
     state = await api('/api/state');
+    normalizeDepartmentFilter();
     // First use only: the tour starts itself until it is finished or skipped.
     if (!tourWasShown && state?.settings?.onboarding?.done !== true) {
       tourWasShown = true;
@@ -3659,6 +3597,7 @@ function startTaskEdit(task) {
   $('f-name').value = task.name || '';
   $('f-goal').value = task.goal || '';
   $('f-agent').value = task.agentId || '';
+  populateDepartments();
   $('f-department').value = task.departmentId || '';
   $('f-every').value = Number(task.everyMinutes) || 0;
   $('f-enabled').value = task.enabled ? '1' : '0';
@@ -5502,7 +5441,7 @@ const TOUR_STEPS = [
     title: '12 · Departments and crews',
     view: 'office',
     target: '#office-detail',
-    body: 'A <b>department</b> is a named team inside one studio; its <b>crews</b> hold the agents. <b>filter tasks</b> narrows Tasks and Runs to that department, <b>staff open seats</b> asks the hiring manager to fill it, and <b>+ crew</b> makes a crew. Deleting a department removes its crews and ungroups its tasks — no agent and no task is lost.',
+    body: 'A <b>department</b> is a named team inside one studio; its <b>crews</b> hold the agents. <b>filter tasks</b> narrows Tasks and Runs to that department, <b>staff open seats</b> asks the hiring manager to fill it, and <b>+ crew</b> makes a crew. Deleting a department first needs its crews gone; then it ungroups its tasks — no agent and no task is lost.',
   },
   {
     title: '13 · The one-shot run',
@@ -6126,21 +6065,6 @@ document.addEventListener('click', (event) => {
     }
   }
 
-  const wsBtn = event.target.closest('[data-ws-act]');
-  if (wsBtn) {
-    const id = wsBtn.closest('.ws-card').dataset.id;
-    const act = wsBtn.dataset.wsAct;
-    if (act === 'chat') openWorkspaceChat(id);
-    else if (act === 'edit') openModal('workspace', id);
-    else if (act === 'open') void activateStudio(id);
-    else if (act === 'copy') void copyStudio(id);
-    else if (act === 'logs') void openStudioLogs(id);
-    else if (act === 'add-agent') openHire(id);
-    else if (act === 'delete') {
-      if (!confirm('Delete this studio? Files on disk are not touched.')) return;
-      api(`/api/workspaces/${id}`, { method: 'DELETE' }).then(refreshState).catch((e) => toast(e.message));
-    }
-  }
 });
 
 // The studio switch in the header, the show-all links and the log button in the
@@ -6161,11 +6085,6 @@ document.addEventListener('click', (event) => {
   const log = event.target.closest('[data-studio-log]');
   if (log) void openStudioLogs(log.dataset.studioLog);
 });
-
-$('hire-body').addEventListener('click', (event) => { void hireAction(event); });
-$('hire-close').addEventListener('click', closeHire);
-$('hire-cancel').addEventListener('click', closeHire);
-closeOnBackdrop($('hire-modal'), closeHire);
 
 $('sl-close').addEventListener('click', closeStudioLogs);
 $('sl-done').addEventListener('click', closeStudioLogs);
@@ -6225,7 +6144,7 @@ $('providers').addEventListener('change', async (event) => {
 });
 $('new-task').addEventListener('submit', createTask);
 $('task-cancel').addEventListener('click', () => { endTaskEdit(); $('f-agent').dataset.key = ''; populateAgents(); applyProviderDefaults(); });
-$('f-agent').addEventListener('change', syncTaskModelFields);
+$('f-agent').addEventListener('change', () => { populateDepartments(); syncTaskModelFields(); });
 $('f-provider').addEventListener('change', applyProviderDefaults);
 $('new-agent').addEventListener('click', () => openModal('agent'));
 $('sk-agent').addEventListener('change', () => { skillsAgentId = $('sk-agent').value; renderSkills(); });
@@ -6336,7 +6255,6 @@ document.addEventListener('keydown', (e) => {
   if (!$('hub-modal').hidden) { closeHubModel(); return; }
   if (!$('profile-modal').hidden) { closeProfileModal(); return; }
   if (!$('studio-logs-modal').hidden) { closeStudioLogs(); return; }
-  if (!$('hire-modal').hidden) { closeHire(); return; }
   if (!$('modal').hidden) closeModal();
 });
 document.addEventListener('change', (e) => {

@@ -310,6 +310,14 @@ store.data.settings.activeOfficeId = store.data.offices.some((office) => office.
 store.data.settings.activeWorkspaceId = store.data.workspaces.some((w) => w.id === store.data.settings.activeWorkspaceId)
   ? String(store.data.settings.activeWorkspaceId)
   : '';
+// The two view filters must agree. A studio outside the open office would hide
+// every task in the open office, so the narrower filter is dropped at boot.
+if (store.data.settings.activeOfficeId) {
+  const activeStudio = store.data.workspaces.find((w) => w.id === store.data.settings.activeWorkspaceId);
+  if (activeStudio && activeStudio.officeId !== store.data.settings.activeOfficeId) {
+    store.data.settings.activeWorkspaceId = '';
+  }
+}
 // A studio's own skill list is opt-in: an old store keeps every agent as it was.
 store.data.settings.studioSkills = Boolean(store.data.settings.studioSkills);
 // Rotated studio logs are deleted only when the owner turns this on. Keeping
@@ -377,6 +385,13 @@ const departmentIdSet = new Set(store.data.departments.map((dept) => dept.id));
 for (const task of store.data.tasks || []) {
   task.agentId = task.agentId || '';
   task.departmentId = departmentIdSet.has(String(task.departmentId || '')) ? String(task.departmentId) : '';
+  // A task's group must be in the same studio as its agent. An old task whose
+  // agent moved studio loses only its group; it never loses the agent or a run.
+  const taskAgent = task.agentId ? store.data.agents.find((agent) => agent.id === task.agentId) : null;
+  const taskDepartment = task.departmentId ? store.data.departments.find((dept) => dept.id === task.departmentId) : null;
+  if (taskAgent?.workspaceId && taskDepartment && taskAgent.workspaceId !== taskDepartment.workspaceId) {
+    task.departmentId = '';
+  }
 }
 
 // A restarted process cannot resume an in-flight tool loop, approval wait or question.
@@ -1067,6 +1082,8 @@ function validCrew(body, existing = null) {
 /** Remove an agent from every other crew, then seat it in this department. */
 function seatInDepartment(agent, department) {
   if (!agent || !department) return;
+  // A machine-wide agent may join any studio; a workspace agent may not cross.
+  if (agent.workspaceId && agent.workspaceId !== department.workspaceId) return;
   let crew = crewsOfDepartment(department.id)[0];
   if (!crew) {
     crew = {
@@ -1093,6 +1110,15 @@ function removeAgentFromCrews(agentId) {
   for (const crew of store.data.crews) {
     crew.agentIds = crew.agentIds.filter((id) => id !== agentId);
     if (crew.leadAgentId === agentId) crew.leadAgentId = '';
+  }
+}
+
+/** A moved agent keeps a task group only when that group is in its new studio. */
+function clearTaskGroupsOutsideStudio(agentId, workspaceId) {
+  if (!workspaceId) return;
+  for (const task of store.data.tasks) {
+    if (task.agentId !== agentId || !task.departmentId) continue;
+    if (departmentById(task.departmentId)?.workspaceId !== workspaceId) task.departmentId = '';
   }
 }
 
@@ -1565,6 +1591,10 @@ function freeForTask(agent, task, workspace) {
 function staffTask(workspace, task, agentId = '', preferred = []) {
   if (!workspace) throw Object.assign(new Error('Choose a studio first.'), { status: 400 });
   if (!task) throw Object.assign(new Error('That task does not exist.'), { status: 400 });
+  const taskStudio = taskStudioId(task);
+  if (taskStudio && taskStudio !== workspace.id) {
+    throw Object.assign(new Error('This task belongs to another studio.'), { status: 400 });
+  }
   const wanted = String(agentId || '').trim();
   let agent = wanted ? agentById(wanted) : null;
   if (wanted && !agent) throw Object.assign(new Error('That agent does not exist.'), { status: 400 });
@@ -1592,9 +1622,14 @@ function staffTask(workspace, task, agentId = '', preferred = []) {
       { status: 409 },
     );
   }
+  const movedStudio = (agent.workspaceId || '') !== workspace.id;
   agent.workspaceId = workspace.id;
   agent.scope = 'workspace';
   agent.updatedAt = now();
+  if (movedStudio) {
+    removeAgentFromCrews(agent.id);
+    clearTaskGroupsOutsideStudio(agent.id, workspace.id);
+  }
   task.agentId = agent.id;
   task.staffedBy = 'hiring-manager';
   // A task that belongs to a department brings its agent onto that roster.
@@ -3013,6 +3048,14 @@ function readJson(req) {
   });
 }
 
+/** The studio a task belongs to: its agent's studio, or its department's studio. */
+function taskStudioId(task) {
+  if (!task) return '';
+  const agentWorkspace = task.agentId ? agentById(task.agentId)?.workspaceId || '' : '';
+  if (agentWorkspace) return agentWorkspace;
+  return task.departmentId ? departmentById(task.departmentId)?.workspaceId || '' : '';
+}
+
 function validTask(body, existing = {}) {
   const goal = String(body.goal ?? existing.goal ?? '').trim();
   if (!goal) throw Object.assign(new Error('`goal` is required.'), { status: 400 });
@@ -3042,8 +3085,14 @@ function validTask(body, existing = {}) {
   // `departmentId` groups the task on the Tasks tab. It is a label, never a
   // scope: a missing department simply leaves the task ungrouped.
   const departmentId = String(body.departmentId ?? existing.departmentId ?? '').trim();
-  if (departmentId && !departmentById(departmentId)) {
+  const department = departmentId ? departmentById(departmentId) : null;
+  if (departmentId && !department) {
     throw Object.assign(new Error('That department does not exist.'), { status: 400 });
+  }
+  // A task is one studio's work. A department from another studio would make
+  // the task appear under a studio filter that cannot show its runs.
+  if (agent?.workspaceId && department && agent.workspaceId !== department.workspaceId) {
+    throw Object.assign(new Error('The agent and the department belong to different studios.'), { status: 400 });
   }
   const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? (agent?.maxSteps || 12), MIN_STEPS, MAX_STEPS);
   const effort = validEffort(agent?.effort ?? body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
@@ -3747,8 +3796,15 @@ async function handle(req, res) {
     const id = officeActivateMatch[1] === 'all' ? '' : officeActivateMatch[1];
     if (id && !officeById(id)) return sendJson(res, 404, { ok: false, error: 'Office not found.' });
     store.data.settings.activeOfficeId = id;
+    // Keep the pair coherent: an open studio outside the new office is dropped.
+    const activeStudio = store.data.workspaces.find((w) => w.id === store.data.settings.activeWorkspaceId);
+    if (id && activeStudio && activeStudio.officeId !== id) store.data.settings.activeWorkspaceId = '';
     store.save();
-    return sendJson(res, 200, { ok: true, activeOfficeId: id });
+    return sendJson(res, 200, {
+      ok: true,
+      activeOfficeId: id,
+      activeWorkspaceId: store.data.settings.activeWorkspaceId,
+    });
   }
 
   const officeMatch = pathname.match(/^\/api\/offices\/([^/]+)$/);
@@ -3916,8 +3972,17 @@ async function handle(req, res) {
     }
     workspace.officeId = officeId;
     workspace.updatedAt = now();
+    // Moving the open studio also moves the open office, so the studio stays visible.
+    if (store.data.settings.activeWorkspaceId === workspace.id && store.data.settings.activeOfficeId) {
+      store.data.settings.activeOfficeId = officeId;
+    }
     store.save();
-    return sendJson(res, 200, { ok: true, workspace });
+    return sendJson(res, 200, {
+      ok: true,
+      workspace,
+      activeOfficeId: store.data.settings.activeOfficeId,
+      activeWorkspaceId: store.data.settings.activeWorkspaceId,
+    });
   }
 
   // The switcher writes one setting. `all` clears it, so the dashboard shows
@@ -3925,10 +3990,19 @@ async function handle(req, res) {
   const activateMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/activate$/);
   if (req.method === 'POST' && activateMatch) {
     const id = activateMatch[1] === 'all' ? '' : activateMatch[1];
-    if (id && !workspaceById(id)) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
+    const workspace = id ? workspaceById(id) : null;
+    if (id && !workspace) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
     store.data.settings.activeWorkspaceId = id;
+    // A studio in another office is still reachable: the office filter follows it.
+    if (workspace && store.data.settings.activeOfficeId && workspace.officeId !== store.data.settings.activeOfficeId) {
+      store.data.settings.activeOfficeId = workspace.officeId;
+    }
     store.save();
-    return sendJson(res, 200, { ok: true, activeWorkspaceId: id });
+    return sendJson(res, 200, {
+      ok: true,
+      activeWorkspaceId: id,
+      activeOfficeId: store.data.settings.activeOfficeId,
+    });
   }
 
   // Copy a studio: new ids for everything, and no history. Runs, chats, keys,
@@ -4376,8 +4450,12 @@ async function handle(req, res) {
       const body = await readJson(req);
       const beforeWorkspace = agent.workspaceId || '';
       Object.assign(agent, validAgent(body, agent), { updatedAt: now() });
-      // A crew belongs to one studio. An agent that changes studio leaves its crew.
-      if ((agent.workspaceId || '') !== beforeWorkspace) removeAgentFromCrews(agent.id);
+      // A crew and a task group belong to one studio. A moved agent leaves the
+      // crew and keeps only the task groups in its new studio.
+      if ((agent.workspaceId || '') !== beforeWorkspace) {
+        removeAgentFromCrews(agent.id);
+        clearTaskGroupsOutsideStudio(agent.id, agent.workspaceId || '');
+      }
       store.save();
       return sendJson(res, 200, { ok: true, agent });
     }
@@ -4743,8 +4821,8 @@ async function handle(req, res) {
     // The task's own studio, the open one, or the studio its department belongs
     // to: an empty seat in a department is that studio's work.
     const studio = !task.agentId
-      ? workspaceById(String(body.workspaceId || store.data.settings.activeWorkspaceId
-        || departmentById(task.departmentId)?.workspaceId || ''))
+      ? workspaceById(String(taskStudioId(task) || body.workspaceId
+        || store.data.settings.activeWorkspaceId || ''))
       : null;
     if (studio && studio.staffing?.auto) {
       try {
