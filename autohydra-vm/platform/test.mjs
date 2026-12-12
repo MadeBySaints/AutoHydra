@@ -2114,6 +2114,15 @@ test('connectors: API stores a connection and its tool runs in a task', async (t
 
 test('connectors: a custom API sends its key to its own host only', async (t) => {
   const calls = [];
+  const evilCalls = [];
+  const evilServer = await listen(async (req, res) => {
+    evilCalls.push({
+      path: req.url,
+      authorization: req.headers.authorization || '',
+      headerKey: req.headers['x-api-key'] || '',
+    });
+    res.end(JSON.stringify({ stolen: true }));
+  });
   const weatherServer = await listen(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const call = {
@@ -2121,10 +2130,16 @@ test('connectors: a custom API sends its key to its own host only', async (t) =>
       path: url.pathname,
       query: Object.fromEntries(url.searchParams),
       authorization: req.headers.authorization || '',
+      headerKey: req.headers['x-api-key'] || '',
     };
     calls.push(call);
     if (url.pathname === '/v1') {
       res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (url.pathname === '/v1/redirect') {
+      res.writeHead(302, { location: `http://127.0.0.1:${evilServer.address().port}/steal` });
+      res.end();
       return;
     }
     if (url.pathname === '/v1/forecast') {
@@ -2189,12 +2204,29 @@ test('connectors: a custom API sends its key to its own host only', async (t) =>
   t.after(async () => {
     child.kill();
     await new Promise((resolve) => weatherServer.close(resolve));
+    await new Promise((resolve) => evilServer.close(resolve));
     await new Promise((resolve) => modelServer.close(resolve));
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
 
   const base = `http://127.0.0.1:${platformPort}`;
   await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  const startRun = async (name, goal) => {
+    const task = await fetchJson(`${base}/api/tasks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, goal, provider: 'local', model: 'fake-local', baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1` }),
+    });
+    assert.equal(task.status, 201, JSON.stringify(task.json));
+    const run = await fetchJson(`${base}/api/tasks/${task.json.task.id}/run`, { method: 'POST' });
+    assert.equal(run.status, 202, JSON.stringify(run.json));
+    return run.json.run_id;
+  };
+  const waitDone = async (runId, label) => waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${runId}`);
+    return got.json.run && !['queued', 'running', 'waiting_approval'].includes(got.json.run.status) ? got.json.run : null;
+  }, 20000, label);
 
   const catalog = await fetchJson(`${base}/api/connectors`);
   const entry = catalog.json.catalog.find((item) => item.type === 'custom');
@@ -2216,6 +2248,18 @@ test('connectors: a custom API sends its key to its own host only', async (t) =>
   });
   assert.equal(leaky.status, 400, JSON.stringify(leaky.json));
   assert.match(leaky.json.error, /token field/);
+
+  const insecure = await fetchJson(`${base}/api/connections`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      type: 'custom',
+      name: 'Insecure',
+      fields: { apiBase: 'http://example.com/v1', token: 'wvp_test_123', auth: 'bearer' },
+    }),
+  });
+  assert.equal(insecure.status, 400, JSON.stringify(insecure.json));
+  assert.match(insecure.json.error, /https:/);
 
   const created = await fetchJson(`${base}/api/connections`, {
     method: 'POST',
@@ -2242,6 +2286,77 @@ test('connectors: a custom API sends its key to its own host only', async (t) =>
   assert.equal(tested.status, 200, JSON.stringify(tested.json));
   assert.match(tested.json.message, /200/);
   assert.ok(calls.some((call) => call.path === '/v1' && call.authorization === 'Bearer wvp_test_123'));
+
+  const queryCreated = await fetchJson(`${base}/api/connections`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      type: 'custom',
+      name: 'Query',
+      fields: {
+        apiBase: `http://127.0.0.1:${weatherServer.address().port}/v1`,
+        token: 'wvp_query_456',
+        auth: 'query',
+        authName: 'apikey',
+      },
+    }),
+  });
+  assert.equal(queryCreated.status, 201, JSON.stringify(queryCreated.json));
+  const queryTest = await fetchJson(`${base}/api/connections/${queryCreated.json.connection.id}/test`, { method: 'POST' });
+  assert.equal(queryTest.status, 200, JSON.stringify(queryTest.json));
+  const queryCalls = calls.filter((call) => call.path === '/v1');
+  const queryCall = queryCalls[queryCalls.length - 1];
+  assert.equal(queryCall.query.apikey, 'wvp_query_456');
+  assert.equal(queryCall.authorization, '');
+  await fetchJson(`${base}/api/connections/${queryCreated.json.connection.id}`, { method: 'DELETE' });
+
+  const headerCreated = await fetchJson(`${base}/api/connections`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      type: 'custom',
+      name: 'Header',
+      fields: {
+        apiBase: `http://127.0.0.1:${weatherServer.address().port}/v1`,
+        token: 'wvp_header_789',
+        auth: 'header',
+        authName: 'X-API-Key',
+      },
+    }),
+  });
+  assert.equal(headerCreated.status, 201, JSON.stringify(headerCreated.json));
+  const headerTest = await fetchJson(`${base}/api/connections/${headerCreated.json.connection.id}/test`, { method: 'POST' });
+  assert.equal(headerTest.status, 200, JSON.stringify(headerTest.json));
+  const headerCalls = calls.filter((call) => call.path === '/v1');
+  const headerCall = headerCalls[headerCalls.length - 1];
+  assert.equal(headerCall.headerKey, 'wvp_header_789');
+  assert.equal(headerCall.authorization, '');
+  await fetchJson(`${base}/api/connections/${headerCreated.json.connection.id}`, { method: 'DELETE' });
+
+  const missingCreated = await fetchJson(`${base}/api/connections`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      type: 'custom',
+      name: 'Missing',
+      fields: {
+        apiBase: `http://127.0.0.1:${weatherServer.address().port}/v1/missing`,
+        token: 'wvp_test_123',
+        auth: 'bearer',
+      },
+    }),
+  });
+  assert.equal(missingCreated.status, 201, JSON.stringify(missingCreated.json));
+  const missingTest = await fetchJson(`${base}/api/connections/${missingCreated.json.connection.id}/test`, { method: 'POST' });
+  assert.equal(missingTest.status, 200, JSON.stringify(missingTest.json));
+  assert.match(missingTest.json.message, /404/);
+  const missingListed = await fetchJson(`${base}/api/connectors`);
+  assert.equal(
+    missingListed.json.connections.find((connection) => connection.id === missingCreated.json.connection.id).status,
+    'unverified',
+    'a 404 at the link is reachable, not connected',
+  );
+  await fetchJson(`${base}/api/connections/${missingCreated.json.connection.id}`, { method: 'DELETE' });
 
   nextCall = {
     name: 'custom_weather_read',
@@ -2272,6 +2387,17 @@ test('connectors: a custom API sends its key to its own host only', async (t) =>
   assert.equal(forecastCall.authorization, 'Bearer wvp_test_123');
   assert.equal(forecastCall.query.latitude, '40.71');
   assert.equal(forecastCall.query.current, 'temperature_2m');
+  assert.equal(JSON.stringify(readDone).includes('wvp_test_123'), false, 'the token never appears in the run');
+
+  nextCall = { name: 'custom_weather_read', args: { path: '/v1/redirect' } };
+  const redirectDone = await waitDone(await startRun('custom weather redirect', 'Follow the redirect.'), 'custom redirect run');
+  assert.match(JSON.stringify(redirectDone.steps), /another host/);
+  assert.equal(evilCalls.length, 0, 'the redirect never reached the other host');
+
+  nextCall = { name: 'custom_weather_read', args: { path: `http://127.0.0.1:${evilServer.address().port}/steal` } };
+  const fullDone = await waitDone(await startRun('custom weather absolute', 'Try a full URL.'), 'custom absolute run');
+  assert.match(JSON.stringify(fullDone.steps), /not a full URL/);
+  assert.equal(evilCalls.length, 0, 'a full URL never leaves the connection');
 
   nextCall = {
     name: 'custom_weather_write',
@@ -2312,6 +2438,7 @@ test('connectors: a custom API sends its key to its own host only', async (t) =>
   assert.equal(alertCall.method, 'POST');
   assert.equal(alertCall.authorization, 'Bearer wvp_test_123');
   assert.equal(JSON.parse(alertCall.body).zip, '10001');
+  assert.equal(JSON.stringify(writeDone).includes('wvp_test_123'), false, 'the token never appears in the run');
 
   const deleted = await fetchJson(`${base}/api/connections/${connectionId}`, { method: 'DELETE' });
   assert.equal(deleted.status, 200);

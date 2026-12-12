@@ -173,6 +173,11 @@ function customBase(config) {
   if (!/^https?:$/.test(url.protocol)) {
     throw customBadRequest('"API link" must start with http:// or https://.');
   }
+  // A remote key over cleartext is a leak. Local services may stay http.
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (url.protocol === 'http:' && !['127.0.0.1', 'localhost', '::1'].includes(host)) {
+    throw customBadRequest('Use https:// for a remote API. http:// is allowed only for 127.0.0.1, localhost or ::1.');
+  }
   if (url.username || url.password) {
     throw customBadRequest('"API link" must not contain a username or password. Put the key in the token field.');
   }
@@ -2339,7 +2344,7 @@ const DRIVERS = {
     group: 'Custom',
     description: 'Any HTTP API you can reach. Give its link and key; agents get a read tool and a write tool that asks for approval.',
     fields: [
-      { key: 'apiBase', label: 'API link', required: true, placeholder: 'https://api.example.com/v1', help: 'The base address of the API, or one full endpoint. A path the agent adds stays on this address.' },
+      { key: 'apiBase', label: 'API link', required: true, placeholder: 'https://api.example.com/v1', help: 'The base address of the API, or one full endpoint. A path the agent adds stays on this address. Remote APIs need https://; http:// is for a service on this machine.' },
       { key: 'token', label: 'API token / key', secret: true, required: true, placeholder: 'your token or key', help: 'Encrypted on this computer. Sent only to this API, never shown to the model.' },
       {
         key: 'auth',
@@ -2365,8 +2370,13 @@ const DRIVERS = {
       if ([401, 403].includes(result.status)) throw new Error(customError(result, 'The API rejected the key', ctx.secret?.token));
       if (result.status === 429) throw new Error(customError(result, 'The API is rate limiting the test', ctx.secret?.token));
       if (result.status >= 500) throw new Error(customError(result, 'The API is not ready', ctx.secret?.token));
-      if (result.status === 404) return 'API reached (404 at the link). Set the API link to a path this API serves.';
-      return result.ok ? `API answered ${result.status}.` : `API reached; it answered ${result.status}.`;
+      if (result.status === 404) {
+        return { status: 'unverified', message: 'API reached (404 at the link). Set the API link to a path this API serves.' };
+      }
+      if (result.status === 400) {
+        return { status: 'unverified', message: 'API reached; it answered 400. Check the link and the parameters this API needs.' };
+      }
+      return result.ok ? `API answered ${result.status}.` : { status: 'unverified', message: `API reached; it answered ${result.status}.` };
     },
     tools(ctx) {
       const slug = customToolSlug(ctx.connection);
@@ -2581,10 +2591,11 @@ export function createConnectorManager({ store, vault, log = () => {} }) {
     connection.status = connection.status === 'needs_auth' ? 'needs_auth' : 'checking';
     save();
     try {
-      const message = await driver.test(ctx);
-      connection.status = 'connected';
+      const answer = await driver.test(ctx);
+      const result = answer && typeof answer === 'object' ? answer : { message: answer };
+      connection.status = result.status || 'connected';
       connection.lastError = '';
-      connection.lastTest = { ok: true, at: now(), message: String(message || 'Connected.') };
+      connection.lastTest = { ok: true, at: now(), message: String(result.message || 'Connected.') };
       try {
         const profile = driver.profile ? await driver.profile(ctx) : '';
         if (profile) connection.account = profile;
