@@ -358,11 +358,14 @@ plus any read-only context folders you add. Files outside it are out of reach.
 ### Connectors
 
 **Connectors** adds access to GitHub, Linear, Jira/Confluence, Notion, BoardHydra, Gmail,
-Google Calendar, Google Drive, OneDrive, RSS/Atom, Postgres and MCP servers. Credentials are encrypted at
-rest and never returned by the API. They are read-only except BoardHydra, whose card tools — create,
-move, complete, rewrite, note, upload, new lists and labels — ask for your approval call by call.
-The upload tool refuses credential files and files whose contents look like a key or token, so a
-secret cannot be posted to a board by accident.
+Google Calendar, Google Drive, OneDrive, RSS/Atom, Postgres, MCP servers and any **Custom API**.
+A custom connection takes a name, an API link and a token or key, and gives agents a read tool
+(GET) and a write tool (POST, PUT, PATCH or DELETE). Every write asks for your approval. The key
+is encrypted, never returned by the API, and sent only to that API's own host; a path or a redirect
+to another host is refused. Built-in tools are read-only except BoardHydra's card tools and a
+custom API's write tool, which
+ask for your approval call by call. The upload tool refuses credential files and files whose
+contents look like a key or token, so a secret cannot be posted to a board by accident.
 
 ### Telegram
 

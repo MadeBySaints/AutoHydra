@@ -723,7 +723,7 @@ export const SKILLS = [
   {
     id: 'connectors',
     name: 'Connections',
-    blurb: 'Use the read-only tools from the services you connected.',
+    blurb: 'Use the tools from the services you connected. A write asks for approval first.',
     tools: [],
   },
 ];

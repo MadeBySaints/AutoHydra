@@ -33,7 +33,7 @@ const now = () => new Date().toISOString();
 async function request(url, options = {}) {
   return fetch(url, {
     ...options,
-    redirect: 'follow',
+    redirect: options.redirect || 'follow',
     signal: AbortSignal.timeout(Number(options.timeout) || FETCH_TIMEOUT),
   });
 }
@@ -153,6 +153,176 @@ function safeName(name, fallback = 'connector') {
 
 function validToolName(name) {
   return String(name).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+}
+
+/* ------------------------------- custom API -------------------------------- */
+
+const CUSTOM_AUTH = ['bearer', 'header', 'query'];
+const CUSTOM_AUTH_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+
+const customBadRequest = (message) => Object.assign(new Error(message), { status: 400 });
+
+/** The API link, parsed and checked. Only http(s) is accepted, and no userinfo. */
+function customBase(config) {
+  let url;
+  try {
+    url = new URL(String(config?.apiBase || ''));
+  } catch {
+    throw customBadRequest('"API link" must be a full http(s) URL, e.g. https://api.example.com/v1.');
+  }
+  if (!/^https?:$/.test(url.protocol)) {
+    throw customBadRequest('"API link" must start with http:// or https://.');
+  }
+  if (url.username || url.password) {
+    throw customBadRequest('"API link" must not contain a username or password. Put the key in the token field.');
+  }
+  url.hash = '';
+  return url;
+}
+
+/** Fill the defaults that depend on the chosen auth style, and reject unsafe names. */
+function normalizeCustomConfig(config) {
+  const base = customBase(config);
+  // A key in the link would be served back by publicConnection(), so keep it in the
+  // vault. Common auth parameter names are rejected with a direct instruction.
+  for (const name of ['key', 'apikey', 'api_key', 'token', 'access_token']) {
+    if (base.searchParams.has(name)) {
+      throw customBadRequest(`Put the ${name} value in the token field, not in the API link.`);
+    }
+  }
+  config.apiBase = base.toString();
+  config.auth = CUSTOM_AUTH.includes(config.auth) ? config.auth : 'bearer';
+  if (config.auth === 'bearer') {
+    delete config.authName;
+  } else {
+    config.authName = String(config.authName || (config.auth === 'header' ? 'X-API-Key' : 'api_key')).trim();
+    if (!CUSTOM_AUTH_NAME.test(config.authName)) {
+      throw customBadRequest('"Header or parameter name" may use letters, numbers, dot, dash and underscore only.');
+    }
+  }
+  if (config.notes) config.notes = String(config.notes).trim().slice(0, 600);
+  return config;
+}
+
+function customToolSlug(connection) {
+  return safeName(connection?.name, 'api').toLowerCase().slice(0, 30);
+}
+
+/** The final URL for one call. The key never travels to another origin. */
+function customUrl(ctx, pathArg = '', query = {}) {
+  const base = customBase(ctx.config);
+  const extra = String(pathArg || '').trim();
+  let url;
+  if (!extra) {
+    url = new URL(base.toString());
+  } else if (/^https?:\/\//i.test(extra) || extra.startsWith('//')) {
+    throw new Error('`path` must be a path on the connected API, not a full URL.');
+  } else if (extra.startsWith('/')) {
+    url = new URL(extra, base.origin);
+  } else {
+    url = new URL(`${base.pathname.replace(/\/+$/, '')}/${extra}`, base.origin);
+  }
+  if (url.origin !== base.origin) throw new Error('That path leaves the connected API.');
+  url.hash = '';
+  for (const [key, value] of base.searchParams) {
+    if (!url.searchParams.has(key)) url.searchParams.set(key, value);
+  }
+  for (const [key, value] of Object.entries(query || {})) {
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value)) {
+      url.searchParams.delete(key);
+      for (const item of value) url.searchParams.append(key, String(item));
+    } else {
+      url.searchParams.set(key, String(value));
+    }
+  }
+  return url;
+}
+
+/** Add the saved key in the style the owner chose. */
+function customAuth(ctx, url, headers) {
+  const token = String(ctx.secret?.token || '').trim();
+  if (!token) throw new Error('This connection has no token saved. Delete it and add it again.');
+  const auth = ctx.config?.auth || 'bearer';
+  if (auth === 'query') {
+    url.searchParams.set(ctx.config?.authName || 'api_key', token);
+  } else if (auth === 'header') {
+    headers[ctx.config?.authName || 'X-API-Key'] = token;
+  } else {
+    headers.authorization = `Bearer ${token}`;
+  }
+}
+
+async function readCustomResponse(res) {
+  const text = await readCapped(res, 200000);
+  const contentType = res.headers.get('content-type') || '';
+  let json = null;
+  if (/json/i.test(contentType) || /^[\[{]/.test(text.trim())) {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      /* not JSON after all */
+    }
+  }
+  return { ok: res.ok, status: res.status, contentType, json, text };
+}
+
+function customError(result, name = 'The API', secret = '') {
+  const body = result.json;
+  const detail = body && typeof body === 'object'
+    ? body.error?.message
+      || (typeof body.error === 'string' ? body.error : '')
+      || body.message
+      || body.detail
+      || body.error?.code
+      || ''
+    : '';
+  let snippet = detail ? String(detail) : String(result.text || '').trim().slice(0, 240);
+  if (secret) snippet = snippet.split(String(secret)).join('[redacted]');
+  return `${name} answered ${result.status}${snippet ? `: ${snippet}` : '.'}`;
+}
+
+function customResult(result) {
+  const out = { status: result.status };
+  if (result.json !== null) out.json = result.json;
+  else out.text = trimText(result.text, 30000);
+  if (result.contentType && !/json/i.test(result.contentType)) out.content_type = result.contentType;
+  return out;
+}
+
+/** One request, following only same-origin redirects so the key cannot leak. */
+async function customFetch(ctx, { method = 'GET', path: pathArg = '', query = {}, body = null } = {}) {
+  const base = customBase(ctx.config);
+  const url = customUrl(ctx, pathArg, query);
+  const headers = { accept: 'application/json, text/plain;q=0.9, */*;q=0.8' };
+  customAuth(ctx, url, headers);
+  const verb = String(method || 'GET').toUpperCase();
+  const options = { method: verb, headers, redirect: 'manual' };
+  if (body !== undefined && body !== null && !['GET', 'HEAD'].includes(verb)) {
+    options.body = typeof body === 'string' ? body : JSON.stringify(body);
+    headers['content-type'] = 'application/json';
+  }
+  let target = url;
+  for (let hop = 0; hop < 4; hop += 1) {
+    const res = await request(target.toString(), options);
+    if (![301, 302, 303, 307, 308].includes(res.status)) return readCustomResponse(res);
+    const location = res.headers.get('location');
+    if (!location) return readCustomResponse(res);
+    const next = new URL(location, target);
+    if (next.origin !== base.origin) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error('The API redirected to another host. Point the connection at that host instead.');
+    }
+    await res.body?.cancel().catch(() => {});
+    if (res.status === 303 || ([301, 302].includes(res.status) && verb === 'POST')) {
+      options.method = 'GET';
+      delete options.body;
+      delete headers['content-type'];
+    }
+    customAuth(ctx, next, headers);
+    target = next;
+  }
+  throw new Error('The API redirected too many times.');
 }
 
 /* ------------------------------- ICS / RSS -------------------------------- */
@@ -2163,6 +2333,87 @@ const DRIVERS = {
     },
   },
 
+  custom: {
+    type: 'custom',
+    name: 'Custom API',
+    group: 'Custom',
+    description: 'Any HTTP API you can reach. Give its link and key; agents get a read tool and a write tool that asks for approval.',
+    fields: [
+      { key: 'apiBase', label: 'API link', required: true, placeholder: 'https://api.example.com/v1', help: 'The base address of the API, or one full endpoint. A path the agent adds stays on this address.' },
+      { key: 'token', label: 'API token / key', secret: true, required: true, placeholder: 'your token or key', help: 'Encrypted on this computer. Sent only to this API, never shown to the model.' },
+      {
+        key: 'auth',
+        label: 'Send the key as',
+        type: 'select',
+        required: true,
+        default: 'bearer',
+        options: [
+          { value: 'bearer', label: 'Authorization: Bearer' },
+          { value: 'header', label: 'A custom header' },
+          { value: 'query', label: 'A query parameter' },
+        ],
+        help: 'Use what the API documents. Most APIs use a Bearer header.',
+      },
+      { key: 'authName', label: 'Header or parameter name (optional)', placeholder: 'X-API-Key or api_key', help: 'Only for a custom header or query parameter. Defaults: X-API-Key, api_key.' },
+      { key: 'notes', label: 'What the API offers (optional)', type: 'textarea', placeholder: 'GET /v1/forecast?latitude=…&longitude=… returns the forecast.', help: 'Shown to the agent in the tool description, so it knows which paths to call. Never put the key here.' },
+    ],
+    normalizeConfig(config) {
+      return normalizeCustomConfig(config);
+    },
+    async test(ctx) {
+      const result = await customFetch(ctx, { method: 'GET' });
+      if ([401, 403].includes(result.status)) throw new Error(customError(result, 'The API rejected the key', ctx.secret?.token));
+      if (result.status === 429) throw new Error(customError(result, 'The API is rate limiting the test', ctx.secret?.token));
+      if (result.status >= 500) throw new Error(customError(result, 'The API is not ready', ctx.secret?.token));
+      if (result.status === 404) return 'API reached (404 at the link). Set the API link to a path this API serves.';
+      return result.ok ? `API answered ${result.status}.` : `API reached; it answered ${result.status}.`;
+    },
+    tools(ctx) {
+      const slug = customToolSlug(ctx.connection);
+      const notes = String(ctx.config.notes || '').trim();
+      const extra = notes ? ` Owner notes: ${trimText(notes, 500)}` : '';
+      const keyHint = ' The connection adds the key; never put it in an argument.';
+      const path = { type: 'string', description: 'Endpoint path. /v1/... calls that path from the API root; leave empty to call the API link itself.' };
+      const query = { type: 'object', description: 'Query parameters as key/value pairs.' };
+      return [
+        {
+          name: `custom_${slug}_read`,
+          description: `GET data from the ${ctx.connection.name} API.${keyHint}${extra}`,
+          parameters: { type: 'object', properties: { path, query } },
+          async run(args) {
+            const result = await customFetch(ctx, { method: 'GET', path: args.path, query: args.query });
+            if (!result.ok) throw new Error(customError(result, ctx.connection.name, ctx.secret?.token));
+            return customResult(result);
+          },
+        },
+        {
+          name: `custom_${slug}_write`,
+          description: `Change data through the ${ctx.connection.name} API with POST, PUT, PATCH or DELETE. The owner approves each call.${keyHint}${extra}`,
+          parameters: {
+            type: 'object',
+            properties: {
+              method: { type: 'string', enum: ['POST', 'PUT', 'PATCH', 'DELETE'] },
+              path,
+              query,
+              body: { type: 'object', description: 'JSON body for the request.' },
+            },
+            required: ['method'],
+          },
+          requiresApproval: true,
+          async run(args) {
+            const method = String(args.method || '').toUpperCase();
+            if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+              throw new Error('`method` must be POST, PUT, PATCH or DELETE.');
+            }
+            const result = await customFetch(ctx, { method, path: args.path, query: args.query, body: args.body });
+            if (!result.ok) throw new Error(customError(result, ctx.connection.name, ctx.secret?.token));
+            return customResult(result);
+          },
+        },
+      ];
+    },
+  },
+
   mcp: {
     type: 'mcp',
     name: 'MCP server',
@@ -2299,6 +2550,8 @@ export function createConnectorManager({ store, vault, log = () => {} }) {
         else config[field.key] = value;
       }
     }
+
+    if (typeof driver.normalizeConfig === 'function') driver.normalizeConfig(config);
 
     const connection = {
       id: `conn_${crypto.randomBytes(6).toString('hex')}`,
