@@ -530,6 +530,22 @@ const TASK_TOOL = {
   },
 };
 
+const STUDIO_LOG_TOOL = {
+  type: 'function',
+  function: {
+    name: 'read_studio_log',
+    description: 'Read the permanent run log of a studio: task, agent, status, steps, error and when each run ended. Read-only, and it keeps every run, not just the last 50.',
+    parameters: {
+      type: 'object',
+      properties: {
+        q: { type: 'string', description: 'Only runs whose task, agent, status, error or output contains this text.' },
+        studio: { type: 'string', description: 'A studio id or name. Leave it out to read this agent’s own studio.' },
+        limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Default 20.' },
+      },
+    },
+  },
+};
+
 const PLAN_TOOL = {
   type: 'function',
   function: {
@@ -675,6 +691,12 @@ export const SKILLS = [
     tools: ['read_tasks'],
   },
   {
+    id: 'studio',
+    name: 'Studio log',
+    blurb: 'Read the studio’s permanent run log: every run it ever finished, newest first. Read-only.',
+    tools: ['read_studio_log'],
+  },
+  {
     id: 'plan',
     name: 'Plan',
     blurb: 'Write the steps first, so the owner sees the plan on the run before the work starts.',
@@ -713,7 +735,7 @@ export const OPTIONAL_SKILLS = SKILLS.filter((skill) => !skill.locked).map((skil
 
 export const TOOLS = [
   SHELL_TOOL, ...FILE_TOOLS, ...VM_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS, VISION_TOOL, SQL_TOOL,
-  RUN_TOOL, TASK_TOOL, PLAN_TOOL, NOTE_TOOL, BUDGET_TOOL, DIFF_TOOL,
+  RUN_TOOL, TASK_TOOL, STUDIO_LOG_TOOL, PLAN_TOOL, NOTE_TOOL, BUDGET_TOOL, DIFF_TOOL,
 ];
 
 /**

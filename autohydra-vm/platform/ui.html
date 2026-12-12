@@ -1146,11 +1146,16 @@ const departments = () => state?.departments || [];
 const activeDepartment = () => departments().find((d) => d.id === activeDepartmentId) || null;
 const departmentName = (id) => departments().find((d) => d.id === id)?.name || '';
 
-/** The studio a task works in: its own, or the one its agent is staffed into. */
+/**
+ * The studio a task works in: its own, the one its agent is staffed into, or the
+ * one its department belongs to — an empty seat in a department is still that
+ * studio's work, not machine-wide work.
+ */
 function taskStudioId(task) {
   if (!task) return '';
   if (task.workspaceId) return task.workspaceId;
-  return agentOf(task.agentId)?.workspaceId || '';
+  if (task.agentId) return agentOf(task.agentId)?.workspaceId || '';
+  return departments().find((d) => d.id === task.departmentId)?.workspaceId || '';
 }
 
 // Records with no studio — machine-scope agents and tasks from before studios —
@@ -1336,8 +1341,6 @@ function toggleDepartment(id) {
   if (department) {
     toast(`Showing ${department.name}.`);
     setView('tasks');
-  } else if (!id) {
-    toast('Showing every department.');
   }
 }
 

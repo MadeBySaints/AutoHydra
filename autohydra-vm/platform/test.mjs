@@ -3908,6 +3908,7 @@ test('platform: the six new stations run, and the profiler samples only when it 
     { name: 'read_tasks', args: { limit: 5 } },
     { name: 'budget', args: {} },
     { name: 'read_run', args: { limit: 1 } },
+    { name: 'read_studio_log', args: { limit: 3 } },
     { name: 'note', args: { text: 'station check: the run wrote this line' } },
     { name: 'write_file', args: { path: '/workspace/notes.copy.md', content: 'old line\nshared line\n' } },
     { name: 'diff_file', args: { path: '/workspace/notes.md', reference: '/workspace/notes.copy.md' } },
@@ -3976,7 +3977,7 @@ test('platform: the six new stations run, and the profiler samples only when it 
 
   const catalog = (await fetchJson(`${base}/api/state`)).json.skills || [];
   const station = (id) => catalog.find((skill) => skill.id === id);
-  for (const [id, tool] of [['runs', 'read_run'], ['tasks', 'read_tasks'], ['plan', 'write_plan'], ['notes', 'note'], ['budget', 'budget'], ['diff', 'diff_file']]) {
+  for (const [id, tool] of [['runs', 'read_run'], ['tasks', 'read_tasks'], ['studio', 'read_studio_log'], ['plan', 'write_plan'], ['notes', 'note'], ['budget', 'budget'], ['diff', 'diff_file']]) {
     assert.ok(station(id), `the ${id} station is served`);
     assert.deepEqual(station(id).tools, [tool], `the ${id} station carries ${tool}`);
   }
@@ -3996,7 +3997,7 @@ test('platform: the six new stations run, and the profiler samples only when it 
   const granted = await fetchJson(base + '/api/agents/' + agentId, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ skills: ['files', 'runs', 'tasks', 'plan', 'notes', 'budget', 'diff'], style: 'terse', category: 'Crownsworn' }),
+    body: JSON.stringify({ skills: ['files', 'runs', 'tasks', 'studio', 'plan', 'notes', 'budget', 'diff'], style: 'terse', category: 'Crownsworn' }),
   });
   assert.equal(granted.status, 200, JSON.stringify(granted.json));
   assert.equal(granted.json.agent.style, 'terse', 'the reply style is saved on the agent');
@@ -4034,6 +4035,8 @@ test('platform: the six new stations run, and the profiler samples only when it 
   assert.ok(step('read_tasks').result.count >= 1, 'read_tasks sees the task cards');
   assert.equal(typeof step('budget').result.maxSteps, 'number', 'budget reports the step budget');
   assert.equal(step('read_run').result.runs.length, 1);
+  assert.equal(typeof step('read_studio_log').result.total, 'number', 'the studio log reports how many runs it keeps');
+  assert.equal(step('read_studio_log').result.studio, 'stations', 'with no studio named it reads the agent\'s own');
   assert.match(step('note').result.path, /notes\.md$/);
   assert.match(String(step('diff_file').result.diff), /station check/, 'the diff reads the note the run wrote');
   assert.ok(step('diff_file').result.added >= 1 && step('diff_file').result.removed >= 1);
@@ -4611,6 +4614,13 @@ test('departments: a named team groups its studio tasks and staffs its empty sea
   const state = await boot.state();
   assert.equal(state.tasks.find((row) => row.id === task.json.task.id).agentId, writer.id, 'a member took the seat');
   assert.ok((state.departments[0].agentIds || []).includes(writer.id), 'the seat keeps its agent on the roster');
+
+  // An empty seat belongs to the department's studio, so the hiring manager
+  // staffs it even when the task names no studio of its own.
+  await boot.send('PATCH', `/api/workspaces/${studio.id}`, { staffing: { auto: true, profile: '' } });
+  const auto = await boot.send('POST', '/api/tasks', { name: 'second read', goal: 'Read again', departmentId: department.id });
+  assert.equal(auto.status, 201, JSON.stringify(auto.json));
+  assert.equal(auto.json.task.agentId, loose.id, 'the department\'s studio supplied the studio');
 });
 
 test('departments: a studio copy brings its own department, and a delete only ungroups', async (t) => {
