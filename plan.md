@@ -244,10 +244,10 @@ store.data.settings.activeOfficeId = 'office_ab12cd34'; // '' means all offices
    another studio is a 400 with the agent's name.
 3. One crew per agent. Moving an agent to a crew removes it from its old crew.
 4. Deleting a crew only unseats its agents. It never deletes an agent, task or run.
-5. Deleting a department is allowed only when it has no crews, or the dialog offers to move
-   the crews to another department first. Deleting a department only ungroups its tasks.
-6. Deleting an office is refused while it has studios. The dialog offers to move the
-   studios to another office first. No studio is ever deleted by an office delete.
+5. Deleting a department is allowed only when it has no crews; otherwise the server answers
+   409. Deleting it only ungroups its tasks.
+6. Deleting an office is refused while it has studios. The dialog tells the owner to move
+   the studios to another office first. No studio is ever deleted by an office delete.
 7. Every office keeps scheduling. Switching the active office filters the dashboard; it
    does not touch `enabled`, `everyMinutes`, the scheduler or a live run.
 8. An agent's chair is a view. The office never starts, stops, approves or retries a run.
@@ -261,8 +261,8 @@ The migration block at the top of `server.mjs` gets safe defaults, in this order
 2. Every workspace with no valid `officeId` gets `office_default`.
 3. `settings.activeOfficeId` is `''` unless it names an existing office.
 4. `store.data.crews` is an array. For each department with a non-empty `agentIds` and no
-   crew, create one crew `{ name: '<Department> crew', departmentId, agentIds }`, then set
-   `department.agentIds = []`. This preserves the current roster exactly.
+   crew, create one crew `{ name: '<Department> crew', departmentId, agentIds }`, then delete
+   the legacy field. Only same-studio or machine-wide agents keep their seat.
 5. Normalize every agent's `character` with safe values; a missing character is valid and
    gets a deterministic default from the agent id (so two agents do not get the same look
    by accident, and a re-render is stable).
@@ -270,8 +270,9 @@ The migration block at the top of `server.mjs` gets safe defaults, in this order
 7. `store.data.webhooks` is `[]`; `settings.discord` is off.
 8. Save once. `platform.json.prev` holds the previous file, as it does today.
 
-No run, task, agent, chat or log is moved by the migration. A store from before offices
-opens with one office and the same studios, departments and agents.
+No run, agent, chat or log is moved by the migration. A store from before offices opens
+with one office and the same studios, departments and agents. A task whose agent and
+department are in different studios keeps its agent and run and loses only `departmentId`.
 
 ### 3.6 Routes
 
@@ -1151,14 +1152,20 @@ reviewed and installed on its own.
 - The office and studio header switches; the active office filter on Tasks/Runs/Agents; the
   scope lines can drop either filter.
 - The old Dashboard cards moved to **Options**; the tour has an Office stop and no Dashboard stop.
-- **Verified:** `node --test autohydra-vm/platform/test.mjs` 66/66. New tests cover the seed-file
+- **Verified:** `node --test autohydra-vm/platform/test.mjs` 68/68. New tests cover the seed-file
   migration, offices (default, filter, move, guarded delete), crews (one crew per agent, lead,
-  members, studio change), the department/crew copy and the department delete guard. The browser
-  was opened against a temp store for the office → studio → department → crew flow, the bench crew
-  picker and the Options cards; the final header auto switch and narrowed task/bench pickers are
-  covered by syntax checks and tests, not a second browser pass.
+  members, studio change), the department/crew copy, the department delete guard, the office/studio
+  filter pair, cross-studio task groups and the staff-studio guard. The browser was opened against
+  a temp store for the office → studio → department → crew flow, the office filter, the bench crew
+  picker, the narrowed task pickers and the Options cards; the removed hire dialog and the final
+  tree scroll behavior were checked there as well.
+- **Review fixes:** the unused hire dialog and its `.ws-card` handler are gone. The office and studio
+  filters now stay in one pair (at boot and through every activate/move route), a stale department
+  filter is dropped on refresh, and a task can no longer mix two studios. A moved agent leaves its
+  old crew and keeps only task groups in its new studio.
 - **Done when:** an existing store opens with one office, its studios and one default crew
-  per department, and no agent/task/run changes.
+  per department, and no agent, task or run is reassigned; a task whose group is in another
+  studio loses only that group.
 
 ### P2 — Access and Options
 
