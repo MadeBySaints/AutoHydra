@@ -56,6 +56,7 @@ import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
 import { createOllamaManager, hubRepoFiles, hubSearch, probeHardware } from './ollama.mjs';
 import { createTelegramManager } from './telegram.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
+import * as LOG from './studio-log.mjs';
 import { createLibrary } from './library.mjs';
 import { createDockerManager, createToolsManager } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
@@ -192,6 +193,32 @@ for (const agent of store.data.agents) {
 writePreferences();
 store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
+// A workspace is a studio when the owner works in it: `desc` says what it makes,
+// `skills` narrows its agents' stations (only while `studioSkills` is on), and
+// `staffing` is its hiring manager.
+for (const workspace of store.data.workspaces) {
+  workspace.desc = String(workspace.desc || '').slice(0, 200);
+  workspace.skills = Array.isArray(workspace.skills) ? normalizeSkills(workspace.skills) : null;
+  const staffing = workspace.staffing && typeof workspace.staffing === 'object' ? workspace.staffing : {};
+  workspace.staffing = { auto: Boolean(staffing.auto), profile: String(staffing.profile || '') };
+}
+// The switcher is a view filter. No record changes owner, so a studio that is
+// not on screen still schedules and still keeps its history.
+store.data.settings.activeWorkspaceId = store.data.workspaces.some((w) => w.id === store.data.settings.activeWorkspaceId)
+  ? String(store.data.settings.activeWorkspaceId)
+  : '';
+// A studio's own skill list is opt-in: an old store keeps every agent as it was.
+store.data.settings.studioSkills = Boolean(store.data.settings.studioSkills);
+// Rotated studio logs are deleted only when the owner turns this on. Keeping
+// every run is the point of the logs, so the default deletes nothing.
+const savedLogCleanup = store.data.settings.logCleanup && typeof store.data.settings.logCleanup === 'object'
+  ? store.data.settings.logCleanup
+  : {};
+store.data.settings.logCleanup = {
+  enabled: Boolean(savedLogCleanup.enabled),
+  everyDays: clamp(savedLogCleanup.everyDays || 30, 1, 365),
+  lastAt: String(savedLogCleanup.lastAt || ''),
+};
 store.data.connections = Array.isArray(store.data.connections) ? store.data.connections : [];
 // Profiles the owner downloaded from the library. They are not agents: they only join
 // the catalog the dashboard offers, and Save still creates the agent.
@@ -834,7 +861,21 @@ function validWorkspace(body, existing = null) {
     readOnlyDirs: body.readOnlyDirs !== undefined ? body.readOnlyDirs : existing?.readOnlyDirs ?? [],
   };
   if (existing && !String(merged.hostPath || '').trim()) merged.hostPath = existing.hostPath;
-  return WS.validateWorkspaceInput(merged, { defaultRoot: DEFAULT_WORKSPACES });
+  const fields = WS.validateWorkspaceInput(merged, { defaultRoot: DEFAULT_WORKSPACES });
+  // Studio state lives beside the folder state: the folder validator cannot see
+  // `desc`, `skills` or `staffing`, so they are merged here. A missing skill list
+  // means "no narrowing", never "every station off".
+  const desc = String(body.desc ?? existing?.desc ?? '').trim().slice(0, 200);
+  const rawSkills = body.skills !== undefined ? body.skills : existing?.skills;
+  const skills = rawSkills === null || rawSkills === undefined ? null : normalizeSkills(rawSkills);
+  const rawStaffing = body.staffing !== undefined ? body.staffing : existing?.staffing;
+  const staffing = rawStaffing && typeof rawStaffing === 'object' ? rawStaffing : {};
+  return {
+    ...fields,
+    desc,
+    skills,
+    staffing: { auto: Boolean(staffing.auto), profile: String(staffing.profile || '').trim().slice(0, 80) },
+  };
 }
 
 function validEffort(value, fallback = 'auto') {
@@ -1190,7 +1231,7 @@ function resolveConfig(task) {
     memory: agent?.memory || '',
     session: sessionText(agent),
     learning: preferencesText(agent),
-    skills: grantedSkills(normalizeSkills(agent?.skills), scopeSkillList(scope)),
+    skills: grantedSkills(normalizeSkills(agent?.skills), narrowedSkills(scope, workspace?.id || agent?.workspaceId || '')),
     dailyTokens: Number(agent?.dailyTokens) || 0,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     style: REPLY_STYLES.includes(agent?.style) ? agent.style : 'normal',
@@ -1206,6 +1247,123 @@ function resolveConfig(task) {
 function scopeSkillList(scope) {
   const saved = (store.data.settings && store.data.settings.skills) || {};
   return Array.isArray(saved[scope]) ? saved[scope] : null;
+}
+
+/**
+ * The stations one studio allows, or null when studio skills are off. A studio
+ * list is optional and only ever removes a station; the agent's own list and its
+ * scope list still decide what the model is given.
+ */
+function studioSkillList(workspaceId) {
+  if (!store.data.settings.studioSkills) return null;
+  const workspace = workspaceId ? workspaceById(workspaceId) : null;
+  return workspace && Array.isArray(workspace.skills) ? workspace.skills : null;
+}
+
+function narrowedSkills(scope, workspaceId) {
+  const allowed = scopeSkillList(scope);
+  const studio = studioSkillList(workspaceId);
+  if (!allowed) return studio;
+  if (!studio) return allowed;
+  return allowed.filter((id) => studio.includes(id));
+}
+
+/**
+ * Agents with no work: no studio to belong to, or no task that runs. This is a
+ * view over the store and never changes an agent, so the pool cannot lose a
+ * running agent or an agent another studio is waiting on.
+ */
+function unemployedAgents() {
+  const staffed = new Set(
+    store.data.tasks
+      .filter((task) => task.agentId && !task.oneshot && task.enabled)
+      .map((task) => task.agentId),
+  );
+  return store.data.agents
+    .filter((agent) => !agent.workspaceId || !workspaceById(agent.workspaceId) || !staffed.has(agent.id))
+    .map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      reason: !agent.workspaceId || !workspaceById(agent.workspaceId) ? 'no studio' : 'no tasks',
+    }));
+}
+
+/** A new agent built from a library profile, for a studio that asked to hire. */
+function agentFromProfile(profile, workspace) {
+  const provider = store.data.settings.defaultRoute || 'local';
+  const model = provider === store.data.settings.defaultRoute
+    ? store.data.settings.defaultModel
+    : PROVIDERS[provider].defaultModel;
+  const agent = {
+    id: newId('agent'),
+    name: String(profile.name || 'New agent').slice(0, 80),
+    category: String(profile.category || '').slice(0, 40),
+    provider,
+    model: modelOptional(provider) ? '' : String(model || ''),
+    baseUrl: '',
+    scope: 'workspace',
+    workspaceId: workspace.id,
+    instructions: String(profile.instructions || '').slice(0, 12000),
+    memory: '',
+    contextTokens: routeContext(provider),
+    maxSteps: 12,
+    effort: 'auto',
+    style: 'normal',
+    dailyTokens: 0,
+    skills: normalizeSkills(profile.skills),
+    session: { entries: [], runs: 0, updatedAt: '' },
+    stats: normalizeStats(null),
+    learning: normalizeLearning(null),
+    createdAt: now(),
+  };
+  store.data.agents.push(agent);
+  return agent;
+}
+
+/**
+ * The hiring manager: put one agent on one task inside a studio. An explicit
+ * agent is repurposed; otherwise the pool supplies the hire (only an agent with
+ * no studio, or an idle one already here, so no other studio loses its staff);
+ * and only an empty pool makes the studio's profile hire a new agent.
+ */
+function staffTask(workspace, task, agentId = '') {
+  if (!workspace) throw Object.assign(new Error('Choose a studio first.'), { status: 400 });
+  if (!task) throw Object.assign(new Error('That task does not exist.'), { status: 400 });
+  const wanted = String(agentId || '').trim();
+  let agent = wanted ? agentById(wanted) : null;
+  if (wanted && !agent) throw Object.assign(new Error('That agent does not exist.'), { status: 400 });
+  let created = false;
+  if (!agent) {
+    const pick = unemployedAgents().find((entry) => {
+      const candidate = agentById(entry.id);
+      if (!candidate) return false;
+      if (candidate.workspaceId && candidate.workspaceId !== workspace.id) return false;
+      // An agent that already holds a task is not free, even when that task is
+      // switched off: the manager grows the team instead of loading one agent.
+      return !store.data.tasks.some((other) => other !== task && other.agentId === candidate.id && !other.oneshot);
+    });
+    if (pick) agent = agentById(pick.id);
+  }
+  if (!agent && workspace.staffing?.profile) {
+    const profile = allProfiles().find((entry) => entry.id === workspace.staffing.profile);
+    if (profile) {
+      agent = agentFromProfile(profile, workspace);
+      created = true;
+    }
+  }
+  if (!agent) {
+    throw Object.assign(
+      new Error('No agent is free to hire. Create one, or pick an agent for this studio.'),
+      { status: 409 },
+    );
+  }
+  agent.workspaceId = workspace.id;
+  agent.scope = 'workspace';
+  agent.updatedAt = now();
+  task.agentId = agent.id;
+  task.staffedBy = 'hiring-manager';
+  store.save();
+  return { agent, task, created };
 }
 
 function isTaskActiveOrQueued(taskId) {
@@ -2401,6 +2559,13 @@ function finishRun(run) {
     store.data.tasks = store.data.tasks.filter((item) => item.id !== oneShot.id);
   }
   store.save();
+  // The store keeps 50 runs; the studio log keeps them all. A failed write is
+  // logged and the run finishes as it would have, so the log never blocks work.
+  try {
+    LOG.appendRunLog(DATA, run);
+  } catch (e) {
+    log(`studio log write failed for ${run.id}: ${e.message}`);
+  }
   if (run.trigger === 'telegram') {
     void telegram.notify(
       `Run "${run.taskName}" ${run.status}${run.error ? ': ' + run.error : ''}${run.output ? '\n\n' + trim(run.output, 1200) : ''}`,
@@ -2499,6 +2664,34 @@ function tick() {
 
 if (!process.env.PLATFORM_DISABLE_SCHEDULER) {
   setInterval(tick, 15000);
+}
+
+/* ---------------------------- log retention ------------------------------ */
+
+// One hourly pass for every studio. It runs only when the owner turned cleanup
+// on, and a pass that is still going is not started twice.
+let cleaningLogs = false;
+async function cleanStudioLogs() {
+  const settings = store.data.settings.logCleanup;
+  if (!settings.enabled || cleaningLogs) return;
+  cleaningLogs = true;
+  try {
+    const result = LOG.cleanupAll(DATA, { days: settings.everyDays });
+    settings.lastAt = now();
+    store.save();
+    if (result.removed.length) {
+      log(`studio logs: removed ${result.removed.length} file(s) older than ${settings.everyDays} days`);
+    }
+  } catch (e) {
+    log(`studio log cleanup failed: ${e.message}`);
+  } finally {
+    cleaningLogs = false;
+  }
+}
+
+if (!process.env.PLATFORM_DISABLE_SCHEDULER) {
+  const logTimer = setInterval(() => void cleanStudioLogs(), 60 * 60 * 1000);
+  logTimer.unref?.();
 }
 
 /* -------------------------------- helpers -------------------------------- */
@@ -2736,6 +2929,7 @@ async function handle(req, res) {
       })),
       workspaces: store.data.workspaces,
       tasks: store.data.tasks,
+      unemployed: unemployedAgents(),
       runs: store.data.runs.map(summarize),
       defaults: {
         local: LOCAL_DEFAULT_MODEL,
@@ -2757,6 +2951,24 @@ async function handle(req, res) {
   if (req.method === 'PATCH' && pathname === '/api/settings') {
     const body = await readJson(req);
     if (body.serializeRuns !== undefined) store.data.settings.serializeRuns = Boolean(body.serializeRuns);
+
+    // The studio switcher and the two studio-wide switches are settings, not
+    // workspace fields, so switching studios never touches a stored record.
+    if (body.activeWorkspaceId !== undefined) {
+      const id = String(body.activeWorkspaceId || '').trim();
+      if (id && !workspaceById(id)) return sendJson(res, 400, { ok: false, error: 'That workspace does not exist.' });
+      store.data.settings.activeWorkspaceId = id;
+    }
+    if (body.studioSkills !== undefined) store.data.settings.studioSkills = Boolean(body.studioSkills);
+    if (body.logCleanup !== undefined) {
+      const patch = body.logCleanup && typeof body.logCleanup === 'object' ? body.logCleanup : {};
+      const current = store.data.settings.logCleanup;
+      store.data.settings.logCleanup = {
+        enabled: patch.enabled === undefined ? current.enabled : Boolean(patch.enabled),
+        everyDays: patch.everyDays === undefined ? current.everyDays : clamp(patch.everyDays, 1, 365),
+        lastAt: current.lastAt || '',
+      };
+    }
 
     if (body.onboarding !== undefined) {
       const patch = body.onboarding && typeof body.onboarding === 'object' ? body.onboarding : {};
@@ -3266,9 +3478,150 @@ async function handle(req, res) {
       if (busy) return sendJson(res, 409, { ok: false, error: 'A run is using this workspace.' });
       store.data.workspaceChats = (store.data.workspaceChats || []).filter((entry) => entry.workspaceId !== workspace.id);
       store.data.workspaces = store.data.workspaces.filter((w) => w.id !== workspace.id);
+      if (store.data.settings.activeWorkspaceId === workspace.id) store.data.settings.activeWorkspaceId = '';
       store.save();
       WS.stopSandbox(workspace);
       return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  // The switcher writes one setting. `all` clears it, so the dashboard shows
+  // every studio again without a second route.
+  const activateMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/activate$/);
+  if (req.method === 'POST' && activateMatch) {
+    const id = activateMatch[1] === 'all' ? '' : activateMatch[1];
+    if (id && !workspaceById(id)) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
+    store.data.settings.activeWorkspaceId = id;
+    store.save();
+    return sendJson(res, 200, { ok: true, activeWorkspaceId: id });
+  }
+
+  // Copy a studio: new ids for everything, and no history. Runs, chats, keys,
+  // connectors and host files stay with the source, so a copy can never reroute
+  // work that is already going.
+  const copyMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/(?:copy|clone)$/);
+  if (req.method === 'POST' && copyMatch) {
+    const source = workspaceById(copyMatch[1]);
+    if (!source) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
+    const body = await readJson(req);
+    let fields;
+    try {
+      fields = validWorkspace({
+        name: String(body.name || `${source.name} copy`),
+        hostPath: body.hostPath,
+        readOnlyDirs: source.readOnlyDirs,
+        desc: body.desc ?? source.desc,
+        skills: source.skills,
+        staffing: { auto: false, profile: source.staffing?.profile || '' },
+      });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    const workspace = { id: newId('ws'), ...fields, createdAt: now() };
+    store.data.workspaces.push(workspace);
+
+    const sourceAgents = store.data.agents.filter((agent) => agent.workspaceId === source.id);
+    const agentIds = new Map();
+    for (const agent of sourceAgents) {
+      const copy = {
+        ...agent,
+        id: newId('agent'),
+        workspaceId: workspace.id,
+        session: { entries: [], runs: 0, updatedAt: '' },
+        stats: normalizeStats(null),
+        learning: normalizeLearning(null),
+        createdAt: now(),
+      };
+      delete copy.updatedAt;
+      agentIds.set(agent.id, copy.id);
+      store.data.agents.push(copy);
+    }
+
+    const sourceTasks = store.data.tasks.filter((task) => task.agentId && agentIds.has(task.agentId));
+    const taskIds = new Map();
+    for (const task of sourceTasks) {
+      const copy = {
+        ...task,
+        id: newId('task'),
+        agentId: agentIds.get(task.agentId) || '',
+        // A copied task arrives switched off: two studios must never run one
+        // schedule twice by accident.
+        enabled: false,
+        lastRunAt: null,
+        nextTaskId: '',
+        createdAt: now(),
+      };
+      delete copy.oneshot;
+      delete copy.staffedBy;
+      taskIds.set(task.id, copy.id);
+      store.data.tasks.push(copy);
+    }
+    // Chain links point at the copies, never at the source studio's tasks.
+    for (const task of sourceTasks) {
+      const copy = taskById(taskIds.get(task.id));
+      if (!copy) continue;
+      copy.nextTaskId = task.nextTaskId && taskIds.has(task.nextTaskId) ? taskIds.get(task.nextTaskId) : '';
+    }
+    store.save();
+    return sendJson(res, 201, { ok: true, workspace, agents: agentIds.size, tasks: taskIds.size });
+  }
+
+  const staffMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/staff$/);
+  if (req.method === 'POST' && staffMatch) {
+    const workspace = workspaceById(staffMatch[1]);
+    if (!workspace) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
+    const body = await readJson(req);
+    try {
+      const result = staffTask(workspace, taskById(String(body.taskId || '')), String(body.agentId || ''));
+      return sendJson(res, 200, { ok: true, agent: result.agent, task: result.task, created: result.created });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
+  // The studio log: every run this studio ever finished, one page of 50 at a
+  // time. The run list in the store still stops at 50; this file does not.
+  const logFilesMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/logs\/files$/);
+  if (req.method === 'GET' && logFilesMatch) {
+    const workspace = workspaceById(logFilesMatch[1]);
+    if (!workspace) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
+    try {
+      return sendJson(res, 200, { ok: true, files: LOG.listLogFiles(DATA, workspace.id) });
+    } catch (error) {
+      return sendJson(res, 500, { ok: false, error: error.message });
+    }
+  }
+
+  const logCleanupMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/logs\/cleanup$/);
+  if (req.method === 'POST' && logCleanupMatch) {
+    const workspace = workspaceById(logCleanupMatch[1]);
+    if (!workspace) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
+    const body = await readJson(req);
+    const days = clamp(body.days ?? store.data.settings.logCleanup.everyDays, 1, 365);
+    try {
+      return sendJson(res, 200, { ok: true, days, ...LOG.cleanupRunLogs(DATA, workspace.id, { days }) });
+    } catch (error) {
+      return sendJson(res, 500, { ok: false, error: error.message });
+    }
+  }
+
+  const logsMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/logs$/);
+  if (req.method === 'GET' && logsMatch) {
+    const workspace = workspaceById(logsMatch[1]);
+    if (!workspace) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
+    const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit')) || 50));
+    const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
+    try {
+      const page = LOG.readRunLogs(DATA, workspace.id, {
+        file: String(url.searchParams.get('file') || ''),
+        offset,
+        limit,
+        q: String(url.searchParams.get('q') || ''),
+        order: url.searchParams.get('order') === 'oldest' ? 'oldest' : 'newest',
+      });
+      return sendJson(res, 200, { ok: true, limit, offset, ...page });
+    } catch (error) {
+      return sendJson(res, 500, { ok: false, error: error.message });
     }
   }
 
@@ -3814,6 +4167,19 @@ async function handle(req, res) {
     const fields = validTask(body);
     const task = { id: newId('task'), ...fields, createdAt: now(), lastRunAt: null };
     store.data.tasks.unshift(task);
+    // A studio whose hiring manager is on staffs the task itself. When it cannot,
+    // the task is saved unassigned instead of failing, so the owner is asked
+    // rather than blocked.
+    const studio = !task.agentId
+      ? workspaceById(String(body.workspaceId || store.data.settings.activeWorkspaceId || ''))
+      : null;
+    if (studio && studio.staffing?.auto) {
+      try {
+        staffTask(studio, task);
+      } catch (error) {
+        log(`hiring manager could not staff ${task.name}: ${error.message}`);
+      }
+    }
     store.save();
     sendJson(res, 201, { ok: true, task });
     return;

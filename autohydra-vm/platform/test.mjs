@@ -4223,3 +4223,340 @@ test('a VM guest with no hypervisor is named before Docker setup', () => {
   assert.equal(nestedWarning(guestInfoFrom({})), '');
   assert.equal(nestedWarning(null), '');
 });
+
+/* --------------------------------- studios -------------------------------- */
+// 0.35.0 makes a workspace a studio: a set of agents and tasks the owner
+// switches between with one click, with its own permanent run log, an optional
+// per-studio skill list and an optional hiring manager. These tests hold the
+// server to that promise: the switch only names a studio, a copy makes new ids,
+// and no run is ever thrown away.
+
+function studioTempDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+/** Every JSON-lines log under a folder, so a log file can be found without
+ *  knowing which studio folder the platform chose for it. */
+function jsonlFilesUnder(dir) {
+  const out = [];
+  const walk = (current) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.(jsonl|ndjson|log)$/i.test(entry.name)) out.push(full);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+/** A platform booted against its own data folder, with the small helpers the
+ *  studio tests share. Every folder it makes is removed when the test ends. */
+async function bootStudio(t, { seed = null } = {}) {
+  const dataDir = studioTempDir('autohydra-studios-');
+  const root = studioTempDir('autohydra-studios-root-');
+  if (seed) fs.writeFileSync(path.join(dataDir, 'platform.json'), JSON.stringify(seed));
+  const modelBodies = [];
+  const vmServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/health') {
+      res.end(JSON.stringify({ ok: true, container_running: true, novnc: true }));
+      return;
+    }
+    if (url.pathname === '/screenshot.png') {
+      res.writeHead(200, { 'content-type': 'image/png' });
+      res.end(PNG);
+      return;
+    }
+    await body(req);
+    res.end(JSON.stringify({ ok: true, container_running: true, stdout: 'ok\n', stderr: '', exit_code: 0 }));
+  });
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    modelBodies.push(JSON.parse(await body(req)));
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'studio ok' } }], usage: { prompt_tokens: 2, completion_tokens: 1 } }));
+  });
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(port),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(root, 'default-workspaces'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_DISABLE_TELEGRAM: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+  const base = `http://127.0.0.1:${port}`;
+  const hosts = [];
+  t.after(async () => {
+    child.kill();
+    await new Promise((r) => vmServer.close(r));
+    await new Promise((r) => modelServer.close(r));
+    for (const dir of [dataDir, root, ...hosts]) fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  const call = (pathname, options) => fetchJson(base + pathname, options);
+  const send = (method, pathname, payload) => call(pathname, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload ?? {}),
+  });
+  const state = async () => (await call('/api/state')).json;
+  const fold = (value) => String(value ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  const makeStudio = async (name = 'Studio', extra = {}) => {
+    const dir = studioTempDir('autohydra-studio-host-');
+    hosts.push(dir);
+    const made = await send('POST', '/api/workspaces', { name, hostPath: dir, ...extra });
+    assert.equal(made.status, 201, JSON.stringify(made.json));
+    return made.json.workspace;
+  };
+  const makeAgent = async (payload) => {
+    const made = await send('POST', '/api/agents', {
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      maxSteps: 2,
+      ...payload,
+    });
+    assert.equal(made.status, 201, JSON.stringify(made.json));
+    return made.json.agent;
+  };
+  const runTask = async (taskId) => {
+    const started = await send('POST', `/api/tasks/${taskId}/run`, {});
+    assert.equal(started.status, 202, JSON.stringify(started.json));
+    return waitFor(async () => {
+      const got = (await call(`/api/runs/${started.json.run_id}`)).json.run;
+      return got && !['queued', 'running', 'waiting_approval', 'awaiting_input'].includes(got.status) ? got : null;
+    }, 20000, 'studio run');
+  };
+  return { dataDir, base, call, send, state, makeStudio, makeAgent, runTask, modelBodies, fold };
+}
+
+test('studios: an older store boots with the studio fields and their safe defaults', async (t) => {
+  const host = studioTempDir('autohydra-old-studio-');
+  t.after(() => fs.rmSync(host, { recursive: true, force: true }));
+  const boot = await bootStudio(t, {
+    seed: {
+      version: 1,
+      settings: {},
+      agents: [],
+      workspaces: [{ id: 'ws_old', name: 'Old studio', hostPath: host, readOnlyDirs: [], createdAt: '2026-01-01T00:00:00.000Z' }],
+      tasks: [],
+      runs: [],
+    },
+  });
+
+  const state = await boot.state();
+  const studio = (state.workspaces || []).find((w) => w.id === 'ws_old');
+  assert.ok(studio, 'the studio is kept');
+  assert.equal(studio.desc, '', 'a studio with no description says nothing');
+  assert.equal(studio.skills, null, 'no studio skill list means no narrowing');
+  assert.deepEqual(studio.staffing, { auto: false, profile: '' }, 'the hiring manager starts off');
+  assert.equal(state.settings.studioSkills, false, 'per-studio skills are optional and off');
+  assert.equal(state.settings.activeWorkspaceId, '', 'no studio is switched on at boot');
+  assert.equal(state.settings.logCleanup.enabled, false, 'log cleanup is off until the owner schedules it');
+  assert.ok(state.settings.logCleanup.everyDays >= 1, 'a retention length is set even while cleanup is off');
+});
+
+test('studios: one click switches the active studio, and all clears it', async (t) => {
+  const boot = await bootStudio(t);
+  const alpha = await boot.makeStudio('Alpha');
+  const beta = await boot.makeStudio('Beta');
+
+  const first = await boot.send('POST', `/api/workspaces/${alpha.id}/activate`, {});
+  assert.equal(first.status, 200, JSON.stringify(first.json));
+  assert.equal((await boot.state()).settings.activeWorkspaceId, alpha.id, 'the switch names the studio');
+
+  assert.equal((await boot.send('POST', `/api/workspaces/${beta.id}/activate`, {})).status, 200);
+  assert.equal((await boot.state()).settings.activeWorkspaceId, beta.id, 'one click moves to the other studio');
+
+  const cleared = await boot.send('POST', '/api/workspaces/all/activate', {});
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.json));
+  assert.equal((await boot.state()).settings.activeWorkspaceId, '', 'all studios clears the switch');
+  assert.equal((await boot.send('POST', '/api/workspaces/ws_missing/activate', {})).status, 404);
+
+  // Switching is a view filter, so no record moves owner: both studios are whole.
+  const state = await boot.state();
+  assert.equal(state.workspaces.length, 2);
+  assert.equal(state.settings.activeWorkspaceId, '');
+});
+
+test('studios: a copy makes new ids, keeps the links inside it and copies no history', async (t) => {
+  const boot = await bootStudio(t);
+  const studio = await boot.makeStudio('Alpha', { desc: 'Writes the copy' });
+  const agent = await boot.makeAgent({ name: 'Writer', scope: 'workspace', workspaceId: studio.id, skills: ['files', 'terminal'] });
+  const task = await boot.send('POST', '/api/tasks', { name: 'draft', goal: 'Draft a page', agentId: agent.id });
+  assert.equal(task.status, 201, JSON.stringify(task.json));
+  const before = await boot.state();
+
+  const copy = await boot.send('POST', `/api/workspaces/${studio.id}/copy`, { name: 'Alpha two' });
+  assert.equal(copy.status, 201, JSON.stringify(copy.json));
+
+  const after = await boot.state();
+  assert.equal(after.workspaces.length, 2, 'the copy is a second studio, the original stays');
+  const made = after.workspaces.find((w) => w.name === 'Alpha two');
+  assert.ok(made && made.id !== studio.id, 'the copy has its own id');
+  assert.equal(made.skills, studio.skills !== undefined ? studio.skills : null);
+  assert.equal(made.desc, 'Writes the copy', 'the description travels with the studio');
+
+  const copiedAgents = after.agents.filter((row) => row.workspaceId === made.id);
+  assert.equal(copiedAgents.length, 1, JSON.stringify(after.agents.map((row) => row.name)));
+  assert.notEqual(copiedAgents[0].id, agent.id, 'the agent is a new record');
+  assert.equal(copiedAgents[0].name, 'Writer');
+  assert.deepEqual([...copiedAgents[0].skills].sort(), ['files', 'terminal'], 'the agent keeps its skills');
+  assert.equal(copiedAgents[0].session.runs, 0, 'a copy starts with no session');
+
+  const copiedTasks = after.tasks.filter((row) => row.agentId === copiedAgents[0].id);
+  assert.equal(copiedTasks.length, 1, 'the task travels with its agent');
+  assert.notEqual(copiedTasks[0].id, task.json.task.id);
+  assert.equal(copiedTasks[0].goal, 'Draft a page');
+  assert.equal(copiedTasks[0].enabled, false, 'a copied task waits for the owner');
+  assert.equal(after.runs.length, before.runs.length, 'no run is copied');
+  assert.equal(after.tasks.find((row) => row.id === task.json.task.id).agentId, agent.id, 'the original task still points home');
+});
+
+test('studios: an agent with no task or no studio waits in the unemployed pool', async (t) => {
+  const boot = await bootStudio(t);
+  const studio = await boot.makeStudio('Alpha');
+  const idle = await boot.makeAgent({ name: 'Idle', scope: 'workspace', workspaceId: studio.id });
+  const loose = await boot.makeAgent({ name: 'Loose', scope: 'machine' });
+  const busy = await boot.makeAgent({ name: 'Busy', scope: 'workspace', workspaceId: studio.id });
+  const parked = await boot.makeAgent({ name: 'Parked', scope: 'workspace', workspaceId: studio.id });
+  assert.equal((await boot.send('POST', '/api/tasks', { name: 'loose work', goal: 'Loose work', agentId: loose.id, enabled: true })).status, 201);
+  assert.equal((await boot.send('POST', '/api/tasks', { name: 'busy work', goal: 'Busy work', agentId: busy.id, enabled: true })).status, 201);
+  // A task that is switched off never runs, so its agent is still free to hire.
+  assert.equal((await boot.send('POST', '/api/tasks', { name: 'parked work', goal: 'Parked work', agentId: parked.id })).status, 201);
+
+  const state = await boot.state();
+  const pool = state.unemployed || [];
+  const reasonOf = (id) => boot.fold((pool.find((row) => row.id === id) || {}).reason);
+  assert.equal(pool.length, 3, JSON.stringify(pool));
+  assert.equal(reasonOf(idle.id), 'notasks', 'a studio with no task is the first reason');
+  assert.equal(reasonOf(loose.id), 'nostudio', 'a task with no studio is the other');
+  assert.equal(reasonOf(parked.id), 'notasks', 'a task that never runs leaves the agent free');
+  assert.equal(reasonOf(busy.id), '', 'an agent with a studio and a running task is at work');
+
+  // The pool is a view: it never changes an agent, and it empties when the task
+  // runs.
+  await boot.send('PATCH', `/api/tasks/${(await boot.state()).tasks.find((row) => row.name === 'parked work').id}`, { enabled: true });
+  assert.equal(boot.fold(((await boot.state()).unemployed || []).find((row) => row.id === parked.id)?.reason), '');
+});
+
+test('studios: per-studio skills narrow an agent, and do nothing until the owner turns them on', async (t) => {
+  const boot = await bootStudio(t);
+  const studio = await boot.makeStudio('Alpha');
+  const patched = await boot.send('PATCH', `/api/workspaces/${studio.id}`, { skills: ['files'] });
+  assert.equal(patched.status, 200, JSON.stringify(patched.json));
+  assert.deepEqual(patched.json.workspace.skills, ['files'], 'a studio keeps its own station list');
+
+  const agent = await boot.makeAgent({ name: 'Writer', scope: 'workspace', workspaceId: studio.id, skills: ['files', 'terminal'] });
+  const toolNames = () => (boot.modelBodies.at(-1)?.tools || []).map((tool) => tool.function?.name);
+
+  const one = await boot.send('POST', '/api/tasks', { name: 'skill check', goal: 'List the skill check', agentId: agent.id });
+  await boot.runTask(one.json.task.id);
+  assert.ok(toolNames().includes('shell'), 'off by default, so the studio list is ignored');
+
+  const on = await boot.send('PATCH', '/api/settings', { studioSkills: true });
+  assert.equal(on.status, 200, JSON.stringify(on.json));
+  assert.equal((await boot.state()).settings.studioSkills, true);
+
+  const two = await boot.send('POST', '/api/tasks', { name: 'skill check two', goal: 'List it again', agentId: agent.id });
+  await boot.runTask(two.json.task.id);
+  assert.equal(toolNames().includes('shell'), false, 'the studio list took the shell away');
+  assert.ok(toolNames().length > 0, 'the files station is still there');
+});
+
+test('studios: every finished run is kept in the studio log, newest first, and browsable', async (t) => {
+  const boot = await bootStudio(t);
+  const studio = await boot.makeStudio('Alpha');
+  const agent = await boot.makeAgent({ name: 'Writer', scope: 'workspace', workspaceId: studio.id });
+  const first = await boot.send('POST', '/api/tasks', { name: 'first draft', goal: 'First draft', agentId: agent.id });
+  const runOne = await boot.runTask(first.json.task.id);
+  const second = await boot.send('POST', '/api/tasks', { name: 'second draft', goal: 'Second draft', agentId: agent.id });
+  const runTwo = await boot.runTask(second.json.task.id);
+
+  const page = await boot.call(`/api/workspaces/${studio.id}/logs`);
+  assert.equal(page.status, 200, JSON.stringify(page.json));
+  const entries = page.json.entries || page.json.runs || [];
+  assert.equal(entries.length, 2, JSON.stringify(page.json).slice(0, 400));
+  assert.equal(entries[0].id, runTwo.id, 'the newest run is first');
+  assert.equal(entries[0].status, 'completed');
+  assert.equal(entries[0].taskName, 'second draft');
+  assert.equal(entries[1].id, runOne.id);
+  assert.ok(Number(page.json.total) >= 2, 'the page reports how many runs the studio has');
+  assert.ok(entries.length <= 50, 'one page holds 50 runs');
+
+  const filtered = await boot.call(`/api/workspaces/${studio.id}/logs?q=second`);
+  const hits = filtered.json.entries || filtered.json.runs || [];
+  assert.deepEqual(hits.map((row) => row.id), [runTwo.id], 'the search finds one run by name');
+
+  const files = await boot.call(`/api/workspaces/${studio.id}/logs/files`);
+  assert.equal(files.status, 200, JSON.stringify(files.json));
+  const list = files.json.files || [];
+  assert.ok(list.length >= 1, 'the log has a file');
+  assert.ok(list.every((file) => file.name && Number(file.bytes) >= 0), JSON.stringify(list));
+
+  const kept = await boot.send('POST', `/api/workspaces/${studio.id}/logs/cleanup`, { days: 0 });
+  assert.equal(kept.status, 200, JSON.stringify(kept.json));
+  const removed = Array.isArray(kept.json.removed) ? kept.json.removed.length : Number(kept.json.removed) || 0;
+  assert.equal(removed, 0, 'zero days removes nothing');
+  const after = (await boot.call(`/api/workspaces/${studio.id}/logs/files`)).json.files || [];
+  assert.equal(after.length, list.length, 'nothing was deleted');
+
+  // A run with no studio still leaves a log, under the unassigned studio, so no
+  // history is lost when an agent works outside every studio.
+  const loose = await boot.makeAgent({ name: 'Loose', scope: 'machine' });
+  const looseTask = await boot.send('POST', '/api/tasks', { name: 'loose run', goal: 'Loose run', agentId: loose.id });
+  const looseRun = await boot.runTask(looseTask.json.task.id);
+  const found = jsonlFilesUnder(boot.dataDir).filter((file) => fs.readFileSync(file, 'utf8').includes(looseRun.id));
+  assert.equal(found.length, 1, 'the run without a studio is filed under unassigned');
+});
+
+test('studios: the hiring manager staffs a task from the pool, and on its own when told to', async (t) => {
+  const boot = await bootStudio(t);
+  const studio = await boot.makeStudio('Alpha');
+  const idle = await boot.makeAgent({ name: 'Idle', scope: 'machine' });
+
+  const task = await boot.send('POST', '/api/tasks', { name: 'hire me', goal: 'Hire me a writer', workspaceId: studio.id, enabled: true });
+  assert.equal(task.status, 201, JSON.stringify(task.json));
+  assert.equal(task.json.task.agentId, '', 'a new task starts unstaffed');
+
+  const staffed = await boot.send('POST', `/api/workspaces/${studio.id}/staff`, { taskId: task.json.task.id });
+  assert.equal(staffed.status, 200, JSON.stringify(staffed.json));
+  const hired = (await boot.state()).agents.find((row) => row.id === idle.id);
+  assert.equal(hired.workspaceId, studio.id, 'the idle agent joins the studio');
+  assert.equal(hired.scope, 'workspace', 'and works inside it');
+  assert.equal((await boot.state()).tasks.find((row) => row.id === task.json.task.id).agentId, idle.id);
+
+  // Told to, it fills a new task without asking the owner first.
+  const on = await boot.send('PATCH', `/api/workspaces/${studio.id}`, { staffing: { auto: true, profile: '' } });
+  assert.equal(on.status, 200, JSON.stringify(on.json));
+  assert.equal((await boot.state()).workspaces.find((row) => row.id === studio.id).staffing.auto, true);
+
+  const spare = await boot.makeAgent({ name: 'Spare', scope: 'machine' });
+  const auto = await boot.send('POST', '/api/tasks', { name: 'auto hire', goal: 'Auto hire a writer', workspaceId: studio.id });
+  assert.equal(auto.status, 201, JSON.stringify(auto.json));
+  assert.equal(auto.json.task.agentId, spare.id, 'the hiring manager staffed it on create');
+
+  // Switched off, a new task waits for the owner.
+  await boot.send('PATCH', `/api/workspaces/${studio.id}`, { staffing: { auto: false, profile: '' } });
+  const waiting = await boot.send('POST', '/api/tasks', { name: 'wait for me', goal: 'Wait for the owner', workspaceId: studio.id });
+  assert.equal(waiting.status, 201, JSON.stringify(waiting.json));
+  assert.equal(waiting.json.task.agentId, '', 'with the manager off nothing is hired');
+});

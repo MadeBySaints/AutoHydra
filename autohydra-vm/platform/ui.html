@@ -31,6 +31,9 @@
   .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);font-size:12px;background:var(--panel)}
   .chip label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
   .chip input{width:auto;margin:0}
+  /* The studio switch is part of the header: a select that reads as a chip. */
+  .studio-switch select{background:transparent;border:0;padding:0 2px;width:auto;max-width:190px;font-size:12px;color:var(--text)}
+  .ws-card.on{border-color:#2f6f4f}
   .dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}
   .dot.on{background:var(--green)} .dot.warn{background:var(--amber)} .dot.off{background:#5b6274}
   .spacer{flex:1}
@@ -363,12 +366,13 @@
 <body>
 <header>
   <span class="brand">AutoHydra<span>agent platform</span></span>
+  <span class="chip studio-switch" title="The studio decides which agents, tasks and skillsets you see. It is a filter: every studio keeps working."><span class="dot" id="studio-dot"></span><select id="studio-switch" aria-label="Active studio"></select></span>
   <nav class="tabbar" aria-label="Main views">
     <button class="tab active" type="button" data-view="dashboard">Dashboard</button>
     <button class="tab" type="button" data-view="tasks">Tasks</button>
     <button class="tab" type="button" data-view="runs">Runs</button>
     <button class="tab" type="button" data-view="machine">Machine</button>
-    <button class="tab" type="button" data-view="workspaces">Workspaces</button>
+    <button class="tab" type="button" data-view="workspaces">Studios</button>
     <button class="tab" type="button" data-view="agents">Agents</button>
     <button class="tab" type="button" data-view="profiles">Profiles</button>
     <button class="tab" type="button" data-view="skills">Skills</button>
@@ -492,6 +496,7 @@
   <div class="col">
     <section class="card">
       <h2>Tasks <span class="spacer"></span><span class="tiny muted" id="tasks-note"></span></h2>
+      <div class="hint" id="tasks-scope" hidden style="padding:8px 14px 0"></div>
       <div class="task-grid" id="tasks"><div class="empty">no tasks yet</div></div>
     </section>
   </div>
@@ -501,6 +506,7 @@
   <div class="col">
     <section class="card">
       <h2>Current run <span class="spacer"></span><span class="tiny muted" id="queue-label"></span></h2>
+      <div class="hint" id="runs-scope" hidden style="padding:8px 14px 0"></div>
       <div id="runs"><div class="empty">no run in progress</div></div>
     </section>
     <section class="card" id="done-card" hidden>
@@ -527,14 +533,22 @@
 
 <main id="view-workspaces" class="options wide" hidden>
   <section class="card">
-    <h2>Workspaces <span class="spacer"></span><span class="tiny muted">a folder agents may write to, with a chat room</span><button class="ghost tiny" id="new-workspace">+ new</button></h2>
-    <div class="ws-grid" id="workspaces"><div class="empty">no workspaces yet</div></div>
+    <h2>Studios <span class="spacer"></span><span class="tiny muted" id="studios-note">a studio owns its agents, tasks and skillsets</span><button class="ghost tiny" id="new-workspace">+ new studio</button></h2>
+    <div class="body" style="padding-bottom:0"><div class="hint">A studio is one production unit: a folder on this machine, the agents staffed into it, the tasks they run and the stations they may use. <b>Open</b> makes it the active studio: the Tasks, Agents and Runs tabs then show only its work, and the header remembers the choice. Switching is a filter, not a move, so every studio keeps its schedule. Models and connectors are shared by every studio.</div></div>
+    <div class="ws-grid" id="workspaces"><div class="empty">no studios yet</div></div>
   </section>
 </main>
 
 <main id="view-agents" class="options" hidden>
-  <section class="card">
+  <section class="card" id="unemployed-card" hidden>
+    <h2>Unemployed <span class="spacer"></span><span class="tiny muted" id="unemployed-note"></span></h2>
+    <div class="body" style="padding-bottom:0"><div class="hint">An agent with no studio, or with no task to run, is on the bench. Staff it into a studio, or use it in a task — it already has a model, a skillset and a history, so nothing has to be set up twice.</div></div>
+    <div id="unemployed"></div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
     <h2>Agents <span class="spacer"></span><span class="tiny muted">one model, one scope, one set of skills each</span><button class="ghost tiny" id="new-agent">+ new</button></h2>
+    <div class="hint" id="agents-scope" hidden style="padding:8px 14px 0"></div>
     <div id="agents"><div class="empty">no agents yet</div></div>
   </section>
 </main>
@@ -618,6 +632,19 @@
       <div class="hint">These switches apply to <b>every agent in that environment</b>: a station switched off here is off for all of them, whatever their own list says. An agent's own switch above narrows it further, never widens it.</div>
     </div>
     <div id="sk-scope-list"><div class="empty">loading…</div></div>
+  </section>
+
+  <section class="card" id="studio-skills-card" style="margin-top:14px">
+    <h2>Per-studio skills <span class="spacer"></span><span class="tiny muted" id="studio-skills-note"></span></h2>
+    <div class="body">
+      <div class="inline" style="align-items:center;gap:8px">
+        <label class="tiny" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="studio-skills-toggle" style="width:auto" /> let a studio choose its own stations</label>
+        <span class="spacer" style="flex:1"></span>
+        <select id="studio-skills-studio" aria-label="Studio" style="max-width:240px"></select>
+      </div>
+      <div class="hint">Off by default. When it is on, a studio's own list only narrows what its agents already have: a station switched off here is off for every agent in that studio, and one switched on here never adds a station that an agent or an environment turned off.</div>
+    </div>
+    <div id="studio-skills-list"><div class="empty">turn it on to choose a studio's stations</div></div>
   </section>
 
   <section class="card" style="margin-top:14px">
@@ -915,6 +942,40 @@
   </div>
 </div>
 
+<div class="modal" id="studio-logs-modal" hidden>
+  <div class="modal-card" style="width:min(880px,100%)">
+    <div class="head"><h3 id="sl-title">Studio log</h3><span class="spacer"></span><span class="tiny muted" id="sl-note"></span><button class="ghost" id="sl-close" title="Close (Esc)">✕</button></div>
+    <div class="body">
+      <div class="hint">Every run that finishes in this studio is appended to the studio's own log on disk, so a question about last month still has an answer. This page shows 50 runs at a time; the files keep all of them.</div>
+      <div class="inline" style="margin-top:8px">
+        <input id="sl-search" placeholder="Find a run — task, agent, error text…" spellcheck="false" autocomplete="off" />
+        <select id="sl-file" aria-label="Log file" style="max-width:270px"><option value="">newest file</option></select>
+      </div>
+      <div class="inline" style="align-items:center;gap:8px;margin-top:10px">
+        <button class="ghost tiny" id="sl-newer">← newer</button>
+        <span class="tiny muted" id="sl-count">no runs</span>
+        <button class="ghost tiny" id="sl-older">older →</button>
+      </div>
+      <div id="sl-list" style="margin-top:8px"><div class="empty">loading…</div></div>
+    </div>
+    <div class="modal-actions" style="flex-wrap:wrap;gap:8px;justify-content:flex-start">
+      <label class="tiny" style="display:inline-flex;align-items:center;gap:6px">keep logs for <input id="sl-keep" type="number" min="1" max="365" style="width:64px" /> days</label>
+      <label class="tiny" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="sl-clean-toggle" style="width:auto" /> delete old logs automatically</label>
+      <span class="spacer" style="flex:1"></span>
+      <button id="sl-clean-now">clean up now</button>
+      <button class="primary" id="sl-done">close</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="hire-modal" hidden>
+  <div class="modal-card" style="width:min(640px,100%)">
+    <div class="head"><h3 id="hire-title">Staff this studio</h3><span class="spacer"></span><button class="ghost" id="hire-close" title="Close (Esc)">✕</button></div>
+    <div class="body" id="hire-body"></div>
+    <div class="modal-actions"><button id="hire-cancel">Cancel</button></div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -1039,23 +1100,474 @@ function renderHeader() {
   if (state?.settings && document.activeElement !== serialize) serialize.checked = !!state.settings.serializeRuns;
 }
 
+/* -------------------------------- studios -------------------------------- */
+// A studio is a workspace seen as a production unit. `settings.activeWorkspaceId`
+// says which one is open, and that is a filter: no agent, task or run changes
+// owner, so every studio keeps its schedule while another one is on screen.
+// '' means "every studio at once", which is how the app behaved before studios.
+
+const studios = () => state?.workspaces || [];
+const activeStudioId = () => String(state?.settings?.activeWorkspaceId || '');
+const activeStudio = () => studios().find((w) => w.id === activeStudioId()) || null;
+const studioName = (id) => studios().find((w) => w.id === id)?.name || '';
+const agentOf = (id) => (state?.agents || []).find((a) => a.id === id) || null;
+
+/** The studio a task works in: its own, or the one its agent is staffed into. */
+function taskStudioId(task) {
+  if (!task) return '';
+  if (task.workspaceId) return task.workspaceId;
+  return agentOf(task.agentId)?.workspaceId || '';
+}
+
+// Records with no studio — machine-scope agents and tasks from before studios —
+// stay visible in every studio under the `machine-wide` mark. Hiding they would
+// make work look lost.
+function visibleTasks() {
+  const id = activeStudioId();
+  const rows = [];
+  for (const task of state?.tasks || []) {
+    const studio = taskStudioId(task);
+    if (!id || studio === id) rows.push({ task, machine: false });
+    else if (!studio) rows.push({ task, machine: true });
+  }
+  return rows;
+}
+
+function visibleAgents() {
+  const id = activeStudioId();
+  const rows = [];
+  for (const agent of state?.agents || []) {
+    if (!id || agent.workspaceId === id) rows.push({ agent, machine: false });
+    else if (!agent.workspaceId) rows.push({ agent, machine: true });
+  }
+  return rows;
+}
+
+function visibleRuns() {
+  const id = activeStudioId();
+  if (!id) return state?.runs || [];
+  return (state?.runs || []).filter((run) => run.workspaceId === id || !run.workspaceId);
+}
+
+/** `studio: Nightly · 3 of 12 tasks · show all` — click it to drop the filter. */
+function scopeLine(el, shown, total, label, extra = '') {
+  if (!el) return;
+  const studio = activeStudio();
+  if (!studio) { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  el.innerHTML = `studio: <b>${esc(studio.name)}</b> · ${shown} of ${total} ${esc(label)}`
+    + ` · <button class="ghost tiny" data-studio-all>show all</button>${extra}`;
+}
+
+/** The agents on the bench, with the reason the server gave for each. */
+function unemployedAgents() {
+  const agents = state?.agents || [];
+  const rows = [];
+  for (const row of state?.unemployed || []) {
+    const id = row.id || row.agentId || '';
+    const agent = agents.find((a) => a.id === id) || (row.name ? row : null);
+    if (agent) rows.push({ agent, reason: row.reason || 'no tasks' });
+  }
+  return rows;
+}
+
+function renderStudioSwitcher() {
+  const sel = $('studio-switch');
+  if (!sel) return;
+  const list = studios();
+  const active = activeStudioId();
+  const key = list.map((w) => w.id + ':' + w.name).join('|') + '|' + active;
+  if (sel.dataset.key !== key) {
+    sel.innerHTML = '<option value="">All studios</option>'
+      + list.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
+    sel.dataset.key = key;
+  }
+  sel.value = list.some((w) => w.id === active) ? active : '';
+  const dot = $('studio-dot');
+  if (dot) dot.className = 'dot ' + (active ? 'on' : 'off');
+}
+
+async function activateStudio(id) {
+  try {
+    const res = await api(`/api/workspaces/${id || 'all'}/activate`, { method: 'POST' });
+    if (state) state.settings = { ...(state.settings || {}), activeWorkspaceId: res.activeWorkspaceId || '' };
+    await refreshState();
+    toast(res.activeWorkspaceId ? `${studioName(res.activeWorkspaceId) || 'Studio'} is open.` : 'Showing every studio.');
+  } catch (error) { toast(error.message); }
+}
+
 function renderWorkspaces() {
-  const list = state?.workspaces || [];
-  if (!list.length) { $('workspaces').innerHTML = '<div class="empty">no workspaces yet</div>'; return; }
-  $('workspaces').innerHTML = list.map((w) => `
-    <div class="ws-card" data-id="${esc(w.id)}">
+  const list = studios();
+  const box = $('workspaces');
+  renderStudioSwitcher();
+  if (!list.length) { box.innerHTML = '<div class="empty">no studios yet — press + new studio to make one</div>'; return; }
+  box.innerHTML = list.map((w) => {
+    const staff = (state?.agents || []).filter((a) => a.workspaceId === w.id);
+    const tasks = (state?.tasks || []).filter((t) => taskStudioId(t) === w.id);
+    const active = w.id === activeStudioId();
+    const auto = Boolean(w.staffing?.auto);
+    return `
+    <div class="ws-card${active ? ' on' : ''}" data-id="${esc(w.id)}">
       <div class="top">
         <span class="name" title="${esc(w.name)}">${esc(w.name)}</span>
+        ${active ? '<span class="badge workspace">open</span>' : ''}
         <span class="spacer" style="flex:1"></span>
-        <span class="badge workspace">${(w.readOnlyDirs || []).length} read-only</span>
+        <span class="badge workspace">${staff.length} agent${staff.length === 1 ? '' : 's'} · ${tasks.length} task${tasks.length === 1 ? '' : 's'}</span>
       </div>
+      ${w.desc ? `<div class="meta">${esc(w.desc)}</div>` : ''}
       <div class="path" title="${esc(w.hostPath)}">${esc(w.hostPath)}</div>
       <div class="actions">
+        <button class="ghost tiny" data-ws-act="open">${active ? 'open' : 'open studio'}</button>
+        <button class="ghost tiny" data-ws-act="add-agent">add an agent</button>
+        <button class="ghost tiny" data-ws-act="edit">set up</button>
         <button class="ghost tiny" data-ws-act="chat">chat</button>
-        <button class="ghost tiny" data-ws-act="edit">edit</button>
+        <button class="ghost tiny" data-ws-act="logs">logs</button>
+        <button class="ghost tiny" data-ws-act="copy">copy</button>
         <button class="ghost tiny danger" data-ws-act="delete">delete</button>
       </div>
+      <div class="tiny muted">${auto ? 'auto-hire on — the hiring manager can staff a new task without asking' : 'auto-hire off'}</div>
+    </div>`;
+  }).join('');
+}
+
+/* ------------------------------- studio logs ----------------------------- */
+// Each studio keeps its own permanent log on disk. The dashboard shows 50 runs at
+// a time; the files keep every run, so nothing is lost when the live list rolls over.
+
+let studioLog = { wsId: '', offset: 0, limit: 50, q: '', file: '', total: 0, entries: [], files: [] };
+let studioLogSearchTimer = null;
+
+const logCleanup = () => state?.settings?.logCleanup || { enabled: false, everyDays: 30 };
+
+function syncLogCleanupControls() {
+  const c = logCleanup();
+  if (!$('sl-keep')) return;
+  $('sl-keep').value = Math.max(1, Number(c.everyDays) || 30);
+  $('sl-clean-toggle').checked = c.enabled === true;
+}
+
+async function openStudioLogs(workspaceId) {
+  if (!workspaceId) return;
+  studioLog = { wsId: workspaceId, offset: 0, limit: 50, q: '', file: '', total: 0, entries: [], files: [] };
+  $('sl-title').textContent = 'Studio log · ' + (studioName(workspaceId) || 'studio');
+  $('sl-search').value = '';
+  $('sl-file').innerHTML = '<option value="">newest file</option>';
+  $('sl-list').innerHTML = '<div class="empty">loading…</div>';
+  $('sl-count').textContent = 'no runs';
+  $('sl-note').textContent = '';
+  syncLogCleanupControls();
+  $('studio-logs-modal').hidden = false;
+  await loadStudioLogs();
+}
+
+function closeStudioLogs() { $('studio-logs-modal').hidden = true; }
+
+async function loadStudioLogs() {
+  if (!studioLog.wsId) return;
+  const params = new URLSearchParams({ offset: String(studioLog.offset), limit: String(studioLog.limit) });
+  if (studioLog.q) params.set('q', studioLog.q);
+  if (studioLog.file) params.set('file', studioLog.file);
+  try {
+    const res = await api(`/api/workspaces/${studioLog.wsId}/logs?${params.toString()}`);
+    studioLog.entries = res.entries || [];
+    studioLog.total = Number(res.total) || 0;
+    studioLog.files = Array.isArray(res.files) && res.files.length ? res.files : studioLog.files;
+    renderStudioLogFiles();
+    if (!studioLog.files.length) void loadStudioLogFiles();
+    renderStudioLogs();
+  } catch (error) {
+    $('sl-list').innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+  }
+}
+
+async function loadStudioLogFiles() {
+  if (!studioLog.wsId) return;
+  try {
+    const res = await api(`/api/workspaces/${studioLog.wsId}/logs/files`);
+    studioLog.files = res.files || [];
+    renderStudioLogFiles();
+  } catch { /* the picker keeps what it has */ }
+}
+
+function renderStudioLogFiles() {
+  const sel = $('sl-file');
+  if (!sel) return;
+  const files = studioLog.files || [];
+  const wanted = studioLog.file;
+  sel.innerHTML = '<option value="">newest file</option>'
+    + files.map((f) => `<option value="${esc(f.name)}"${f.name === wanted ? ' selected' : ''}>${esc(f.name)} · ${Math.max(1, Math.round((Number(f.bytes) || 0) / 1024))} kB · ${Number(f.runs) || 0} runs</option>`).join('');
+  sel.disabled = !files.length;
+  $('sl-note').textContent = files.length ? `${files.length} log file${files.length === 1 ? '' : 's'}` : '';
+}
+
+function renderStudioLogs() {
+  const list = $('sl-list');
+  if (!list) return;
+  const entries = studioLog.entries || [];
+  const from = studioLog.total ? studioLog.offset + 1 : 0;
+  const to = studioLog.offset + entries.length;
+  $('sl-count').textContent = studioLog.total ? `${from}–${to} of ${studioLog.total} runs` : (studioLog.q ? 'no run matches' : 'no run logged yet');
+  $('sl-newer').disabled = studioLog.offset <= 0;
+  $('sl-older').disabled = to >= studioLog.total;
+  list.innerHTML = entries.length ? entries.map((run) => `
+    <div class="run" style="border-top:1px solid var(--line)">
+      <span class="pill ${esc(run.status || 'cancelled')}">${esc(run.status || 'ended')}</span>
+      <div class="title">
+        <div>${esc(run.taskName || run.goal || 'run')}</div>
+        <div class="sub">${esc(run.agentName || 'machine-wide')}${run.steps ? ` · ${run.steps} step${run.steps === 1 ? '' : 's'}` : ''}${run.error ? ' · ' + esc(run.error) : ''}</div>
+      </div>
+      <span class="when">${esc(run.endedAt || run.startedAt ? lastRunLabel(run.endedAt || run.startedAt).replace(/^ran /, '') : '')}</span>
+    </div>`).join('')
+    : `<div class="empty">${esc(studioLog.q ? 'no run matches that search' : 'no run in this studio yet')}</div>`;
+}
+
+async function saveLogCleanup() {
+  const next = {
+    enabled: $('sl-clean-toggle').checked,
+    everyDays: Math.max(1, Math.min(365, Number($('sl-keep').value) || 30)),
+  };
+  try {
+    const res = await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ logCleanup: next }) });
+    if (state) state.settings = res.settings || { ...(state.settings || {}), logCleanup: next };
+    syncLogCleanupControls();
+    toast(next.enabled ? `Old log files are deleted after ${next.everyDays} days.` : 'Automatic log cleanup is off — every log file is kept.');
+  } catch (error) { toast(error.message); }
+}
+
+async function cleanLogsNow() {
+  if (!studioLog.wsId) return;
+  const days = Math.max(1, Math.min(365, Number($('sl-keep').value) || 30));
+  if (!confirm(`Delete this studio's log files older than ${days} days?\n\nThe newest file is always kept, and the runs in it are not touched.`)) return;
+  try {
+    const res = await api(`/api/workspaces/${studioLog.wsId}/logs/cleanup`, { method: 'POST', body: JSON.stringify({ days }) });
+    const removed = Array.isArray(res.removed) ? res.removed.length : Number(res.removed) || 0;
+    toast(removed ? `${removed} log file${removed === 1 ? '' : 's'} removed.` : 'No log file was old enough to remove.');
+    await loadStudioLogs();
+  } catch (error) { toast(error.message); }
+}
+
+/* ------------------------------- hiring ---------------------------------- */
+// Three ways to fill a seat, in the order that costs the least: repurpose someone
+// already on the bench, copy an agent that works elsewhere, or hire from scratch.
+
+let hireStudioId = '';
+
+function openHire(workspaceId) {
+  hireStudioId = workspaceId || '';
+  const studio = studios().find((w) => w.id === hireStudioId);
+  $('hire-title').textContent = 'Staff ' + (studio?.name || 'this studio');
+  const pool = unemployedAgents();
+  const others = (state?.agents || []).filter((a) => a.workspaceId && a.workspaceId !== hireStudioId);
+  const showMore = pool.slice(0, 8);
+  $('hire-body').innerHTML = `
+    <div class="hint">A studio works well with a small team. Choose how this one gets its next agent.</div>
+    <div class="item">
+      <div class="top"><span class="name">Repurpose an unemployed agent</span><span class="badge workspace">recommended</span></div>
+      <div class="meta">These agents are already set up — model, skillset and history come with them.</div>
+      <div class="actions">${showMore.length
+        ? showMore.map(({ agent, reason }) => `<button class="ghost tiny" data-hire="${esc(agent.id)}">${esc(agent.name)} · ${esc(reason)}</button>`).join('')
+        : '<span class="tiny muted">nobody is on the bench right now</span>'}</div>
+    </div>
+    <div class="item">
+      <div class="top"><span class="name">Copy an agent from another studio</span></div>
+      <div class="meta">The copy is new: same instructions and model, no history and no keys.</div>
+      <div class="actions">${others.length
+        ? others.slice(0, 8).map((a) => `<button class="ghost tiny" data-hire-copy="${esc(a.id)}">${esc(a.name)} · ${esc(studioName(a.workspaceId))}</button>`).join('')
+        : '<span class="tiny muted">no other studio has an agent yet</span>'}</div>
+    </div>
+    <div class="item">
+      <div class="top"><span class="name">Hire a new agent</span></div>
+      <div class="meta">Opens the normal form with this studio already filled in.</div>
+      <div class="actions"><button class="primary tiny" data-hire-new>open the form</button></div>
+    </div>`;
+  $('hire-modal').hidden = false;
+}
+
+function closeHire() { $('hire-modal').hidden = true; }
+
+async function hireAction(event) {
+  const reuse = event.target.closest('[data-hire]');
+  if (reuse) {
+    const id = reuse.dataset.hire;
+    reuse.disabled = true;
+    try {
+      await api(`/api/agents/${id}`, { method: 'PATCH', body: JSON.stringify({ workspaceId: hireStudioId, scope: 'workspace' }) });
+      toast(`${agentOf(id)?.name || 'That agent'} joined ${studioName(hireStudioId)}.`);
+      closeHire();
+      await refreshState();
+    } catch (error) { toast(error.message); reuse.disabled = false; }
+    return;
+  }
+  const copy = event.target.closest('[data-hire-copy]');
+  if (copy) {
+    const source = agentOf(copy.dataset.hireCopy);
+    if (!source) return;
+    copy.disabled = true;
+    try {
+      const body = {
+        name: `${source.name} (copy)`,
+        category: source.category || '',
+        instructions: source.instructions || '',
+        provider: source.provider,
+        model: source.model || '',
+        effort: source.effort || 'auto',
+        style: source.style || 'normal',
+        scope: 'workspace',
+        workspaceId: hireStudioId,
+        contextTokens: source.contextTokens || 32768,
+        maxSteps: source.maxSteps || 12,
+        memory: '',
+        dailyTokens: source.dailyTokens || 0,
+        skills: Array.isArray(source.skills) ? source.skills : undefined,
+      };
+      await api('/api/agents', { method: 'POST', body: JSON.stringify(body) });
+      toast(`${source.name} was copied into ${studioName(hireStudioId)}.`);
+      closeHire();
+      await refreshState();
+    } catch (error) { toast(error.message); copy.disabled = false; }
+    return;
+  }
+  if (event.target.closest('[data-hire-new]')) {
+    closeHire();
+    openModal('agent');
+    if ($('a-scope')) $('a-scope').value = 'workspace';
+    if ($('a-workspace')) $('a-workspace').value = hireStudioId;
+    return;
+  }
+}
+
+async function staffAgent(agentId, workspaceId) {
+  if (!workspaceId) { toast('Open a studio first — the switch in the header picks one.'); return; }
+  try {
+    await api(`/api/agents/${agentId}`, { method: 'PATCH', body: JSON.stringify({ workspaceId, scope: 'workspace' }) });
+    toast(`${agentOf(agentId)?.name || 'That agent'} joined ${studioName(workspaceId)}.`);
+    await refreshState();
+  } catch (error) { toast(error.message); }
+}
+
+function useAgentInTask(agentId) {
+  setView('tasks');
+  const sel = $('f-agent');
+  if (!sel) return;
+  sel.dataset.key = '';
+  populateAgents();
+  if ([...sel.options].some((o) => o.value === agentId)) sel.value = agentId;
+  syncTaskModelFields();
+  $('f-goal').focus();
+  toast('Write the goal, then press Create task.');
+}
+
+function renderUnemployed() {
+  const card = $('unemployed-card');
+  const box = $('unemployed');
+  if (!card || !box) return;
+  const rows = unemployedAgents();
+  card.hidden = !rows.length;
+  $('unemployed-note').textContent = rows.length ? `${rows.length} on the bench` : '';
+  if (!rows.length) { box.innerHTML = ''; return; }
+  const canStaff = Boolean(activeStudioId());
+  box.innerHTML = rows.map(({ agent, reason }) => `
+    <div class="item" data-pool="${esc(agent.id)}">
+      <div class="top">
+        <span class="name">${esc(agent.name)}</span>
+        <span class="badge machine">${esc(reason)}</span>
+        <span class="spacer" style="flex:1"></span>
+        <span class="tiny muted">${esc(agent.provider)}${agent.model ? ' · ' + esc(agent.model) : ''}</span>
+      </div>
+      <div class="actions">
+        <button class="primary tiny" data-pool-staff="${esc(agent.id)}"${canStaff ? '' : ' disabled title="Open a studio first — the switch in the header picks one."'}>give it a studio</button>
+        <button class="ghost tiny" data-pool-task="${esc(agent.id)}">use in a task</button>
+      </div>
     </div>`).join('');
+}
+
+async function poolAction(event) {
+  const staff = event.target.closest('[data-pool-staff]');
+  if (staff) { await staffAgent(staff.dataset.poolStaff, activeStudioId()); return; }
+  const task = event.target.closest('[data-pool-task]');
+  if (task) useAgentInTask(task.dataset.poolTask);
+}
+
+async function copyStudio(id) {
+  const source = studios().find((w) => w.id === id);
+  if (!source) return;
+  if (!confirm(`Copy “${source.name}”?\n\nIts agents and tasks are copied as fresh records, and the tasks arrive switched off. Keys, connectors and files are not copied.`)) return;
+  try {
+    const res = await api(`/api/workspaces/${id}/copy`, { method: 'POST', body: JSON.stringify({ name: `${source.name} (copy)` }) });
+    const counts = res.copied || {};
+    toast(`Studio copied: ${counts.agents || 0} agent(s), ${counts.tasks || 0} task(s).`);
+    await refreshState();
+  } catch (error) { toast(error.message); }
+}
+
+/* ---------------------------- per-studio skills -------------------------- */
+
+let studioSkillsId = '';
+
+function renderStudioSkills() {
+  const card = $('studio-skills-card');
+  if (!card) return;
+  const on = state?.settings?.studioSkills === true;
+  $('studio-skills-toggle').checked = on;
+  const list = studios();
+  if (!studioSkillsId || !list.some((w) => w.id === studioSkillsId)) studioSkillsId = activeStudioId() || list[0]?.id || '';
+  const sel = $('studio-skills-studio');
+  sel.innerHTML = list.length
+    ? list.map((w) => `<option value="${esc(w.id)}"${w.id === studioSkillsId ? ' selected' : ''}>${esc(w.name)}</option>`).join('')
+    : '<option value="">no studio yet</option>';
+  sel.disabled = !list.length || !on;
+  const box = $('studio-skills-list');
+  const studio = list.find((w) => w.id === studioSkillsId);
+  if (!on) {
+    $('studio-skills-note').textContent = 'off';
+    box.innerHTML = '<div class="empty">off — every studio inherits its environment list</div>';
+    return;
+  }
+  if (!studio) { $('studio-skills-note').textContent = ''; box.innerHTML = '<div class="empty">no studio yet</div>'; return; }
+  const catalog = skillCatalog().filter((skill) => !skill.locked);
+  const saved = Array.isArray(studio.skills) ? studio.skills : null;
+  const allowed = new Set(saved || catalog.map((skill) => skill.id));
+  $('studio-skills-note').textContent = saved
+    ? `${allowed.size} of ${catalog.length} stations allowed in ${studio.name}`
+    : `no restriction in ${studio.name}`;
+  box.innerHTML = catalog.map((skill) => `
+    <div class="item skill${allowed.has(skill.id) ? '' : ' off'}">
+      <div class="top">
+        <span class="name">${esc(skill.name)}</span>
+        <span class="spacer"></span>
+        <button class="ghost tiny" data-studio-skill="${esc(skill.id)}" aria-pressed="${allowed.has(skill.id)}">${allowed.has(skill.id) ? 'on' : 'off'}</button>
+      </div>
+      <div class="meta">${esc(skill.blurb)}</div>
+    </div>`).join('');
+}
+
+async function toggleStudioSkillsSetting(on) {
+  try {
+    const res = await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ studioSkills: on }) });
+    if (state) state.settings = res.settings || { ...(state.settings || {}), studioSkills: on };
+    renderStudioSkills();
+    toast(on ? 'A studio may now narrow its own stations.' : 'Per-studio skills off: a studio inherits its environment list.');
+  } catch (error) { toast(error.message); }
+}
+
+async function toggleStudioSkill(id) {
+  const studio = studios().find((w) => w.id === studioSkillsId);
+  if (!studio) return;
+  const catalog = skillCatalog().filter((skill) => !skill.locked).map((skill) => skill.id);
+  const on = new Set(Array.isArray(studio.skills) ? studio.skills : catalog);
+  const turningOff = on.has(id);
+  if (turningOff) on.delete(id);
+  else on.add(id);
+  try {
+    await api(`/api/workspaces/${studio.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ skills: catalog.filter((skill) => on.has(skill)) }),
+    });
+    await refreshState();
+    renderStudioSkills();
+    const name = (skillCatalog().find((skill) => skill.id === id) || {}).name || id;
+    toast(`${name} ${turningOff ? 'off' : 'on'} for every ${studio.name} agent.`);
+  } catch (error) { toast(error.message); }
 }
 
 function renderProfiles() {
@@ -1492,6 +2004,7 @@ function agentCard(a) {
       <div class="top">
         <span class="name">${esc(a.name)}</span>
         <span class="badge ${esc(a.scope)}">${esc(a.scope)}</span>
+        ${activeStudioId() && !a.workspaceId ? '<span class="tag" title="This agent works in every studio">machine-wide</span>' : ''}
         ${Number(a.learning?.xp) ? `<span class="tag" title="${Number(a.learning.xp)} experience points">lv ${1 + Math.floor(Number(a.learning.xp) / 100)} · ${Number(a.learning.xp)} xp</span>` : ''}
       </div>
       <div class="meta">${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''}${effortTag(a.effort)}${a.style && a.style !== 'normal' ? ' · ' + esc(a.style) + ' replies' : ''}${a.workspaceId ? ' · ' + esc(workspaceName(a.workspaceId)) : ''}</div>
@@ -1509,8 +2022,13 @@ function agentCard(a) {
 }
 
 function renderAgents() {
-  const list = state?.agents || [];
-  if (!list.length) { $('agents').innerHTML = '<div class="empty">no agents yet — create a workspace, then an agent</div>'; return; }
+  const all = state?.agents || [];
+  const rows = visibleAgents();
+  const list = rows.map((row) => row.agent);
+  renderUnemployed();
+  scopeLine($('agents-scope'), list.length, all.length, 'agents', list.length < all.length ? ' · <span class="tiny muted">the rest work in another studio</span>' : '');
+  if (!all.length) { $('agents').innerHTML = '<div class="empty">no agents yet — make a studio, then staff it</div>'; return; }
+  if (!list.length) { $('agents').innerHTML = '<div class="empty">no agent in this studio yet — press add an agent on its card</div>'; return; }
   $('agents').innerHTML = `<div class="agent-groups">${agentGroups(list).map(({ key, agents }) => `
     <section class="agent-group">
       <div class="group-head"><span>${key ? esc(key) : 'uncategorised'}</span><span class="rule"></span><span class="tiny muted">${agents.length} agent${agents.length === 1 ? '' : 's'}</span></div>
@@ -1521,11 +2039,22 @@ function renderAgents() {
 function populateAgents() {
   const sel = $('f-agent');
   const list = state?.agents || [];
-  const key = list.map((a) => `${a.id}:${a.name}:${a.provider}:${a.model}:${a.scope}:${a.workspaceId}`).join('|');
+  const bench = new Set(unemployedAgents().map(({ agent }) => agent.id));
+  const studio = activeStudio();
+  const key = list.map((a) => `${a.id}:${a.name}:${a.provider}:${a.model}:${a.scope}:${a.workspaceId}`).join('|')
+    + `#${activeStudioId()}#${[...bench].join(',')}`;
   if (sel.dataset.key === key) return;
   const previous = sel.value;
+  const option = (a) => `<option value="${esc(a.id)}">${esc(a.name)} · ${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''} · ${esc(a.scope)}</option>`;
+  const group = (label, agents) => (agents.length ? `<optgroup label="${esc(label)}">${agents.map(option).join('')}</optgroup>` : '');
+  // The bench first: an agent that is already set up should be the easy pick.
+  const benchAgents = list.filter((a) => bench.has(a.id));
+  const staffed = studio ? list.filter((a) => a.workspaceId === studio.id && !bench.has(a.id)) : [];
+  const rest = list.filter((a) => !bench.has(a.id) && !(studio && a.workspaceId === studio.id));
   sel.innerHTML = (list.length
-    ? list.map((a) => `<option value="${esc(a.id)}">${esc(a.name)} · ${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''} · ${esc(a.scope)}</option>`).join('')
+    ? group('Unemployed (recommended)', benchAgents)
+      + group(studio ? `${studio.name} agents` : 'Studio agents', staffed)
+      + group(studio ? 'Other studios and machine-wide' : 'All agents', rest)
     : '<option value="">No agents yet — custom model (VM)</option>')
     + (list.length ? '<option value="">Custom model (legacy, VM)</option>' : '');
   sel.dataset.key = key;
@@ -1596,9 +2125,12 @@ $('auto-stop').addEventListener('click', stopAutomation);
 $('auto-resume').addEventListener('click', resumeAutomation);
 
 function renderTasks() {
-  const tasks = state?.tasks || [];
+  const all = state?.tasks || [];
+  const rows = visibleTasks();
+  const tasks = rows.map((row) => row.task);
   const note = $('tasks-note');
   if (note) note.textContent = tasks.length === 1 ? 'one task' : `${tasks.length} tasks`;
+  scopeLine($('tasks-scope'), tasks.length, all.length, 'tasks', tasks.length < all.length ? ' · <span class="tiny muted">the rest belong to another studio</span>' : '');
   // The New task form's chain picker lists every task, never the one being made.
   const chain = $('f-next');
   if (chain) {
@@ -1607,8 +2139,13 @@ function renderTasks() {
       '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>').join('');
     chain.value = tasks.some((t) => t.id === picked) ? picked : '';
   }
-  if (!tasks.length) { $('tasks').innerHTML = '<div class="empty">no tasks yet</div>'; return; }
-  $('tasks').innerHTML = tasks.map((t) => {
+  if (!tasks.length) {
+    $('tasks').innerHTML = all.length
+      ? '<div class="empty">no task in this studio — press show all, or open another studio</div>'
+      : '<div class="empty">no tasks yet</div>';
+    return;
+  }
+  $('tasks').innerHTML = rows.map(({ task: t, machine }) => {
     const agent = t.agentId ? (state.agents || []).find((a) => a.id === t.agentId) : null;
     const effort = agent?.effort || t.effort;
     const modelLabel = (agent ? `${agent.name} · ${agent.provider}${agent.model ? ' · ' + agent.model : ''}` : `${t.provider}${t.model ? ' · ' + t.model : ''} · legacy VM`) + effortTag(effort);
@@ -1625,8 +2162,12 @@ function renderTasks() {
         <span class="tag">${t.everyMinutes ? `every ${t.everyMinutes}m` : 'manual'}</span>
         ${t.nextTaskId ? `<span class="tag">then → ${esc((tasks.find((x) => x.id === t.nextTaskId) || {}).name || 'deleted task')}</span>` : ''}
         <span class="tag">${esc(lastRunLabel(t.lastRunAt))}</span>
+        ${machine ? '<span class="tag">machine-wide</span>' : ''}
+        ${!machine && taskStudioId(t) ? `<span class="tag">${esc(studioName(taskStudioId(t)))}</span>` : ''}
+        ${!agent && taskStudioId(t) ? '<span class="tag">unstaffed</span>' : ''}
       </div>
       <div class="actions">
+        ${!agent && taskStudioId(t) ? '<button class="primary" data-act="staff" title="Let the hiring manager fill this seat">Staff it</button>' : ''}
         <button class="primary" data-act="run">Run</button>
         <button class="ghost" data-act="edit">Edit</button>
         <button class="ghost danger" data-act="delete">Delete</button>
@@ -1680,10 +2221,14 @@ try {
 const RUN_LIVE = ['queued', 'running', 'waiting_approval', 'awaiting_input'];
 
 function renderRuns() {
-  const runs = state?.runs || [];
+  const all = state?.runs || [];
+  const runs = visibleRuns();
+  scopeLine($('runs-scope'), runs.length, all.length, 'runs', activeStudioId()
+    ? ` · <button class="ghost tiny" data-studio-log="${esc(activeStudioId())}">studio log</button>`
+    : '');
   // Skip the rewrite when the list did not move, so a hover or a scroll here
   // survives the poll.
-  const signature = JSON.stringify(runs) + '|' + (selected || '');
+  const signature = JSON.stringify(runs) + '|' + (selected || '') + '|' + activeStudioId();
   if (signature === runsSignature) return;
   runsSignature = signature;
   const live = runs.filter((r) => RUN_LIVE.includes(r.status));
@@ -2100,7 +2645,7 @@ async function refreshState() {
       tourWasShown = true;
       openTour(Number(state?.settings?.onboarding?.step) || 0);
     }
-    renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram(); renderSkills(); renderLibrary();
+    renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram(); renderSkills(); renderStudioSkills(); renderLibrary();
     renderAutomation(state?.automation);
     if (tourOpen()) placeTour();
   } catch (e) {
@@ -2557,6 +3102,15 @@ async function taskAction(event) {
       // The run view has its own tab, so a Run press takes the owner there.
       setView('runs');
       await refreshDetail();
+    } else if (btn.dataset.act === 'staff') {
+      // The hiring manager's one job: put an agent in an empty seat, from the
+      // bench first, then from the studio's profile when it is allowed to.
+      const task = (state?.tasks || []).find((t) => t.id === id);
+      const workspaceId = taskStudioId(task);
+      if (!workspaceId) { toast('This task has no studio to hire into.'); return; }
+      const res = await api(`/api/workspaces/${workspaceId}/staff`, { method: 'POST', body: JSON.stringify({ taskId: id }) });
+      toast(res.agent?.name ? `${res.agent.name} took the task.` : 'The task is staffed.');
+      await refreshState();
     } else if (btn.dataset.act === 'edit') {
       const task = (state?.tasks || []).find((t) => t.id === id);
       if (task) startTaskEdit(task);
@@ -4056,7 +4610,7 @@ function setView(view) {
   if (view === 'runs') { renderRuns(); if (selected) void refreshDetail(); }
   if (view === 'workspaces') renderWorkspaces();
   if (view === 'agents') renderAgents();
-  if (view === 'skills') { renderSkills(); renderSkillScopes(); void loadDatabase(); }
+  if (view === 'skills') { renderSkills(); renderSkillScopes(); renderStudioSkills(); void loadDatabase(); }
   if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
   if (view === 'connectors') refreshConnectors();
 }
@@ -4225,7 +4779,7 @@ function openModal(kind, id = null, profileId = null) {
   modalId = id;
   modalProfile = id ? null : profileId;
   const isAgent = kind === 'agent';
-  $('modal-title').textContent = `${id ? 'Edit' : 'New'} ${isAgent ? 'agent' : 'workspace'}`;
+  $('modal-title').textContent = `${id ? 'Edit' : 'New'} ${isAgent ? 'agent' : 'studio'}`;
   $('modal').hidden = false;
   if (isAgent) renderAgentForm(id); else renderWorkspaceForm(id);
 }
@@ -4251,7 +4805,7 @@ const TOUR_STEPS = [
     title: '1 · One tab per job',
     view: 'dashboard',
     target: '#runtime-card',
-    body: 'The header is the map: <b>Dashboard</b> for setup, then <b>Tasks</b>, <b>Runs</b>, <b>Machine</b>, <b>Workspaces</b>, <b>Agents</b>, <b>Profiles</b>, <b>Skills</b>, <b>Models</b>, <b>Options</b> and <b>Connectors</b>. The Dashboard keeps only two cards, <b>Automation</b> and <b>Runtime</b>. Everything else lives where you use it, so no tab grows into a long scroll.',
+    body: 'The header is the map: <b>Dashboard</b> for setup, then <b>Tasks</b>, <b>Runs</b>, <b>Machine</b>, <b>Studios</b>, <b>Agents</b>, <b>Profiles</b>, <b>Skills</b>, <b>Models</b>, <b>Options</b> and <b>Connectors</b>. The Dashboard keeps only two cards, <b>Automation</b> and <b>Runtime</b>. Everything else lives where you use it, so no tab grows into a long scroll.',
   },
   {
     title: '2 · One switch and one brake',
@@ -4272,10 +4826,10 @@ const TOUR_STEPS = [
     body: 'The <b>Machine</b> tab is the live Linux desktop the agents work in. A GUI step saves its own screenshot into the run, so you can always see what the agent saw. <b>open full screen</b> gives the desktop its own window, where you can use it yourself.',
   },
   {
-    title: '5 · Workspaces',
+    title: '5 · Studios',
     view: 'workspaces',
     target: '#workspaces',
-    body: 'A workspace is a folder agents may write to, and every one is a card here. <b>chat</b> opens the room for the agents assigned to it: they answer in turn, and the <b>coordinator</b> can turn the talk into task cards. <b>edit</b> changes the folder and its read-only folders, and <b>delete</b> never touches the files on disk.',
+    body: 'A studio is a folder agents may write to, plus the agents, tasks and skillsets that belong to it, and every one is a card here. <b>open studio</b> makes it the active studio: the switch in the header then filters Tasks, Agents and Runs to its work. <b>add an agent</b> fills a seat, <b>logs</b> opens its permanent run log, and <b>set up</b> changes the folder, the read-only folders and the hiring manager.',
   },
   {
     title: '6 · Runs',
@@ -4686,7 +5240,17 @@ function renderWorkspaceForm(id) {
   workspaceDirs = (w.readOnlyDirs || []).map((d) => ({ name: d.name || '', hostPath: d.hostPath || '' }));
   $('modal-body').innerHTML = `
     <div class="field"><label for="w-name">Name</label><input id="w-name" value="${esc(w.name)}" placeholder="e.g. My project" /></div>
-    <div class="field"><label for="w-path">Workspace folder (absolute host path)</label><input id="w-path" value="${esc(w.hostPath)}" placeholder="Leave blank for autohydra-vm/workspaces/&lt;name&gt;" /></div>
+    <div class="field"><label for="w-path">Studio folder (absolute host path)</label><input id="w-path" value="${esc(w.hostPath)}" placeholder="Leave blank for autohydra-vm/workspaces/&lt;name&gt;" /></div>
+    <div class="field"><label for="w-desc">What this studio does</label><input id="w-desc" value="${esc(w.desc || '')}" maxlength="200" placeholder="e.g. Nightly security audits and their reports" /></div>
+    <div class="row">
+      <div class="field"><label for="w-auto">Hiring manager</label>
+        <select id="w-auto"><option value="0">ask me first</option><option value="1"${w.staffing?.auto ? ' selected' : ''}>hire without asking</option></select>
+      </div>
+      <div class="field"><label for="w-profile">Hire from profile</label>
+        <select id="w-profile"><option value="">— none —</option>${(state?.profiles || []).map((p) => `<option value="${esc(p.id)}"${p.id === w.staffing?.profile ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      </div>
+    </div>
+    <div class="hint">When the hiring manager may hire without asking, a new task in this studio that has no agent is staffed for you: first with an unemployed agent, then with one hired from the profile above.</div>
     <div class="field">
       <label>Read-only context directories</label>
       <div class="ro-list" id="w-ro-list"></div>
@@ -4754,10 +5318,16 @@ async function saveModal() {
       const readOnlyDirs = workspaceDirs
         .map((d) => ({ name: d.name || '', hostPath: String(d.hostPath || '').trim() }))
         .filter((d) => d.hostPath);
-      const body = { name: $('w-name').value.trim(), hostPath: $('w-path').value.trim(), readOnlyDirs };
+      const body = {
+        name: $('w-name').value.trim(),
+        hostPath: $('w-path').value.trim(),
+        readOnlyDirs,
+        desc: $('w-desc') ? $('w-desc').value.trim() : '',
+        staffing: { auto: $('w-auto') ? $('w-auto').value === '1' : false, profile: $('w-profile') ? $('w-profile').value : '' },
+      };
       if (modalId) await api(`/api/workspaces/${modalId}`, { method: 'PATCH', body: JSON.stringify(body) });
       else await api('/api/workspaces', { method: 'POST', body: JSON.stringify(body) });
-      toast(modalId ? 'Workspace saved.' : 'Workspace created.');
+      toast(modalId ? 'Studio saved.' : 'Studio created.');
     }
     closeModal();
     await refreshState();
@@ -4897,11 +5467,55 @@ document.addEventListener('click', (event) => {
     const act = wsBtn.dataset.wsAct;
     if (act === 'chat') openWorkspaceChat(id);
     else if (act === 'edit') openModal('workspace', id);
+    else if (act === 'open') void activateStudio(id);
+    else if (act === 'copy') void copyStudio(id);
+    else if (act === 'logs') void openStudioLogs(id);
+    else if (act === 'add-agent') openHire(id);
     else if (act === 'delete') {
-      if (!confirm('Delete this workspace? Files on disk are not touched.')) return;
+      if (!confirm('Delete this studio? Files on disk are not touched.')) return;
       api(`/api/workspaces/${id}`, { method: 'DELETE' }).then(refreshState).catch((e) => toast(e.message));
     }
   }
+});
+
+// The studio switch in the header, the show-all links and the log button in the
+// Runs tab all move the same filter, so they share one place to land.
+$('studio-switch').addEventListener('change', () => { void activateStudio($('studio-switch').value); });
+$('unemployed').addEventListener('click', (event) => { void poolAction(event); });
+document.addEventListener('click', (event) => {
+  if (event.target.closest('[data-studio-all]')) { void activateStudio(''); return; }
+  const log = event.target.closest('[data-studio-log]');
+  if (log) void openStudioLogs(log.dataset.studioLog);
+});
+
+$('hire-body').addEventListener('click', (event) => { void hireAction(event); });
+$('hire-close').addEventListener('click', closeHire);
+$('hire-cancel').addEventListener('click', closeHire);
+closeOnBackdrop($('hire-modal'), closeHire);
+
+$('sl-close').addEventListener('click', closeStudioLogs);
+$('sl-done').addEventListener('click', closeStudioLogs);
+closeOnBackdrop($('studio-logs-modal'), closeStudioLogs);
+$('sl-newer').addEventListener('click', () => { studioLog.offset = Math.max(0, studioLog.offset - studioLog.limit); void loadStudioLogs(); });
+$('sl-older').addEventListener('click', () => { studioLog.offset += studioLog.limit; void loadStudioLogs(); });
+$('sl-file').addEventListener('change', () => { studioLog.file = $('sl-file').value; studioLog.offset = 0; void loadStudioLogs(); });
+$('sl-search').addEventListener('input', () => {
+  clearTimeout(studioLogSearchTimer);
+  studioLogSearchTimer = setTimeout(() => {
+    studioLog.q = $('sl-search').value.trim();
+    studioLog.offset = 0;
+    void loadStudioLogs();
+  }, 250);
+});
+$('sl-keep').addEventListener('change', () => { void saveLogCleanup(); });
+$('sl-clean-toggle').addEventListener('change', () => { void saveLogCleanup(); });
+$('sl-clean-now').addEventListener('click', () => { void cleanLogsNow(); });
+
+$('studio-skills-toggle').addEventListener('change', () => { void toggleStudioSkillsSetting($('studio-skills-toggle').checked); });
+$('studio-skills-studio').addEventListener('change', () => { studioSkillsId = $('studio-skills-studio').value; renderStudioSkills(); });
+$('studio-skills-list').addEventListener('click', (event) => {
+  const toggle = event.target.closest('[data-studio-skill]');
+  if (toggle) void toggleStudioSkill(toggle.dataset.studioSkill);
 });
 
 $('tasks').addEventListener('click', taskAction);
@@ -5014,6 +5628,8 @@ document.addEventListener('keydown', (e) => {
   if (!$('dir-modal').hidden) { closeDirPicker(''); return; }
   if (!$('hub-modal').hidden) { closeHubModel(); return; }
   if (!$('profile-modal').hidden) { closeProfileModal(); return; }
+  if (!$('studio-logs-modal').hidden) { closeStudioLogs(); return; }
+  if (!$('hire-modal').hidden) { closeHire(); return; }
   if (!$('modal').hidden) closeModal();
 });
 document.addEventListener('change', (e) => {

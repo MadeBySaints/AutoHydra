@@ -9,3 +9,17 @@
  */
 export const MIN_STEPS = 1;
 export const MAX_STEPS = 1000;
+
+/*
+ * Studio run logs.
+ *
+ * The dashboard keeps 50 runs in memory, so a studio writes every finished run
+ * to its own JSONL file instead: history is never lost, and an agent can read
+ * it back. A file is closed at 5 MB or 500 runs, whichever comes first, so one
+ * page of the log stays quick to read. Cleanup is opt-in and never removes the
+ * file a run is still writing to.
+ */
+export const STUDIO_LOG_MAX_BYTES = 5 * 1024 * 1024;
+export const STUDIO_LOG_MAX_RUNS = 500;
+export const STUDIO_LOG_OUTPUT_CHARS = 8000;
+export const STUDIO_LOG_KEEP_DAYS = 30;
