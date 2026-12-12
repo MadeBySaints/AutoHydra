@@ -117,6 +117,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (n, min, max) => Math.max(min, Math.min(max, Number(n) || min));
 // Codex and OpenCode are agent CLIs of their own: the model comes from their config.
 const modelOptional = (provider) => provider === 'codex' || provider === 'opencode';
+// An office's accent is a look preset, never a permission.
+const OFFICE_ACCENTS = ['cyan', 'violet', 'ember', 'moss', 'slate'];
 
 /** The machine facts a fit badge is measured against, for the dashboard. */
 function machineFit(hardware, contextLength) {
@@ -216,11 +218,106 @@ store.data.departments = (Array.isArray(store.data.departments) ? store.data.dep
     agentIds: Array.isArray(dept.agentIds) ? [...new Set(dept.agentIds.map(String))] : [],
     createdAt: String(dept.createdAt || ''),
   }));
+// An office is the top of the tree. A studio belongs to exactly one office, and
+// the office switch is a view filter: it never moves an agent, task or run.
+store.data.offices = (Array.isArray(store.data.offices) ? store.data.offices : [])
+  .filter((office) => office && typeof office === 'object' && office.id)
+  .map((office) => ({
+    id: String(office.id),
+    name: String(office.name || '').trim().slice(0, 80) || 'Office',
+    desc: String(office.desc || '').slice(0, 200),
+    accent: OFFICE_ACCENTS.includes(String(office.accent || '').toLowerCase())
+      ? String(office.accent).toLowerCase()
+      : 'cyan',
+    createdAt: String(office.createdAt || now()),
+    updatedAt: String(office.updatedAt || ''),
+  }));
+if (!store.data.offices.length) {
+  store.data.offices.push({
+    id: 'office_default',
+    name: 'Office',
+    desc: '',
+    accent: 'cyan',
+    createdAt: now(),
+    updatedAt: '',
+  });
+}
+const officeIds = new Set(store.data.offices.map((office) => office.id));
+store.data.workspaces.forEach((workspace, index) => {
+  const officeId = String(workspace.officeId || '');
+  workspace.officeId = officeIds.has(officeId) ? officeId : store.data.offices[0].id;
+  const order = Number(workspace.order);
+  workspace.order = Number.isFinite(order) && order >= 0 ? order : index;
+});
+// A crew is a small group inside one department. One agent belongs to one crew.
+store.data.crews = (Array.isArray(store.data.crews) ? store.data.crews : [])
+  .filter((crew) => crew && typeof crew === 'object' && crew.id
+    && store.data.departments.some((dept) => dept.id === crew.departmentId))
+  .map((crew) => ({
+    id: String(crew.id),
+    name: String(crew.name || '').trim().slice(0, 80) || 'Crew',
+    desc: String(crew.desc || '').slice(0, 200),
+    departmentId: String(crew.departmentId),
+    agentIds: Array.isArray(crew.agentIds) ? [...new Set(crew.agentIds.map(String))] : [],
+    leadAgentId: String(crew.leadAgentId || ''),
+    order: Math.max(0, Number(crew.order) || 0),
+    createdAt: String(crew.createdAt || ''),
+  }));
+// A department from before crews keeps its roster as one default crew. The
+// legacy `agentIds` field is then cleared: crews are the one roster now.
+for (const department of store.data.departments) {
+  const roster = Array.isArray(department.agentIds) ? department.agentIds : [];
+  if (roster.length && !store.data.crews.some((crew) => crew.departmentId === department.id)) {
+    const valid = roster.filter((id) => {
+      const agent = store.data.agents.find((row) => row.id === id);
+      return agent && (!agent.workspaceId || agent.workspaceId === department.workspaceId);
+    });
+    if (valid.length) {
+      store.data.crews.push({
+        id: newId('crew'),
+        name: `${department.name} crew`.slice(0, 80),
+        desc: '',
+        departmentId: department.id,
+        agentIds: [...new Set(valid)],
+        leadAgentId: '',
+        order: 0,
+        createdAt: now(),
+      });
+    }
+  }
+  delete department.agentIds;
+}
+// One crew per agent, and a lead must be a member. A crew's members must work in
+// its department's studio, or be machine-wide.
+const crewOfAgent = new Set();
+for (const crew of store.data.crews) {
+  const department = store.data.departments.find((dept) => dept.id === crew.departmentId);
+  crew.agentIds = crew.agentIds.filter((id) => {
+    const agent = store.data.agents.find((row) => row.id === id);
+    if (!agent || !department) return false;
+    if (agent.workspaceId && agent.workspaceId !== department.workspaceId) return false;
+    if (crewOfAgent.has(id)) return false;
+    crewOfAgent.add(id);
+    return true;
+  });
+  if (crew.leadAgentId && !crew.agentIds.includes(crew.leadAgentId)) crew.leadAgentId = '';
+}
+store.data.settings.activeOfficeId = store.data.offices.some((office) => office.id === store.data.settings.activeOfficeId)
+  ? String(store.data.settings.activeOfficeId)
+  : '';
 // The switcher is a view filter. No record changes owner, so a studio that is
 // not on screen still schedules and still keeps its history.
 store.data.settings.activeWorkspaceId = store.data.workspaces.some((w) => w.id === store.data.settings.activeWorkspaceId)
   ? String(store.data.settings.activeWorkspaceId)
   : '';
+// The two view filters must agree. A studio outside the open office would hide
+// every task in the open office, so the narrower filter is dropped at boot.
+if (store.data.settings.activeOfficeId) {
+  const activeStudio = store.data.workspaces.find((w) => w.id === store.data.settings.activeWorkspaceId);
+  if (activeStudio && activeStudio.officeId !== store.data.settings.activeOfficeId) {
+    store.data.settings.activeWorkspaceId = '';
+  }
+}
 // A studio's own skill list is opt-in: an old store keeps every agent as it was.
 store.data.settings.studioSkills = Boolean(store.data.settings.studioSkills);
 // Rotated studio logs are deleted only when the owner turns this on. Keeping
@@ -288,6 +385,13 @@ const departmentIdSet = new Set(store.data.departments.map((dept) => dept.id));
 for (const task of store.data.tasks || []) {
   task.agentId = task.agentId || '';
   task.departmentId = departmentIdSet.has(String(task.departmentId || '')) ? String(task.departmentId) : '';
+  // A task's group must be in the same studio as its agent. An old task whose
+  // agent moved studio loses only its group; it never loses the agent or a run.
+  const taskAgent = task.agentId ? store.data.agents.find((agent) => agent.id === task.agentId) : null;
+  const taskDepartment = task.departmentId ? store.data.departments.find((dept) => dept.id === task.departmentId) : null;
+  if (taskAgent?.workspaceId && taskDepartment && taskAgent.workspaceId !== taskDepartment.workspaceId) {
+    task.departmentId = '';
+  }
 }
 
 // A restarted process cannot resume an in-flight tool loop, approval wait or question.
@@ -872,6 +976,12 @@ function assertNotSecrets(hostPath) {
 const agentById = (id) => store.data.agents.find((a) => a.id === id);
 const departmentById = (id) => store.data.departments.find((d) => d.id === id);
 const workspaceById = (id) => store.data.workspaces.find((w) => w.id === id);
+const officeById = (id) => store.data.offices.find((o) => o.id === id);
+const crewById = (id) => store.data.crews.find((c) => c.id === id);
+const crewsOfDepartment = (departmentId) => store.data.crews
+  .filter((crew) => crew.departmentId === departmentId)
+  .sort((a, b) => (a.order || 0) - (b.order || 0));
+const departmentAgentIds = (departmentId) => [...new Set(crewsOfDepartment(departmentId).flatMap((crew) => crew.agentIds))];
 const taskById = (id) => store.data.tasks.find((t) => t.id === id);
 const runById = (id) => store.data.runs.find((r) => r.id === id);
 
@@ -891,11 +1001,17 @@ function validWorkspace(body, existing = null) {
   const skills = rawSkills === null || rawSkills === undefined ? null : normalizeSkills(rawSkills);
   const rawStaffing = body.staffing !== undefined ? body.staffing : existing?.staffing;
   const staffing = rawStaffing && typeof rawStaffing === 'object' ? rawStaffing : {};
+  // Every studio belongs to one office. The office is a view filter, not an owner.
+  const officeId = String(body.officeId || existing?.officeId || store.data.settings.activeOfficeId || store.data.offices[0]?.id || '');
+  if (!officeById(officeId)) throw Object.assign(new Error('That office does not exist.'), { status: 400 });
+  const rawOrder = Number(body.order ?? existing?.order ?? 0);
   return {
     ...fields,
     desc,
     skills,
     staffing: { auto: Boolean(staffing.auto), profile: String(staffing.profile || '').trim().slice(0, 80) },
+    officeId,
+    order: Number.isFinite(rawOrder) && rawOrder >= 0 ? rawOrder : 0,
   };
 }
 
@@ -912,16 +1028,107 @@ function validDepartment(body, existing = null) {
   if (!workspaceId) throw Object.assign(new Error('A department belongs to one studio.'), { status: 400 });
   if (!workspaceById(workspaceId)) throw Object.assign(new Error('That studio does not exist.'), { status: 400 });
   const desc = String(body.desc ?? existing?.desc ?? '').trim().slice(0, 200);
+  // Members live on crews now. A department owns no roster of its own.
+  return { name, workspaceId, desc };
+}
+
+/** An office is a name, a short description and a look preset. */
+function validOffice(body, existing = null) {
+  const name = String(body.name ?? existing?.name ?? '').trim();
+  if (!name) throw Object.assign(new Error('`name` is required.'), { status: 400 });
+  if (name.length > 80) throw Object.assign(new Error('`name` is limited to 80 characters.'), { status: 400 });
+  const desc = String(body.desc ?? existing?.desc ?? '').trim().slice(0, 200);
+  const accent = String(body.accent ?? existing?.accent ?? 'cyan').trim().toLowerCase();
+  if (!OFFICE_ACCENTS.includes(accent)) {
+    throw Object.assign(new Error(`\`accent\` must be one of ${OFFICE_ACCENTS.join(', ')}.`), { status: 400 });
+  }
+  return { name, desc, accent };
+}
+
+/** A crew is a small group inside one department. Its lead must be a member. */
+function validCrew(body, existing = null) {
+  const name = String(body.name ?? existing?.name ?? '').trim();
+  if (!name) throw Object.assign(new Error('`name` is required.'), { status: 400 });
+  if (name.length > 80) throw Object.assign(new Error('`name` is limited to 80 characters.'), { status: 400 });
+  const departmentId = String(body.departmentId ?? existing?.departmentId ?? '').trim();
+  if (!departmentId) throw Object.assign(new Error('A crew belongs to one department.'), { status: 400 });
+  const department = departmentById(departmentId);
+  if (!department) throw Object.assign(new Error('That department does not exist.'), { status: 400 });
+  const desc = String(body.desc ?? existing?.desc ?? '').trim().slice(0, 200);
   const raw = body.agentIds !== undefined ? body.agentIds : existing?.agentIds;
   const agentIds = [...new Set((Array.isArray(raw) ? raw : []).map((id) => String(id || '').trim()).filter(Boolean))];
   for (const id of agentIds) {
     const agent = agentById(id);
     if (!agent) throw Object.assign(new Error('That member does not exist.'), { status: 400 });
-    if (agent.workspaceId && agent.workspaceId !== workspaceId) {
-      throw Object.assign(new Error('A member must work in this studio, or machine-wide.'), { status: 400 });
+    if (agent.workspaceId && agent.workspaceId !== department.workspaceId) {
+      throw Object.assign(new Error(`${agent.name} works in another studio.`), { status: 400 });
     }
   }
-  return { name, workspaceId, desc, agentIds };
+  const leadAgentId = String(body.leadAgentId ?? existing?.leadAgentId ?? '').trim();
+  if (leadAgentId && !agentIds.includes(leadAgentId)) {
+    throw Object.assign(new Error('The lead must be a member of this crew.'), { status: 400 });
+  }
+  const rawOrder = Number(body.order ?? existing?.order ?? 0);
+  return {
+    name,
+    desc,
+    departmentId,
+    agentIds,
+    leadAgentId,
+    order: Number.isFinite(rawOrder) && rawOrder >= 0 ? rawOrder : 0,
+  };
+}
+
+/** Remove an agent from every other crew, then seat it in this department. */
+function seatInDepartment(agent, department) {
+  if (!agent || !department) return;
+  // A machine-wide agent may join any studio; a workspace agent may not cross.
+  if (agent.workspaceId && agent.workspaceId !== department.workspaceId) return;
+  let crew = crewsOfDepartment(department.id)[0];
+  if (!crew) {
+    crew = {
+      id: newId('crew'),
+      name: `${department.name} crew`.slice(0, 80),
+      desc: '',
+      departmentId: department.id,
+      agentIds: [],
+      leadAgentId: '',
+      order: 0,
+      createdAt: now(),
+    };
+    store.data.crews.push(crew);
+  }
+  for (const row of store.data.crews) {
+    row.agentIds = row.agentIds.filter((id) => id !== agent.id);
+    if (row.leadAgentId === agent.id) row.leadAgentId = '';
+  }
+  crew.agentIds.push(agent.id);
+}
+
+/** One crew per agent: take a member out of every crew except this one. */
+function removeAgentFromCrews(agentId) {
+  for (const crew of store.data.crews) {
+    crew.agentIds = crew.agentIds.filter((id) => id !== agentId);
+    if (crew.leadAgentId === agentId) crew.leadAgentId = '';
+  }
+}
+
+/** A moved agent keeps a task group only when that group is in its new studio. */
+function clearTaskGroupsOutsideStudio(agentId, workspaceId) {
+  if (!workspaceId) return;
+  for (const task of store.data.tasks) {
+    if (task.agentId !== agentId || !task.departmentId) continue;
+    if (departmentById(task.departmentId)?.workspaceId !== workspaceId) task.departmentId = '';
+  }
+}
+
+function unseatFromOtherCrews(crewId, agentIds) {
+  const members = new Set(agentIds);
+  for (const crew of store.data.crews) {
+    if (crew.id === crewId) continue;
+    crew.agentIds = crew.agentIds.filter((id) => !members.has(id));
+    if (!crew.agentIds.includes(crew.leadAgentId)) crew.leadAgentId = '';
+  }
 }
 
 function validEffort(value, fallback = 'auto') {
@@ -1330,7 +1537,7 @@ function unemployedAgents() {
     .map((agent) => ({
       id: agent.id,
       name: agent.name,
-      reason: !agent.workspaceId || !workspaceById(agent.workspaceId) ? 'no studio' : 'no tasks',
+      reason: !agent.workspaceId || !workspaceById(agent.workspaceId) ? 'no studio' : 'no enabled task',
     }));
 }
 
@@ -1384,6 +1591,10 @@ function freeForTask(agent, task, workspace) {
 function staffTask(workspace, task, agentId = '', preferred = []) {
   if (!workspace) throw Object.assign(new Error('Choose a studio first.'), { status: 400 });
   if (!task) throw Object.assign(new Error('That task does not exist.'), { status: 400 });
+  const taskStudio = taskStudioId(task);
+  if (taskStudio && taskStudio !== workspace.id) {
+    throw Object.assign(new Error('This task belongs to another studio.'), { status: 400 });
+  }
   const wanted = String(agentId || '').trim();
   let agent = wanted ? agentById(wanted) : null;
   if (wanted && !agent) throw Object.assign(new Error('That agent does not exist.'), { status: 400 });
@@ -1411,16 +1622,18 @@ function staffTask(workspace, task, agentId = '', preferred = []) {
       { status: 409 },
     );
   }
+  const movedStudio = (agent.workspaceId || '') !== workspace.id;
   agent.workspaceId = workspace.id;
   agent.scope = 'workspace';
   agent.updatedAt = now();
+  if (movedStudio) {
+    removeAgentFromCrews(agent.id);
+    clearTaskGroupsOutsideStudio(agent.id, workspace.id);
+  }
   task.agentId = agent.id;
   task.staffedBy = 'hiring-manager';
   // A task that belongs to a department brings its agent onto that roster.
-  if (task.departmentId) {
-    const department = departmentById(task.departmentId);
-    if (department && !department.agentIds.includes(agent.id)) department.agentIds.push(agent.id);
-  }
+  if (task.departmentId) seatInDepartment(agent, departmentById(task.departmentId));
   store.save();
   return { agent, task, created };
 }
@@ -2835,6 +3048,14 @@ function readJson(req) {
   });
 }
 
+/** The studio a task belongs to: its agent's studio, or its department's studio. */
+function taskStudioId(task) {
+  if (!task) return '';
+  const agentWorkspace = task.agentId ? agentById(task.agentId)?.workspaceId || '' : '';
+  if (agentWorkspace) return agentWorkspace;
+  return task.departmentId ? departmentById(task.departmentId)?.workspaceId || '' : '';
+}
+
 function validTask(body, existing = {}) {
   const goal = String(body.goal ?? existing.goal ?? '').trim();
   if (!goal) throw Object.assign(new Error('`goal` is required.'), { status: 400 });
@@ -2864,8 +3085,14 @@ function validTask(body, existing = {}) {
   // `departmentId` groups the task on the Tasks tab. It is a label, never a
   // scope: a missing department simply leaves the task ungrouped.
   const departmentId = String(body.departmentId ?? existing.departmentId ?? '').trim();
-  if (departmentId && !departmentById(departmentId)) {
+  const department = departmentId ? departmentById(departmentId) : null;
+  if (departmentId && !department) {
     throw Object.assign(new Error('That department does not exist.'), { status: 400 });
+  }
+  // A task is one studio's work. A department from another studio would make
+  // the task appear under a studio filter that cannot show its runs.
+  if (agent?.workspaceId && department && agent.workspaceId !== department.workspaceId) {
+    throw Object.assign(new Error('The agent and the department belong to different studios.'), { status: 400 });
   }
   const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? (agent?.maxSteps || 12), MIN_STEPS, MAX_STEPS);
   const effort = validEffort(agent?.effort ?? body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
@@ -3026,6 +3253,8 @@ async function handle(req, res) {
         retrain: retrainSuggestion(agent.stats, agent.learning),
         spendTokensToday: agentTokensToday(agent.id),
       })),
+      offices: store.data.offices,
+      crews: store.data.crews,
       workspaces: store.data.workspaces,
       tasks: store.data.tasks,
       unemployed: unemployedAgents(),
@@ -3534,6 +3763,144 @@ async function handle(req, res) {
     return;
   }
 
+  /* -------------------------------- offices ------------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/offices') {
+    sendJson(res, 200, {
+      ok: true,
+      offices: store.data.offices.map((office) => ({
+        ...office,
+        studios: store.data.workspaces.filter((workspace) => workspace.officeId === office.id).length,
+        agents: store.data.agents.filter((agent) => store.data.workspaces
+          .some((workspace) => workspace.officeId === office.id && workspace.id === agent.workspaceId)).length,
+      })),
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/offices') {
+    const body = await readJson(req);
+    try {
+      const office = { id: newId('office'), ...validOffice(body), createdAt: now() };
+      store.data.offices.push(office);
+      store.save();
+      return sendJson(res, 201, { ok: true, office });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
+  // `all` clears the office filter. It never moves a studio or changes a schedule.
+  const officeActivateMatch = pathname.match(/^\/api\/offices\/([^/]+)\/activate$/);
+  if (req.method === 'POST' && officeActivateMatch) {
+    const id = officeActivateMatch[1] === 'all' ? '' : officeActivateMatch[1];
+    if (id && !officeById(id)) return sendJson(res, 404, { ok: false, error: 'Office not found.' });
+    store.data.settings.activeOfficeId = id;
+    // Keep the pair coherent: an open studio outside the new office is dropped.
+    const activeStudio = store.data.workspaces.find((w) => w.id === store.data.settings.activeWorkspaceId);
+    if (id && activeStudio && activeStudio.officeId !== id) store.data.settings.activeWorkspaceId = '';
+    store.save();
+    return sendJson(res, 200, {
+      ok: true,
+      activeOfficeId: id,
+      activeWorkspaceId: store.data.settings.activeWorkspaceId,
+    });
+  }
+
+  const officeMatch = pathname.match(/^\/api\/offices\/([^/]+)$/);
+  if (officeMatch) {
+    const office = officeById(officeMatch[1]);
+    if (!office) return sendJson(res, 404, { ok: false, error: 'Office not found.' });
+    if (req.method === 'PATCH') {
+      const body = await readJson(req);
+      try {
+        Object.assign(office, validOffice(body, office), { updatedAt: now() });
+        store.save();
+        return sendJson(res, 200, { ok: true, office });
+      } catch (error) {
+        return sendJson(res, error.status || 400, { ok: false, error: error.message });
+      }
+    }
+    if (req.method === 'DELETE') {
+      const studios = store.data.workspaces.filter((workspace) => workspace.officeId === office.id);
+      if (studios.length) {
+        return sendJson(res, 409, {
+          ok: false,
+          error: `Move ${studios.map((workspace) => workspace.name).join(', ')} to another office first.`,
+          studios: studios.map((workspace) => ({ id: workspace.id, name: workspace.name })),
+        });
+      }
+      if (store.data.offices.length <= 1) {
+        return sendJson(res, 409, { ok: false, error: 'An office is required.' });
+      }
+      store.data.offices = store.data.offices.filter((row) => row.id !== office.id);
+      if (store.data.settings.activeOfficeId === office.id) store.data.settings.activeOfficeId = '';
+      store.save();
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  /* --------------------------------- crews -------------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/crews') {
+    return sendJson(res, 200, { ok: true, crews: store.data.crews });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/crews') {
+    const body = await readJson(req);
+    try {
+      const crew = { id: newId('crew'), ...validCrew(body), createdAt: now() };
+      store.data.crews.push(crew);
+      unseatFromOtherCrews(crew.id, crew.agentIds);
+      store.save();
+      return sendJson(res, 201, { ok: true, crew });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
+  const crewMembersMatch = pathname.match(/^\/api\/crews\/([^/]+)\/members$/);
+  if (req.method === 'POST' && crewMembersMatch) {
+    const crew = crewById(crewMembersMatch[1]);
+    if (!crew) return sendJson(res, 404, { ok: false, error: 'Crew not found.' });
+    const body = await readJson(req);
+    const add = Array.isArray(body.add) ? body.add.map(String) : [];
+    const remove = new Set(Array.isArray(body.remove) ? body.remove.map(String) : []);
+    const next = [...new Set([...crew.agentIds, ...add])].filter((id) => !remove.has(id));
+    // Taking the lead out of the crew clears the lead; it never blocks the move.
+    const nextLead = crew.leadAgentId && next.includes(crew.leadAgentId) ? crew.leadAgentId : '';
+    try {
+      Object.assign(crew, validCrew({ ...crew, agentIds: next, leadAgentId: nextLead }, crew), { updatedAt: now() });
+      unseatFromOtherCrews(crew.id, crew.agentIds);
+      store.save();
+      return sendJson(res, 200, { ok: true, crew });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
+  const crewMatch = pathname.match(/^\/api\/crews\/([^/]+)$/);
+  if (crewMatch) {
+    const crew = crewById(crewMatch[1]);
+    if (!crew) return sendJson(res, 404, { ok: false, error: 'Crew not found.' });
+    if (req.method === 'PATCH') {
+      const body = await readJson(req);
+      try {
+        Object.assign(crew, validCrew(body, crew), { updatedAt: now() });
+        unseatFromOtherCrews(crew.id, crew.agentIds);
+        store.save();
+        return sendJson(res, 200, { ok: true, crew });
+      } catch (error) {
+        return sendJson(res, error.status || 400, { ok: false, error: error.message });
+      }
+    }
+    if (req.method === 'DELETE') {
+      store.data.crews = store.data.crews.filter((row) => row.id !== crew.id);
+      store.save();
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
   /* ------------------------------ workspaces ----------------------------- */
 
   if (req.method === 'GET' && pathname === '/api/workspaces') {
@@ -3577,10 +3944,11 @@ async function handle(req, res) {
       const busy = [...activeRuns.values()].some((entry) => entry.run.workspaceId === workspace.id);
       if (busy) return sendJson(res, 409, { ok: false, error: 'A run is using this workspace.' });
       store.data.workspaceChats = (store.data.workspaceChats || []).filter((entry) => entry.workspaceId !== workspace.id);
-      // A department lives and dies with its studio; its tasks stay ungrouped.
+      // A department and its crews live and die with their studio; its tasks stay ungrouped.
       const goneDepartments = new Set(store.data.departments
         .filter((dept) => dept.workspaceId === workspace.id)
         .map((dept) => dept.id));
+      store.data.crews = store.data.crews.filter((crew) => !goneDepartments.has(crew.departmentId));
       store.data.departments = store.data.departments.filter((dept) => dept.workspaceId !== workspace.id);
       for (const task of store.data.tasks) if (goneDepartments.has(task.departmentId)) task.departmentId = '';
       store.data.workspaces = store.data.workspaces.filter((w) => w.id !== workspace.id);
@@ -3591,15 +3959,50 @@ async function handle(req, res) {
     }
   }
 
+  // Move a studio to another office. It changes only the parent link; agents,
+  // tasks, runs and schedules stay exactly where they are.
+  const wsOfficeMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/office$/);
+  if (req.method === 'POST' && wsOfficeMatch) {
+    const workspace = workspaceById(wsOfficeMatch[1]);
+    if (!workspace) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
+    const body = await readJson(req);
+    const officeId = String(body.officeId || '').trim();
+    if (!officeId || !officeById(officeId)) {
+      return sendJson(res, 400, { ok: false, error: 'Choose an office that exists.' });
+    }
+    workspace.officeId = officeId;
+    workspace.updatedAt = now();
+    // Moving the open studio also moves the open office, so the studio stays visible.
+    if (store.data.settings.activeWorkspaceId === workspace.id && store.data.settings.activeOfficeId) {
+      store.data.settings.activeOfficeId = officeId;
+    }
+    store.save();
+    return sendJson(res, 200, {
+      ok: true,
+      workspace,
+      activeOfficeId: store.data.settings.activeOfficeId,
+      activeWorkspaceId: store.data.settings.activeWorkspaceId,
+    });
+  }
+
   // The switcher writes one setting. `all` clears it, so the dashboard shows
   // every studio again without a second route.
   const activateMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/activate$/);
   if (req.method === 'POST' && activateMatch) {
     const id = activateMatch[1] === 'all' ? '' : activateMatch[1];
-    if (id && !workspaceById(id)) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
+    const workspace = id ? workspaceById(id) : null;
+    if (id && !workspace) return sendJson(res, 404, { ok: false, error: 'Workspace not found.' });
     store.data.settings.activeWorkspaceId = id;
+    // A studio in another office is still reachable: the office filter follows it.
+    if (workspace && store.data.settings.activeOfficeId && workspace.officeId !== store.data.settings.activeOfficeId) {
+      store.data.settings.activeOfficeId = workspace.officeId;
+    }
     store.save();
-    return sendJson(res, 200, { ok: true, activeWorkspaceId: id });
+    return sendJson(res, 200, {
+      ok: true,
+      activeWorkspaceId: id,
+      activeOfficeId: store.data.settings.activeOfficeId,
+    });
   }
 
   // Copy a studio: new ids for everything, and no history. Runs, chats, keys,
@@ -3619,6 +4022,8 @@ async function handle(req, res) {
         desc: body.desc ?? source.desc,
         skills: source.skills,
         staffing: { auto: false, profile: source.staffing?.profile || '' },
+        officeId: source.officeId,
+        order: source.order,
       });
     } catch (error) {
       return sendJson(res, error.status || 400, { ok: false, error: error.message });
@@ -3671,9 +4076,9 @@ async function handle(req, res) {
         ...department,
         id: newId('dept'),
         workspaceId: workspace.id,
-        agentIds: department.agentIds.map((id) => agentIds.get(id)).filter(Boolean),
         createdAt: now(),
       };
+      delete copy.agentIds;
       delete copy.updatedAt;
       departmentIds.set(department.id, copy.id);
       store.data.departments.push(copy);
@@ -3682,6 +4087,21 @@ async function handle(req, res) {
       const copy = taskById(to);
       if (!copy) continue;
       copy.departmentId = departmentIds.get(taskById(from)?.departmentId || '') || '';
+    }
+    // Crews travel with their department, and their members are the copied agents.
+    const crewIds = [];
+    for (const crew of store.data.crews.filter((row) => departmentIds.has(row.departmentId))) {
+      const copy = {
+        ...crew,
+        id: newId('crew'),
+        departmentId: departmentIds.get(crew.departmentId),
+        agentIds: crew.agentIds.map((id) => agentIds.get(id)).filter(Boolean),
+        leadAgentId: agentIds.get(crew.leadAgentId) || '',
+        createdAt: now(),
+      };
+      delete copy.updatedAt;
+      store.data.crews.push(copy);
+      crewIds.push(copy.id);
     }
     // Chain links point at the copies, never at the source studio's tasks.
     for (const task of sourceTasks) {
@@ -3696,6 +4116,7 @@ async function handle(req, res) {
       agents: agentIds.size,
       tasks: taskIds.size,
       departments: departmentIds.size,
+      crews: crewIds.length,
     });
   }
 
@@ -3783,10 +4204,10 @@ async function handle(req, res) {
     if (!workspace) return sendJson(res, 400, { ok: false, error: 'Its studio no longer exists.' });
     const staffed = [];
     const blocked = [];
-    const seats = store.data.tasks.filter((task) => task.departmentId === department.id && !task.oneshot && !task.agentId);
+        const seats = store.data.tasks.filter((task) => task.departmentId === department.id && !task.oneshot && !task.agentId);
     for (const task of seats) {
       try {
-        const result = staffTask(workspace, task, '', department.agentIds);
+        const result = staffTask(workspace, task, '', departmentAgentIds(department.id));
         staffed.push({ taskId: task.id, taskName: task.name, agentId: result.agent.id, agentName: result.agent.name, created: result.created });
       } catch (error) {
         blocked.push({ taskId: task.id, taskName: task.name, error: error.message });
@@ -3803,7 +4224,17 @@ async function handle(req, res) {
     if (req.method === 'PATCH') {
       const body = await readJson(req);
       try {
-        Object.assign(department, validDepartment(body, department), { updatedAt: now() });
+        const fields = validDepartment(body, department);
+        if (fields.workspaceId !== department.workspaceId) {
+          if (store.data.tasks.some((task) => task.departmentId === department.id)) {
+            return sendJson(res, 409, { ok: false, error: 'This department groups tasks. Un-group them before moving it to another studio.' });
+          }
+          if (store.data.crews.some((crew) => crew.departmentId === department.id)) {
+            return sendJson(res, 409, { ok: false, error: 'This department has crews. Move the crews with it or delete them first.' });
+          }
+        }
+        Object.assign(department, fields, { updatedAt: now() });
+        delete department.agentIds;
         store.save();
         return sendJson(res, 200, { ok: true, department });
       } catch (error) {
@@ -3811,7 +4242,16 @@ async function handle(req, res) {
       }
     }
     if (req.method === 'DELETE') {
-      // Deleting a department ungroups its tasks; it never deletes them.
+      // Deleting a department ungroups its tasks; it never deletes an agent, a
+      // task or a crew. A department that still has crews must be emptied first.
+      const crews = store.data.crews.filter((crew) => crew.departmentId === department.id);
+      if (crews.length) {
+        return sendJson(res, 409, {
+          ok: false,
+          error: 'This department has crews. Delete or move them first.',
+          crews: crews.map((crew) => ({ id: crew.id, name: crew.name, agentIds: crew.agentIds || [] })),
+        });
+      }
       store.data.departments = store.data.departments.filter((row) => row.id !== department.id);
       let ungrouped = 0;
       for (const task of store.data.tasks) {
@@ -4008,7 +4448,14 @@ async function handle(req, res) {
 
     if (req.method === 'PATCH') {
       const body = await readJson(req);
+      const beforeWorkspace = agent.workspaceId || '';
       Object.assign(agent, validAgent(body, agent), { updatedAt: now() });
+      // A crew and a task group belong to one studio. A moved agent leaves the
+      // crew and keeps only the task groups in its new studio.
+      if ((agent.workspaceId || '') !== beforeWorkspace) {
+        removeAgentFromCrews(agent.id);
+        clearTaskGroupsOutsideStudio(agent.id, agent.workspaceId || '');
+      }
       store.save();
       return sendJson(res, 200, { ok: true, agent });
     }
@@ -4020,6 +4467,7 @@ async function handle(req, res) {
       const busy = [...activeRuns.values()].some((entry) => entry.run.agentId === agent.id)
         || queue.some((id) => runById(id)?.agentId === agent.id);
       if (busy) return sendJson(res, 409, { ok: false, error: 'A run is using this agent. Wait for it to finish.' });
+      removeAgentFromCrews(agent.id);
       store.data.agents = store.data.agents.filter((a) => a.id !== agent.id);
       for (const entry of store.data.workspaceChats || []) {
         entry.invitedAgentIds = (entry.invitedAgentIds || []).filter((id) => id !== agent.id);
@@ -4373,8 +4821,8 @@ async function handle(req, res) {
     // The task's own studio, the open one, or the studio its department belongs
     // to: an empty seat in a department is that studio's work.
     const studio = !task.agentId
-      ? workspaceById(String(body.workspaceId || store.data.settings.activeWorkspaceId
-        || departmentById(task.departmentId)?.workspaceId || ''))
+      ? workspaceById(String(taskStudioId(task) || body.workspaceId
+        || store.data.settings.activeWorkspaceId || ''))
       : null;
     if (studio && studio.staffing?.auto) {
       try {

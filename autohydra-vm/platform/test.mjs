@@ -4011,6 +4011,7 @@ test('the tour points at things that exist', () => {
     assert.ok(ui.includes('id="view-' + view + '"'), 'tour stop switches to a tab that does not exist: ' + view);
   }
   assert.ok(ui.includes('id="tour-card"') && ui.includes('id="tour-ring"'), 'the tour layer and its spotlight');
+  assert.ok(!block.includes('Deleting a department removes its crews'), 'the tour does not promise a delete that answers 409');
   assert.ok(ui.includes("$('guide-open').addEventListener('click', () => openTour(0))"), 'the guide button reopens the tour');
   assert.ok(!ui.includes('GUIDE_STEPS'), 'the old text modal is gone');
 });
@@ -4783,9 +4784,9 @@ test('studios: an agent with no task or no studio waits in the unemployed pool',
   const pool = state.unemployed || [];
   const reasonOf = (id) => boot.fold((pool.find((row) => row.id === id) || {}).reason);
   assert.equal(pool.length, 3, JSON.stringify(pool));
-  assert.equal(reasonOf(idle.id), 'notasks', 'a studio with no task is the first reason');
+  assert.equal(reasonOf(idle.id), 'noenabledtask', 'a studio with no enabled task is the first reason');
   assert.equal(reasonOf(loose.id), 'nostudio', 'a task with no studio is the other');
-  assert.equal(reasonOf(parked.id), 'notasks', 'a task that never runs leaves the agent free');
+  assert.equal(reasonOf(parked.id), 'noenabledtask', 'a task that never runs leaves the agent free');
   assert.equal(reasonOf(busy.id), '', 'an agent with a studio and a running task is at work');
 
   // The pool is a view: it never changes an agent, and it empties when the task
@@ -4897,7 +4898,7 @@ test('studios: the hiring manager staffs a task from the pool, and on its own wh
   assert.equal(waiting.json.task.agentId, '', 'with the manager off nothing is hired');
 });
 
-test('departments: a named team groups its studio tasks and staffs its empty seats', async (t) => {
+test('departments and crews: a department groups tasks, and a crew holds its agents', async (t) => {
   const boot = await bootStudio(t);
   const studio = await boot.makeStudio('Alpha');
   const writer = await boot.makeAgent({ name: 'Writer', scope: 'workspace', workspaceId: studio.id });
@@ -4907,26 +4908,39 @@ test('departments: a named team groups its studio tasks and staffs its empty sea
     name: 'Research',
     workspaceId: studio.id,
     desc: 'Reads the market',
-    agentIds: [writer.id],
   });
   assert.equal(made.status, 201, JSON.stringify(made.json));
   const department = made.json.department;
   assert.equal(department.name, 'Research');
   assert.equal(department.desc, 'Reads the market');
-  assert.deepEqual(department.agentIds, [writer.id], 'the roster is kept as given');
+  assert.equal(department.agentIds, undefined, 'a department owns no roster now');
+
+  const madeCrew = await boot.send('POST', '/api/crews', {
+    name: 'Research crew',
+    departmentId: department.id,
+    agentIds: [writer.id],
+  });
+  assert.equal(madeCrew.status, 201, JSON.stringify(madeCrew.json));
+  const crew = madeCrew.json.crew;
+  assert.deepEqual(crew.agentIds, [writer.id], 'the crew keeps its members');
 
   const listed = await boot.state();
   assert.equal((listed.departments || []).length, 1, 'the state carries the department');
+  assert.equal((listed.crews || []).length, 1, 'the state carries the crew');
 
   // A machine-wide agent may join; an agent of another studio may not.
-  const joined = await boot.send('PATCH', `/api/departments/${department.id}`, { agentIds: [writer.id, loose.id] });
+  const joined = await boot.send('PATCH', `/api/crews/${crew.id}`, { agentIds: [writer.id, loose.id] });
   assert.equal(joined.status, 200, JSON.stringify(joined.json));
-  assert.deepEqual([...joined.json.department.agentIds].sort(), [writer.id, loose.id].sort());
+  assert.deepEqual([...joined.json.crew.agentIds].sort(), [writer.id, loose.id].sort());
 
   const other = await boot.makeStudio('Beta');
   const outsider = await boot.makeAgent({ name: 'Outsider', scope: 'workspace', workspaceId: other.id });
-  const refused = await boot.send('PATCH', `/api/departments/${department.id}`, { agentIds: [outsider.id] });
+  const refused = await boot.send('PATCH', `/api/crews/${crew.id}`, { agentIds: [outsider.id] });
   assert.equal(refused.status, 400, 'a member must work in this studio, or machine-wide');
+  const mixed = await boot.send('POST', '/api/tasks', {
+    name: 'mixed', goal: 'Mixed group', agentId: outsider.id, departmentId: department.id,
+  });
+  assert.equal(mixed.status, 400, 'a task cannot mix two studios');
 
   // A task joins one department, and an unknown id is refused.
   const task = await boot.send('POST', '/api/tasks', {
@@ -4946,7 +4960,7 @@ test('departments: a named team groups its studio tasks and staffs its empty sea
   assert.equal((staffed.json.staffed || []).length, 1, JSON.stringify(staffed.json));
   const state = await boot.state();
   assert.equal(state.tasks.find((row) => row.id === task.json.task.id).agentId, writer.id, 'a member took the seat');
-  assert.ok((state.departments[0].agentIds || []).includes(writer.id), 'the seat keeps its agent on the roster');
+  assert.ok((state.crews[0].agentIds || []).includes(writer.id), 'the seat keeps its agent in the crew');
 
   // An empty seat belongs to the department's studio, so the hiring manager
   // staffs it even when the task names no studio of its own.
@@ -4956,15 +4970,15 @@ test('departments: a named team groups its studio tasks and staffs its empty sea
   assert.equal(auto.json.task.agentId, loose.id, 'the department\'s studio supplied the studio');
 });
 
-test('departments: a studio copy brings its own department, and a delete only ungroups', async (t) => {
+test('departments and crews: a studio copy brings its own department and crew, and a delete refuses while crews exist', async (t) => {
   const boot = await bootStudio(t);
   const studio = await boot.makeStudio('Alpha');
   const agent = await boot.makeAgent({ name: 'Writer', scope: 'workspace', workspaceId: studio.id });
   const department = (await boot.send('POST', '/api/departments', {
     name: 'Research',
     workspaceId: studio.id,
-    agentIds: [agent.id],
   })).json.department;
+  await boot.send('POST', '/api/crews', { name: 'Research crew', departmentId: department.id, agentIds: [agent.id] });
   const task = (await boot.send('POST', '/api/tasks', {
     name: 'read',
     goal: 'Read it',
@@ -4975,20 +4989,234 @@ test('departments: a studio copy brings its own department, and a delete only un
   const copy = await boot.send('POST', `/api/workspaces/${studio.id}/copy`, { name: 'Alpha two' });
   assert.equal(copy.status, 201, JSON.stringify(copy.json));
   assert.equal(copy.json.departments, 1, 'the copy counts its own department');
+  assert.equal(copy.json.crews, 1, 'the copy counts its own crew');
 
   const after = await boot.state();
   const made = after.departments.find((row) => row.workspaceId !== studio.id);
   assert.ok(made && made.id !== department.id, 'the copy has its own department id');
   const copiedAgent = after.agents.find((row) => row.workspaceId === made.workspaceId);
-  assert.deepEqual(made.agentIds, [copiedAgent.id], 'the roster points at the copied agent');
+  const copiedCrew = after.crews.find((row) => row.departmentId === made.id);
+  assert.ok(copiedCrew && copiedCrew.id !== (after.crews.find((row) => row.departmentId === department.id) || {}).id, 'the copy has its own crew id');
+  assert.deepEqual(copiedCrew.agentIds, [copiedAgent.id], 'the crew points at the copied agent');
   const copiedTask = after.tasks.find((row) => row.id !== task.id && row.departmentId === made.id);
   assert.ok(copiedTask, 'the copied task is grouped under the copied department');
 
+  const sourceCrew = after.crews.find((row) => row.departmentId === department.id);
+  assert.ok(sourceCrew, 'the source department keeps its crew');
+  const blocked = await boot.send('DELETE', `/api/departments/${department.id}`);
+  assert.equal(blocked.status, 409, JSON.stringify(blocked.json));
+  assert.equal(blocked.json.crews.length, 1, 'the 409 names the crews to move or delete');
+  const kept = await boot.state();
+  assert.ok(kept.departments.some((row) => row.id === department.id), 'a department with crews is kept');
+  assert.ok(kept.crews.some((row) => row.id === sourceCrew.id), 'its crew is kept');
+  assert.equal(kept.tasks.find((row) => row.id === task.id).departmentId, department.id, 'its task stays grouped');
+
+  const removed = await boot.send('DELETE', `/api/crews/${sourceCrew.id}`);
+  assert.equal(removed.status, 200, JSON.stringify(removed.json));
   const dropped = await boot.send('DELETE', `/api/departments/${department.id}`);
   assert.equal(dropped.status, 200, JSON.stringify(dropped.json));
   assert.equal(dropped.json.ungrouped, 1, 'one task was ungrouped');
   const final = await boot.state();
   assert.equal(final.departments.length, 1, 'only the source department went');
+  assert.equal(final.crews.length, 1, 'only the copied crew remains');
   assert.equal(final.tasks.find((row) => row.id === task.id).departmentId, '', 'the task stays, ungrouped');
   assert.equal(final.tasks.length, after.tasks.length, 'no task was deleted');
+});
+
+test('migration: a filter pair and a task group stay coherent', async (t) => {
+  const stamp = new Date().toISOString();
+  const seed = {
+    version: 2,
+    settings: { activeOfficeId: 'office_a', activeWorkspaceId: 'ws_b' },
+    offices: [
+      { id: 'office_a', name: 'A', desc: '', accent: 'cyan', createdAt: stamp },
+      { id: 'office_b', name: 'B', desc: '', accent: 'violet', createdAt: stamp },
+    ],
+    workspaces: [
+      { id: 'ws_a', name: 'A studio', hostPath: 'C:/tmp/autohydra-a', officeId: 'office_a', createdAt: stamp },
+      { id: 'ws_b', name: 'B studio', hostPath: 'C:/tmp/autohydra-b', officeId: 'office_b', createdAt: stamp },
+    ],
+    agents: [
+      { id: 'agent_a', name: 'A writer', provider: 'local', model: 'fake', scope: 'workspace', workspaceId: 'ws_a', createdAt: stamp },
+      { id: 'agent_b', name: 'B writer', provider: 'local', model: 'fake', scope: 'workspace', workspaceId: 'ws_b', createdAt: stamp },
+    ],
+    departments: [{ id: 'dept_a', name: 'A team', desc: '', workspaceId: 'ws_a', createdAt: stamp }],
+    tasks: [{
+      id: 'task_mixed', name: 'Mixed', goal: 'Mixed', provider: 'local', model: 'fake',
+      agentId: 'agent_b', departmentId: 'dept_a', enabled: false, everyMinutes: 0,
+      maxSteps: 2, createdAt: stamp,
+    }],
+    runs: [], chats: [], workspaceChats: [], connections: [],
+  };
+  const boot = await bootStudio(t, { seed });
+  const state = await boot.state();
+  assert.equal(state.settings.activeOfficeId, 'office_a');
+  assert.equal(state.settings.activeWorkspaceId, '', 'a studio outside the open office is dropped');
+  const task = state.tasks.find((row) => row.id === 'task_mixed');
+  assert.equal(task.agentId, 'agent_b', 'the task keeps its agent');
+  assert.equal(task.departmentId, '', 'a group in another studio is dropped');
+});
+
+test('offices: a default, a filter, a studio move and a guarded delete', async (t) => {
+  const boot = await bootStudio(t);
+  const initial = await boot.state();
+  assert.equal((initial.offices || []).length, 1, 'a first run has one default office');
+  const defaultOffice = initial.offices[0];
+
+  const north = (await boot.send('POST', '/api/offices', {
+    name: 'North', desc: 'Night work', accent: 'violet',
+  })).json.office;
+  assert.equal(north.accent, 'violet');
+  assert.equal((await boot.send('POST', '/api/offices', { name: 'Bad', accent: 'neon' })).status, 400);
+
+  const alpha = await boot.makeStudio('Alpha', { officeId: north.id });
+  const beta = await boot.makeStudio('Beta', { officeId: defaultOffice.id });
+  assert.equal(alpha.officeId, north.id);
+  assert.equal(beta.officeId, defaultOffice.id);
+
+  const active = await boot.send('POST', `/api/offices/${north.id}/activate`, {});
+  assert.equal(active.json.activeOfficeId, north.id);
+  assert.equal((await boot.state()).settings.activeOfficeId, north.id);
+  assert.equal((await boot.send('POST', '/api/offices/all/activate', {})).json.activeOfficeId, '');
+
+  await boot.send('POST', `/api/offices/${north.id}/activate`, {});
+  await boot.send('POST', `/api/workspaces/${alpha.id}/activate`, {});
+  const back = await boot.send('POST', `/api/offices/${defaultOffice.id}/activate`, {});
+  assert.equal(back.json.activeWorkspaceId, '', 'an office switch drops a studio from another office');
+  await boot.send('POST', `/api/offices/${north.id}/activate`, {});
+  const followed = await boot.send('POST', `/api/workspaces/${beta.id}/activate`, {});
+  assert.equal(followed.json.activeOfficeId, defaultOffice.id, 'a studio switch follows its own office');
+  await boot.send('POST', `/api/workspaces/${alpha.id}/activate`, {});
+
+  const moved = await boot.send('POST', `/api/workspaces/${alpha.id}/office`, { officeId: defaultOffice.id });
+  assert.equal(moved.status, 200, JSON.stringify(moved.json));
+  assert.equal(moved.json.workspace.officeId, defaultOffice.id);
+  assert.equal(moved.json.activeOfficeId, defaultOffice.id, 'moving the open studio keeps it in view');
+  const counts = (await boot.call('/api/offices')).json.offices;
+  assert.equal(counts.find((row) => row.id === defaultOffice.id).studios, 2, 'the moved studio is counted once');
+  assert.equal(counts.find((row) => row.id === north.id).studios, 0);
+
+  const blocked = await boot.send('DELETE', `/api/offices/${defaultOffice.id}`);
+  assert.equal(blocked.status, 409, JSON.stringify(blocked.json));
+  assert.ok((blocked.json.studios || []).some((row) => row.id === alpha.id), 'the delete names the studios that block it');
+
+  const emptyOffice = (await boot.send('POST', '/api/offices', { name: 'Empty' })).json.office;
+  assert.equal((await boot.send('DELETE', `/api/offices/${emptyOffice.id}`)).status, 200, 'an empty office can go');
+  assert.equal((await boot.send('DELETE', `/api/workspaces/${alpha.id}`)).status, 200);
+  assert.equal((await boot.send('DELETE', `/api/workspaces/${beta.id}`)).status, 200);
+  assert.equal((await boot.send('DELETE', `/api/offices/${defaultOffice.id}`)).status, 200, 'the emptied default can go while another office remains');
+  const last = await boot.send('DELETE', `/api/offices/${north.id}`);
+  assert.equal(last.status, 409, JSON.stringify(last.json));
+  assert.match(last.json.error, /required/i);
+});
+
+test('crews: one crew per agent, members move, and a studio change leaves the crew', async (t) => {
+  const boot = await bootStudio(t);
+  const studio = await boot.makeStudio('Alpha');
+  const beta = await boot.makeStudio('Beta');
+  const department = (await boot.send('POST', '/api/departments', { name: 'Research', workspaceId: studio.id })).json.department;
+  const one = await boot.makeAgent({ name: 'One', scope: 'workspace', workspaceId: studio.id });
+  const two = await boot.makeAgent({ name: 'Two', scope: 'workspace', workspaceId: studio.id });
+
+  const crewA = (await boot.send('POST', '/api/crews', {
+    name: 'A', departmentId: department.id, agentIds: [one.id],
+  })).json.crew;
+  const crewB = (await boot.send('POST', '/api/crews', {
+    name: 'B', departmentId: department.id, agentIds: [one.id, two.id],
+  })).json.crew;
+  let state = await boot.state();
+  assert.deepEqual(state.crews.find((row) => row.id === crewA.id).agentIds, [], 'one agent belongs to one crew');
+  assert.deepEqual([...state.crews.find((row) => row.id === crewB.id).agentIds].sort(), [one.id, two.id].sort());
+
+  const badLead = await boot.send('POST', '/api/crews', {
+    name: 'C', departmentId: department.id, agentIds: [two.id], leadAgentId: one.id,
+  });
+  assert.equal(badLead.status, 400, 'the lead must be a member');
+
+  const removed = await boot.send('POST', `/api/crews/${crewB.id}/members`, { remove: [two.id] });
+  assert.equal(removed.status, 200, JSON.stringify(removed.json));
+  assert.deepEqual(removed.json.crew.agentIds, [one.id]);
+
+  const task = (await boot.send('POST', '/api/tasks', {
+    name: 'read', goal: 'Read it', workspaceId: studio.id, departmentId: department.id,
+  })).json.task;
+  const blocked = await boot.send('PATCH', `/api/departments/${department.id}`, { workspaceId: beta.id });
+  assert.equal(blocked.status, 409, JSON.stringify(blocked.json));
+
+  await boot.send('PATCH', `/api/agents/${one.id}`, { workspaceId: beta.id });
+  state = await boot.state();
+  assert.deepEqual(state.crews.find((row) => row.id === crewB.id).agentIds, [], 'a studio change leaves the crew');
+
+  assert.equal((await boot.send('DELETE', `/api/crews/${crewB.id}`)).status, 200);
+  state = await boot.state();
+  assert.ok(state.agents.some((row) => row.id === one.id), 'deleting a crew keeps its agents');
+  assert.ok(state.tasks.some((row) => row.id === task.id), 'deleting a crew keeps its tasks');
+});
+
+test('tasks: a studio move clears the old group, and staffing cannot cross studios', async (t) => {
+  const boot = await bootStudio(t);
+  const alpha = await boot.makeStudio('Alpha');
+  const beta = await boot.makeStudio('Beta');
+  const alphaDept = (await boot.send('POST', '/api/departments', {
+    name: 'Alpha team', workspaceId: alpha.id,
+  })).json.department;
+  const agent = await boot.makeAgent({ name: 'Mover', scope: 'workspace', workspaceId: alpha.id });
+  const task = (await boot.send('POST', '/api/tasks', {
+    name: 'grouped', goal: 'Grouped work', agentId: agent.id, departmentId: alphaDept.id,
+  })).json.task;
+
+  const moved = await boot.send('PATCH', `/api/agents/${agent.id}`, { workspaceId: beta.id });
+  assert.equal(moved.status, 200, JSON.stringify(moved.json));
+  const state = await boot.state();
+  assert.equal(state.tasks.find((row) => row.id === task.id).departmentId, '', 'the old studio group is dropped');
+  assert.equal(state.tasks.find((row) => row.id === task.id).agentId, agent.id, 'the agent stays on the task');
+
+  const open = (await boot.send('POST', '/api/tasks', {
+    name: 'open', goal: 'Open seat', departmentId: alphaDept.id,
+  })).json.task;
+  const wrong = await boot.send('POST', `/api/workspaces/${beta.id}/staff`, { taskId: open.id });
+  assert.equal(wrong.status, 400, 'a task is staffed in its own studio only');
+  assert.match(wrong.json.error, /another studio/i);
+});
+
+test('migration: an old department roster becomes one crew without moving work', async (t) => {
+  const stamp = new Date().toISOString();
+  const seed = {
+    version: 2,
+    settings: {},
+    agents: [{
+      id: 'agent_old', name: 'Old writer', provider: 'local', model: 'fake', scope: 'workspace',
+      workspaceId: 'ws_old', instructions: '', memory: '', maxSteps: 2, createdAt: stamp,
+    }],
+    workspaces: [{
+      id: 'ws_old', name: 'Old studio', hostPath: 'C:/tmp/autohydra-old', desc: '', skills: null,
+      staffing: { auto: false, profile: '' }, createdAt: stamp,
+    }],
+    departments: [{
+      id: 'dept_old', name: 'Old team', desc: '', workspaceId: 'ws_old',
+      agentIds: ['agent_old'], createdAt: stamp,
+    }],
+    tasks: [{
+      id: 'task_old', name: 'Old task', goal: 'Keep me', provider: 'local', model: 'fake',
+      agentId: 'agent_old', enabled: false, everyMinutes: 0, maxSteps: 2,
+      departmentId: 'dept_old', createdAt: stamp,
+    }],
+    runs: [], chats: [], workspaceChats: [], connections: [],
+  };
+  const boot = await bootStudio(t, { seed });
+  const state = await boot.state();
+  assert.equal(state.offices.length, 1, 'an existing store gets one office');
+  assert.equal(state.offices[0].id, 'office_default');
+  assert.equal(state.workspaces[0].officeId, 'office_default', 'every studio gets an office');
+  assert.equal(state.workspaces[0].order, 0);
+  assert.equal(state.crews.length, 1, 'the old roster becomes one crew');
+  assert.equal(state.crews[0].departmentId, 'dept_old');
+  assert.deepEqual(state.crews[0].agentIds, ['agent_old']);
+  assert.equal(state.departments[0].agentIds, undefined, 'the legacy roster field is gone');
+  assert.equal(state.tasks[0].departmentId, 'dept_old', 'the task keeps its department');
+  assert.equal(state.tasks[0].agentId, 'agent_old', 'the task keeps its agent');
+  assert.equal(state.agents[0].workspaceId, 'ws_old', 'the agent keeps its studio');
+  const counts = (await boot.call('/api/offices')).json.offices[0];
+  assert.equal(counts.studios, 1);
+  assert.equal(counts.agents, 1);
 });
