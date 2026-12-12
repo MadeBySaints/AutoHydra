@@ -1366,28 +1366,36 @@ function agentFromProfile(profile, workspace) {
   return agent;
 }
 
+/** An agent is free for this seat when it works here (or machine-wide) and holds no other task. */
+function freeForTask(agent, task, workspace) {
+  if (!agent) return false;
+  if (agent.workspaceId && agent.workspaceId !== workspace.id) return false;
+  // A task that is switched off still holds its agent: the manager grows the
+  // team instead of loading one agent with two cards.
+  return !store.data.tasks.some((other) => other !== task && other.agentId === agent.id && !other.oneshot);
+}
+
 /**
  * The hiring manager: put one agent on one task inside a studio. An explicit
  * agent is repurposed; otherwise the pool supplies the hire (only an agent with
  * no studio, or an idle one already here, so no other studio loses its staff);
  * and only an empty pool makes the studio's profile hire a new agent.
  */
-function staffTask(workspace, task, agentId = '') {
+function staffTask(workspace, task, agentId = '', preferred = []) {
   if (!workspace) throw Object.assign(new Error('Choose a studio first.'), { status: 400 });
   if (!task) throw Object.assign(new Error('That task does not exist.'), { status: 400 });
   const wanted = String(agentId || '').trim();
   let agent = wanted ? agentById(wanted) : null;
   if (wanted && !agent) throw Object.assign(new Error('That agent does not exist.'), { status: 400 });
   let created = false;
+  // A department's own roster is asked before the bench.
   if (!agent) {
-    const pick = unemployedAgents().find((entry) => {
-      const candidate = agentById(entry.id);
-      if (!candidate) return false;
-      if (candidate.workspaceId && candidate.workspaceId !== workspace.id) return false;
-      // An agent that already holds a task is not free, even when that task is
-      // switched off: the manager grows the team instead of loading one agent.
-      return !store.data.tasks.some((other) => other !== task && other.agentId === candidate.id && !other.oneshot);
-    });
+    agent = (Array.isArray(preferred) ? preferred : [])
+      .map((id) => agentById(id))
+      .find((candidate) => freeForTask(candidate, task, workspace)) || null;
+  }
+  if (!agent) {
+    const pick = unemployedAgents().find((entry) => freeForTask(agentById(entry.id), task, workspace));
     if (pick) agent = agentById(pick.id);
   }
   if (!agent && workspace.staffing?.profile) {
@@ -2059,6 +2067,40 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
               next: task.nextTaskId || '',
             }));
           return { ok: true, count: tasks.length, tasks };
+        }
+
+        // The studio log is permanent: the runs list stops at 50, this does not.
+        // A machine-wide agent reads the `unassigned` log, which is where its own
+        // runs are filed.
+        case 'read_studio_log': {
+          const wanted = String(args.studio || '').trim().toLowerCase();
+          const studio = wanted
+            ? store.data.workspaces.find((row) => row.id === wanted || String(row.name || '').toLowerCase() === wanted)
+            : store.data.workspaces.find((row) => row.id === (cfg.workspace?.id || ''));
+          if (wanted && !studio) {
+            return { ok: false, error: `There is no studio called ${String(args.studio).slice(0, 60)}.` };
+          }
+          const page = LOG.readRunLogs(DATA, studio?.id || '', {
+            limit: Math.max(1, Math.min(50, Number(args.limit) || 20)),
+            q: String(args.q || '').trim(),
+          });
+          const entries = page.entries.map((entry) => ({
+            id: entry.id,
+            task: entry.taskName || '',
+            agent: entry.agentName || '',
+            status: entry.status || '',
+            steps: Number(entry.steps) || 0,
+            endedAt: entry.endedAt || entry.startedAt || '',
+            error: entry.error ? trim(String(entry.error), 400) : '',
+            output: entry.output ? trim(String(entry.output), 600) : '',
+          }));
+          return {
+            ok: true,
+            studio: studio?.name || 'unassigned',
+            total: page.total,
+            count: entries.length,
+            entries,
+          };
         }
 
         case 'write_plan': {
@@ -3718,14 +3760,6 @@ async function handle(req, res) {
 
   /* ----------------------------- departments ----------------------------- */
 
-  if (req.method === 'GET' && pathname === '/api/departments') {
-    const workspaceId = String(url.searchParams.get('workspaceId') || '');
-    const rows = workspaceId
-      ? store.data.departments.filter((dept) => dept.workspaceId === workspaceId)
-      : store.data.departments;
-    return sendJson(res, 200, { ok: true, departments: rows });
-  }
-
   if (req.method === 'POST' && pathname === '/api/departments') {
     const body = await readJson(req);
     try {
@@ -3752,13 +3786,7 @@ async function handle(req, res) {
     const seats = store.data.tasks.filter((task) => task.departmentId === department.id && !task.oneshot && !task.agentId);
     for (const task of seats) {
       try {
-        // A member of the department gets the seat first; the bench is second.
-        const member = department.agentIds
-          .map((id) => agentById(id))
-          .find((agent) => agent
-            && (!agent.workspaceId || agent.workspaceId === department.workspaceId)
-            && !store.data.tasks.some((other) => other !== task && other.agentId === agent.id && !other.oneshot));
-        const result = staffTask(workspace, task, member?.id || '');
+        const result = staffTask(workspace, task, '', department.agentIds);
         staffed.push({ taskId: task.id, taskName: task.name, agentId: result.agent.id, agentName: result.agent.name, created: result.created });
       } catch (error) {
         blocked.push({ taskId: task.id, taskName: task.name, error: error.message });
@@ -4342,8 +4370,11 @@ async function handle(req, res) {
     // A studio whose hiring manager is on staffs the task itself. When it cannot,
     // the task is saved unassigned instead of failing, so the owner is asked
     // rather than blocked.
+    // The task's own studio, the open one, or the studio its department belongs
+    // to: an empty seat in a department is that studio's work.
     const studio = !task.agentId
-      ? workspaceById(String(body.workspaceId || store.data.settings.activeWorkspaceId || ''))
+      ? workspaceById(String(body.workspaceId || store.data.settings.activeWorkspaceId
+        || departmentById(task.departmentId)?.workspaceId || ''))
       : null;
     if (studio && studio.staffing?.auto) {
       try {
