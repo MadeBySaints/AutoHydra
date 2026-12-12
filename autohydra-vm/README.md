@@ -350,7 +350,7 @@ a default or per agent.
 
 ### Installing and updating the tools
 
-The Dashboard's **Runtime** card handles the programs around the routes. **Set up** installs a
+The **Runtime** card in **Options** handles the programs around the routes. **Set up** installs a
 missing package with winget; **Update** refreshes an installed one (`winget upgrade`) and says when
 a newer version exists. An update only counts when the installed version actually changes — a
 winget run that leaves the old build says so instead of claiming success. It covers Ollama, FreeLLMAPI, the Codex CLI and the Claude app, and shows
@@ -385,7 +385,7 @@ for saved keys before it reaches the run log.
 
 | Method | Path | |
 | --- | --- | --- |
-| GET | `/api/state` | tasks, runs, agents, workspaces, settings, VM status |
+| GET | `/api/state` | tasks, runs, agents, offices, workspaces, departments, crews, settings, VM status |
 | GET/PATCH | `/api/settings` | `{serializeRuns, defaultRoute, defaultModel, defaultEffort}` |
 | GET | `/api/providers` | provider health, key presence, models |
 | POST | `/api/providers/test` | list models / Codex status |
@@ -402,8 +402,17 @@ for saved keys before it reaches the run log.
 | POST | `/api/ollama/restart` | `{modelsDir, contextLength}` — restart the server |
 | POST | `/api/ollama/pull` | `{model, modelsDir, contextLength, restart}` — download |
 | GET | `/api/ollama/pull` | current download progress |
-| GET/POST | `/api/workspaces` | list / create |
+| GET/POST | `/api/offices` | list (with studio and agent counts) / create |
+| PATCH/DELETE | `/api/offices/:id` | edit / remove only when empty |
+| POST | `/api/offices/:id/activate` | set the office filter; `:id = all` clears it |
+| GET/POST | `/api/workspaces` | list / create; a studio carries `officeId` and `order` |
 | PATCH/DELETE | `/api/workspaces/:id` | edit / remove (files are untouched) |
+| POST | `/api/workspaces/:id/office` | move a studio to another office `{officeId}` |
+| POST | `/api/departments` | create a department inside one studio |
+| PATCH/DELETE | `/api/departments/:id` | edit / remove; a delete ungroups tasks only when no crews are left |
+| GET/POST | `/api/crews` | list / create a crew inside one department |
+| PATCH/DELETE | `/api/crews/:id` | edit / remove; a delete only unseats its agents |
+| POST | `/api/crews/:id/members` | `{add[], remove[]}` — move agents in or out |
 | GET/POST | `/api/workspaces/:id/chat` | read the room chat / send a message (every invited agent answers) |
 | PATCH | `/api/workspaces/:id/chat` | `{invitedAgentIds}` — invite agents assigned to this workspace |
 | DELETE | `/api/workspaces/:id/chat` | clear the room chat (invites stay) |

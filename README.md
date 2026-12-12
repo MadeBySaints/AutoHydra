@@ -3,8 +3,6 @@
 Hand it your entire workload — research, writing, your inbox, your releases, your board — and a
 crew of agents works through it on your own computer while you watch.
 
-![The AutoHydra dashboard: Automation, Other projects, the Runtime card and the Profiler](docs/screenshots/dashboard.png)
-
 You write the instructions, pick a model and a scope, and give the work to an agent. It runs on a
 schedule, asks you before anything risky, and leaves a step-by-step log with screenshots and the
 finished files. Ten agents, each with its own memory, skills and level, can hold a whole job — a
@@ -17,7 +15,8 @@ AutoHydra is two things in one window:
   terminal and normal desktop apps. You watch it; an agent (or you) drives it with screenshots,
   mouse, keyboard and shell commands.
 - **A place to run agents** — agents with their own instructions, model and scope, durable runs
-  with a step-by-step log, approvals, a scheduler, workspaces and connectors.
+  with a step-by-step log, approvals, a scheduler, offices → studios → departments → crews and
+  connectors.
 
 It runs entirely on your machine, binds every service to `127.0.0.1`, and needs no account. Models
 come from local **Ollama**, your own **Claude** or **OpenRouter** key, any **OpenAI-compatible**
@@ -63,7 +62,7 @@ bash autohydra-vm/start.sh --no-vm  # dashboard only, no Docker (keeps RAM/VRAM 
 
 Then open:
 
-- **Dashboard** — <http://127.0.0.1:8791>
+- **Platform dashboard** — <http://127.0.0.1:8791>
 - **Desktop viewer** — <http://127.0.0.1:8790> (starts noVNC the first time you open it)
 
 The first run builds the image, which takes a few minutes.
@@ -106,16 +105,14 @@ about 3 GB more RAM for the desktop image.
 
 ## First run: the guided tour
 
-The first time the dashboard opens, a spotlight tour highlights the real controls: **Runtime** and
-the desktop it brings up, the **Models** tab and its endpoints, **Frontier models**, the new-agent
-form, the agent cards, the **Skills** stations and their environments, **Profiles**, tasks, runs,
-workspaces and **Options**. It points at each one instead of describing it, dims the rest, and moves
-on when you click the highlighted control or press *next*. Nothing is blocked: the page stays usable
-underneath.
+The first time the dashboard opens, a spotlight tour highlights the real controls: the **Office**
+tree and its office filter, **Tasks**, **Runs**, the **Machine**, the **bench** and the agent cards,
+the **Skills** stations and their environments, **Profiles** and **Models**, **Options** (automation
+and runtime), and **Connectors**. It points at each one instead of describing it, dims the rest, and
+moves on when you click the highlighted control or press *next*. Nothing is blocked: the page stays
+usable underneath.
 
-![The guided tour pointing at the Runtime card](docs/screenshots/tour.png)
-
-Thirteen stops, about two minutes. Finishing or skipping marks it done, so it never opens on its
+Fourteen stops, about two minutes. Finishing or skipping marks it done, so it never opens on its
 own again; closing it part way keeps your place. The **guide** button in the header replays it from
 the start whenever you want.
 
@@ -127,12 +124,12 @@ the start whenever you want.
 
 Every job has a tab of its own, so no page turns into a long scroll.
 
-- **Dashboard** is setup only: the **Automation** card (scheduled runs on or off, emergency stop,
-  reset stop) beside the **Other projects** card, which links the Hydra team's other work —
-  GameHydra and GitHydra on GitHub, BoardHydra at boardhydra.com — then the **Runtime** card
-  (Docker, Ollama, FreeLLMAPI, Codex CLI, Claude, OpenCode, with *Set up*, *Update*, *Launch* and
-  *Restart VM* where they apply) and the **Profiler** card.
-  The Runtime and Profiler cards fold from the **▾** in their header, and the fold is remembered.
+- **Office** is the landing tab: an **office → studio → department → crew** tree on the left and an
+  editor for the selected record on the right. An office holds studios, a studio holds departments,
+  a department holds crews, and a crew holds agents. The **office** and **studio** switches in the
+  header are filters: they narrow Tasks, Runs and Agents without moving a record, so every studio
+  keeps its schedule. **Set as active** sets the office filter; the studio switch narrows it further.
+  The old Dashboard cards now sit in **Options**.
 - **Tasks**: the *New task* form on the left, one card per task on the right. A card holds the name,
   the goal, the agent and model, the tool-step budget, the cadence, when it ran last, and **Run**,
   **Edit** and **Delete**. Cards flow into a grid, so a long list stays short on the page.
@@ -140,23 +137,19 @@ Every job has a tab of its own, so no page turns into a long scroll.
   **Run** on a task brings you here.
 - **Machine**: the live Linux desktop at full size, with *open full screen* for the desktop's own
   window.
-- **Workspaces**: one card per workspace folder, with **chat**, **edit** and **delete**.
-- **Agents**: one card per agent, grouped under a category you give it (your own word: *Canon*,
-  *Draft*, *Research* …). A card holds the model, scope, level and reply style, with chat, skills,
-  stats, edit and delete. Agents with no category sit last, under **uncategorised**.
+- **Agents**: the **bench** first, one card per idle agent with a crew picker and **assign to studio**,
+  then one card per agent, grouped under a category you give it (your own word: *Canon*, *Draft*,
+  *Research* …). A card holds the model, scope, level and reply style, with chat, skills, stats, edit
+  and delete. Agents with no category sit last, under **uncategorised**.
 - **Profiles**, **Skills**, **Models**, **Options**, **Connectors**: the profile catalog, the tool
   stations and their environments, one card per model route with the model browser under it, the
   defaults, and the outside apps.
-
-![The Dashboard: Automation beside Other projects, the Runtime card and the folded Profiler card](docs/screenshots/dashboard.png)
 
 ![The Tasks tab: the form on the left, one card per task](docs/screenshots/tasks.png)
 
 ![The Runs tab: the run list and the selected run](docs/screenshots/runs.png)
 
 ![The Machine tab: the live Linux desktop](docs/screenshots/machine.png)
-
-![The Workspaces tab: one card per workspace](docs/screenshots/workspaces.png)
 
 ![The Skills tab: one card per station, dimmed when off, with the environments on each foot](docs/screenshots/skills.png)
 
@@ -242,7 +235,7 @@ used for read-only statements.
 
 ### The Profiler card
 
-The **Profiler** card on the Dashboard shows how the platform itself is doing while it runs. Each
+The **Profiler** card in **Options** shows how the platform itself is doing while it runs. Each
 metric is its own card with a sparkline, the latest value and the min, average and maximum over the
 last five minutes: CPU, memory, event-loop lag, active runs, queued runs and tool steps a minute.
 Profiling is **off** until you turn it on, because sampling costs a little CPU and memory and can
@@ -417,7 +410,7 @@ there is no webhook and no inbound port.
 | Desktop is black or missing | Press **Restart VM**. A restart clears the stale X lock inside the container |
 | Ollama shows *not running* | Press *Launch Ollama*, or *Set up Ollama* if it is not installed |
 | An update says *quit the app first* | Claude cannot be upgraded while it runs — quit it and press Update again |
-| Dashboard unreachable | Is port 8791 in use? Start with `PLATFORM_PORT=8792 bash autohydra-vm/start.sh --no-vm` and open that port |
+| Platform unreachable | Is port 8791 in use? Start with `PLATFORM_PORT=8792 bash autohydra-vm/start.sh --no-vm` and open that port |
 | A run seems stuck | Open it in **Runs**: it may be waiting on an approval |
 
 ## Development
