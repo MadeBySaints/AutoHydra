@@ -1,7 +1,7 @@
 # AutoHydra Office plan — Office HUD, crews, setup, connections and themes
 
 **Status:** decisions recorded on 2026-12-12. The prerequisite `feature/custom-connections` branch is merged into `main` (`6dc878c`). **P1 is built at 0.38.0 and merged into `main` (`bc7a954`, pushed)**: office → studio → department → crew, the Office Setup tree, bench cards and Dashboard retirement. The owner's Crownsworn studio is set up in the live store (one office, five departments, eight crews, every task grouped). The HUD, characters, Access, the connections hub and themes are not built yet; graphics work starts after the 0.38.0 installer replaces the pre-Office build on this machine.
-**Branch:** `feature/office-setup` (version 0.38.0), from `main`.
+**Branch:** P1 was built on `feature/office-setup` (version 0.38.0), merged into `main` at `bc7a954`, and the branch is deleted.
 **Date:** 2026-12-12.
 **Owner:** you.
 **Board:** the future inbound listener is on BoardHydra as card `1bc2f7a07565b55d0d1a1789` (tag `bh-0d1a1789`) in To Do.
