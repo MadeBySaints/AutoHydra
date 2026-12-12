@@ -2112,6 +2112,212 @@ test('connectors: API stores a connection and its tool runs in a task', async (t
   assert.equal((await fetchJson(`${base}/api/connectors`)).json.connections.length, 0);
 });
 
+test('connectors: a custom API sends its key to its own host only', async (t) => {
+  const calls = [];
+  const weatherServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const call = {
+      method: req.method,
+      path: url.pathname,
+      query: Object.fromEntries(url.searchParams),
+      authorization: req.headers.authorization || '',
+    };
+    calls.push(call);
+    if (url.pathname === '/v1') {
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (url.pathname === '/v1/forecast') {
+      res.end(JSON.stringify({
+        current: { temperature_2m: 42, weather_code: 0 },
+        latitude: Number(url.searchParams.get('latitude')),
+        longitude: Number(url.searchParams.get('longitude')),
+      }));
+      return;
+    }
+    if (url.pathname === '/v1/alerts' && req.method === 'POST') {
+      call.body = await body(req);
+      res.end(JSON.stringify({ created: true }));
+      return;
+    }
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { code: 'not_found', message: 'no such path' } }));
+  });
+
+  let nextCall = null;
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const json = JSON.parse(await body(req));
+    const hasToolResult = (json.messages || []).some((message) => message.role === 'tool');
+    if (!hasToolResult && nextCall) {
+      res.end(JSON.stringify({
+        choices: [{
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'call_custom', type: 'function', function: { name: nextCall.name, arguments: JSON.stringify(nextCall.args) } }],
+          },
+        }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      }));
+      return;
+    }
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'The weather report is ready.' } }],
+      usage: { prompt_tokens: 20, completion_tokens: 6 },
+    }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-custom-api-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'workspaces'),
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => weatherServer.close(resolve));
+    await new Promise((resolve) => modelServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${platformPort}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  const catalog = await fetchJson(`${base}/api/connectors`);
+  const entry = catalog.json.catalog.find((item) => item.type === 'custom');
+  assert.ok(entry, 'custom is in the connector catalog');
+  assert.deepEqual(entry.fields.map((field) => field.key), ['apiBase', 'token', 'auth', 'authName', 'notes']);
+
+  const leaky = await fetchJson(`${base}/api/connections`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      type: 'custom',
+      name: 'Leaky',
+      fields: {
+        apiBase: `http://127.0.0.1:${weatherServer.address().port}/v1?apikey=leak`,
+        token: 'wvp_test_123',
+        auth: 'bearer',
+      },
+    }),
+  });
+  assert.equal(leaky.status, 400, JSON.stringify(leaky.json));
+  assert.match(leaky.json.error, /token field/);
+
+  const created = await fetchJson(`${base}/api/connections`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      type: 'custom',
+      name: 'Weather',
+      fields: {
+        apiBase: `http://127.0.0.1:${weatherServer.address().port}/v1`,
+        token: 'wvp_test_123',
+        auth: 'bearer',
+        notes: 'GET /forecast with latitude and longitude.',
+      },
+    }),
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const connectionId = created.json.connection.id;
+  assert.deepEqual(created.json.connection.tools, ['custom_weather_read', 'custom_weather_write']);
+
+  const listed = await fetchJson(`${base}/api/connectors`);
+  assert.equal(JSON.stringify(listed.json).includes('wvp_test_123'), false, 'the token is not returned');
+
+  const tested = await fetchJson(`${base}/api/connections/${connectionId}/test`, { method: 'POST' });
+  assert.equal(tested.status, 200, JSON.stringify(tested.json));
+  assert.match(tested.json.message, /200/);
+  assert.ok(calls.some((call) => call.path === '/v1' && call.authorization === 'Bearer wvp_test_123'));
+
+  nextCall = {
+    name: 'custom_weather_read',
+    args: { path: '/v1/forecast', query: { latitude: 40.71, longitude: -74.01, current: 'temperature_2m' } },
+  };
+  const readTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'custom weather read',
+      goal: 'Read the forecast and report it.',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    }),
+  });
+  assert.equal(readTask.status, 201, JSON.stringify(readTask.json));
+  const readRun = await fetchJson(`${base}/api/tasks/${readTask.json.task.id}/run`, { method: 'POST' });
+  assert.equal(readRun.status, 202, JSON.stringify(readRun.json));
+  const readDone = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${readRun.json.run_id}`);
+    return got.json.run && !['queued', 'running', 'waiting_approval'].includes(got.json.run.status) ? got.json.run : null;
+  }, 20000, 'custom read run');
+  assert.equal(readDone.status, 'completed', JSON.stringify(readDone));
+  assert.match(JSON.stringify(readDone.steps), /42/);
+  const forecastCall = calls.find((call) => call.path === '/v1/forecast');
+  assert.ok(forecastCall, 'the read tool called the API');
+  assert.equal(forecastCall.authorization, 'Bearer wvp_test_123');
+  assert.equal(forecastCall.query.latitude, '40.71');
+  assert.equal(forecastCall.query.current, 'temperature_2m');
+
+  nextCall = {
+    name: 'custom_weather_write',
+    args: { method: 'POST', path: '/v1/alerts', body: { zip: '10001' } },
+  };
+  const writeTask = await fetchJson(`${base}/api/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'custom weather write',
+      goal: 'Create an alert.',
+      provider: 'local',
+      model: 'fake-local',
+      baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    }),
+  });
+  assert.equal(writeTask.status, 201, JSON.stringify(writeTask.json));
+  const writeRun = await fetchJson(`${base}/api/tasks/${writeTask.json.task.id}/run`, { method: 'POST' });
+  assert.equal(writeRun.status, 202, JSON.stringify(writeRun.json));
+  const waiting = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${writeRun.json.run_id}`);
+    return got.json.run?.status === 'waiting_approval' ? got.json.run : null;
+  }, 10000, 'custom write approval');
+  assert.ok(waiting, 'the write asks for approval');
+  const approved = await fetchJson(`${base}/api/runs/${writeRun.json.run_id}/approval`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ approve: true }),
+  });
+  assert.equal(approved.status, 200, JSON.stringify(approved.json));
+  const writeDone = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${writeRun.json.run_id}`);
+    return got.json.run && !['queued', 'running', 'waiting_approval'].includes(got.json.run.status) ? got.json.run : null;
+  }, 20000, 'custom write run');
+  assert.equal(writeDone.status, 'completed', JSON.stringify(writeDone));
+  const alertCall = calls.find((call) => call.path === '/v1/alerts');
+  assert.ok(alertCall, 'the write tool called the API');
+  assert.equal(alertCall.method, 'POST');
+  assert.equal(alertCall.authorization, 'Bearer wvp_test_123');
+  assert.equal(JSON.parse(alertCall.body).zip, '10001');
+
+  const deleted = await fetchJson(`${base}/api/connections/${connectionId}`, { method: 'DELETE' });
+  assert.equal(deleted.status, 200);
+  assert.equal((await fetchJson(`${base}/api/connectors`)).json.connections.length, 0);
+});
+
 test('connectors: BoardHydra reads a board, its cards and its checklist progress', async (t) => {
   const boardId = '0123456789abcdef01234567';
   const calls = [];

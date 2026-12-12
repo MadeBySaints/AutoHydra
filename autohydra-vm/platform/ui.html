@@ -823,7 +823,7 @@
   <section class="card">
     <h2>Add a connection</h2>
     <div class="body">
-      <div class="hint">Bring your own key, token or OAuth app. Credentials are encrypted on this computer and offered to agents as read-only tools. Nothing is sent anywhere except the service you connect.</div>
+      <div class="hint">Bring your own key, token or OAuth app. Credentials are encrypted on this computer and offered to agents as tools. Read calls run directly; a call that changes data asks for your approval. Nothing is sent anywhere except the service you connect.</div>
       <div class="row">
         <div class="field"><label for="c-type">Connector</label><select id="c-type"></select></div>
         <div class="field"><label for="c-name">Name</label><input id="c-name" placeholder="e.g. Work GitHub" autocomplete="off" /></div>
@@ -844,7 +844,8 @@
   <section class="card" style="margin-top:14px">
     <h2>How agents use these</h2>
     <div class="body">
-      <div class="provider"><div class="prow"><span class="pname">Read-only tools</span></div><div class="pmeta">Each connection adds a small tool set to workspace and machine agents. Tools only read: list, search and read. There are no send, write or delete tools.</div></div>
+      <div class="provider"><div class="prow"><span class="pname">Read and approved writes</span></div><div class="pmeta">Each connection adds its own tools to workspace and machine agents. Read calls run directly. A tool that changes data asks for your approval first, with the risk named.</div></div>
+      <div class="provider"><div class="prow"><span class="pname">Custom APIs</span></div><div class="pmeta">A custom API gets two tools: read (GET) and write (POST, PUT, PATCH or DELETE). The key stays in the encrypted vault and is sent only to that API’s own address.</div></div>
       <div class="provider"><div class="prow"><span class="pname">MCP servers</span></div><div class="pmeta">An MCP connection discovers tools from the server you configure. MCP tools can act outside read-only bounds, so every MCP call pauses for approval.</div></div>
       <div class="provider"><div class="prow"><span class="pname">OAuth apps</span></div><div class="pmeta">Gmail, Drive and OneDrive use your own OAuth client and a loopback callback (port 53682). Tokens stay in the encrypted vault; AutoHydra ships no shared client secret.</div></div>
     </div>
@@ -4854,7 +4855,7 @@ function renderConnections() {
         ${connectorStatusPill(connection)}
         <span class="tag">${esc(connection.label)}</span>
       </div>
-      <div class="meta">${esc(connection.account || '—')}${connection.tools?.length ? ` · ${connection.tools.length} tool${connection.tools.length === 1 ? '' : 's'}` : ' · no tools yet'}</div>
+      <div class="meta">${esc(connection.type === 'custom' ? (connection.config?.apiBase || '—') : (connection.account || '—'))}${connection.tools?.length ? ` · ${connection.tools.length} tool${connection.tools.length === 1 ? '' : 's'}` : ' · no tools yet'}</div>
       ${connection.lastError ? `<div class="meta" style="color:#ffb3b3">${esc(connection.lastError)}</div>` : ''}
       ${connection.lastTest?.ok && connection.lastTest.message ? `<div class="meta">${esc(connection.lastTest.message)}</div>` : ''}
       <div class="actions">
@@ -5037,7 +5038,7 @@ const TOUR_STEPS = [
     title: '9 · Skills are the tools',
     view: 'skills',
     target: '#sk-cards',
-    body: 'One card per station: terminal, files, the web, git, notify, schedule, vision (a model that can see), database (read-only Postgres), memory, runs and task cards (read-only), plan, notes, budget, diff, the OUTBOX and your connections. Switch one off and its card dims and its tools are not offered — a call to one is refused. The letters on each card foot show which environments allow it. <b>Desktop VM</b> is locked on, so an agent with everything else off can still work on the machine.',
+    body: 'One card per station: terminal, files, the web, git, notify, schedule, vision (a model that can see), database (read-only Postgres), memory, runs and task cards (read-only), plan, notes, budget, diff, the OUTBOX, custom APIs and your connections. Read calls run; a write asks first. Switch one off and its card dims and its tools are not offered — a call to one is refused. The letters on each card foot show which environments allow it. <b>Desktop VM</b> is locked on, so an agent with everything else off can still work on the machine.',
   },
   {
     title: '10 · Environments narrow everyone',
