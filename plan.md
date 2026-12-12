@@ -1,9 +1,10 @@
 # AutoHydra Office plan — Office HUD, crews, setup, connections and themes
 
-**Status:** proposal for approval. No feature code for this plan is written yet.
+**Status:** decisions recorded on 2026-12-12. The Office build waits for the custom-connection branch to merge. No feature code for this plan is written yet.
 **Branch for the prerequisite feature:** `feature/custom-connections` (version 0.37.0).
 **Date:** 2026-12-12.
 **Owner:** you.
+**Board:** the future inbound listener is on BoardHydra as card `1bc2f7a07565b55d0d1a1789` (tag `bh-0d1a1789`) in To Do.
 
 This file is the design contract for the large update. It starts with the request exactly as
 written, then gives the current state, the proposed model, every screen, the art plan, the
@@ -50,31 +51,36 @@ The office view will have a HUD that is blank by default until a station or agen
 1. **Office becomes the top level.** The tree is
    `Office → Studio → Department → Crew → Agent → work`.
    A studio is still the existing workspace folder. An office is a new record above it.
-   A crew is a new record inside a department.
+   A crew is a new record inside a department. **Approved.**
 2. **A new Office tab** holds two modes of the same thing: the **Office HUD** (the visual
    view) and **Setup** (the tree editor). It replaces the Studios tab and the Departments
-   card. It becomes the landing tab.
+   card. It becomes the landing tab. **Approved; the Dashboard is retired.**
 3. **The Office HUD** is a full-window isometric office. It is empty of overlays until you
    select an agent, desk, room or station; then one compact panel opens in the upper left.
    It shows only real state. The office is a view, never a simulation: it cannot start,
    stop or change work.
 4. **Characters** come from Kenney CC0 assets, pre-rendered to 2D sprites. An agent gets a
    character, palette and accessory in a character creator with 12 base characters.
+   **Approved: isometric miniature, Mini Characters rendered to 2D plus the Furniture Kit's
+   2D renders.**
 5. **The bench** becomes a grid of cards with an Edit button, plus a bench lounge in the
    office.
 6. **Skills becomes Access.** One matrix shows agent, studio and environment permissions
    and the effective result, with a "why is this off?" answer. The database secret moves
-   there too. No fourth live permission layer.
+   there too. No fourth live permission layer. **Approved: keep the three live layers; a
+   crew preset is an explicit copy, not a gate.**
 7. **Connectors becomes the one external-services hub:** built-in services, custom APIs,
    Telegram, Discord (webhook first, bot second), MCP and outgoing webhooks. Telegram moves
-   out of Options.
+   out of Options. **Approved order: webhook first, then the bot. Webhooks are outgoing only
+   for now.**
 8. **Options becomes the app's own settings:** theme, accent, density, motion, default
    model, behavior, system and About. The default model moves here from Models.
 9. **Tabs go from 11 to 10:** Office, Tasks, Runs, Machine, Agents, Profiles, Access,
    Models, Connectors, Options. The Dashboard is retired; its useful cards move to Options
    and the Office header. (An optional later step folds Profiles into Agents; see §4.)
-10. **Ship in phases.** Each phase is usable and testable on its own. Nothing is built until
-    you approve the choices in §14.
+10. **Ship in phases.** Each phase is usable and testable on its own. P1 starts only after
+    the `feature/custom-connections` branch is merged and the remaining choices in §14 are
+    closed. The future inbound listener is a separate card, not part of 0.40.0.
 
 The one prerequisite already on the branch is the **Custom API** connector. It is the
 foundation for the weather example: a name, an API link, a token, a read tool (GET) and an
@@ -845,7 +851,69 @@ separate design with its own token and a deliberate exposure decision.
   origin rule as a custom API.
 - Delivery is outbound only. The platform never opens a listening socket for a webhook.
 
-### 8.6 The connections list
+### 8.6 Future: the inbound listener (not in 0.40.0)
+
+**Status:** planned, not built. BoardHydra card `1bc2f7a07565b55d0d1a1789` (tag
+`bh-0d1a1789`) in **To Do**. It is the future counterpart to the outgoing webhook. The owner
+approved outgoing-only for now and asked for this plan so the idea is not lost.
+
+**What it is.** A trusted outside service can start one small, pre-approved AutoHydra action
+when something happens. It is not a general remote-control endpoint. It is off by default
+and cannot be enabled by a normal outgoing webhook record.
+
+**Why it waits.** The platform is loopback-only. A public URL needs a deliberate exposure
+decision, a tunnel or reverse proxy, a token, replay protection, rate limits and an audit
+log. Shipping it in 0.40.0 would mix a one-way notification feature with an inbound attack
+surface.
+
+**Design rules for the future build:**
+
+1. **Separate listener.** A second opt-in process, or a second loopback port (for example
+   `127.0.0.1:8792`). It is not the dashboard port, and it never starts on boot.
+2. **Explicit exposure.** The owner chooses how the listener is reached: their own reverse
+   proxy or a tunnel they control. AutoHydra does not open a tunnel, a public port or a
+   router rule on its own.
+3. **Per-trigger secret.** Each trigger has a public id and a 32-byte secret shown once.
+   Store only a hash, compare in constant time, and never put the secret in state, a log, a
+   URL or a run step.
+4. **Signed request.** HMAC-SHA256 over the raw body plus a timestamp. Reject a timestamp
+   older than 5 minutes. Keep a short replay cache keyed by the signature and reject a
+   reused one.
+5. **Bounded action.** A trigger starts one named task, or one agent with a fixed prompt
+   template. It cannot choose a tool, model, path, shell command or connector write from the
+   request. The task's own limits, approvals and skills still apply.
+6. **Rate limit.** Per trigger and per source. A small burst is allowed; the rest gets a
+   429 with `Retry-After`. A global kill switch pauses every inbound trigger.
+7. **Approval policy.** A triggered task asks for approval in the normal way. A future option
+   may require the owner to approve every inbound start before the run is queued.
+8. **Audit.** Keep the last 50 deliveries: time, trigger, source, signature result, status and
+   duration. Do not store a raw payload that can hold a secret.
+9. **UI.** Connectors → Webhooks → Inbound, hidden until the owner opens it. A warning, a
+   Generate button, the URL shown once, a curl example, a Test button, enable/pause and the
+   delivery log.
+
+**Data model (draft):** `inboundTriggers { id, name, taskId, tokenHash, enabled, createdAt,
+lastUsedAt, rateLimit }`; `inboundDeliveries` is a capped view, not a payload store.
+
+**Routes (draft):** `POST /api/inbound/triggers`, `PATCH /api/inbound/triggers/:id`,
+`DELETE /api/inbound/triggers/:id`, `GET /api/inbound/deliveries`, `POST
+/hooks/:triggerId` (listener only), `POST /api/inbound/stop`.
+
+**Acceptance criteria:**
+
+- Off by default; no listener socket unless the owner starts it.
+- A wrong token, a stale timestamp or a reused signature is refused.
+- A request can only start its named task; it cannot choose a tool, model, path or shell.
+- The secret is shown once and never returned by the API or written to a log.
+- A burst is rate-limited; the kill switch stops every inbound start.
+- The delivery log shows the result without leaking the payload.
+- A fake sender test covers valid, wrong token, stale, replay, disabled and rate-limited.
+- The guide and the security notes explain the exposure decision in plain words.
+
+**Depends on:** outgoing webhooks and their delivery log (0.40.0), a tunnel/reverse-proxy
+choice, and a review of the loopback-only rule. No version is assigned yet.
+
+### 8.7 The connections list
 
 - A service row shows: name, type, status pill, host/account, tool count, last test.
 - A custom row shows its API link (host + path) and the tool names.
@@ -1035,6 +1103,8 @@ must pass `test.mjs`'s target/view check.
   Options/themes.
 - **0.39.0** — the Office HUD, characters, movement, stations.
 - **0.40.0** — Discord (webhook, then bot) and outgoing webhooks.
+- **Future** — an inbound listener. No version yet; it needs its own design review and the
+  BoardHydra card `bh-0d1a1789`.
 
 Each release bumps the five version locations and updates the three local notes. The office
 update can ship in one release if you prefer; the phases are there so each part can be
@@ -1046,8 +1116,10 @@ reviewed and installed on its own.
 
 ### P0 — Decisions and assets
 
-- Approve the art direction (§10), the tab map (§4), the crew rules (§3) and the open
-  questions (§14).
+- Decisions recorded on 2026-12-12: isometric miniature, one crew per agent, Dashboard
+  retired, Discord webhook first, outgoing webhooks only, and the three live permission
+  layers plus a crew preset. See §14 and §17.
+- Still open: items 4 and 8–20 in §14, and the custom-connection branch merge.
 - Download the packs, record licenses/hashes, render a 10-frame proof for one character.
 - Wireframe the HUD and the setup tree on paper or in a static HTML mock.
 - **Done when:** the choices are recorded in this file and the proof sprite looks right at
@@ -1055,6 +1127,7 @@ reviewed and installed on its own.
 
 ### P1 — Organization model and Office Setup
 
+- **Start only after the `feature/custom-connections` branch is merged.**
 - `offices`, `workspace.officeId`, `crews`, migration, routes, validation.
 - The Office tab with the **Setup** mode: tree, detail panel, create wizard, move, delete.
 - Studios and Departments cards move into the tree; the old Studios tab is removed.
@@ -1104,7 +1177,8 @@ reviewed and installed on its own.
 ### P5 — Discord and webhooks
 
 - Discord webhook mode; then the bot spike and bot mode if the gateway choice is clean.
-- The webhook wizard, formats, signature, retries, delivery log, test.
+- The webhook wizard, formats, signature, retries, delivery log, test. **Outgoing only.**
+  The inbound listener is a separate future card (`bh-0d1a1789`), not part of P5.
 - **Tests:** a fake webhook server receives a signed body; a 500 retries; a 400 does not; a
   cross-origin redirect is refused; the URL/secret never appear in state or a log; Slack
   and Discord formats produce the right body; a run is never blocked by a slow webhook.
@@ -1156,26 +1230,31 @@ reviewed and installed on its own.
 
 ## 14. Open questions (please answer these with the approval)
 
-Each has a recommended answer. If you agree, say "all recommended" and the build starts from
-that set.
+**Recorded 2026-12-12.** The owner answered the five decisions in the review: isometric art
+(1), one crew per agent (2), Dashboard retired (3), Discord webhook first (5), outgoing-only
+webhooks (6), and three live permission layers plus a crew preset (7). Items 4 and 8–20 keep
+their recommendation and need one final "all remaining recommended" before P1. The build
+also waits for the custom-connection branch merge.
 
 1. **Art direction.** Isometric miniature (Mini Characters + Furniture Kit, pre-rendered) or
-   pixel office (RPG Urban Pack)? **Recommend: isometric miniature.** It gives 12 characters
+   pixel office (RPG Urban Pack)? **Answered: isometric miniature.** It gives 12 characters
    and a coherent office, at the cost of a one-time render script.
-2. **Can one agent be in more than one crew?** **Recommend: no.** One crew per agent; moving
+2. **Can one agent be in more than one crew?** **Answered: no. One crew per agent.** Moving
    is explicit. A machine-wide agent can sit in one crew for display.
-3. **Is the Office tab the landing page, and is the Dashboard retired?** **Recommend: yes.**
+3. **Is the Office tab the landing page, and is the Dashboard retired?** **Answered: yes.**
    The automation stop moves to the header, Runtime/Profiler to Options, Other projects to
    About.
 4. **Does Profiles stay its own tab?** **Recommend: yes for now.** Fold it into Agents only
-   if the Agents tab still feels short after P1.
-5. **Discord order.** **Recommend: webhook first (0.40.0), bot second.** The webhook is the
+   if the Agents tab still feels short after P1. **Still open.**
+5. **Discord order.** **Answered: webhook first (0.40.0), bot second.** The webhook is the
    fast, dependency-free win; the bot needs a gateway spike.
 6. **Webhooks are outgoing only.** Confirm that "bring your own webhook" means "AutoHydra
-   posts to my URL", not "my service posts into AutoHydra". **Recommend: outgoing only.**
-   An inbound listener would break the loopback-only rule and needs a separate design.
+   posts to my URL", not "my service posts into AutoHydra". **Answered: outgoing only for
+   now.** A future inbound listener is planned in §8.6 and tracked as BoardHydra card
+   `bh-0d1a1789`. It is a separate design; it needs the loopback-only rule reviewed.
 7. **Access depth.** Keep the three live layers (agent, studio, environment) with a crew
-   preset, or add office/department/crew as live layers? **Recommend: keep three.**
+   preset, or add office/department/crew as live layers? **Answered: keep three.** A crew
+   preset is an explicit copy, not a new gate.
 8. **Character in the backup.** **Recommend: yes.** It is cosmetic, carries no secret, and
    makes a restore look the same.
 9. **Themes.** Dark presets + accent + high contrast in v1; a light theme later?
@@ -1259,13 +1338,25 @@ Blender.
 
 ## 17. Approval
 
-Reply with:
+**Recorded 2026-12-12:**
 
-- "Approved, all recommended" — the build starts with the recommended answers in §14.
-- Or the specific answers you want changed (art direction, crew rule, tab map, themes,
-  Discord order, webhooks in/out, etc.).
-- The first phase to build (the default is P1, Office Setup).
+- Art: isometric miniature. Mini Characters are rendered to 2D; the Furniture Kit's 2D
+  renders are used as they are.
+- Crew: one per agent.
+- Office: the landing page. The Dashboard is retired.
+- Discord: webhook first, bot second. Webhooks are outgoing only for now.
+- Access: keep the three live layers; a crew preset is an explicit copy.
+- Future inbound listener: planned in §8.6 and tracked as BoardHydra card
+  `1bc2f7a07565b55d0d1a1789` (`bh-0d1a1789`) in To Do.
 
-Nothing in this file is built until you say so. The Custom API connector and the weather
-profile are already on `feature/custom-connections`; that branch is the prerequisite, not
-the large update.
+**Still needed before P1:**
+
+1. Merge the `feature/custom-connections` branch. The owner's rule is PR and merge before the
+   large update; the branch is still local.
+2. Close the remaining choices in §14 (items 4 and 8–20). They all have a recommendation;
+   one "all remaining recommended" is enough.
+3. Choose the first phase. The default is P1, Office Setup, followed by P3 and P4.
+
+Nothing in this file is built until those steps are done. The Custom API connector and the
+weather profile are already on `feature/custom-connections`; that branch is the prerequisite,
+not the large update.
