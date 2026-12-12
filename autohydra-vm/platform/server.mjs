@@ -202,6 +202,20 @@ for (const workspace of store.data.workspaces) {
   const staffing = workspace.staffing && typeof workspace.staffing === 'object' ? workspace.staffing : {};
   workspace.staffing = { auto: Boolean(staffing.auto), profile: String(staffing.profile || '') };
 }
+// A department is a named team inside one studio: the roster of agents that work
+// in it and the tasks grouped under it. It owns neither, so deleting one can
+// never lose an agent or a task.
+store.data.departments = (Array.isArray(store.data.departments) ? store.data.departments : [])
+  .filter((dept) => dept && typeof dept === 'object' && dept.id
+    && store.data.workspaces.some((workspace) => workspace.id === dept.workspaceId))
+  .map((dept) => ({
+    id: String(dept.id),
+    name: String(dept.name || '').slice(0, 80),
+    desc: String(dept.desc || '').slice(0, 200),
+    workspaceId: String(dept.workspaceId),
+    agentIds: Array.isArray(dept.agentIds) ? [...new Set(dept.agentIds.map(String))] : [],
+    createdAt: String(dept.createdAt || ''),
+  }));
 // The switcher is a view filter. No record changes owner, so a studio that is
 // not on screen still schedules and still keeps its history.
 store.data.settings.activeWorkspaceId = store.data.workspaces.some((w) => w.id === store.data.settings.activeWorkspaceId)
@@ -268,7 +282,13 @@ store.data.settings.compatible = {
 };
 // Start the local-port search at boot so the first status call already has an answer.
 detectCompatibleBase(store).catch(() => {});
-for (const task of store.data.tasks || []) task.agentId = task.agentId || '';
+// A task's group is a department of its studio. A department that no longer
+// exists leaves the task ungrouped, so a stale id can never hide work.
+const departmentIdSet = new Set(store.data.departments.map((dept) => dept.id));
+for (const task of store.data.tasks || []) {
+  task.agentId = task.agentId || '';
+  task.departmentId = departmentIdSet.has(String(task.departmentId || '')) ? String(task.departmentId) : '';
+}
 
 // A restarted process cannot resume an in-flight tool loop, approval wait or question.
 let recovered = 0;
@@ -850,6 +870,7 @@ function assertNotSecrets(hostPath) {
 /* --------------------------- agents / workspaces -------------------------- */
 
 const agentById = (id) => store.data.agents.find((a) => a.id === id);
+const departmentById = (id) => store.data.departments.find((d) => d.id === id);
 const workspaceById = (id) => store.data.workspaces.find((w) => w.id === id);
 const taskById = (id) => store.data.tasks.find((t) => t.id === id);
 const runById = (id) => store.data.runs.find((r) => r.id === id);
@@ -876,6 +897,31 @@ function validWorkspace(body, existing = null) {
     skills,
     staffing: { auto: Boolean(staffing.auto), profile: String(staffing.profile || '').trim().slice(0, 80) },
   };
+}
+
+/**
+ * A department is one studio's team: a name, a short description and the agents
+ * that work in it. A member must work in that studio or machine-wide, so a
+ * department can never quietly pull an agent out of another studio.
+ */
+function validDepartment(body, existing = null) {
+  const name = String(body.name ?? existing?.name ?? '').trim();
+  if (!name) throw Object.assign(new Error('`name` is required.'), { status: 400 });
+  if (name.length > 80) throw Object.assign(new Error('`name` is limited to 80 characters.'), { status: 400 });
+  const workspaceId = String(body.workspaceId ?? existing?.workspaceId ?? '').trim();
+  if (!workspaceId) throw Object.assign(new Error('A department belongs to one studio.'), { status: 400 });
+  if (!workspaceById(workspaceId)) throw Object.assign(new Error('That studio does not exist.'), { status: 400 });
+  const desc = String(body.desc ?? existing?.desc ?? '').trim().slice(0, 200);
+  const raw = body.agentIds !== undefined ? body.agentIds : existing?.agentIds;
+  const agentIds = [...new Set((Array.isArray(raw) ? raw : []).map((id) => String(id || '').trim()).filter(Boolean))];
+  for (const id of agentIds) {
+    const agent = agentById(id);
+    if (!agent) throw Object.assign(new Error('That member does not exist.'), { status: 400 });
+    if (agent.workspaceId && agent.workspaceId !== workspaceId) {
+      throw Object.assign(new Error('A member must work in this studio, or machine-wide.'), { status: 400 });
+    }
+  }
+  return { name, workspaceId, desc, agentIds };
 }
 
 function validEffort(value, fallback = 'auto') {
@@ -1362,6 +1408,11 @@ function staffTask(workspace, task, agentId = '') {
   agent.updatedAt = now();
   task.agentId = agent.id;
   task.staffedBy = 'hiring-manager';
+  // A task that belongs to a department brings its agent onto that roster.
+  if (task.departmentId) {
+    const department = departmentById(task.departmentId);
+    if (department && !department.agentIds.includes(agent.id)) department.agentIds.push(agent.id);
+  }
   store.save();
   return { agent, task, created };
 }
@@ -2768,6 +2819,12 @@ function validTask(body, existing = {}) {
   const everyMinutes = Math.max(0, Math.min(1440, Number(body.everyMinutes ?? existing.everyMinutes ?? 0) || 0));
   const enabled = Boolean(body.enabled ?? existing.enabled ?? false);
   const name = String(body.name ?? existing.name ?? '').trim() || goal.slice(0, 60);
+  // `departmentId` groups the task on the Tasks tab. It is a label, never a
+  // scope: a missing department simply leaves the task ungrouped.
+  const departmentId = String(body.departmentId ?? existing.departmentId ?? '').trim();
+  if (departmentId && !departmentById(departmentId)) {
+    throw Object.assign(new Error('That department does not exist.'), { status: 400 });
+  }
   const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? (agent?.maxSteps || 12), MIN_STEPS, MAX_STEPS);
   const effort = validEffort(agent?.effort ?? body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
 
@@ -2794,7 +2851,7 @@ function validTask(body, existing = {}) {
     }
   }
 
-  return { name, goal, agentId, provider, model, baseUrl, everyMinutes, enabled, maxSteps, effort, nextTaskId };
+  return { name, goal, agentId, provider, model, baseUrl, everyMinutes, enabled, maxSteps, effort, nextTaskId, departmentId };
 }
 
 function providerPayload(status) {
@@ -2930,6 +2987,7 @@ async function handle(req, res) {
       workspaces: store.data.workspaces,
       tasks: store.data.tasks,
       unemployed: unemployedAgents(),
+      departments: store.data.departments,
       runs: store.data.runs.map(summarize),
       defaults: {
         local: LOCAL_DEFAULT_MODEL,
@@ -3477,6 +3535,12 @@ async function handle(req, res) {
       const busy = [...activeRuns.values()].some((entry) => entry.run.workspaceId === workspace.id);
       if (busy) return sendJson(res, 409, { ok: false, error: 'A run is using this workspace.' });
       store.data.workspaceChats = (store.data.workspaceChats || []).filter((entry) => entry.workspaceId !== workspace.id);
+      // A department lives and dies with its studio; its tasks stay ungrouped.
+      const goneDepartments = new Set(store.data.departments
+        .filter((dept) => dept.workspaceId === workspace.id)
+        .map((dept) => dept.id));
+      store.data.departments = store.data.departments.filter((dept) => dept.workspaceId !== workspace.id);
+      for (const task of store.data.tasks) if (goneDepartments.has(task.departmentId)) task.departmentId = '';
       store.data.workspaces = store.data.workspaces.filter((w) => w.id !== workspace.id);
       if (store.data.settings.activeWorkspaceId === workspace.id) store.data.settings.activeWorkspaceId = '';
       store.save();
@@ -3549,12 +3613,33 @@ async function handle(req, res) {
         enabled: false,
         lastRunAt: null,
         nextTaskId: '',
+        departmentId: '',
         createdAt: now(),
       };
       delete copy.oneshot;
       delete copy.staffedBy;
       taskIds.set(task.id, copy.id);
       store.data.tasks.push(copy);
+    }
+    // Departments travel with the studio: new ids, the copied roster, and the
+    // copied tasks grouped under them. No other studio's department is touched.
+    const departmentIds = new Map();
+    for (const department of store.data.departments.filter((row) => row.workspaceId === source.id)) {
+      const copy = {
+        ...department,
+        id: newId('dept'),
+        workspaceId: workspace.id,
+        agentIds: department.agentIds.map((id) => agentIds.get(id)).filter(Boolean),
+        createdAt: now(),
+      };
+      delete copy.updatedAt;
+      departmentIds.set(department.id, copy.id);
+      store.data.departments.push(copy);
+    }
+    for (const [from, to] of taskIds) {
+      const copy = taskById(to);
+      if (!copy) continue;
+      copy.departmentId = departmentIds.get(taskById(from)?.departmentId || '') || '';
     }
     // Chain links point at the copies, never at the source studio's tasks.
     for (const task of sourceTasks) {
@@ -3563,7 +3648,13 @@ async function handle(req, res) {
       copy.nextTaskId = task.nextTaskId && taskIds.has(task.nextTaskId) ? taskIds.get(task.nextTaskId) : '';
     }
     store.save();
-    return sendJson(res, 201, { ok: true, workspace, agents: agentIds.size, tasks: taskIds.size });
+    return sendJson(res, 201, {
+      ok: true,
+      workspace,
+      agents: agentIds.size,
+      tasks: taskIds.size,
+      departments: departmentIds.size,
+    });
   }
 
   const staffMatch = pathname.match(/^\/api\/workspaces\/([^/]+)\/staff$/);
@@ -3622,6 +3713,87 @@ async function handle(req, res) {
       return sendJson(res, 200, { ok: true, limit, offset, ...page });
     } catch (error) {
       return sendJson(res, 500, { ok: false, error: error.message });
+    }
+  }
+
+  /* ----------------------------- departments ----------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/departments') {
+    const workspaceId = String(url.searchParams.get('workspaceId') || '');
+    const rows = workspaceId
+      ? store.data.departments.filter((dept) => dept.workspaceId === workspaceId)
+      : store.data.departments;
+    return sendJson(res, 200, { ok: true, departments: rows });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/departments') {
+    const body = await readJson(req);
+    try {
+      const fields = validDepartment(body);
+      const department = { id: newId('dept'), ...fields, createdAt: now() };
+      store.data.departments.push(department);
+      store.save();
+      return sendJson(res, 201, { ok: true, department });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
+  // The hiring manager fills every empty seat in a department. A seat it cannot
+  // fill is reported back, never thrown: one blocked task must not stop the rest.
+  const departmentStaffMatch = pathname.match(/^\/api\/departments\/([^/]+)\/staff$/);
+  if (req.method === 'POST' && departmentStaffMatch) {
+    const department = departmentById(departmentStaffMatch[1]);
+    if (!department) return sendJson(res, 404, { ok: false, error: 'Department not found.' });
+    const workspace = workspaceById(department.workspaceId);
+    if (!workspace) return sendJson(res, 400, { ok: false, error: 'Its studio no longer exists.' });
+    const staffed = [];
+    const blocked = [];
+    const seats = store.data.tasks.filter((task) => task.departmentId === department.id && !task.oneshot && !task.agentId);
+    for (const task of seats) {
+      try {
+        // A member of the department gets the seat first; the bench is second.
+        const member = department.agentIds
+          .map((id) => agentById(id))
+          .find((agent) => agent
+            && (!agent.workspaceId || agent.workspaceId === department.workspaceId)
+            && !store.data.tasks.some((other) => other !== task && other.agentId === agent.id && !other.oneshot));
+        const result = staffTask(workspace, task, member?.id || '');
+        staffed.push({ taskId: task.id, taskName: task.name, agentId: result.agent.id, agentName: result.agent.name, created: result.created });
+      } catch (error) {
+        blocked.push({ taskId: task.id, taskName: task.name, error: error.message });
+      }
+    }
+    store.save();
+    return sendJson(res, 200, { ok: true, department, staffed, blocked });
+  }
+
+  const departmentMatch = pathname.match(/^\/api\/departments\/([^/]+)$/);
+  if (departmentMatch) {
+    const department = departmentById(departmentMatch[1]);
+    if (!department) return sendJson(res, 404, { ok: false, error: 'Department not found.' });
+    if (req.method === 'PATCH') {
+      const body = await readJson(req);
+      try {
+        Object.assign(department, validDepartment(body, department), { updatedAt: now() });
+        store.save();
+        return sendJson(res, 200, { ok: true, department });
+      } catch (error) {
+        return sendJson(res, error.status || 400, { ok: false, error: error.message });
+      }
+    }
+    if (req.method === 'DELETE') {
+      // Deleting a department ungroups its tasks; it never deletes them.
+      store.data.departments = store.data.departments.filter((row) => row.id !== department.id);
+      let ungrouped = 0;
+      for (const task of store.data.tasks) {
+        if (task.departmentId === department.id) {
+          task.departmentId = '';
+          ungrouped += 1;
+        }
+      }
+      store.save();
+      return sendJson(res, 200, { ok: true, ungrouped });
     }
   }
 

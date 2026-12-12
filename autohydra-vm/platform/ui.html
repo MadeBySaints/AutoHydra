@@ -172,6 +172,19 @@
   .task .goal{color:var(--muted);margin:6px 0 8px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
   .task .chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:9px}
   .task .actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:auto}
+  /* Departments: the named teams inside a studio, and the headings that group
+     its task cards. A heading spans the whole grid row. */
+  .dept-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:11px;padding:12px}
+  .dept-grid>.empty{grid-column:1/-1}
+  .dept{display:flex;flex-direction:column;gap:7px;min-width:0;background:#0d1017;border:1px solid var(--line);border-radius:11px;padding:12px}
+  .dept:hover{border-color:#3a4a6b}
+  .dept.on{border-color:var(--accent)}
+  .dept .top{display:flex;align-items:center;gap:8px}
+  .dept .name{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .dept .meta{color:var(--muted);font-size:12px}
+  .dept .actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto}
+  .task-head{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:4px 0 -2px}
+  .task-head .rule{flex:1;height:1px;background:var(--line)}
   .item{border-top:1px solid var(--line);padding:10px 14px}
   .item:first-child{border-top:0}
   .item .top{display:flex;align-items:center;gap:8px}
@@ -469,7 +482,12 @@
             </div>
             <div class="field"><label for="f-model">Model id</label><input id="f-model" list="model-options" placeholder="qwen3:4b" /><datalist id="model-options"></datalist></div>
           </div>
-          <div class="field"><label for="f-name">Name</label><input id="f-name" placeholder="Optional — defaults to the goal" /></div>
+          <div class="row">
+            <div class="field"><label for="f-name">Name</label><input id="f-name" placeholder="Optional — defaults to the goal" /></div>
+            <div class="field"><label for="f-department">Department</label>
+              <select id="f-department"><option value="">— none —</option></select>
+            </div>
+          </div>
           <div class="field"><label for="f-goal">Goal</label><textarea id="f-goal" rows="3" placeholder="e.g. Read the project docs and add a short summary to README.md"></textarea></div>
           <div class="row">
             <div class="field"><label for="f-every">Repeat every (min, 0 = manual)</label><input id="f-every" type="number" min="0" max="1440" value="0" /></div>
@@ -497,6 +515,7 @@
     <section class="card">
       <h2>Tasks <span class="spacer"></span><span class="tiny muted" id="tasks-note"></span></h2>
       <div class="hint" id="tasks-scope" hidden style="padding:8px 14px 0"></div>
+      <div class="hint" id="tasks-dept" hidden style="padding:8px 14px 0"></div>
       <div class="task-grid" id="tasks"><div class="empty">no tasks yet</div></div>
     </section>
   </div>
@@ -507,6 +526,7 @@
     <section class="card">
       <h2>Current run <span class="spacer"></span><span class="tiny muted" id="queue-label"></span></h2>
       <div class="hint" id="runs-scope" hidden style="padding:8px 14px 0"></div>
+      <div class="hint" id="runs-dept" hidden style="padding:8px 14px 0"></div>
       <div id="runs"><div class="empty">no run in progress</div></div>
     </section>
     <section class="card" id="done-card" hidden>
@@ -536,6 +556,12 @@
     <h2>Studios <span class="spacer"></span><span class="tiny muted" id="studios-note">a studio owns its agents, tasks and skillsets</span><button class="ghost tiny" id="new-workspace">+ new studio</button></h2>
     <div class="body" style="padding-bottom:0"><div class="hint">A studio is one production unit: a folder on this machine, the agents staffed into it, the tasks they run and the stations they may use. <b>Open</b> makes it the active studio: the Tasks, Agents and Runs tabs then show only its work, and the header remembers the choice. Switching is a filter, not a move, so every studio keeps its schedule. Models and connectors are shared by every studio.</div></div>
     <div class="ws-grid" id="workspaces"><div class="empty">no studios yet</div></div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Departments <span class="spacer"></span><span class="tiny muted" id="departments-note">named teams inside a studio</span><button class="ghost tiny" id="new-department">+ new department</button></h2>
+    <div class="body" style="padding-bottom:0"><div class="hint">A department is a named team inside one studio: its own roster of agents, and the tasks grouped under it on the Tasks tab. <b>open</b> shows only its tasks and runs, <b>staff</b> asks the hiring manager to fill every empty seat in it, and <b>set up</b> changes its name, its studio and its members. A department owns no agent and no task, so deleting one only ungroups its tasks.</div></div>
+    <div class="dept-grid" id="departments"><div class="empty">no department yet</div></div>
   </section>
 </main>
 
@@ -1112,6 +1138,14 @@ const activeStudio = () => studios().find((w) => w.id === activeStudioId()) || n
 const studioName = (id) => studios().find((w) => w.id === id)?.name || '';
 const agentOf = (id) => (state?.agents || []).find((a) => a.id === id) || null;
 
+// The named teams inside a studio, and the one whose tasks and runs are on
+// screen. `activeDepartmentId` is a view filter on top of the studio switch: it
+// is never stored, so every department keeps working when it is closed.
+let activeDepartmentId = '';
+const departments = () => state?.departments || [];
+const activeDepartment = () => departments().find((d) => d.id === activeDepartmentId) || null;
+const departmentName = (id) => departments().find((d) => d.id === id)?.name || '';
+
 /** The studio a task works in: its own, or the one its agent is staffed into. */
 function taskStudioId(task) {
   if (!task) return '';
@@ -1124,8 +1158,10 @@ function taskStudioId(task) {
 // make work look lost.
 function visibleTasks() {
   const id = activeStudioId();
+  const departmentId = activeDepartmentId;
   const rows = [];
   for (const task of state?.tasks || []) {
+    if (departmentId && task.departmentId !== departmentId) continue;
     const studio = taskStudioId(task);
     if (!id || studio === id) rows.push({ task, machine: false });
     else if (!studio) rows.push({ task, machine: true });
@@ -1145,8 +1181,18 @@ function visibleAgents() {
 
 function visibleRuns() {
   const id = activeStudioId();
-  if (!id) return state?.runs || [];
-  return (state?.runs || []).filter((run) => run.workspaceId === id || !run.workspaceId);
+  const departmentId = activeDepartmentId;
+  let rows = state?.runs || [];
+  if (id) rows = rows.filter((run) => run.workspaceId === id || !run.workspaceId);
+  // A department's runs are the runs of its tasks, so the Tasks and Runs tabs
+  // always agree on what the open department is.
+  if (departmentId) {
+    const taskIds = new Set((state?.tasks || [])
+      .filter((task) => task.departmentId === departmentId)
+      .map((task) => task.id));
+    rows = rows.filter((run) => taskIds.has(run.taskId));
+  }
+  return rows;
 }
 
 /** `studio: Nightly · 3 of 12 tasks · show all` — click it to drop the filter. */
@@ -1189,6 +1235,8 @@ function renderStudioSwitcher() {
 
 async function activateStudio(id) {
   try {
+    // A department belongs to one studio, so its filter drops with the switch.
+    activeDepartmentId = '';
     const res = await api(`/api/workspaces/${id || 'all'}/activate`, { method: 'POST' });
     if (state) state.settings = { ...(state.settings || {}), activeWorkspaceId: res.activeWorkspaceId || '' };
     await refreshState();
@@ -1228,6 +1276,102 @@ function renderWorkspaces() {
       <div class="tiny muted">${auto ? 'auto-hire on — the hiring manager can staff a new task without asking' : 'auto-hire off'}</div>
     </div>`;
   }).join('');
+}
+
+/* ------------------------------ departments ------------------------------ */
+// A department is a named team inside one studio. It groups that studio's tasks
+// under one heading on the Tasks tab, keeps a roster of agents, and can be
+// staffed in one press. It owns no agent and no task, so a delete only ungroups.
+
+/** `department: Research · 4 tasks · show all` on the Tasks and Runs tabs. */
+function departmentScopeLine(el, shown, label) {
+  if (!el) return;
+  const department = activeDepartment();
+  if (!department) { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  el.innerHTML = `department: <b>${esc(department.name)}</b> · ${shown} ${esc(label)}`
+    + ` · <button class="ghost tiny" data-dept-all>show all</button>`;
+}
+
+function renderDepartments() {
+  const box = $('departments');
+  if (!box) return;
+  const list = departments();
+  const note = $('departments-note');
+  if (note) note.textContent = list.length ? `${list.length} department${list.length === 1 ? '' : 's'}` : 'named teams inside a studio';
+  if (!list.length) {
+    box.innerHTML = '<div class="empty">no department yet — press + new department to make one</div>';
+    return;
+  }
+  box.innerHTML = list.map((dept) => {
+    const tasks = (state?.tasks || []).filter((task) => task.departmentId === dept.id);
+    const seats = tasks.filter((task) => !task.agentId).length;
+    const members = dept.agentIds.map((id) => agentOf(id)).filter(Boolean);
+    const on = dept.id === activeDepartmentId;
+    return `
+    <div class="dept${on ? ' on' : ''}" data-dept-id="${esc(dept.id)}">
+      <div class="top">
+        <span class="name" title="${esc(dept.name)}">${esc(dept.name)}</span>
+        <span class="spacer" style="flex:1"></span>
+        <span class="tag">${esc(studioName(dept.workspaceId) || 'studio gone')}</span>
+      </div>
+      ${dept.desc ? `<div class="meta">${esc(dept.desc)}</div>` : ''}
+      <div class="tiny muted">${tasks.length} task${tasks.length === 1 ? '' : 's'}${seats ? ` · ${seats} with no agent` : ''} · ${members.length} agent${members.length === 1 ? '' : 's'}</div>
+      <div class="actions">
+        <button class="ghost tiny" data-dept-act="open">${on ? 'close' : 'open'}</button>
+        <button class="ghost tiny" data-dept-act="staff">staff</button>
+        <button class="ghost tiny" data-dept-act="edit">set up</button>
+        <button class="ghost tiny danger" data-dept-act="delete">delete</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function toggleDepartment(id) {
+  activeDepartmentId = !id || activeDepartmentId === id ? '' : id;
+  renderDepartments();
+  renderTasks();
+  renderRuns();
+  const department = activeDepartment();
+  if (department) {
+    toast(`Showing ${department.name}.`);
+    setView('tasks');
+  } else if (!id) {
+    toast('Showing every department.');
+  }
+}
+
+async function staffDepartment(id) {
+  try {
+    const res = await api(`/api/departments/${id}/staff`, { method: 'POST' });
+    const filled = (res.staffed || []).length;
+    const blocked = (res.blocked || []).length;
+    toast(filled
+      ? `${filled} seat${filled === 1 ? '' : 's'} filled${blocked ? ` · ${blocked} still open` : ''}.`
+      : blocked ? 'No agent is free to hire. Create one, or pick a member.' : 'Every seat in this department is filled.');
+    await refreshState();
+  } catch (error) { toast(error.message); }
+}
+
+async function departmentAction(event) {
+  const btn = event.target.closest('[data-dept-act]');
+  if (!btn) return;
+  const card = btn.closest('[data-dept-id]');
+  if (!card) return;
+  const id = card.dataset.deptId;
+  const act = btn.dataset.deptAct;
+  if (act === 'open') { toggleDepartment(id); return; }
+  if (act === 'edit') { openModal('department', id); return; }
+  if (act === 'staff') { void staffDepartment(id); return; }
+  if (act === 'delete') {
+    if (!confirm('Delete this department? Its tasks stay, but they are no longer grouped.')) return;
+    try {
+      await api(`/api/departments/${id}`, { method: 'DELETE' });
+      if (activeDepartmentId === id) activeDepartmentId = '';
+      await refreshState();
+      toast('Department deleted.');
+    } catch (error) { toast(error.message); }
+  }
 }
 
 /* ------------------------------- studio logs ----------------------------- */
@@ -2128,9 +2272,29 @@ function renderTasks() {
   const all = state?.tasks || [];
   const rows = visibleTasks();
   const tasks = rows.map((row) => row.task);
+  // Group the cards under their department: the departments in their own order,
+  // the ungrouped tasks last, so a studio's teams read as teams.
+  const departmentOrder = departments().map((d) => d.id);
+  const departmentRank = (task) => {
+    const at = departmentOrder.indexOf(task.departmentId || '');
+    return at === -1 ? departmentOrder.length : at;
+  };
+  rows.sort((a, b) => departmentRank(a.task) - departmentRank(b.task));
   const note = $('tasks-note');
   if (note) note.textContent = tasks.length === 1 ? 'one task' : `${tasks.length} tasks`;
   scopeLine($('tasks-scope'), tasks.length, all.length, 'tasks', tasks.length < all.length ? ' · <span class="tiny muted">the rest belong to another studio</span>' : '');
+  departmentScopeLine($('tasks-dept'), tasks.length, 'tasks');
+  // The form's department picker follows the open studio, so a task made while a
+  // department is open lands in it.
+  const deptSelect = $('f-department');
+  if (deptSelect) {
+    const picked = deptSelect.value;
+    const open = departments().filter((d) => !activeStudioId() || d.workspaceId === activeStudioId());
+    deptSelect.innerHTML = '<option value="">— none —</option>'
+      + open.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
+    deptSelect.value = open.some((d) => d.id === picked) ? picked
+      : open.some((d) => d.id === activeDepartmentId) ? activeDepartmentId : '';
+  }
   // The New task form's chain picker lists every task, never the one being made.
   const chain = $('f-next');
   if (chain) {
@@ -2145,11 +2309,22 @@ function renderTasks() {
       : '<div class="empty">no tasks yet</div>';
     return;
   }
+  let shownDepartment = '__start';
   $('tasks').innerHTML = rows.map(({ task: t, machine }) => {
     const agent = t.agentId ? (state.agents || []).find((a) => a.id === t.agentId) : null;
     const effort = agent?.effort || t.effort;
     const modelLabel = (agent ? `${agent.name} · ${agent.provider}${agent.model ? ' · ' + agent.model : ''}` : `${t.provider}${t.model ? ' · ' + t.model : ''} · legacy VM`) + effortTag(effort);
-    return `
+    // One heading per department, and one for the tasks that have none.
+    let head = '';
+    if ((t.departmentId || '') !== shownDepartment) {
+      shownDepartment = t.departmentId || '';
+      if (departmentOrder.length) {
+        const count = rows.filter((row) => (row.task.departmentId || '') === shownDepartment).length;
+        const name = shownDepartment ? departmentName(shownDepartment) : 'No department';
+        head = `<div class="task-head"><span>${esc(name)}</span><span class="rule"></span><span>${count} task${count === 1 ? '' : 's'}</span></div>`;
+      }
+    }
+    return head + `
     <div class="task${t.enabled ? ' on' : ''}" data-id="${esc(t.id)}">
       <div class="top">
         <span class="name" title="${esc(t.name)}">${esc(t.name)}</span>
@@ -2223,12 +2398,13 @@ const RUN_LIVE = ['queued', 'running', 'waiting_approval', 'awaiting_input'];
 function renderRuns() {
   const all = state?.runs || [];
   const runs = visibleRuns();
+  departmentScopeLine($('runs-dept'), runs.length, 'runs');
   scopeLine($('runs-scope'), runs.length, all.length, 'runs', activeStudioId()
     ? ` · <button class="ghost tiny" data-studio-log="${esc(activeStudioId())}">studio log</button>`
     : '');
   // Skip the rewrite when the list did not move, so a hover or a scroll here
   // survives the poll.
-  const signature = JSON.stringify(runs) + '|' + (selected || '') + '|' + activeStudioId();
+  const signature = JSON.stringify(runs) + '|' + (selected || '') + '|' + activeStudioId() + '|' + activeDepartmentId;
   if (signature === runsSignature) return;
   runsSignature = signature;
   const live = runs.filter((r) => RUN_LIVE.includes(r.status));
@@ -2645,7 +2821,7 @@ async function refreshState() {
       tourWasShown = true;
       openTour(Number(state?.settings?.onboarding?.step) || 0);
     }
-    renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram(); renderSkills(); renderStudioSkills(); renderLibrary();
+    renderHeader(); populateAgents(); renderTasks(); renderWorkspaces(); renderDepartments(); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram(); renderSkills(); renderStudioSkills(); renderLibrary();
     renderAutomation(state?.automation);
     if (tourOpen()) placeTour();
   } catch (e) {
@@ -3032,6 +3208,7 @@ function startTaskEdit(task) {
   $('f-name').value = task.name || '';
   $('f-goal').value = task.goal || '';
   $('f-agent').value = task.agentId || '';
+  $('f-department').value = task.departmentId || '';
   $('f-every').value = Number(task.everyMinutes) || 0;
   $('f-enabled').value = task.enabled ? '1' : '0';
   $('f-next').value = task.nextTaskId || '';
@@ -3047,6 +3224,7 @@ function endTaskEdit() {
   $('task-cancel').hidden = true;
   $('new-task').reset();
   $('f-next').value = '';
+  $('f-department').value = '';
   $('f-steps').value = '';
 }
 
@@ -3063,6 +3241,7 @@ async function createTask(event) {
     everyMinutes: Number($('f-every').value) || 0,
     enabled: $('f-enabled').value === '1',
     nextTaskId: $('f-next').value,
+    departmentId: $('f-department').value,
   };
   // Blank means "keep the agent's own budget", so the field is left out rather
   // than sent as 0.
@@ -4778,10 +4957,12 @@ function openModal(kind, id = null, profileId = null) {
   modalKind = kind;
   modalId = id;
   modalProfile = id ? null : profileId;
-  const isAgent = kind === 'agent';
-  $('modal-title').textContent = `${id ? 'Edit' : 'New'} ${isAgent ? 'agent' : 'studio'}`;
+  const label = kind === 'agent' ? 'agent' : kind === 'department' ? 'department' : 'studio';
+  $('modal-title').textContent = `${id ? 'Edit' : 'New'} ${label}`;
   $('modal').hidden = false;
-  if (isAgent) renderAgentForm(id); else renderWorkspaceForm(id);
+  if (kind === 'agent') renderAgentForm(id);
+  else if (kind === 'department') renderDepartmentForm(id);
+  else renderWorkspaceForm(id);
 }
 
 function closeModal() {
@@ -4868,7 +5049,13 @@ const TOUR_STEPS = [
     body: '<b>Profiles</b> prefills the New agent form from a built-in or a downloaded profile, and downloading never creates an agent. <b>Models</b> holds every route: Ollama on this machine, Claude with your own key, OpenRouter and any OpenAI-compatible gateway. The FreeLLMAPI card reads that app’s own key for you — nothing to paste.',
   },
   {
-    title: '12 · Options and the one-shot run',
+    title: '12 · Departments',
+    view: 'workspaces',
+    target: '#departments',
+    body: 'A <b>department</b> is a named team inside one studio: its own roster of agents, and the tasks grouped under it on the Tasks tab. <b>open</b> filters the Tasks and Runs tabs to that department alone, <b>staff</b> has the hiring manager fill every empty seat in it, and <b>set up</b> changes its name, its studio and its members. Deleting one only ungroups its tasks — no agent and no task is ever lost.',
+  },
+  {
+    title: '13 · Options and the one-shot run',
     view: 'options',
     target: '#view-options',
     body: 'Options holds the default route and model, the Telegram pairing and the MCP server. The one-shot CLI is <b>hydra -p "goal"</b>: one capped run with no dashboard. That is the tour — reopen it with <b>guide</b> whenever you want.',
@@ -5293,6 +5480,50 @@ function renderRoRows() {
     : '<div class="tiny muted">No read-only folders yet.</div>';
 }
 
+let departmentMembers = [];
+
+/** The department form: a name, its studio, and the agents that work in it. */
+function renderDepartmentForm(id) {
+  const department = departments().find((d) => d.id === id) || null;
+  const studioId = department?.workspaceId || activeStudioId() || (studios()[0]?.id || '');
+  departmentMembers = [...(department?.agentIds || [])];
+  $('modal-body').innerHTML = `
+    <div class="field"><label for="d-name">Name</label><input id="d-name" value="${esc(department?.name || '')}" maxlength="80" placeholder="e.g. Research" /></div>
+    <div class="field"><label for="d-studio">Studio</label>
+      <select id="d-studio">${studios().map((w) => `<option value="${esc(w.id)}"${w.id === studioId ? ' selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
+    </div>
+    <div class="field"><label for="d-desc">What this department does</label><input id="d-desc" value="${esc(department?.desc || '')}" maxlength="200" placeholder="e.g. Reads the market and writes the brief" /></div>
+    <div class="field">
+      <label>Members</label>
+      <div class="ro-list" id="d-members"></div>
+    </div>
+    <div class="hint">A member must work in this studio, or machine-wide. The hiring manager fills the empty seats of this department from its members first, then from the bench.</div>`;
+  renderDepartmentMembers(studioId);
+  $('d-studio').addEventListener('change', () => {
+    departmentMembers = [];
+    renderDepartmentMembers($('d-studio').value);
+  });
+  $('d-members').addEventListener('change', (event) => {
+    const box = event.target.closest('[data-member]');
+    if (!box) return;
+    if (box.checked) { if (!departmentMembers.includes(box.dataset.member)) departmentMembers.push(box.dataset.member); }
+    else departmentMembers = departmentMembers.filter((row) => row !== box.dataset.member);
+  });
+}
+
+function renderDepartmentMembers(studioId) {
+  const list = $('d-members');
+  if (!list) return;
+  const rows = (state?.agents || []).filter((agent) => !agent.workspaceId || agent.workspaceId === studioId);
+  list.innerHTML = rows.length
+    ? rows.map((agent) => `
+      <label class="ro-row" style="display:flex;align-items:center;gap:8px">
+        <input type="checkbox" data-member="${esc(agent.id)}" style="width:auto"${departmentMembers.includes(agent.id) ? ' checked' : ''} />
+        <span>${esc(agent.name)}${agent.workspaceId ? '' : ' <span class="tag">machine-wide</span>'}</span>
+      </label>`).join('')
+    : '<div class="tiny muted">This studio has no agent yet. Add one first, or hire one from the bench.</div>';
+}
+
 async function saveModal() {
   try {
     if (modalKind === 'agent') {
@@ -5314,6 +5545,16 @@ async function saveModal() {
       if (modalId) await api(`/api/agents/${modalId}`, { method: 'PATCH', body: JSON.stringify(body) });
       else await api('/api/agents', { method: 'POST', body: JSON.stringify(body) });
       toast(modalId ? 'Agent saved.' : 'Agent created.');
+    } else if (modalKind === 'department') {
+      const body = {
+        name: $('d-name').value.trim(),
+        workspaceId: $('d-studio').value,
+        desc: $('d-desc').value.trim(),
+        agentIds: departmentMembers,
+      };
+      if (modalId) await api(`/api/departments/${modalId}`, { method: 'PATCH', body: JSON.stringify(body) });
+      else await api('/api/departments', { method: 'POST', body: JSON.stringify(body) });
+      toast(modalId ? 'Department saved.' : 'Department created.');
     } else {
       const readOnlyDirs = workspaceDirs
         .map((d) => ({ name: d.name || '', hostPath: String(d.hostPath || '').trim() }))
@@ -5484,6 +5725,7 @@ $('studio-switch').addEventListener('change', () => { void activateStudio($('stu
 $('unemployed').addEventListener('click', (event) => { void poolAction(event); });
 document.addEventListener('click', (event) => {
   if (event.target.closest('[data-studio-all]')) { void activateStudio(''); return; }
+  if (event.target.closest('[data-dept-all]')) { toggleDepartment(''); return; }
   const log = event.target.closest('[data-studio-log]');
   if (log) void openStudioLogs(log.dataset.studioLog);
 });
@@ -5600,6 +5842,8 @@ $('bk-list').addEventListener('click', (event) => {
   if (event.target.closest('[data-bk-all]')) void importAllAgentBackup();
 });
 $('new-workspace').addEventListener('click', () => openModal('workspace'));
+$('new-department').addEventListener('click', () => openModal('department'));
+$('departments').addEventListener('click', (event) => { void departmentAction(event); });
 $('modal-close').addEventListener('click', closeModal);
 $('modal-cancel').addEventListener('click', closeModal);
 $('modal-save').addEventListener('click', saveModal);

@@ -3662,10 +3662,10 @@ test('the tour points at things that exist', () => {
   assert.ok(start > 0, 'TOUR_STEPS lives in ui.html');
   const block = ui.slice(start, ui.indexOf('let tourStep = -1;', start));
   const titles = [...block.matchAll(/title: '/g)].length;
-  assert.equal(titles, 13, 'thirteen stops: welcome, then one per feature area');
+  assert.equal(titles, 14, 'fourteen stops: welcome, then one per feature area');
   const targets = [...block.matchAll(/target: '([^']+)'/g)].map((match) => match[1]);
   const views = [...block.matchAll(/view: '([^']+)'/g)].map((match) => match[1]);
-  assert.equal(targets.length, 12, 'every stop but the welcome points somewhere');
+  assert.equal(targets.length, 13, 'every stop but the welcome points somewhere');
   for (const target of targets) {
     for (const part of target.split(' ')) {
       if (!part.startsWith('#')) continue;
@@ -4559,4 +4559,93 @@ test('studios: the hiring manager staffs a task from the pool, and on its own wh
   const waiting = await boot.send('POST', '/api/tasks', { name: 'wait for me', goal: 'Wait for the owner', workspaceId: studio.id });
   assert.equal(waiting.status, 201, JSON.stringify(waiting.json));
   assert.equal(waiting.json.task.agentId, '', 'with the manager off nothing is hired');
+});
+
+test('departments: a named team groups its studio tasks and staffs its empty seats', async (t) => {
+  const boot = await bootStudio(t);
+  const studio = await boot.makeStudio('Alpha');
+  const writer = await boot.makeAgent({ name: 'Writer', scope: 'workspace', workspaceId: studio.id });
+  const loose = await boot.makeAgent({ name: 'Loose', scope: 'machine' });
+
+  const made = await boot.send('POST', '/api/departments', {
+    name: 'Research',
+    workspaceId: studio.id,
+    desc: 'Reads the market',
+    agentIds: [writer.id],
+  });
+  assert.equal(made.status, 201, JSON.stringify(made.json));
+  const department = made.json.department;
+  assert.equal(department.name, 'Research');
+  assert.equal(department.desc, 'Reads the market');
+  assert.deepEqual(department.agentIds, [writer.id], 'the roster is kept as given');
+
+  const listed = await boot.state();
+  assert.equal((listed.departments || []).length, 1, 'the state carries the department');
+
+  // A machine-wide agent may join; an agent of another studio may not.
+  const joined = await boot.send('PATCH', `/api/departments/${department.id}`, { agentIds: [writer.id, loose.id] });
+  assert.equal(joined.status, 200, JSON.stringify(joined.json));
+  assert.deepEqual([...joined.json.department.agentIds].sort(), [writer.id, loose.id].sort());
+
+  const other = await boot.makeStudio('Beta');
+  const outsider = await boot.makeAgent({ name: 'Outsider', scope: 'workspace', workspaceId: other.id });
+  const refused = await boot.send('PATCH', `/api/departments/${department.id}`, { agentIds: [outsider.id] });
+  assert.equal(refused.status, 400, 'a member must work in this studio, or machine-wide');
+
+  // A task joins one department, and an unknown id is refused.
+  const task = await boot.send('POST', '/api/tasks', {
+    name: 'read the market',
+    goal: 'Read the market',
+    workspaceId: studio.id,
+    departmentId: department.id,
+  });
+  assert.equal(task.status, 201, JSON.stringify(task.json));
+  assert.equal(task.json.task.departmentId, department.id);
+  const bad = await boot.send('POST', '/api/tasks', { name: 'bad', goal: 'Bad group', departmentId: 'dept_missing' });
+  assert.equal(bad.status, 400, 'an unknown department is refused');
+
+  // One press fills every empty seat, from the roster first.
+  const staffed = await boot.send('POST', `/api/departments/${department.id}/staff`, {});
+  assert.equal(staffed.status, 200, JSON.stringify(staffed.json));
+  assert.equal((staffed.json.staffed || []).length, 1, JSON.stringify(staffed.json));
+  const state = await boot.state();
+  assert.equal(state.tasks.find((row) => row.id === task.json.task.id).agentId, writer.id, 'a member took the seat');
+  assert.ok((state.departments[0].agentIds || []).includes(writer.id), 'the seat keeps its agent on the roster');
+});
+
+test('departments: a studio copy brings its own department, and a delete only ungroups', async (t) => {
+  const boot = await bootStudio(t);
+  const studio = await boot.makeStudio('Alpha');
+  const agent = await boot.makeAgent({ name: 'Writer', scope: 'workspace', workspaceId: studio.id });
+  const department = (await boot.send('POST', '/api/departments', {
+    name: 'Research',
+    workspaceId: studio.id,
+    agentIds: [agent.id],
+  })).json.department;
+  const task = (await boot.send('POST', '/api/tasks', {
+    name: 'read',
+    goal: 'Read it',
+    agentId: agent.id,
+    departmentId: department.id,
+  })).json.task;
+
+  const copy = await boot.send('POST', `/api/workspaces/${studio.id}/copy`, { name: 'Alpha two' });
+  assert.equal(copy.status, 201, JSON.stringify(copy.json));
+  assert.equal(copy.json.departments, 1, 'the copy counts its own department');
+
+  const after = await boot.state();
+  const made = after.departments.find((row) => row.workspaceId !== studio.id);
+  assert.ok(made && made.id !== department.id, 'the copy has its own department id');
+  const copiedAgent = after.agents.find((row) => row.workspaceId === made.workspaceId);
+  assert.deepEqual(made.agentIds, [copiedAgent.id], 'the roster points at the copied agent');
+  const copiedTask = after.tasks.find((row) => row.id !== task.id && row.departmentId === made.id);
+  assert.ok(copiedTask, 'the copied task is grouped under the copied department');
+
+  const dropped = await boot.send('DELETE', `/api/departments/${department.id}`);
+  assert.equal(dropped.status, 200, JSON.stringify(dropped.json));
+  assert.equal(dropped.json.ungrouped, 1, 'one task was ungrouped');
+  const final = await boot.state();
+  assert.equal(final.departments.length, 1, 'only the source department went');
+  assert.equal(final.tasks.find((row) => row.id === task.id).departmentId, '', 'the task stays, ungrouped');
+  assert.equal(final.tasks.length, after.tasks.length, 'no task was deleted');
 });
