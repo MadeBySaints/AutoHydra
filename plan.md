@@ -1,7 +1,7 @@
 # AutoHydra Office plan — Office HUD, crews, setup, connections and themes
 
-**Status:** decisions recorded on 2026-12-12. The Office build waits for the custom-connection branch to merge. No feature code for this plan is written yet.
-**Branch for the prerequisite feature:** `feature/custom-connections` (version 0.37.0).
+**Status:** decisions recorded on 2026-12-12. The prerequisite `feature/custom-connections` branch is merged into `main` (`6dc878c`). **P1 is built on `feature/office-setup` at 0.38.0**: office → studio → department → crew, the Office Setup tree, bench cards and Dashboard retirement. The HUD, characters, Access, the connections hub and themes are not built yet.
+**Branch:** `feature/office-setup` (version 0.38.0), from `main`.
 **Date:** 2026-12-12.
 **Owner:** you.
 **Board:** the future inbound listener is on BoardHydra as card `1bc2f7a07565b55d0d1a1789` (tag `bh-0d1a1789`) in To Do.
@@ -1112,9 +1112,9 @@ must pass `test.mjs`'s target/view check.
 
 ### 11.3 Versioning
 
-- **0.37.0** — the Custom API connector and the weather profile (this branch).
-- **0.38.0** — offices, crews, Office Setup, bench cards, tab consolidation, Access,
-  Options/themes.
+- **0.37.0** — the Custom API connector and the weather profile.
+- **0.38.0** — P1: offices, workspaces with an office, departments without a roster, crews,
+  the Office Setup tab, bench cards, the office filter and Dashboard retirement.
 - **0.39.0** — the Office HUD, characters, movement, stations.
 - **0.40.0** — Discord (webhook, then bot) and outgoing webhooks.
 - **Future** — an inbound listener. No version yet; it needs its own design review and the
@@ -1139,18 +1139,24 @@ reviewed and installed on its own.
 - **Done when:** the choices are recorded in this file and the proof sprite looks right at
   2× on a dark floor.
 
-### P1 — Organization model and Office Setup
+### P1 — Organization model and Office Setup (built)
 
-- **Start only after the `feature/custom-connections` branch is merged.**
-- `offices`, `workspace.officeId`, `crews`, migration, routes, validation.
-- The Office tab with the **Setup** mode: tree, detail panel, create wizard, move, delete.
-- Studios and Departments cards move into the tree; the old Studios tab is removed.
-- Bench cards + Edit; the unemployed reason.
-- The header breadcrumb; the active office filter; Tasks/Runs filters.
-- The guide stop for Office Setup.
-- **Tests:** old store migration; office switch does not move records; crew membership
-  validation; delete rules; a department with tasks keeps them; the scheduler still runs
-  every studio.
+- `offices`, `workspace.officeId` / `order`, `crews`, migration, routes and validation are in
+  `server.mjs`. An existing store gets `office_default`; a department's legacy `agentIds` becomes
+  one default crew and the field is removed.
+- The Office tab with the **Setup** mode: tree, inline detail editor, create/save forms,
+  studio move, delete guards and crew membership. The old Studios and Departments cards are
+  gone; `#view-workspaces` and `#view-dashboard` no longer exist.
+- Bench cards with Edit and the crew picker; the reason is **no enabled task** or **no studio**.
+- The office and studio header switches; the active office filter on Tasks/Runs/Agents; the
+  scope lines can drop either filter.
+- The old Dashboard cards moved to **Options**; the tour has an Office stop and no Dashboard stop.
+- **Verified:** `node --test autohydra-vm/platform/test.mjs` 66/66. New tests cover the seed-file
+  migration, offices (default, filter, move, guarded delete), crews (one crew per agent, lead,
+  members, studio change), the department/crew copy and the department delete guard. The browser
+  was opened against a temp store for the office → studio → department → crew flow, the bench crew
+  picker and the Options cards; the final header auto switch and narrowed task/bench pickers are
+  covered by syntax checks and tests, not a second browser pass.
 - **Done when:** an existing store opens with one office, its studios and one default crew
   per department, and no agent/task/run changes.
 
@@ -1363,16 +1369,7 @@ Blender.
 - Future inbound listener: planned in §8.6 and tracked as BoardHydra card
   `1bc2f7a07565b55d0d1a1789` (`bh-0d1a1789`) in To Do.
 
-**Still needed before P1:**
-
-1. Merge the `feature/custom-connections` branch. The owner's rule is PR and merge before the
-   large update; the branch is still local.
-2. Close the remaining choices in §14 (items 4 and 8–20). They all have a recommendation;
-   one "all remaining recommended" is enough.
-3. Choose the first phase. The default order is P1 → P2 → P3 → P4 → P5. Within P5, the
-   Discord webhook ships before the bot. If you want P5 earlier, say so; "webhook first"
-   means before the bot, not necessarily before Office.
-
-Nothing in this file is built until those steps are done. The Custom API connector and the
-weather profile are already on `feature/custom-connections`; that branch is the prerequisite,
-not the large update.
+**P1 is built.** The custom-connection branch is merged; the weather profile is published to
+`MadeBySaints/AutoHydra-Profiles` with the catalog rebuilt. The remaining choices in §14 apply to
+P2–P5; P1 used the recorded defaults. The next phase is P2 (Access and Options), then P3 (HUD),
+P4 (characters) and P5 (Discord/webhooks). Within P5, the Discord webhook ships before the bot.
