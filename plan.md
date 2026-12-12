@@ -277,8 +277,9 @@ after a mutation.
 | DELETE | `/api/offices/:id` | only when empty; 409 with the studios that block it |
 | POST | `/api/offices/:id/activate` | set `settings.activeOfficeId`; `:id = all` clears |
 | POST | `/api/workspaces/:id/office` | move a studio `{officeId}` |
+| PATCH | `/api/departments/:id` | rename, describe, move to another studio when it has no tasks (409 otherwise) |
 | POST | `/api/crews` | create `{name, desc, departmentId}` |
-| PATCH | `/api/crews/:id` | name, desc, lead, members |
+| PATCH | `/api/crews/:id` | name, desc, departmentId (move), lead, members |
 | DELETE | `/api/crews/:id` | unseat agents only |
 | POST | `/api/crews/:id/members` | add/remove one agent, or move a list |
 | POST | `/api/crews/:id/apply-skills` | copy the crew preset to its members (explicit press) |
@@ -467,9 +468,9 @@ The visual language:
 - Studio / department / crew, or `machine-wide` / `on the bench`.
 - Status: `running`, `queued`, `waiting for you`, `asking a question`, `idle`, `failed`,
   `capped`, `offline`.
-- Current task and the live run: step count / max steps, elapsed, tokens today / cap.
+- Current task and the live run: step count / max steps, elapsed, tokens today / cap. Today's usage needs the small counter in §5.8; until it exists, the HUD says "from the last 50 runs".
 - Model and route, in one line.
-- Skills count and connector count (not the full lists; a "view access" link opens Access).
+- Skills count and connection state: the `connectors` station on/off plus the global connection count. Connections are shared by every studio, so the HUD never says an agent owns one.
 - Last three runs: status and time, with a link to Runs.
 - Actions: **Chat**, **Run** (manual, existing path), **Edit**, **Stats**.
 - If the agent is on the bench: **Assign to crew** and **Edit** replace Run.
@@ -586,6 +587,15 @@ officeView(officeId) => {
 - Counts are computed once per state render, not per frame.
 - No new endpoint is required for v1. If the derived view becomes expensive, add
   `GET /api/office/:id/summary` as a read-only cache; do not add a second source of truth.
+
+**Data sources and the one gap.** `status`, `currentTask` and `lastRuns` come from
+`state.runs` and `agent.session.entries` (last six). `tokens today` has no exact field today:
+`agent.dailyTokens` is the cap and `run.usage` is per run. The plan adds
+`agent.usage = { day: 'YYYY-MM-DD', tokens: 0 }`, updated in `finishRun()` and reset when the
+day changes, so the HUD can show an exact number. Until then, the HUD derives it from the
+last 50 runs in `state.runs` and labels it "from the last 50 runs" — never a guess. The
+connection count is global; the HUD shows the `connectors` station state and the global
+count, not a per-agent ownership claim.
 
 ### 5.9 Accessibility and quality
 
@@ -733,7 +743,8 @@ custom API and MCP keep their own rules; every secret is encrypted and masked.
 - Tools: `custom_<name>_read` (GET) and `custom_<name>_write` (POST/PUT/PATCH/DELETE,
   approval each time). The key is added by the connector and never appears in an argument.
 - The link's origin is the boundary: a full URL, another origin, or a cross-origin redirect
-  is refused.
+  is refused. A remote API must use https; http is allowed only for `127.0.0.1`,
+  `localhost` or `::1`, because a remote key over cleartext is a leak.
 - The test GETs the link: 401/403, 429 and 5xx fail; any other HTTP answer counts as
   reachable, with a 404 hint to point the link at a real path.
 - The weather profile in the library uses this: resolve a city/ZIP with the web station,
@@ -1114,6 +1125,9 @@ reviewed and installed on its own.
 - A migration fixture: an old `platform.json` with a studio, two departments with rosters
   and tasks, no offices/crews.
 - A DOM target check for every tour stop (already in the suite).
+- The custom API boundary test (already in 0.37.0): a full-URL path, a cross-origin
+  redirect, query-key and header-key auth, a 404 that stays `unverified`, and no token in
+  the run JSON.
 - One manual check: the office at 1280 × 800 and 1920 × 1080, with 0, 1 and 40 agents.
 - No live smoke run for the office; it drives the user's desktop. Use a fake `/api/state`
   fixture for the scene.
