@@ -78,7 +78,8 @@ The office view will have a HUD that is blank by default until a station or agen
 
 The one prerequisite already on the branch is the **Custom API** connector. It is the
 foundation for the weather example: a name, an API link, a token, a read tool (GET) and an
-approval-gated write tool. The weather profile is in the profile library.
+approval-gated write tool. The weather profile is committed in the local copy of the profile
+library; push that repo to publish it to the app's GitHub fetch.
 
 ---
 
