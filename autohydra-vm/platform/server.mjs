@@ -61,6 +61,16 @@ import { createLibrary } from './library.mjs';
 import { createDockerManager, createToolsManager } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
+import { CHARACTER_CATALOG, normalizeCharacter, validCharacter } from './characters.mjs';
+import {
+  MANUAL_RUN_SCOPE_ORDER,
+  assertBuiltinPatchAllowed,
+  listScripts,
+  runScript,
+  scriptById,
+  slugifyScriptId,
+  validScript,
+} from './scripts.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -119,6 +129,8 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, Number(n) || min));
 const modelOptional = (provider) => provider === 'codex' || provider === 'opencode';
 // An office's accent is a look preset, never a permission.
 const OFFICE_ACCENTS = ['cyan', 'violet', 'ember', 'moss', 'slate'];
+// The rendered Office art. It ships with the platform tree; nothing writes here.
+const OFFICE_ASSETS = path.join(here, 'office');
 
 /** The machine facts a fit badge is measured against, for the dashboard. */
 function machineFit(hardware, contextLength) {
@@ -190,6 +202,9 @@ for (const agent of store.data.agents) {
   agent.learning = normalizeLearning(agent.learning);
   // Lifetime counters: the run list is capped at 50, so the totals live here.
   agent.stats = normalizeStats(agent.stats);
+  // The Office look is cosmetic and always present. A store from before
+  // characters gets a stable default derived from the agent id.
+  agent.character = normalizeCharacter(agent.character, agent.id);
 }
 // The ratings are also written where the owner can read them.
 writePreferences();
@@ -336,6 +351,24 @@ store.data.connections = Array.isArray(store.data.connections) ? store.data.conn
 store.data.installedProfiles = Array.isArray(store.data.installedProfiles)
   ? store.data.installedProfiles.filter((profile) => profile && typeof profile === 'object' && profile.id)
   : [];
+// A script's own record (source: 'user' or 'library'); built-ins live in
+// builtin-scripts.mjs and are never stored here. `scripts.mjs` validates every
+// write, so a filter is enough to drop whatever a crashed write left behind.
+store.data.scripts = Array.isArray(store.data.scripts)
+  ? store.data.scripts.filter((script) => script && typeof script === 'object' && script.id)
+  : [];
+// Unset until the owner acknowledges the one-time scripts risk warning; a
+// builtin's enabled state is a per-id override here, never a mutation of the
+// constant array it is tagged onto.
+store.data.settings.scriptsRiskAckAt = store.data.settings.scriptsRiskAckAt
+  ? String(store.data.settings.scriptsRiskAckAt)
+  : null;
+store.data.settings.builtinScriptEnabled =
+  store.data.settings.builtinScriptEnabled
+  && typeof store.data.settings.builtinScriptEnabled === 'object'
+  && !Array.isArray(store.data.settings.builtinScriptEnabled)
+    ? store.data.settings.builtinScriptEnabled
+    : {};
 // The guided tour is a setting, not UI memory: `done` keeps it from opening again
 // on the next launch, `step` resumes one that was closed part way, and
 // `tourVersion` records which tour has been seen.
@@ -1522,14 +1555,16 @@ function narrowedSkills(scope, workspaceId) {
 }
 
 /**
- * Agents with no work: no studio to belong to, or no task that runs. This is a
- * view over the store and never changes an agent, so the pool cannot lose a
- * running agent or an agent another studio is waiting on.
+ * Agents with no work: no studio to belong to, or no task card at all. A manual
+ * task (no cadence, or switched off) is still work — the owner presses Run — so
+ * it keeps its agent off the bench. This is a view over the store and never
+ * changes an agent, so the pool cannot lose a running agent or one another
+ * studio is waiting on.
  */
 function unemployedAgents() {
   const staffed = new Set(
     store.data.tasks
-      .filter((task) => task.agentId && !task.oneshot && task.enabled)
+      .filter((task) => task.agentId && !task.oneshot)
       .map((task) => task.agentId),
   );
   return store.data.agents
@@ -1537,7 +1572,7 @@ function unemployedAgents() {
     .map((agent) => ({
       id: agent.id,
       name: agent.name,
-      reason: !agent.workspaceId || !workspaceById(agent.workspaceId) ? 'no studio' : 'no enabled task',
+      reason: !agent.workspaceId || !workspaceById(agent.workspaceId) ? 'no studio' : 'no task',
     }));
 }
 
@@ -1547,8 +1582,9 @@ function agentFromProfile(profile, workspace) {
   const model = provider === store.data.settings.defaultRoute
     ? store.data.settings.defaultModel
     : PROVIDERS[provider].defaultModel;
+  const id = newId('agent');
   const agent = {
-    id: newId('agent'),
+    id,
     name: String(profile.name || 'New agent').slice(0, 80),
     category: String(profile.category || '').slice(0, 40),
     provider,
@@ -1567,6 +1603,7 @@ function agentFromProfile(profile, workspace) {
     session: { entries: [], runs: 0, updatedAt: '' },
     stats: normalizeStats(null),
     learning: normalizeLearning(null),
+    character: { ...normalizeCharacter(null, id), updatedAt: now() },
     createdAt: now(),
   };
   store.data.agents.push(agent);
@@ -1838,6 +1875,26 @@ function databaseStatus() {
   } catch {
     return { configured: true, host: '' };
   }
+}
+
+/**
+ * The machine-scope runner `run_script` hands to `runScript`: the exact
+ * approval path the `shell` tool already uses for machine scope (classify,
+ * ask, then `WS.runHostShell`) — never a new one.
+ */
+async function runMachineScript(run, cfg, command) {
+  const risk = classifyAction({ tool: 'shell', args: { command } });
+  const decision = await askApproval(run, {
+    kind: risk ? 'risky_shell' : 'shell',
+    risk: risk || undefined,
+    riskLabel: risk ? riskLabel(risk) : undefined,
+    command,
+    cwd: cfg.workspace?.hostPath || '~',
+  });
+  if (!decision.approved) {
+    return { ok: false, denied: true, error: `The user did not approve this command. ${decision.reason || ''}`.trim() };
+  }
+  return WS.runHostShell(command, { cwd: cfg.workspace?.hostPath });
 }
 
 async function runGitTool(run, cfg, argv) {
@@ -2421,6 +2478,35 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           store.data.tasks.unshift(task);
           store.save();
           return { ok: true, task: { id: task.id, name: task.name, everyMinutes: task.everyMinutes, enabled: task.enabled } };
+        }
+
+        case 'list_scripts': {
+          const available = listScripts(store)
+            .filter((script) => script.enabled && script.scopes && script.scopes[cfg.scope]);
+          return {
+            ok: true,
+            scripts: available.map((script) => ({ id: script.id, name: script.name, doc: script.doc, scopes: script.scopes })),
+          };
+        }
+
+        case 'run_script': {
+          const id = String(args.id || '').trim();
+          if (!id) return { ok: false, error: '`id` is required.' };
+          const script = scriptById(store, id);
+          const result = await runScript(cfg.workspace, script, args.args, {
+            scope: cfg.scope,
+            hostShell: (command) => runMachineScript(run, cfg, command),
+            vmShell: (command) => vm.shell(command),
+          });
+          return cleanResult({
+            ok: result.ok,
+            denied: result.denied,
+            exit_code: result.exitCode,
+            timed_out: result.timedOut,
+            stdout: result.stdout,
+            stderr: result.stderr,
+            error: result.error,
+          });
         }
 
         default:
@@ -3203,6 +3289,15 @@ async function listHostDirs(raw) {
   };
 }
 
+/** The Office art this install actually has; empty until the atlas is rendered. */
+function officeAssets() {
+  const has = (name) => fs.existsSync(path.join(OFFICE_ASSETS, name));
+  return {
+    atlas: has('atlas.png') ? '/office/atlas.png' : '',
+    map: has('atlas.json') ? '/office/atlas.json' : '',
+  };
+}
+
 /** The built-in catalog plus everything downloaded from the library. */
 function allProfiles() {
   return [
@@ -3221,6 +3316,20 @@ async function handle(req, res) {
     const html = fs.readFileSync(path.join(here, 'ui.html'), 'utf8');
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     res.end(html);
+    return;
+  }
+
+  // Office art is read-only and whitelisted: the atlas and its frame map are the
+  // only files this route will ever serve, and a missing one is a plain 404.
+  const officeAssetMatch = pathname.match(/^\/office\/(atlas\.png|atlas\.json)$/);
+  if (req.method === 'GET' && officeAssetMatch) {
+    const file = path.join(OFFICE_ASSETS, officeAssetMatch[1]);
+    if (!fs.existsSync(file)) return sendJson(res, 404, { ok: false, error: 'That Office asset is not rendered yet.' });
+    res.writeHead(200, {
+      'content-type': officeAssetMatch[1].endsWith('.png') ? 'image/png' : 'application/json; charset=utf-8',
+      'cache-control': 'no-cache',
+    });
+    res.end(fs.readFileSync(file));
     return;
   }
 
@@ -3254,6 +3363,8 @@ async function handle(req, res) {
         spendTokensToday: agentTokensToday(agent.id),
       })),
       offices: store.data.offices,
+      characters: CHARACTER_CATALOG,
+      assets: officeAssets(),
       crews: store.data.crews,
       workspaces: store.data.workspaces,
       tasks: store.data.tasks,
@@ -4426,6 +4537,112 @@ async function handle(req, res) {
     return;
   }
 
+  /* --------------------------------- scripts -------------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/scripts') {
+    sendJson(res, 200, {
+      ok: true,
+      scripts: listScripts(store),
+      riskAck: {
+        acknowledged: Boolean(store.data.settings.scriptsRiskAckAt),
+        at: store.data.settings.scriptsRiskAckAt || null,
+      },
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/scripts') {
+    const body = await readJson(req);
+    const usedIds = listScripts(store).map((script) => script.id);
+    const id = slugifyScriptId(body.name, usedIds);
+    // Whatever the body sends for these three is ignored: a script is always
+    // created as the owner's own, and always off until they enable it.
+    const fields = validScript({ ...body, id, source: 'user', enabled: false });
+    const script = { ...fields, createdAt: now(), updatedAt: now() };
+    store.data.scripts.push(script);
+    store.save();
+    sendJson(res, 201, { ok: true, script });
+    return;
+  }
+
+  const scriptMatch = pathname.match(/^\/api\/scripts\/([^/]+)$/);
+  if (scriptMatch) {
+    const existing = scriptById(store, decodeURIComponent(scriptMatch[1]));
+    if (!existing) return sendJson(res, 404, { ok: false, error: 'That script does not exist.' });
+
+    if (req.method === 'PATCH') {
+      const body = await readJson(req);
+      assertBuiltinPatchAllowed(existing, body);
+      // Turning a script on is the one write this route gates: the owner must
+      // have seen the risk warning at least once, ever, before any script (built
+      // in or their own) can run as `enabled: true`.
+      if (body.enabled === true && !store.data.settings.scriptsRiskAckAt) {
+        return sendJson(res, 403, { ok: false, error: 'RISK_ACK_REQUIRED' });
+      }
+      if (existing.source === 'builtin') {
+        const enabled = body.enabled !== undefined ? Boolean(body.enabled) : existing.enabled;
+        store.data.settings.builtinScriptEnabled[existing.id] = enabled;
+        store.save();
+        return sendJson(res, 200, { ok: true, script: { ...existing, enabled } });
+      }
+      const fields = validScript(body, existing);
+      const updated = { ...fields, createdAt: existing.createdAt, updatedAt: now() };
+      const index = store.data.scripts.findIndex((script) => script.id === existing.id);
+      store.data.scripts[index] = updated;
+      store.save();
+      return sendJson(res, 200, { ok: true, script: updated });
+    }
+
+    if (req.method === 'DELETE') {
+      if (existing.source === 'builtin') {
+        return sendJson(res, 400, { ok: false, error: 'Built-in scripts cannot be deleted; switch them off instead.' });
+      }
+      store.data.scripts = store.data.scripts.filter((script) => script.id !== existing.id);
+      store.save();
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  const scriptRunMatch = pathname.match(/^\/api\/scripts\/([^/]+)\/run$/);
+  if (req.method === 'POST' && scriptRunMatch) {
+    const script = scriptById(store, decodeURIComponent(scriptRunMatch[1]));
+    if (!script) return sendJson(res, 404, { ok: false, error: 'That script does not exist.' });
+    if (!script.enabled) return sendJson(res, 400, { ok: false, error: 'That script is switched off.' });
+    if (!store.data.settings.scriptsRiskAckAt) {
+      return sendJson(res, 403, { ok: false, error: 'RISK_ACK_REQUIRED' });
+    }
+    const body = await readJson(req);
+    // No agent/run means no workspace binding, so `workspace` scope is out of
+    // reach here (see MANUAL_RUN_SCOPE_ORDER's comment in scripts.mjs).
+    const scope = MANUAL_RUN_SCOPE_ORDER.find((candidate) => script.scopes[candidate]);
+    if (!scope) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: 'This script only declares workspace scope, which needs an agent/run context. Test it by running an agent with the Scripts skill instead.',
+      });
+    }
+    const result = await runScript(null, script, body.args, {
+      scope,
+      hostShell: (command) => WS.runHostShell(command, {}),
+      vmShell: (command) => vm.shell(command),
+    });
+    sendJson(res, 200, {
+      ok: result.ok,
+      output: [result.stdout, result.stderr].filter(Boolean).join('\n'),
+      exitCode: result.exitCode,
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/settings/scripts-risk-ack') {
+    if (!store.data.settings.scriptsRiskAckAt) {
+      store.data.settings.scriptsRiskAckAt = now();
+      store.save();
+    }
+    sendJson(res, 200, { ok: true, at: store.data.settings.scriptsRiskAckAt });
+    return;
+  }
+
   if (req.method === 'GET' && pathname === '/api/agents') {
     sendJson(res, 200, { ok: true, agents: store.data.agents });
     return;
@@ -4434,7 +4651,13 @@ async function handle(req, res) {
   if (req.method === 'POST' && pathname === '/api/agents') {
     const body = await readJson(req);
     const fields = validAgent(body);
-    const agent = { id: newId('agent'), ...fields, createdAt: now() };
+    const id = newId('agent');
+    const agent = {
+      id,
+      ...fields,
+      character: { ...validCharacter(body.character || {}, null, id), updatedAt: now() },
+      createdAt: now(),
+    };
     store.data.agents.push(agent);
     store.save();
     sendJson(res, 201, { ok: true, agent });
@@ -4450,6 +4673,11 @@ async function handle(req, res) {
       const body = await readJson(req);
       const beforeWorkspace = agent.workspaceId || '';
       Object.assign(agent, validAgent(body, agent), { updatedAt: now() });
+      // A look is its own record: PATCH may send it alone, and an unknown id is
+      // a 400 instead of a silent fallback.
+      if (body.character !== undefined) {
+        agent.character = { ...validCharacter(body.character, agent.character, agent.id), updatedAt: now() };
+      }
       // A crew and a task group belong to one studio. A moved agent leaves the
       // crew and keeps only the task groups in its new studio.
       if ((agent.workspaceId || '') !== beforeWorkspace) {
