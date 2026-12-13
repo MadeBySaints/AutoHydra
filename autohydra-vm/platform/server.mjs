@@ -60,7 +60,7 @@ import * as LOG from './studio-log.mjs';
 import { createLibrary } from './library.mjs';
 import { createScriptLibrary } from './script-library.mjs';
 import { createPrefabLibrary } from './prefab-library.mjs';
-import { applyPrefab, listPrefabs, prefabById, validPrefab } from './prefabs.mjs';
+import { applyPrefab, listPrefabs, prefabById, validPrefab, slugifyPrefabId } from './prefabs.mjs';
 import { createDockerManager, createToolsManager } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
@@ -1655,6 +1655,50 @@ function agentFromProfile(profile, workspace) {
     style: 'normal',
     dailyTokens: 0,
     skills: normalizeSkills(profile.skills),
+    session: { entries: [], runs: 0, updatedAt: '' },
+    stats: normalizeStats(null),
+    learning: normalizeLearning(null),
+    createdAt: now(),
+  };
+  store.data.agents.push(agent);
+  return agent;
+}
+
+/**
+ * A new agent built from a prefab's `agentSnapshot` slot — always a
+ * brand-new agent (unlike a profile seat, there is no "find an existing idle
+ * copy of this custom agent" concept for bench reuse to apply to), seated in
+ * the studio its crew belongs to. Reuses `parseAgentBackup`'s own field
+ * validation/normalization (`prefabs.mjs`'s `validAgentSnapshot` already ran
+ * it once, at save time; running it again here costs nothing and keeps this
+ * function honest about what shape it actually needs) rather than
+ * re-deriving it by hand. The snapshot's own `scope`/`workspace` are
+ * overridden for this one call only — the agent it builds always lands in
+ * `workspace`, for real, via the `assignAgentToCrew` call right after.
+ */
+function agentFromSnapshot(snapshot, workspace) {
+  const { agents } = parseAgentBackup(
+    { agents: [{ ...snapshot, scope: 'workspace', workspace: workspace.name }] },
+    { workspaces: [{ id: workspace.id, name: workspace.name }] },
+  );
+  const fields = agents[0];
+  const agent = {
+    id: newId('agent'),
+    name: fields.name,
+    category: fields.category,
+    provider: fields.provider,
+    model: fields.model,
+    baseUrl: fields.baseUrl,
+    scope: 'workspace',
+    workspaceId: workspace.id,
+    instructions: fields.instructions,
+    memory: fields.memory,
+    contextTokens: fields.contextTokens,
+    maxSteps: fields.maxSteps,
+    effort: fields.effort,
+    style: fields.style,
+    dailyTokens: 0,
+    skills: fields.skills,
     session: { entries: [], runs: 0, updatedAt: '' },
     stats: normalizeStats(null),
     learning: normalizeLearning(null),
@@ -3263,6 +3307,20 @@ function validTask(body, existing = {}) {
   return { name, goal, agentId, provider, model, baseUrl, everyMinutes, enabled, maxSteps, effort, nextTaskId, departmentId };
 }
 
+/**
+ * The construct-id-and-push step behind `POST /api/tasks`, factored out so a
+ * prefab's `applyPrefab` (./prefabs.mjs) can create the same real task cards
+ * without re-implementing `validTask` or its rules — mirrors
+ * `createOfficeRecord`/`createWorkspaceRecord`/`createDepartmentRecord`/
+ * `createCrewRecord` above. Does not call `store.save()`; the caller saves
+ * once after it is done.
+ */
+function createTaskRecord(fields) {
+  const task = { id: newId('task'), ...validTask(fields), createdAt: now(), lastRunAt: null };
+  store.data.tasks.unshift(task);
+  return task;
+}
+
 function providerPayload(status) {
   return {
     ok: true,
@@ -3364,7 +3422,9 @@ const prefabDeps = {
   unemployedAgents,
   agentById,
   hireFromProfile: agentFromProfile,
+  createAgentFromSnapshot: agentFromSnapshot,
   assignAgentToCrew: seatAgentInCrew,
+  createTask: createTaskRecord,
 };
 
 /* --------------------------------- routes -------------------------------- */
@@ -3993,6 +4053,84 @@ async function handle(req, res) {
       if (store.data.settings.activeOfficeId === office.id) store.data.settings.activeOfficeId = '';
       store.save();
       return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  // Export this whole office — every studio, department and crew in it, the
+  // real agents seated on each crew's roster, and the tasks assigned to
+  // them — into a new prefab in the owner's own library (`source: 'user'`).
+  // Applying that prefab later recreates this exact structure with exact
+  // copies of those agents (`agentSnapshot` slots — see prefabs.mjs), not
+  // generic hires from a profile. Nothing here is removed or changed; this
+  // only ever adds one new prefab.
+  const officeExportMatch = pathname.match(/^\/api\/offices\/([^/]+)\/export-prefab$/);
+  if (req.method === 'POST' && officeExportMatch) {
+    const office = officeById(officeExportMatch[1]);
+    if (!office) return sendJson(res, 404, { ok: false, error: 'Office not found.' });
+    const body = await readJson(req);
+    try {
+      const studios = store.data.workspaces.filter((workspace) => workspace.officeId === office.id);
+      let departmentCount = 0;
+      let crewCount = 0;
+      let agentCount = 0;
+      let taskCount = 0;
+
+      const studioTemplates = studios.map((workspace) => {
+        const departments = store.data.departments.filter((dept) => dept.workspaceId === workspace.id);
+        const departmentTemplates = departments.map((department) => {
+          departmentCount += 1;
+          const crewTemplates = crewsOfDepartment(department.id).map((crew) => {
+            crewCount += 1;
+            // Each member becomes its own `agentSnapshot` slot; `slotIndexByAgentId`
+            // remembers which slot a given agent landed in, so a task assigned to
+            // that same agent can point its `agentSlotIndex` back at it.
+            const agentSlots = [];
+            const slotIndexByAgentId = new Map();
+            for (const agentId of crew.agentIds) {
+              const agent = agentById(agentId);
+              if (!agent) continue;
+              agentCount += 1;
+              slotIndexByAgentId.set(agentId, agentSlots.length);
+              agentSlots.push({ agentSnapshot: agentBackup([agent], store.data.workspaces).agents[0] });
+            }
+            const taskTemplates = store.data.tasks
+              .filter((task) => task.agentId && slotIndexByAgentId.has(task.agentId))
+              .map((task) => {
+                taskCount += 1;
+                return {
+                  name: task.name,
+                  goal: task.goal,
+                  agentSlotIndex: slotIndexByAgentId.get(task.agentId),
+                  effort: task.effort,
+                  maxSteps: task.maxSteps,
+                  everyMinutes: task.everyMinutes,
+                };
+              });
+            return { name: crew.name, agents: agentSlots, tasks: taskTemplates };
+          });
+          return { name: department.name, crews: crewTemplates };
+        });
+        return { name: workspace.name, departments: departmentTemplates };
+      });
+
+      const name = String(body.name || '').trim() || office.name;
+      const doc = String(body.doc || '').trim()
+        || `Exported from your own office: ${studios.length} studios, ${departmentCount} departments, ${crewCount} crews, ${agentCount} agents, ${taskCount} tasks.`;
+      const id = slugifyPrefabId(name, listPrefabs(store).map((entry) => entry.id));
+
+      const normalized = validPrefab({
+        id,
+        name,
+        doc,
+        source: 'user',
+        office: { name: office.name, accent: office.accent, studios: studioTemplates },
+      });
+      const prefab = { ...normalized, createdAt: now(), updatedAt: now() };
+      store.data.prefabs.push(prefab);
+      store.save();
+      return sendJson(res, 200, { ok: true, prefab });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
     }
   }
 
