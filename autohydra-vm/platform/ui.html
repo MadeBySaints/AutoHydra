@@ -40,6 +40,8 @@
   .tab{border:0;background:transparent;color:var(--muted);padding:4px 11px;border-radius:6px}
   .tab:hover{color:var(--text);border-color:transparent}
   .tab.active{background:var(--panel2);color:var(--text)}
+  .acquire-subnav{margin:0 0 14px}
+  .acquire-pane{margin-top:14px}
   .skill.off{opacity:.55}
   main{display:grid;grid-template-columns:410px minmax(0,1fr);gap:16px;padding:16px;align-items:start;max-width:1560px;margin:0 auto}
   main.options{display:block;max-width:860px}
@@ -300,6 +302,8 @@
   .skill-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:10px;padding:0 16px 16px}
   .sk-card{display:flex;flex-direction:column;gap:6px;padding:11px 12px;border:1px solid var(--line);border-radius:11px;background:rgba(255,255,255,.02)}
   .sk-card.off{opacity:.45}
+  .sk-card.machine-access{border-color:#4a3d1c}
+  button.ghost.machine-access{border-color:#4a3d1c;color:#ffe0a3}
   .sk-top{display:flex;align-items:center;gap:8px}
   .sk-name{font-size:12.5px;font-weight:600}
   .sk-blurb{flex:1;font-size:11.5px;line-height:1.45;opacity:.7}
@@ -409,9 +413,7 @@
     <button class="tab" type="button" data-view="runs">Runs</button>
     <button class="tab" type="button" data-view="machine">Machine</button>
     <button class="tab" type="button" data-view="agents">Agents</button>
-    <button class="tab" type="button" data-view="profiles">Profiles</button>
-    <button class="tab" type="button" data-view="skills">Skills</button>
-    <button class="tab" type="button" data-view="scripts">Scripts</button>
+    <button class="tab" type="button" data-view="acquire">Acquire</button>
     <button class="tab" type="button" data-view="models">Models</button>
     <button class="tab" type="button" data-view="options">Options</button>
     <button class="tab" type="button" data-view="connectors">Connectors</button>
@@ -553,7 +555,33 @@
   </section>
 </main>
 
-<main id="view-profiles" class="options profiles" hidden>
+<main id="view-acquire" class="options wide" hidden>
+  <nav class="tabbar acquire-subnav" aria-label="Acquire views">
+    <button class="tab subtab active" type="button" data-view="prefabs">Office prefabs</button>
+    <button class="tab subtab" type="button" data-view="profiles">Agent profiles</button>
+    <button class="tab subtab" type="button" data-view="skills">Skills</button>
+    <button class="tab subtab" type="button" data-view="scripts">Scripts</button>
+  </nav>
+
+  <div class="acquire-pane" id="view-prefabs" style="margin-top:0">
+    <section class="card">
+      <h2>Office prefabs <span class="spacer"></span><span class="tiny muted" id="prefab-note"></span></h2>
+      <div class="body">
+        <div class="hint">A prefab builds out a ready-made slice of an office in one step — its studios, departments and crews — into a new office or an existing one. Applying one only adds what it defines; it never deletes or rearranges anything already there.</div>
+      </div>
+
+      <h3 class="scr-sub">Built-in</h3>
+      <div class="skill-cards" id="prefab-builtin-cards"><div class="empty">loading…</div></div>
+
+      <h3 class="scr-sub">Library <span class="spacer"></span><span class="tiny muted" id="prefab-lib-note">downloadable prefabs</span><button class="ghost tiny" id="prefab-lib-refresh">refresh</button></h3>
+      <div class="body" style="padding-top:0">
+        <div class="lib-cats" id="prefab-lib-cats"></div>
+      </div>
+      <div class="skill-cards" id="prefab-lib-grid"><div class="empty">open the Office prefabs tab once to load the library</div></div>
+    </section>
+  </div>
+
+  <div class="acquire-pane profiles" id="view-profiles" hidden>
   <section class="card">
     <h2>Agent profiles <span class="spacer"></span><span class="tiny muted">click one for details · nothing is saved until you press Save</span></h2>
     <div class="body" style="padding-bottom:0">
@@ -609,9 +637,9 @@
       <div id="bk-list"></div>
     </div>
   </section>
-</main>
+  </div>
 
-<main id="view-skills" class="options" hidden>
+  <div class="acquire-pane" id="view-skills" hidden>
   <section class="card">
     <h2>Skills <span class="spacer"></span><span class="tiny muted" id="sk-note"></span></h2>
     <div class="body">
@@ -655,9 +683,9 @@
       <div class="inline" style="margin-top:8px"><button class="primary tiny" id="db-save">save</button><button class="ghost tiny" id="db-clear">clear</button></div>
     </div>
   </section>
-</main>
+  </div>
 
-<main id="view-scripts" class="options" hidden>
+  <div class="acquire-pane" id="view-scripts" hidden>
   <section class="card">
     <h2>Scripts <span class="spacer"></span><span class="tiny muted" id="scr-note"></span></h2>
     <div class="body">
@@ -683,6 +711,10 @@
           <label class="tiny" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="scr-add-scope-workspace" style="width:auto" /> workspace</label>
           <label class="tiny" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="scr-add-scope-vm" style="width:auto" /> vm</label>
         </div>
+        <div class="hint" id="scr-add-scope-warn" style="color:#ffd08a;margin-top:6px" hidden>
+          ⚠ cmd scripts need machine scope — workspace and vm run inside a Linux container with no cmd.exe, so this combination will always fail.
+          <button type="button" class="ghost tiny" id="scr-add-scope-fix" style="margin-left:6px">Fix it</button>
+        </div>
       </div>
       <div class="field"><label for="scr-add-doc">Description (optional, one line)</label>
         <input id="scr-add-doc" maxlength="200" spellcheck="false" placeholder="What this script does" />
@@ -694,6 +726,7 @@
     </div>
     <div class="skill-cards" id="scr-user-cards"><div class="empty">loading…</div></div>
   </section>
+  </div>
 </main>
 
 <main id="view-models" class="options" hidden>
@@ -1030,6 +1063,17 @@
     <div class="modal-actions">
       <button id="scr-risk-cancel">Cancel</button>
       <button class="primary" id="scr-risk-ok">I understand, continue</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="prefab-apply-modal" hidden>
+  <div class="modal-card" style="width:min(520px,100%)">
+    <div class="head"><h3 id="prefab-apply-title">Apply prefab</h3><span class="spacer"></span><button class="ghost" id="prefab-apply-close" title="Close">✕</button></div>
+    <div class="body" id="prefab-apply-body"></div>
+    <div class="modal-actions">
+      <button id="prefab-apply-cancel">Cancel</button>
+      <button class="primary" id="prefab-apply-submit">Apply</button>
     </div>
   </div>
 </div>
@@ -5232,28 +5276,45 @@ function scriptDocExcerpt(doc) {
   return esc(text.length > 100 ? `${text.slice(0, 100).trim()}…` : text);
 }
 
+// A machine-scope script can touch the whole host, not just a workspace or
+// the VM — flag it the same way everywhere it shows up, card and Run-now
+// control alike, reusing the existing amber "machine" badge convention.
+const scriptMachineAccess = (scopes) => !!(scopes && scopes.machine);
+
+// cmd only exists on Windows; workspace and vm both run inside a Linux
+// container with no cmd.exe, so that combination can never actually run.
+// Shown read-only on a card (its scopes are already fixed); the live,
+// editable version with a one-click fix lives in the Add script form.
+function scriptCmdScopeWarning(runtime, scopes) {
+  if (runtime !== 'cmd' || !scopes || (!scopes.workspace && !scopes.vm)) return '';
+  return `<div class="hint" style="color:#ffd08a;margin:2px 0 0">⚠ cmd scripts need machine scope — workspace and vm run inside a Linux container with no cmd.exe, so this combination will always fail.</div>`;
+}
+
 // One card component for every installed script — built-in or user/library —
 // with its detail panel (full doc + a manual "Run now") folded in when open.
 function scriptCard(script) {
   const open = scriptsOpen.has(script.id);
   const run = scriptsRun[script.id] || {};
+  const machineAccess = scriptMachineAccess(script.scopes);
   return `
-    <div class="sk-card${script.enabled ? '' : ' off'}" data-scr-card="${esc(script.id)}">
+    <div class="sk-card${script.enabled ? '' : ' off'}${machineAccess ? ' machine-access' : ''}" data-scr-card="${esc(script.id)}">
       <div class="sk-top">
         <span class="sk-name">${esc(script.name)}</span>
         ${scriptSourceTag(script.source)}
+        ${machineAccess ? '<span class="badge machine" title="Runs with full host access">⚠ Full host access</span>' : ''}
         <span class="spacer"></span>
         <button class="sk-pill${script.enabled ? ' on' : ''}" data-scr-toggle="${esc(script.id)}" aria-pressed="${!!script.enabled}">${script.enabled ? 'on' : 'off'}</button>
       </div>
       <div class="sk-blurb">${scriptDocExcerpt(script.doc)}</div>
       <div class="sk-scopes">${scriptScopeBadges(script.scopes)}<span class="spacer"></span><span class="tiny muted">${esc(script.runtime || '')}</span></div>
+      ${scriptCmdScopeWarning(script.runtime, script.scopes)}
       ${open ? `
       <div class="body" style="padding:9px 0 0;margin-top:2px;border-top:1px solid var(--line)">
         <div class="hint" style="margin:0 0 9px">${script.doc ? esc(script.doc) : 'No description provided.'}</div>
         <div class="field"><label for="scr-args-${esc(script.id)}">Run now — args (JSON)</label>
           <textarea id="scr-args-${esc(script.id)}" rows="2" spellcheck="false" placeholder="{}">${esc(run.argsText || '')}</textarea>
         </div>
-        <div class="inline"><button class="ghost tiny" data-scr-run="${esc(script.id)}"${run.running ? ' disabled' : ''}>${run.running ? 'running…' : 'Run now'}</button></div>
+        <div class="inline"><button class="ghost tiny${machineAccess ? ' machine-access' : ''}" data-scr-run="${esc(script.id)}"${run.running ? ' disabled' : ''}>${machineAccess ? '⚠ ' : ''}${run.running ? 'running…' : 'Run now'}</button></div>
         ${run.error ? `<div class="hint" style="color:#ffb3b3;margin:8px 0 0">${esc(run.error)}</div>` : ''}
         ${run.output != null ? `<pre class="term" style="margin-top:8px;max-height:160px">${esc(run.output)}${run.exitCode != null ? `\n(exit ${run.exitCode})` : ''}</pre>` : ''}
       </div>` : ''}
@@ -5269,16 +5330,19 @@ function scriptLibCard(entry) {
   const installed = installedUrls.has(entry.url) || installedUrls.has(entry.originUrl)
     || [...installedUrls].some((u) => u.includes(entry.id));
   const doc = entry.doc || entry.summary || '';
+  const machineAccess = scriptMachineAccess(entry.scopes);
   return `
-    <div class="sk-card" data-scr-lib-card="${esc(entry.id)}">
+    <div class="sk-card${machineAccess ? ' machine-access' : ''}" data-scr-lib-card="${esc(entry.id)}">
       <div class="sk-top">
         <span class="sk-name">${esc(entry.name)}</span>
         <span class="tag" title="Downloaded from the Library — not written by you">From library</span>
+        ${machineAccess ? '<span class="badge machine" title="Runs with full host access">⚠ Full host access</span>' : ''}
         <span class="spacer"></span>
         ${installed ? '<span class="tag">installed</span>' : `<button class="sk-pill" data-scr-install="${esc(entry.id)}">Download</button>`}
       </div>
       <div class="sk-blurb">${scriptDocExcerpt(doc)}</div>
       <div class="sk-scopes">${scriptScopeBadges(entry.scopes)}<span class="spacer"></span><span class="tiny muted">${esc(entry.runtime || '')}</span></div>
+      ${scriptCmdScopeWarning(entry.runtime, entry.scopes)}
       ${open ? `
       <div class="body" style="padding:9px 0 0;margin-top:2px;border-top:1px solid var(--line)">
         <div class="hint" style="margin:0">${doc ? esc(doc) : 'No description provided.'}</div>
@@ -5327,6 +5391,27 @@ function renderScripts() {
   if (scriptsPendingFile && $('scr-add-filename')) {
     $('scr-add-filename').textContent = `${scriptsPendingFile.fileName} → "${scriptsPendingFile.name}" · ${scriptsPendingFile.runtime}`;
   }
+  renderScriptAddScopeWarning();
+}
+
+// Live check as the Add-script checkboxes change: cmd only runs at machine
+// scope, so cmd + (workspace or vm) is caught before Save, not after a
+// failed run. "Fix it" makes the same checkbox change the user could make
+// by hand — no API call, just the form state.
+function renderScriptAddScopeWarning() {
+  const warn = $('scr-add-scope-warn');
+  if (!warn) return;
+  const runtime = scriptsPendingFile?.runtime;
+  const workspace = $('scr-add-scope-workspace')?.checked;
+  const vm = $('scr-add-scope-vm')?.checked;
+  warn.hidden = !(runtime === 'cmd' && (workspace || vm));
+}
+
+function fixScriptAddScope() {
+  if ($('scr-add-scope-machine')) $('scr-add-scope-machine').checked = true;
+  if ($('scr-add-scope-workspace')) $('scr-add-scope-workspace').checked = false;
+  if ($('scr-add-scope-vm')) $('scr-add-scope-vm').checked = false;
+  renderScriptAddScopeWarning();
 }
 
 function openScriptsRiskModal(action) {
@@ -5496,32 +5581,288 @@ async function toggleSkill(id) {
   }
 }
 
-function setView(view) {
-  document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === view));
-  $('view-office').hidden = view !== 'office';
-  $('view-tasks').hidden = view !== 'tasks';
-  $('view-runs').hidden = view !== 'runs';
-  $('view-machine').hidden = view !== 'machine';
-  $('view-agents').hidden = view !== 'agents';
-  $('view-models').hidden = view !== 'models';
-  $('view-options').hidden = view !== 'options';
-  $('view-profiles').hidden = view !== 'profiles';
-  $('view-connectors').hidden = view !== 'connectors';
-  $('view-skills').hidden = view !== 'skills';
-  $('view-scripts').hidden = view !== 'scripts';
-  if (view === 'profiles') { renderProfiles(); if (!libraryData.catalog) void loadLibrary(); else renderLibrary(); }
-  if (view === 'options') { refreshRuntime(); if (!providers) refreshProviders(); }
-  if (view === 'office') renderOfficeSetup();
-  if (view === 'tasks') renderTasks();
-  if (view === 'runs') { renderRuns(); if (selected) void refreshDetail(); }
-  if (view === 'agents') renderAgents();
-  if (view === 'skills') { renderSkills(); renderSkillScopes(); renderStudioSkills(); void loadDatabase(); }
-  if (view === 'scripts') {
-    if (!scriptsData.loaded) void loadScripts(); else renderScripts();
-    if (!scriptsLibrary.catalog) void loadScriptLibrary();
+/* ------------------------------- prefabs -------------------------------- */
+// Office prefabs are templates, not switches: there is no enable/disable
+// concept, only Apply. The Library section mirrors the Scripts tab's library
+// browse exactly (catalog + categories/:id + install), but since prefabs have
+// no "user-authored" concept, a downloaded prefab stays in the Library grid
+// (marked installed, with its own Apply button) instead of moving to a third
+// section the way an installed script moves to "User scripts".
+
+let prefabsData = { items: [], loaded: false, error: '' };
+let prefabLibrary = { catalog: null, categoryId: '', category: null, items: [], error: '' };
+let prefabApplyId = null;
+let prefabApplyUseBench = true;
+let prefabApplyTargetOfficeId = '';
+let prefabApplyResult = null;
+let prefabApplyError = '';
+let prefabApplyBusy = false;
+
+async function loadPrefabs() {
+  try {
+    const res = await api('/api/prefabs');
+    prefabsData.items = res.prefabs || [];
+    prefabsData.error = '';
+  } catch (error) {
+    prefabsData.items = [];
+    prefabsData.error = error.message;
   }
-  if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
-  if (view === 'connectors') refreshConnectors();
+  prefabsData.loaded = true;
+  renderPrefabs();
+}
+
+async function loadPrefabLibrary(refresh = false) {
+  try {
+    const catalog = await api(`/api/prefab-library/catalog${refresh ? '?refresh=1' : ''}`);
+    prefabLibrary.catalog = catalog;
+    prefabLibrary.error = '';
+    const categories = catalog.categories || [];
+    const wanted = categories.some((c) => c.id === prefabLibrary.categoryId) ? prefabLibrary.categoryId : categories[0]?.id;
+    if (wanted) await loadPrefabLibraryCategory(wanted, refresh);
+    else prefabLibrary.items = [];
+  } catch (error) {
+    prefabLibrary.catalog = null;
+    prefabLibrary.category = null;
+    prefabLibrary.items = [];
+    prefabLibrary.error = error.message;
+  }
+  renderPrefabs();
+}
+
+async function loadPrefabLibraryCategory(id, refresh = false) {
+  prefabLibrary.categoryId = id;
+  try {
+    const res = await api(`/api/prefab-library/categories/${encodeURIComponent(id)}${refresh ? '?refresh=1' : ''}`);
+    prefabLibrary.category = res.category || null;
+    prefabLibrary.items = res.category?.prefabs || [];
+    prefabLibrary.error = '';
+  } catch (error) {
+    prefabLibrary.category = null;
+    prefabLibrary.items = [];
+    prefabLibrary.error = error.message;
+  }
+  renderPrefabs();
+}
+
+function prefabTagList(tags) {
+  return (tags || []).slice(0, 6).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
+}
+
+function prefabDocExcerpt(text) {
+  const s = String(text || '').trim();
+  if (!s) return '<span class="muted">no summary</span>';
+  return esc(s.length > 100 ? `${s.slice(0, 100).trim()}…` : s);
+}
+
+// One card per catalog entry — built-in, always with an Apply button since it
+// is already available to use.
+function prefabCard(prefab) {
+  return `
+    <div class="sk-card" data-prefab-card="${esc(prefab.id)}">
+      <div class="sk-top">
+        <span class="sk-name">${esc(prefab.name)}</span>
+        <span class="spacer"></span>
+        <button class="ghost tiny" data-prefab-apply="${esc(prefab.id)}">Apply</button>
+      </div>
+      <div class="sk-blurb">${prefabDocExcerpt(prefab.summary)}</div>
+      <div class="sk-scopes">${prefabTagList(prefab.tags)}</div>
+    </div>`;
+}
+
+// The library browse card: a catalog entry, not yet local. A Download button
+// stands in for Apply until it has been installed — once it has, it behaves
+// just like a built-in card.
+function prefabLibCard(entry) {
+  const installedIds = new Set((prefabsData.items || []).map((p) => p.id));
+  const installed = installedIds.has(entry.id);
+  return `
+    <div class="sk-card" data-prefab-lib-card="${esc(entry.id)}">
+      <div class="sk-top">
+        <span class="sk-name">${esc(entry.name)}</span>
+        <span class="tag" title="Downloaded from the Library — not built in">From library</span>
+        <span class="spacer"></span>
+        ${installed ? `<button class="ghost tiny" data-prefab-apply="${esc(entry.id)}">Apply</button>` : `<button class="sk-pill" data-prefab-install="${esc(entry.id)}">Download</button>`}
+      </div>
+      <div class="sk-blurb">${prefabDocExcerpt(entry.summary || entry.doc)}</div>
+      <div class="sk-scopes">${prefabTagList(entry.tags)}</div>
+    </div>`;
+}
+
+function renderPrefabs() {
+  const note = $('prefab-note');
+  if (!note) return; // this build predates the Office prefabs tab
+  const total = prefabsData.items.length;
+  note.textContent = prefabsData.error ? prefabsData.error : (prefabsData.loaded ? `${total} available` : 'loading…');
+
+  // No source field is promised on a prefab, so anything not explicitly
+  // marked otherwise is shown as built-in — the safe default before any
+  // library prefab has been downloaded.
+  const builtin = prefabsData.items.filter((p) => (p.source || 'builtin') === 'builtin');
+  $('prefab-builtin-cards').innerHTML = !prefabsData.loaded ? '<div class="empty">loading…</div>'
+    : builtin.length ? builtin.map(prefabCard).join('')
+      : '<div class="empty">no built-in prefabs</div>';
+
+  const libCats = $('prefab-lib-cats');
+  const libGrid = $('prefab-lib-grid');
+  if (libCats && libGrid) {
+    const catalog = prefabLibrary.catalog;
+    if (prefabLibrary.error && !catalog) {
+      libCats.innerHTML = '';
+      libGrid.innerHTML = `<div class="empty">the prefab library could not be loaded — ${esc(prefabLibrary.error)}</div>`;
+    } else {
+      libCats.innerHTML = (catalog?.categories || []).map((c) => `
+        <button type="button" class="chip lib-cat${c.id === prefabLibrary.categoryId ? ' on' : ''}" data-prefab-lib-cat="${esc(c.id)}">
+          ${esc(c.icon || '•')} ${esc(c.name)} <span class="tiny muted">${Number(c.count) || 0}</span>
+        </button>`).join('');
+      const items = prefabLibrary.items || [];
+      libGrid.innerHTML = items.length ? items.map(prefabLibCard).join('') : '<div class="empty">no prefabs in this category</div>';
+    }
+    if ($('prefab-lib-note')) {
+      $('prefab-lib-note').textContent = catalog ? `${Number(catalog.count) || 0} prefabs` : 'downloadable prefabs';
+    }
+  }
+}
+
+async function installPrefabFromLibrary(id) {
+  try {
+    const res = await api('/api/prefab-library/install', { method: 'POST', body: JSON.stringify({ id }) });
+    toast(`${res.prefab?.name || 'Prefab'} downloaded — Apply it from the Library below.`);
+    await loadPrefabs();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function prefabById(id) {
+  return (prefabsData.items || []).find((p) => p.id === id)
+    || (prefabLibrary.items || []).find((p) => p.id === id)
+    || null;
+}
+
+function openPrefabApplyModal(id) {
+  const prefab = prefabById(id);
+  if (!prefab) return;
+  prefabApplyId = id;
+  prefabApplyResult = null;
+  prefabApplyError = '';
+  prefabApplyBusy = false;
+  $('prefab-apply-title').textContent = `Apply · ${prefab.name}`;
+  $('prefab-apply-modal').hidden = false;
+  renderPrefabApplyModal();
+}
+
+function closePrefabApplyModal() {
+  $('prefab-apply-modal').hidden = true;
+  prefabApplyId = null;
+  prefabApplyResult = null;
+  prefabApplyError = '';
+  prefabApplyBusy = false;
+}
+
+function renderPrefabApplyModal() {
+  const body = $('prefab-apply-body');
+  if (!body) return;
+  const submitBtn = $('prefab-apply-submit');
+  const cancelBtn = $('prefab-apply-cancel');
+  if (prefabApplyResult) {
+    const r = prefabApplyResult;
+    body.innerHTML = `
+      <div class="hint" style="margin:0 0 10px">Applied into <b>${esc(r.office?.name || 'the office')}</b>.</div>
+      <div class="pmeta">${Number(r.studiosCreated) || 0} studio(s) · ${Number(r.departmentsCreated) || 0} department(s) · ${Number(r.crewsCreated) || 0} crew(s) created</div>
+      <div class="pmeta" style="margin-top:4px">${Number(r.agentsHired) || 0} agent(s) hired · ${Number(r.agentsReassigned) || 0} reassigned from the bench</div>`;
+    if (submitBtn) submitBtn.hidden = true;
+    if (cancelBtn) cancelBtn.textContent = 'Close';
+    return;
+  }
+  if (submitBtn) { submitBtn.hidden = false; submitBtn.disabled = prefabApplyBusy; submitBtn.textContent = prefabApplyBusy ? 'Applying…' : 'Apply'; }
+  if (cancelBtn) cancelBtn.textContent = 'Cancel';
+  const officeList = offices();
+  body.innerHTML = `
+    <div class="field"><label for="prefab-target-office">Office</label>
+      <select id="prefab-target-office">
+        <option value="">— create a new office —</option>
+        ${officeList.map((o) => `<option value="${esc(o.id)}"${o.id === prefabApplyTargetOfficeId ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}
+      </select>
+    </div>
+    <label class="inline" style="gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="prefab-use-bench" ${prefabApplyUseBench ? 'checked' : ''}> Fill crews from the bench first</label>
+    ${prefabApplyError ? `<div class="hint" style="color:#ffb3b3;margin-top:10px">${esc(prefabApplyError)}</div>` : ''}`;
+}
+
+async function submitPrefabApply() {
+  const id = prefabApplyId;
+  const prefab = prefabById(id);
+  if (!id || !prefab || prefabApplyBusy) return;
+  prefabApplyTargetOfficeId = $('prefab-target-office')?.value || '';
+  prefabApplyUseBench = !!$('prefab-use-bench')?.checked;
+  prefabApplyBusy = true;
+  prefabApplyError = '';
+  renderPrefabApplyModal();
+  try {
+    const res = await api(`/api/prefabs/${encodeURIComponent(id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ targetOfficeId: prefabApplyTargetOfficeId, useBenchAgents: prefabApplyUseBench }),
+    });
+    prefabApplyResult = res;
+    await refreshState();
+    renderOfficeSwitcher();
+  } catch (error) {
+    prefabApplyError = error.message;
+  }
+  prefabApplyBusy = false;
+  renderPrefabApplyModal();
+}
+
+// Profiles, Skills, Scripts and the new Office prefabs all live inside one
+// top-level "Acquire" tab now, switched by a second row of pill-buttons. A
+// caller can still ask for any of the four by their own name (the guided
+// tour and "open this agent's skills" link both do) — that just resolves to
+// the Acquire tab with that sub-view selected, same as before the merge.
+const ACQUIRE_SUBVIEWS = ['prefabs', 'profiles', 'skills', 'scripts'];
+let acquireSub = 'prefabs';
+
+function setAcquireSub(sub) {
+  acquireSub = sub;
+  document.querySelectorAll('#view-acquire .subtab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === sub));
+  $('view-prefabs').hidden = sub !== 'prefabs';
+  $('view-profiles').hidden = sub !== 'profiles';
+  $('view-skills').hidden = sub !== 'skills';
+  $('view-scripts').hidden = sub !== 'scripts';
+}
+
+function setView(view) {
+  const isAcquireSub = ACQUIRE_SUBVIEWS.includes(view);
+  const topView = isAcquireSub ? 'acquire' : view;
+  if (isAcquireSub) acquireSub = view;
+  document.querySelectorAll('nav[aria-label="Main views"] > .tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === topView));
+  $('view-office').hidden = topView !== 'office';
+  $('view-tasks').hidden = topView !== 'tasks';
+  $('view-runs').hidden = topView !== 'runs';
+  $('view-machine').hidden = topView !== 'machine';
+  $('view-agents').hidden = topView !== 'agents';
+  $('view-models').hidden = topView !== 'models';
+  $('view-options').hidden = topView !== 'options';
+  $('view-connectors').hidden = topView !== 'connectors';
+  $('view-acquire').hidden = topView !== 'acquire';
+  if (topView === 'office') renderOfficeSetup();
+  if (topView === 'tasks') renderTasks();
+  if (topView === 'runs') { renderRuns(); if (selected) void refreshDetail(); }
+  if (topView === 'agents') renderAgents();
+  if (topView === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
+  if (topView === 'options') { refreshRuntime(); if (!providers) refreshProviders(); }
+  if (topView === 'connectors') refreshConnectors();
+  if (topView === 'acquire') {
+    setAcquireSub(acquireSub);
+    if (acquireSub === 'prefabs') {
+      if (!prefabsData.loaded) void loadPrefabs(); else renderPrefabs();
+      if (!prefabLibrary.catalog) void loadPrefabLibrary();
+    }
+    if (acquireSub === 'profiles') { renderProfiles(); if (!libraryData.catalog) void loadLibrary(); else renderLibrary(); }
+    if (acquireSub === 'skills') { renderSkills(); renderSkillScopes(); renderStudioSkills(); void loadDatabase(); }
+    if (acquireSub === 'scripts') {
+      if (!scriptsData.loaded) void loadScripts(); else renderScripts();
+      if (!scriptsLibrary.catalog) void loadScriptLibrary();
+    }
+  }
 }
 
 /* ----------------------------- connectors ------------------------------- */
@@ -6407,6 +6748,15 @@ document.addEventListener('click', (event) => {
     return;
   }
 
+  const prefabApplyBtn = event.target.closest('[data-prefab-apply]');
+  if (prefabApplyBtn) { openPrefabApplyModal(prefabApplyBtn.dataset.prefabApply); return; }
+
+  const prefabInstall = event.target.closest('[data-prefab-install]');
+  if (prefabInstall) { void installPrefabFromLibrary(prefabInstall.dataset.prefabInstall); return; }
+
+  const prefabLibCat = event.target.closest('[data-prefab-lib-cat]');
+  if (prefabLibCat) { void loadPrefabLibraryCategory(prefabLibCat.dataset.prefabLibCat); return; }
+
   const profileCard = event.target.closest('[data-profile-open]');
   if (profileCard) { openProfileModal(profileCard.dataset.profileOpen); return; }
 
@@ -6553,6 +6903,10 @@ $('scr-add-file').addEventListener('change', async (event) => {
   } catch (error) { toast(error.message); }
 });
 $('scr-add-cancel').addEventListener('click', () => { scriptsPendingFile = null; renderScripts(); });
+$('scr-add-scope-machine').addEventListener('change', renderScriptAddScopeWarning);
+$('scr-add-scope-workspace').addEventListener('change', renderScriptAddScopeWarning);
+$('scr-add-scope-vm').addEventListener('change', renderScriptAddScopeWarning);
+$('scr-add-scope-fix').addEventListener('click', fixScriptAddScope);
 $('scr-add-save').addEventListener('click', async () => {
   if (!scriptsPendingFile) return;
   const scopes = {
@@ -6575,6 +6929,11 @@ $('scr-risk-close').addEventListener('click', closeScriptsRiskModal);
 $('scr-risk-cancel').addEventListener('click', closeScriptsRiskModal);
 $('scr-risk-ok').addEventListener('click', () => void ackScriptsRisk());
 closeOnBackdrop($('scr-risk-modal'), closeScriptsRiskModal);
+$('prefab-lib-refresh').addEventListener('click', () => loadPrefabLibrary(true));
+$('prefab-apply-close').addEventListener('click', closePrefabApplyModal);
+$('prefab-apply-cancel').addEventListener('click', closePrefabApplyModal);
+$('prefab-apply-submit').addEventListener('click', () => void submitPrefabApply());
+closeOnBackdrop($('prefab-apply-modal'), closePrefabApplyModal);
 $('sn-read').addEventListener('click', readStarNetBackup);
 $('sn-file').addEventListener('change', async (event) => {
   const file = event.target.files?.[0];
@@ -6663,6 +7022,7 @@ document.addEventListener('keydown', (e) => {
   if (!$('hub-modal').hidden) { closeHubModel(); return; }
   if (!$('profile-modal').hidden) { closeProfileModal(); return; }
   if (!$('studio-logs-modal').hidden) { closeStudioLogs(); return; }
+  if (!$('prefab-apply-modal').hidden) { closePrefabApplyModal(); return; }
   if (!$('modal').hidden) closeModal();
 });
 document.addEventListener('change', (e) => {
