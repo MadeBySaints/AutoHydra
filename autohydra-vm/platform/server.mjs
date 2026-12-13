@@ -58,12 +58,16 @@ import { createTelegramManager } from './telegram.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
 import * as LOG from './studio-log.mjs';
 import { createLibrary } from './library.mjs';
+import { createScriptLibrary } from './script-library.mjs';
+import { createPrefabLibrary } from './prefab-library.mjs';
+import { applyPrefab, listPrefabs, prefabById, validPrefab } from './prefabs.mjs';
 import { createDockerManager, createToolsManager } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
 import {
   MANUAL_RUN_SCOPE_ORDER,
   assertBuiltinPatchAllowed,
+  createScriptRecord,
   listScripts,
   runScript,
   scriptById,
@@ -119,6 +123,10 @@ fs.mkdirSync(runsDir, { recursive: true });
 const vault = createVault(DATA, process.env.PLATFORM_VAULT_KEY || '');
 // Downloadable profiles come from their own repository, cached under DATA/library.
 const library = createLibrary(DATA);
+// Downloadable scripts and prefabs share one repository (autohydra-addons),
+// each under its own subfolder; see script-library.mjs/prefab-library.mjs.
+const scriptLibrary = createScriptLibrary(DATA);
+const prefabLibrary = createPrefabLibrary(DATA);
 
 const now = () => new Date().toISOString();
 const newId = (prefix) => `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
@@ -350,6 +358,13 @@ store.data.installedProfiles = Array.isArray(store.data.installedProfiles)
 // write, so a filter is enough to drop whatever a crashed write left behind.
 store.data.scripts = Array.isArray(store.data.scripts)
   ? store.data.scripts.filter((script) => script && typeof script === 'object' && script.id)
+  : [];
+// A prefab's own record (source: 'library', or in future 'user'); built-ins
+// live in builtin-prefabs.mjs and are never stored here. `prefabs.mjs`
+// validates every write, so a filter is enough to drop whatever a crashed
+// write left behind.
+store.data.prefabs = Array.isArray(store.data.prefabs)
+  ? store.data.prefabs.filter((prefab) => prefab && typeof prefab === 'object' && prefab.id)
   : [];
 // Unset until the owner acknowledges the one-time scripts risk warning; a
 // builtin's enabled state is a per-id override here, never a mutation of the
@@ -1106,6 +1121,38 @@ function validCrew(body, existing = null) {
   };
 }
 
+/**
+ * The construct-id-and-push step behind `POST /api/offices`, `/api/workspaces`,
+ * `/api/departments` and `/api/crews` — factored out so a prefab's `applyPrefab`
+ * (./prefabs.mjs) can build the same real records without re-implementing
+ * `validOffice`/`validWorkspace`/`validDepartment`/`validCrew` or their rules.
+ * None of these call `store.save()`; the caller saves once after it is done.
+ */
+function createOfficeRecord(fields) {
+  const office = { id: newId('office'), ...validOffice(fields), createdAt: now() };
+  store.data.offices.push(office);
+  return office;
+}
+
+function createWorkspaceRecord(fields) {
+  const workspace = { id: newId('ws'), ...validWorkspace(fields), createdAt: now() };
+  store.data.workspaces.push(workspace);
+  return workspace;
+}
+
+function createDepartmentRecord(fields) {
+  const department = { id: newId('dept'), ...validDepartment(fields), createdAt: now() };
+  store.data.departments.push(department);
+  return department;
+}
+
+function createCrewRecord(fields) {
+  const crew = { id: newId('crew'), ...validCrew(fields), createdAt: now() };
+  store.data.crews.push(crew);
+  unseatFromOtherCrews(crew.id, crew.agentIds);
+  return crew;
+}
+
 /** Remove an agent from every other crew, then seat it in this department. */
 function seatInDepartment(agent, department) {
   if (!agent || !department) return;
@@ -1138,6 +1185,20 @@ function removeAgentFromCrews(agentId) {
     crew.agentIds = crew.agentIds.filter((id) => id !== agentId);
     if (crew.leadAgentId === agentId) crew.leadAgentId = '';
   }
+}
+
+/**
+ * Reassign an agent (existing or just hired) into a specific crew — unlike
+ * `seatInDepartment`, which always picks (or makes) a department's *first*
+ * crew, this seats it in the exact crew a prefab's template named. Used only
+ * by `applyPrefab` (./prefabs.mjs), as its `assignAgentToCrew` dep.
+ */
+function seatAgentInCrew(agent, crew, workspace) {
+  removeAgentFromCrews(agent.id);
+  agent.workspaceId = workspace.id;
+  agent.scope = 'workspace';
+  agent.updatedAt = now();
+  crew.agentIds.push(agent.id);
 }
 
 /** A moved agent keeps a task group only when that group is in its new studio. */
@@ -3290,6 +3351,22 @@ function allProfiles() {
   ];
 }
 
+// The small set of server.mjs primitives applyPrefab (./prefabs.mjs) calls
+// into instead of duplicating — see that function's own doc comment for what
+// each of these does.
+const prefabDeps = {
+  officeById,
+  createOffice: createOfficeRecord,
+  createWorkspace: createWorkspaceRecord,
+  createDepartment: createDepartmentRecord,
+  createCrew: createCrewRecord,
+  allProfiles,
+  unemployedAgents,
+  agentById,
+  hireFromProfile: agentFromProfile,
+  assignAgentToCrew: seatAgentInCrew,
+};
+
 /* --------------------------------- routes -------------------------------- */
 
 async function handle(req, res) {
@@ -4521,14 +4598,10 @@ async function handle(req, res) {
 
   if (req.method === 'POST' && pathname === '/api/scripts') {
     const body = await readJson(req);
-    const usedIds = listScripts(store).map((script) => script.id);
-    const id = slugifyScriptId(body.name, usedIds);
-    // Whatever the body sends for these three is ignored: a script is always
-    // created as the owner's own, and always off until they enable it.
-    const fields = validScript({ ...body, id, source: 'user', enabled: false });
-    const script = { ...fields, createdAt: now(), updatedAt: now() };
-    store.data.scripts.push(script);
-    store.save();
+    // Whatever the body sends for id/source/enabled is ignored: a script is
+    // always created as the owner's own, under a freshly slugified id, and
+    // always off until they enable it.
+    const script = createScriptRecord(store, body, { source: 'user', enabled: false });
     sendJson(res, 201, { ok: true, script });
     return;
   }
@@ -4608,6 +4681,151 @@ async function handle(req, res) {
       store.save();
     }
     sendJson(res, 200, { ok: true, at: store.data.settings.scriptsRiskAckAt });
+    return;
+  }
+
+  /* ------------------------------ script library ---------------------------- */
+
+  // The catalog index. Served from the on-disk cache; ?refresh=1 asks GitHub again.
+  if (req.method === 'GET' && pathname === '/api/script-library/catalog') {
+    const refresh = url.searchParams.get('refresh') === '1';
+    try {
+      const found = await scriptLibrary.catalog({ refresh });
+      sendJson(res, 200, {
+        ok: true,
+        catalog: {
+          url: scriptLibrary.url,
+          fetchedAt: found.fetchedAt,
+          stale: found.stale === true,
+          error: found.error || null,
+          ...found.data,
+        },
+      });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // One category file, with every script in it.
+  const scriptLibraryCategoryMatch = pathname.match(/^\/api\/script-library\/categories\/([^/]+)$/);
+  if (req.method === 'GET' && scriptLibraryCategoryMatch) {
+    try {
+      const found = await scriptLibrary.category(scriptLibraryCategoryMatch[1], { refresh: url.searchParams.get('refresh') === '1' });
+      sendJson(res, 200, { ok: true, category: { ...found.data, stale: found.stale === true, error: found.error || null } });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // Download: fetch the script from the library and create a disabled, source: 'library'
+  // script record with it — the exact same "create a script" step POST /api/scripts
+  // uses for a hand-written one. The owner still has to switch it on.
+  if (req.method === 'POST' && pathname === '/api/script-library/install') {
+    const body = await readJson(req);
+    try {
+      const { entry, categoryId } = await scriptLibrary.find(body.id);
+      if (scriptById(store, entry.id)) {
+        return sendJson(res, 409, { ok: false, error: 'That script is already installed.' });
+      }
+      const script = createScriptRecord(store, entry, {
+        id: entry.id,
+        source: 'library',
+        enabled: false,
+        originUrl: `${scriptLibrary.url}/categories/${categoryId}.json`,
+      });
+      sendJson(res, 200, { ok: true, script, scripts: listScripts(store) });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  /* --------------------------------- prefabs -------------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/prefabs') {
+    sendJson(res, 200, { ok: true, prefabs: listPrefabs(store) });
+    return;
+  }
+
+  const prefabApplyMatch = pathname.match(/^\/api\/prefabs\/([^/]+)\/apply$/);
+  if (req.method === 'POST' && prefabApplyMatch) {
+    const prefab = prefabById(store, decodeURIComponent(prefabApplyMatch[1]));
+    if (!prefab) return sendJson(res, 404, { ok: false, error: 'That prefab does not exist.' });
+    const body = await readJson(req);
+    try {
+      const summary = applyPrefab(
+        store,
+        prefab,
+        { targetOfficeId: String(body.targetOfficeId || ''), useBenchAgents: Boolean(body.useBenchAgents) },
+        prefabDeps,
+      );
+      store.save();
+      sendJson(res, 200, { ok: true, ...summary });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  /* ------------------------------ prefab library ----------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/prefab-library/catalog') {
+    const refresh = url.searchParams.get('refresh') === '1';
+    try {
+      const found = await prefabLibrary.catalog({ refresh });
+      sendJson(res, 200, {
+        ok: true,
+        catalog: {
+          url: prefabLibrary.url,
+          fetchedAt: found.fetchedAt,
+          stale: found.stale === true,
+          error: found.error || null,
+          ...found.data,
+        },
+      });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const prefabLibraryCategoryMatch = pathname.match(/^\/api\/prefab-library\/categories\/([^/]+)$/);
+  if (req.method === 'GET' && prefabLibraryCategoryMatch) {
+    try {
+      const found = await prefabLibrary.category(prefabLibraryCategoryMatch[1], { refresh: url.searchParams.get('refresh') === '1' });
+      sendJson(res, 200, { ok: true, category: { ...found.data, stale: found.stale === true, error: found.error || null } });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // Download: fetch the prefab from the library and add it to the owner's
+  // own catalog (store.data.prefabs, source: 'library'). Nothing is built
+  // until POST /api/prefabs/:id/apply is called on it.
+  if (req.method === 'POST' && pathname === '/api/prefab-library/install') {
+    const body = await readJson(req);
+    try {
+      const { entry, categoryId } = await prefabLibrary.find(body.id);
+      if (prefabById(store, entry.id)) {
+        return sendJson(res, 409, { ok: false, error: 'That prefab is already installed.' });
+      }
+      const prefab = {
+        ...validPrefab({
+          ...entry,
+          source: 'library',
+          originUrl: `${prefabLibrary.url}/categories/${categoryId}.json`,
+        }),
+        createdAt: now(),
+      };
+      store.data.prefabs.push(prefab);
+      store.save();
+      sendJson(res, 200, { ok: true, prefab, prefabs: listPrefabs(store) });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
     return;
   }
 
