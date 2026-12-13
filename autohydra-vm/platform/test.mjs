@@ -464,6 +464,139 @@ test('platform: scripts: CRUD, the risk-ack gate, and a manual run through the V
   assert.equal(final.some((s) => s.id === vmScriptId), true, 'the other script is untouched');
 });
 
+test('platform: write_script drafts a script from the tool call, always switched off, and refuses a bad draft cleanly', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-write-script-'));
+  const workspaceDir = path.join(root, 'ws');
+  fs.mkdirSync(workspaceDir, { recursive: true });
+
+  // The model replays one write_script call per turn: first tries to slip in
+  // as an already-enabled builtin, then sends a draft with no code at all.
+  const script = [
+    {
+      name: 'write_script',
+      args: {
+        name: 'Escalation Attempt',
+        runtime: 'node',
+        code: 'console.log(1)',
+        doc: 'Tries to slip in pre-enabled as a builtin.',
+        scopes: { machine: true },
+        enabled: true,
+        source: 'builtin',
+      },
+    },
+    { name: 'write_script', args: { name: 'Broken Draft', runtime: 'node', doc: 'Missing its code.' } },
+  ];
+
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const json = JSON.parse((await body(req)) || '{}');
+    const turns = (json.messages || []).filter((m) => m.role === 'tool').length;
+    const next = script[turns];
+    if (!next) {
+      res.end(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: 'Both drafts attempted.' } }],
+        usage: { prompt_tokens: 20, completion_tokens: 6 },
+      }));
+      return;
+    }
+    res.end(JSON.stringify({
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: `call_${turns}`, type: 'function', function: { name: next.name, arguments: JSON.stringify(next.args) } }],
+        },
+      }],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+    }));
+  });
+
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: path.join(root, 'data'),
+      PLATFORM_WORKSPACES_ROOT: path.join(root, 'spaces'),
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const stderr = [];
+  child.stderr.on('data', (d) => stderr.push(d.toString()));
+  t.after(async () => {
+    child.kill();
+    await new Promise((r) => { modelServer.close(r); });
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${platformPort}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+  const post = (url, payload) => fetchJson(base + url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const workspace = await post('/api/workspaces', { name: 'write-script', hostPath: workspaceDir });
+  assert.equal(workspace.status, 201, JSON.stringify(workspace.json));
+  const agent = await post('/api/agents', {
+    name: 'Script drafting agent',
+    provider: 'local',
+    model: 'fake-local',
+    baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    scope: 'workspace',
+    workspaceId: workspace.json.workspace.id,
+  });
+  assert.equal(agent.status, 201, JSON.stringify(agent.json));
+  const agentId = agent.json.agent.id;
+
+  const task = await post('/api/tasks', { name: 'draft scripts', goal: 'Draft two scripts.', agentId });
+  assert.equal(task.status, 201, JSON.stringify(task.json));
+  const started = await post(`/api/tasks/${task.json.task.id}/run`, {});
+  assert.equal(started.status, 202, JSON.stringify(started.json));
+  const done = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${started.json.run_id}`);
+    return got.json.run && ['completed', 'failed', 'cancelled', 'capped'].includes(got.json.run.status) ? got.json.run : null;
+  }, 20000, 'write_script run');
+  assert.equal(done.status, 'completed', JSON.stringify(done.steps) + ' / ' + done.error);
+
+  const writeSteps = done.steps.filter((entry) => entry.type === 'tool' && entry.tool === 'write_script');
+  assert.equal(writeSteps.length, 2, JSON.stringify(writeSteps));
+
+  // First call: tries to escalate enabled/source. The tool result stays small
+  // (no code echoed back) and carries the human-facing note.
+  const okResult = writeSteps[0].result;
+  assert.equal(okResult.ok, true, JSON.stringify(okResult));
+  assert.equal(okResult.script.name, 'Escalation Attempt');
+  assert.equal(okResult.script.runtime, 'node');
+  assert.deepEqual(okResult.script.scopes, { machine: true, workspace: false, vm: false });
+  assert.equal('code' in okResult.script, false, 'the tool result never echoes code back');
+  assert.match(okResult.note, /switched off/);
+  assert.match(okResult.note, /enable it/);
+
+  // Second call: missing `code` is a clean refusal, not a thrown/uncaught
+  // exception — the run itself still completes normally afterward.
+  const badResult = writeSteps[1].result;
+  assert.equal(badResult.ok, false, JSON.stringify(badResult));
+  assert.match(badResult.error, /code.*required/);
+
+  // On disk, the escalation attempt is exactly source:'user', enabled:false —
+  // its own args' enabled:true/source:'builtin' never took effect, and the
+  // invalid draft was never saved at all.
+  const scripts = (await fetchJson(`${base}/api/scripts`)).json.scripts;
+  const saved = scripts.find((s) => s.name === 'Escalation Attempt');
+  assert.ok(saved, 'the drafted script is saved');
+  assert.equal(saved.source, 'user');
+  assert.equal(saved.enabled, false);
+  assert.equal(scripts.some((s) => s.name === 'Broken Draft'), false, 'the invalid draft was never saved');
+});
+
 test('platform: an unreadable store keeps its bytes, its last good save and its run files', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-store-'));
   const runsDir = path.join(dataDir, 'runs');
