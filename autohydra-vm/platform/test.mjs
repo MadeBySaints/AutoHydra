@@ -5796,3 +5796,67 @@ test('migration: an old department roster becomes one crew without moving work',
   assert.equal(counts.studios, 1);
   assert.equal(counts.agents, 1);
 });
+
+test('platform export: GET /api/platform/export downloads the whole tree, with no secret-looking field anywhere', async (t) => {
+  const boot = await bootStudio(t);
+  const office = (await boot.send('POST', '/api/offices', { name: 'North', desc: 'Night work', accent: 'violet' })).json.office;
+  const studio = await boot.makeStudio('Alpha', { officeId: office.id, desc: 'Makes things' });
+  const agent = await boot.makeAgent({
+    name: 'Writer', scope: 'workspace', workspaceId: studio.id, instructions: 'Write well', memory: 'Remembers the beat',
+  });
+  const department = (await boot.send('POST', '/api/departments', {
+    name: 'Research', workspaceId: studio.id, desc: 'Reads the market',
+  })).json.department;
+  const crew = (await boot.send('POST', '/api/crews', {
+    name: 'Research crew', departmentId: department.id, agentIds: [agent.id],
+  })).json.crew;
+  const task = (await boot.send('POST', '/api/tasks', {
+    name: 'read the market', goal: 'Read the market', agentId: agent.id, departmentId: department.id,
+  })).json.task;
+
+  const res = await fetch(`${boot.base}/api/platform/export`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/json; charset=utf-8');
+  assert.match(
+    res.headers.get('content-disposition') || '',
+    /^attachment; filename="autohydra-platform-backup-\d{4}-\d{2}-\d{2}\.json"$/,
+  );
+  const payload = JSON.parse(await res.text());
+
+  assert.equal(payload.format, 'autohydra-platform-backup');
+  assert.equal(payload.version, 1);
+  assert.ok(payload.exportedAt, 'carries a timestamp');
+
+  assert.ok(payload.offices.some((row) => row.id === office.id && row.name === 'North'), 'the office is in the tree');
+  const exportedStudio = payload.studios.find((row) => row.id === studio.id);
+  assert.ok(exportedStudio, 'the studio is in the tree');
+  assert.equal(exportedStudio.hostPath, studio.hostPath, 'hostPath travels: this is a personal backup, not a library listing for a stranger');
+  assert.equal(exportedStudio.officeId, office.id);
+  assert.ok(payload.departments.some((row) => row.id === department.id && row.name === 'Research'), 'the department is in the tree');
+  const exportedCrew = payload.crews.find((row) => row.id === crew.id);
+  assert.ok(exportedCrew && exportedCrew.agentIds.includes(agent.id), 'the crew and its roster are in the tree');
+  assert.ok(
+    payload.agents.some((row) => row.name === 'Writer' && row.instructions === 'Write well' && row.memory === 'Remembers the beat'),
+    'the agent travels through agentBackup()\'s own no-secrets shape',
+  );
+  assert.ok(payload.tasks.some((row) => row.id === task.id && row.goal === 'Read the market'), 'the task is in the tree');
+
+  // Genuinely paranoid: no secret-looking key anywhere in the whole document,
+  // not just the specific fields already known to be safe. `contextTokens` is
+  // the one legitimate field this matches on substring alone (a context-window
+  // size, not a credential) — agentBackup() itself carries it for the same
+  // reason, so it is the one name allowed through.
+  const SECRET_KEY = /key|secret|token|password|credential/i;
+  const SAFE_KEYS = new Set(['contextTokens']);
+  const walk = (value, label) => {
+    if (Array.isArray(value)) {
+      value.forEach((item, i) => walk(item, `${label}[${i}]`));
+    } else if (value && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) {
+        assert.ok(SAFE_KEYS.has(k) || !SECRET_KEY.test(k), `${label}.${k} looks like a secret field`);
+        walk(v, `${label}.${k}`);
+      }
+    }
+  };
+  walk(payload, '$');
+});
