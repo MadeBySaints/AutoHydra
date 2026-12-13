@@ -155,9 +155,9 @@ Every job has a tab of its own, so no page turns into a long scroll.
 
 ![The Machine tab: the live Linux desktop](docs/screenshots/machine.png)
 
-![The Skills sub-tab under Acquire: one card per station, dimmed when off, with the environments on each foot](docs/screenshots/skills.png)
+![The Skills sub-tab under Acquire: the downloadable library and your own bundles, under the per-agent and per-environment grids](docs/screenshots/skills.png)
 
-*(The Skills/Profiles/Library screenshots in this README predate the Acquire tab and still show the
+*(The Profiles and Library screenshots in this README predate the Acquire tab and still show the
 old standalone nav — the cards themselves are unchanged, only their tab moved. Due for a reshoot.)*
 
 ### Create an agent
@@ -231,6 +231,14 @@ A skill that is off is not offered to the model, and a call to one of its tools 
 so switching a station off really removes the power. A new agent starts with every skill on; an
 agent made before a station existed keeps its saved list, so switch the new stations on for it. An
 agent with none can still think and answer. The **skills** button on an agent card jumps straight to it.
+
+The tab also has a library, and a place to build your own. **Built-in** lists the stations above.
+**Skill library** downloads bundles from the same addons catalog as profiles, scripts and prefabs — a
+bundle such as *Read-only analyst* names only the reading tools, so an agent can look at the work and
+change nothing. **Your own** skills are built the same way: press **New skill**, tick the tools you
+want, and each one shows the station that offers it. A skill only ever names tools the app already
+has; it ships no code. A downloaded skill is read-only once installed (reinstall to update it), and
+deleting one an agent still uses asks first.
 
 Two stations carry a setting of their own. **Vision** needs no setup: the image is read by the
 agent's own model when its name says it can see (Claude always; a compatible gateway is not

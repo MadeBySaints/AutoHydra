@@ -45,7 +45,18 @@ import {
   providerStatus,
   disconnectProvider,
 } from './providers.mjs';
-import { runAgent, chatToolTurn, Cancelled, SKILLS, grantedSkills, hasSkill, normalizeSkills, skillForTool, REPLY_STYLES } from './operator.mjs';
+import {
+  runAgent,
+  chatToolTurn,
+  Cancelled,
+  SKILLS,
+  grantedSkills,
+  hasSkill,
+  normalizeSkills,
+  skillForTool,
+  skillOwners,
+  REPLY_STYLES,
+} from './operator.mjs';
 import { runCodex } from './codex.mjs';
 import { runOpencode } from './opencode.mjs';
 import * as WS from './workspaces.mjs';
@@ -223,6 +234,16 @@ for (const agent of store.data.agents) {
 }
 // The ratings are also written where the owner can read them.
 writePreferences();
+// A custom skill (`source: 'library'` or `'user'`); the built-in stations live
+// in operator.mjs's SKILLS and are never stored here. A tool this build no
+// longer has is dropped from the record and remembered as `droppedTools`, so a
+// store never fails to open because of a skill and never grants a stale tool.
+// This runs before any `normalizeSkills()` below, so a studio's own list keeps
+// a custom id instead of dropping it as unknown at boot.
+store.data.customSkills = Array.isArray(store.data.customSkills)
+  ? store.data.customSkills.filter((skill) => skill && typeof skill === 'object' && skill.id)
+  : [];
+pruneCustomSkills(store);
 store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
 // A workspace is a studio when the owner works in it: `desc` says what it makes,
@@ -230,7 +251,7 @@ store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.worksp
 // `staffing` is its hiring manager.
 for (const workspace of store.data.workspaces) {
   workspace.desc = String(workspace.desc || '').slice(0, 200);
-  workspace.skills = Array.isArray(workspace.skills) ? normalizeSkills(workspace.skills) : null;
+  workspace.skills = Array.isArray(workspace.skills) ? normalizeSkills(workspace.skills, skillIds(store)) : null;
   const staffing = workspace.staffing && typeof workspace.staffing === 'object' ? workspace.staffing : {};
   workspace.staffing = { auto: Boolean(staffing.auto), profile: String(staffing.profile || '') };
 }
@@ -372,14 +393,6 @@ store.data.installedProfiles = Array.isArray(store.data.installedProfiles)
 store.data.scripts = Array.isArray(store.data.scripts)
   ? store.data.scripts.filter((script) => script && typeof script === 'object' && script.id)
   : [];
-// A custom skill (`source: 'library'` or `'user'`); the built-in stations live
-// in operator.mjs's SKILLS and are never stored here. A tool this build no
-// longer has is dropped from the record and remembered as `droppedTools`, so a
-// store never fails to open because of a skill and never grants a stale tool.
-store.data.customSkills = Array.isArray(store.data.customSkills)
-  ? store.data.customSkills.filter((skill) => skill && typeof skill === 'object' && skill.id)
-  : [];
-pruneCustomSkills(store);
 // A prefab's own record (source: 'library', or in future 'user'); built-ins
 // live in builtin-prefabs.mjs and are never stored here. `prefabs.mjs`
 // validates every write, so a filter is enough to drop whatever a crashed
@@ -1061,7 +1074,7 @@ function validWorkspace(body, existing = null) {
   // means "no narrowing", never "every station off".
   const desc = String(body.desc ?? existing?.desc ?? '').trim().slice(0, 200);
   const rawSkills = body.skills !== undefined ? body.skills : existing?.skills;
-  const skills = rawSkills === null || rawSkills === undefined ? null : normalizeSkills(rawSkills);
+  const skills = rawSkills === null || rawSkills === undefined ? null : normalizeSkills(rawSkills, skillIds(store));
   const rawStaffing = body.staffing !== undefined ? body.staffing : existing?.staffing;
   const staffing = rawStaffing && typeof rawStaffing === 'object' ? rawStaffing : {};
   // Every studio belongs to one office. The office is a view filter, not an owner.
@@ -1593,7 +1606,14 @@ function resolveConfig(task) {
     memory: agent?.memory || '',
     session: sessionText(agent),
     learning: preferencesText(agent),
-    skills: grantedSkills(normalizeSkills(agent?.skills), narrowedSkills(scope, workspace?.id || agent?.workspaceId || '')),
+    // The owner's downloaded and hand-made skills travel with the run, in the
+    // grant and in the gate, so a custom id narrows and grants like a station.
+    customSkills: Array.isArray(store.data.customSkills) ? store.data.customSkills : [],
+    skills: grantedSkills(
+      normalizeSkills(agent?.skills, skillIds(store)),
+      narrowedSkills(scope, workspace?.id || agent?.workspaceId || ''),
+      skillIds(store),
+    ),
     dailyTokens: Number(agent?.dailyTokens) || 0,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     style: REPLY_STYLES.includes(agent?.style) ? agent.style : 'normal',
@@ -2162,12 +2182,20 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
     const handler = handlers.get(name);
     // Skills are the agent's stations: a tool from a closed one is refused even
     // if the model calls it, so switching a skill off really removes the power.
-    const station = skillForTool(name) || (handler ? 'connectors' : '');
-    if (station && !hasSkill(cfg.skills, station)) {
-      const label = (SKILLS.find((skill) => skill.id === station) || {}).name || station;
+    // A tool is on when ANY skill that offers it is on, so a custom skill that
+    // names the same tool keeps it available while its built-in station is off.
+    const owners = skillOwners(name, cfg.customSkills);
+    // A connector tool has no built-in station: its owner is Connections.
+    if (!owners.length && handler) owners.push('connectors');
+    if (owners.length && !owners.some((id) => hasSkill(cfg.skills, id))) {
+      // Name every owner, so the message says which switch turns it back on.
+      const label = owners
+        .map((id) => ((SKILLS.find((skill) => skill.id === id)
+          || (cfg.customSkills || []).find((skill) => skill.id === id) || {}).name) || id)
+        .join(', ');
       return {
         ok: false,
-        error: `This agent's ${label} skill is switched off, so ${name} is unavailable. Ask the user to enable it under Skills.`,
+        error: `This agent's ${label} skill is switched off, so ${name} is unavailable. Ask the user to enable one of them under Skills.`,
       };
     }
     if (handler) {
@@ -3107,6 +3135,7 @@ function launchRun(run, task, cfg) {
           session: cfg.session,
           learning: cfg.learning,
           skills: cfg.skills,
+          customSkills: cfg.customSkills,
           effort: cfg.effort,
           style: cfg.style,
           contextTokens: cfg.contextTokens,
@@ -4784,10 +4813,20 @@ async function handle(req, res) {
   if (req.method === 'POST' && pathname === '/api/import/agents') {
     const body = await readJson(req);
     try {
-      sendJson(res, 200, {
-        ok: true,
-        ...parseAgentBackup(body.backup ?? body, { workspaces: store.data.workspaces }),
-      });
+      const parsed = parseAgentBackup(body.backup ?? body, { workspaces: store.data.workspaces });
+      // A skill id this install does not have is library content, not a broken
+      // agent: keep every id it does have, report the rest as `droppedSkills`,
+      // and never 400 the whole backup over one missing bundle.
+      const known = new Set(skillIds(store));
+      const droppedSkills = [];
+      for (const agent of parsed.agents) {
+        if (!Array.isArray(agent.skills)) continue;
+        for (const id of agent.skills) {
+          if (!known.has(id) && !droppedSkills.includes(id)) droppedSkills.push(id);
+        }
+        agent.skills = agent.skills.filter((id) => known.has(id));
+      }
+      sendJson(res, 200, { ok: true, ...parsed, droppedSkills });
     } catch (error) {
       sendJson(res, error.status || 400, { ok: false, error: error.message });
     }

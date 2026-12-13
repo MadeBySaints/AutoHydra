@@ -1,6 +1,7 @@
 # AutoHydra Skills plan — a downloadable, extensible skill library
 
-**Status:** phase 1 built on `feature/skills-library` (modules, store, routes). Phases 2–5 are not built.
+**Status:** phases 1–5 built on `feature/skills-library` (2026-12-13). The `autohydra-addons/skills/`
+catalog is on `feature/skills-catalog` in that repository, in its own pull request — not merged yet.
 **Target:** 0.40.0.
 **Date:** 2026-12-13.
 **Owner:** you.
@@ -302,9 +303,9 @@ new tool; a new capability is a Script.
 `assertCustomSkillEditable`; `skill-library.mjs` exports `validLibrarySkill` and
 `createSkillLibrary`. `store.data.customSkills` plus the boot prune are in the migration, and the
 eight routes of §5 are live. `normalizeSkills(value, ids)` takes the live id list, so `validAgent`
-and `PATCH /api/skills` keep a custom id instead of dropping it. Still open from phase 1: item 4,
-the `droppedSkills` report on backup import — no import route change was made yet, so a custom id
-this install does not have is dropped quietly.
+and `PATCH /api/skills` keep a custom id instead of dropping it. Item 4 (the `droppedSkills` report
+on backup import) landed last: `POST /api/import/agents` keeps the ids this install has, names the
+rest in `droppedSkills` and never 400s the backup over one.
 
 **Phase 2 — the live-registry gate**
 5. `operator.mjs`: `skillOwners`, `toolAllowed`, `catalog` param on `buildSystemPrompt`,
@@ -329,6 +330,17 @@ this install does not have is dropped quietly.
     Skills section, screenshots (`skills`) re-shot, packaged install (R11).
 12. BoardHydra cards per phase (R16), `bh-` tags in the commits.
 
+**Phases 2–5 as built** (2026-12-13, `feature/skills-library`): `skillOwners()` and `toolAllowed()`
+gate the run in `makeExecutor()` and build `toolsFor()`; `grantedSkills()` and `normalizeSkills()`
+take the live id list; `runAgent()` carries `customSkills` and `buildSystemPrompt()` takes the merged
+`catalog`. The Skills tab has Built-in / Library / User sections and `#skill-modal`. `skills.test.mjs`
+(20 pure cases) and one HTTP case in `test.mjs` cover the gate and the routes; the suite is 79/79.
+The addons `skills/` folder exists on `feature/skills-catalog` with the four example skills, a
+`build-catalog.mjs` and a generated `tools.json`. Phase 1 item 4 is also in: `POST
+/api/import/agents` keeps the skill ids this install has, reports the rest as `droppedSkills` in the
+response, and the Import card names them. `docs/screenshots/skills.png` is re-shot from a temp store.
+The only phase-5 item still open is the packaged install (R11).
+
 ## 9. Tests
 
 `skills.test.mjs` (pure, no HTTP):
@@ -340,8 +352,9 @@ this install does not have is dropped quietly.
 - prune: a record naming a removed tool loses it and gains `droppedTools`.
 - **`normalizeSkills` keeps a custom id** and still drops a nonsense one.
 - **the gate**: `toolAllowed(['read-only-analyst'], 'write_file', [skill]) === false`;
-  `toolAllowed([], 'read_file', [skill]) === true`; overlap case documented — a skill containing
-  `shell` keeps `shell` on while `terminal` is off; `vm` stays on with `[]`.
+  `toolAllowed([], 'read_file', [skill]) === false` (as built: `[]` is a real empty grant, the same
+  as everywhere else in this codebase; only `null` means every skill); overlap case documented — a
+  skill containing `shell` keeps `shell` on while `terminal` is off; `vm` stays on with `[]`.
 
 `test.mjs` (fake GitHub-raw server, like the existing scripts cases):
 - `GET /api/skills` lists built-ins + a created custom skill, with `tools`.
@@ -388,7 +401,9 @@ this install does not have is dropped quietly.
 - `settings.skills[scope]` and `workspace.skills` gain a new id namespace. Both go through
   `normalizeSkills` with the live id list in phase 1, or a custom id is silently dropped and the
   grids show it off when it is on.
-- `runAgent`'s `ALL_SKILLS` default (`operator.mjs:1205`) must become the live id list, or a
-  delegate/legacy path loses every custom skill.
+- `runAgent`'s `ALL_SKILLS` default (`operator.mjs:1205`) stays the built-in stations, on purpose.
+  A missing list means "every station that existed when the agent was made", so a bundle downloaded
+  later stays off and no legacy or delegate path can inherit a write tool nobody turned on. A path
+  that holds a real grant always passes an explicit list, and `resolveConfig` always does.
 - The default `tools` list the model sees grows only when the owner ticks a skill on; verify the
   token cost of a 24-tool bundle before shipping the example set.
