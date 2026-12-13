@@ -3201,6 +3201,98 @@ function readJson(req) {
   });
 }
 
+/**
+ * The whole org-chart tree, across every office, as one JSON file: a personal
+ * backup of this install, not a catalog entry meant for someone else's library.
+ *
+ * Every office, studio, department, crew, agent and task travels, in full.
+ * Nothing else does: no secret lives in any of those six kinds of record (every
+ * API key and connector credential lives in secrets.json or the vault, and
+ * this route never reads either), and Scripts' own code/registry, the
+ * model/route settings and the installed profile/prefab catalogs are each a
+ * separate system that stays out of this file on purpose. This is the tree,
+ * not the whole install.
+ *
+ * Agents travel through `agentBackup()`'s own shape, unchanged — the one
+ * format this app already guarantees holds no key — rather than a second,
+ * slightly different per-agent shape invented just for this file.
+ *
+ * A studio's `hostPath`, and its read-only directories' `hostPath`, are real
+ * paths on this machine. The single office exported to the library drops
+ * `hostPath` on purpose, because that export is meant to be installed by a
+ * stranger on a different machine, where the path means nothing. This file is
+ * the opposite: a backup of one's own platform, meant to be read back only on
+ * the same machine (or one set up the same way by the same owner) — so the
+ * path travels, because without it a restored studio has no folder to work in.
+ */
+function platformExport() {
+  return {
+    format: 'autohydra-platform-backup',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    offices: store.data.offices.map((office) => ({
+      id: office.id,
+      name: office.name,
+      desc: office.desc || '',
+      accent: office.accent,
+      createdAt: office.createdAt || '',
+      updatedAt: office.updatedAt || '',
+    })),
+    studios: store.data.workspaces.map((workspace) => ({
+      id: workspace.id,
+      name: workspace.name,
+      desc: workspace.desc || '',
+      officeId: workspace.officeId,
+      order: workspace.order || 0,
+      // See the function doc: kept here on purpose, unlike the office/library export.
+      hostPath: workspace.hostPath,
+      readOnlyDirs: (Array.isArray(workspace.readOnlyDirs) ? workspace.readOnlyDirs : [])
+        .map((dir) => ({ name: dir.name, slug: dir.slug, hostPath: dir.hostPath })),
+      skills: workspace.skills || null,
+      staffing: { auto: Boolean(workspace.staffing?.auto), profile: workspace.staffing?.profile || '' },
+      createdAt: workspace.createdAt || '',
+      updatedAt: workspace.updatedAt || '',
+    })),
+    departments: store.data.departments.map((dept) => ({
+      id: dept.id,
+      name: dept.name,
+      desc: dept.desc || '',
+      workspaceId: dept.workspaceId,
+      createdAt: dept.createdAt || '',
+    })),
+    crews: store.data.crews.map((crew) => ({
+      id: crew.id,
+      name: crew.name,
+      desc: crew.desc || '',
+      departmentId: crew.departmentId,
+      agentIds: [...(crew.agentIds || [])],
+      leadAgentId: crew.leadAgentId || '',
+      order: crew.order || 0,
+      createdAt: crew.createdAt || '',
+    })),
+    agents: agentBackup(store.data.agents, store.data.workspaces).agents,
+    tasks: store.data.tasks.map((task) => ({
+      id: task.id,
+      name: task.name,
+      goal: task.goal,
+      agentId: task.agentId || '',
+      provider: task.provider,
+      model: task.model || '',
+      baseUrl: task.baseUrl || '',
+      everyMinutes: task.everyMinutes || 0,
+      enabled: Boolean(task.enabled),
+      maxSteps: task.maxSteps,
+      effort: task.effort,
+      nextTaskId: task.nextTaskId || '',
+      departmentId: task.departmentId || '',
+      staffedBy: task.staffedBy || '',
+      oneshot: Boolean(task.oneshot),
+      createdAt: task.createdAt || '',
+      lastRunAt: task.lastRunAt || null,
+    })),
+  };
+}
+
 /** The studio a task belongs to: its agent's studio, or its department's studio. */
 function taskStudioId(task) {
   if (!task) return '';
@@ -4467,6 +4559,23 @@ async function handle(req, res) {
     } catch (error) {
       sendJson(res, error.status || 400, { ok: false, error: error.message });
     }
+    return;
+  }
+
+  /* --------------------------- platform export --------------------------- */
+
+  // The whole org-chart tree — every office, studio, department, crew, agent
+  // and task — as one downloadable JSON file. See platformExport()'s own doc
+  // for exactly what travels and why. Export only: there is no matching
+  // import/restore route, so nothing here is ever read back by this app.
+  if (req.method === 'GET' && pathname === '/api/platform/export') {
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-disposition': `attachment; filename="autohydra-platform-backup-${stamp}.json"`,
+      'cache-control': 'no-store',
+    });
+    res.end(JSON.stringify(platformExport(), null, 2));
     return;
   }
 
