@@ -4041,6 +4041,433 @@ test('platform: the profile library fetches, caches and installs a profile', asy
   assert.equal(normalized.maxSteps, 12);
 });
 
+test('catalog-fetcher: fetches, caches, validates, finds one entry, and falls back to the cache on a fetch failure', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-catalog-fetcher-'));
+  let fail = false;
+  const upstream = await listen(async (req, res) => {
+    await body(req);
+    if (fail) {
+      res.statusCode = 500;
+      res.end('nope');
+      return;
+    }
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/widgets/catalog.json') {
+      res.end(JSON.stringify({ count: 1, categories: [{ id: 'tools', name: 'Tools', count: 1 }] }));
+      return;
+    }
+    if (req.url === '/widgets/categories/tools.json') {
+      res.end(JSON.stringify({ id: 'tools', name: 'Tools', widgets: [{ id: 'red-widget', label: 'Red widget' }] }));
+      return;
+    }
+    if (req.url === '/widgets/categories/broken.json') {
+      // Missing `id` — the caller's own validateEntry must reject this.
+      res.end(JSON.stringify({ id: 'broken', name: 'Broken', widgets: [{ label: 'No id here' }] }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  t.after(async () => {
+    await new Promise((resolve) => upstream.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const { createCatalogFetcher } = await import('./catalog-fetcher.mjs');
+  const validateEntry = (raw) => {
+    const id = String(raw?.id || '');
+    if (!/^[a-z0-9]+(-[a-z0-9]+)+$/.test(id)) throw Object.assign(new Error('That widget has no usable id.'), { status: 400 });
+    return { id, label: String(raw.label || '') };
+  };
+  const makeFetcher = () =>
+    createCatalogFetcher({
+      cacheDir: path.join(dataDir, 'widgets'),
+      defaultUrl: `http://127.0.0.1:${upstream.address().port}`,
+      subpath: 'widgets',
+      validateEntry,
+      entryListKey: 'widgets',
+    });
+  const fetcher = makeFetcher();
+  assert.equal(fetcher.url, `http://127.0.0.1:${upstream.address().port}/widgets`, 'the resolved url folds in the subpath');
+
+  const catalog = await fetcher.getCatalog();
+  assert.equal(catalog.stale, false);
+  assert.equal(catalog.data.count, 1);
+  assert.equal(catalog.data.categories[0].id, 'tools');
+  assert.ok(fs.existsSync(path.join(dataDir, 'widgets', 'catalog.json')), 'the index is cached on disk');
+
+  const category = await fetcher.getCategory('tools');
+  assert.equal(category.stale, false);
+  assert.equal(category.data.widgets.length, 1);
+  assert.equal(category.data.widgets[0].id, 'red-widget');
+  assert.ok(fs.existsSync(path.join(dataDir, 'widgets', 'category-tools.json')), 'the category is cached on disk too');
+
+  const found = await fetcher.install('red-widget');
+  assert.equal(found.entry.id, 'red-widget');
+  assert.equal(found.entry.label, 'Red widget');
+  assert.equal(found.categoryId, 'tools', 'install reports which category the entry came from');
+
+  await assert.rejects(() => fetcher.install('blue-widget'), /not in the library/, 'an id not in any category is a clean 404');
+  await assert.rejects(() => fetcher.install('widget'), /Unknown entry/, 'an id that is not even kebab-case is rejected before any fetch');
+
+  // A malformed entry (the validator's own job) is never silently dropped.
+  await assert.rejects(() => fetcher.getCategory('broken'), /no usable id/);
+
+  // Cache fallback: once upstream starts failing, a forced refresh still
+  // serves the last good catalog from disk, now marked stale, with the error
+  // attached — it never throws when a cache exists.
+  fail = true;
+  const stale = await fetcher.getCatalog({ refresh: true });
+  assert.equal(stale.stale, true);
+  assert.equal(stale.data.categories[0].id, 'tools', 'the cached data is still served');
+  assert.ok(stale.error, 'the fetch error is reported alongside the stale data');
+
+  // A brand new fetcher (no in-memory state, same cacheDir) gets the same
+  // fallback from the on-disk cache, which proves the fallback is cache-based,
+  // not just an in-memory retry.
+  const fetcher2 = makeFetcher();
+  const stale2 = await fetcher2.getCatalog({ refresh: true });
+  assert.equal(stale2.stale, true);
+  assert.equal(stale2.data.categories[0].id, 'tools');
+});
+
+test('prefabs: validPrefab validates the office/studio/department/crew/agent template shape', async () => {
+  const { validPrefab, OFFICE_ACCENTS } = await import('./prefabs.mjs');
+  assert.throws(() => validPrefab({}), /kebab-case/);
+  assert.throws(() => validPrefab({ id: 'indie-studio', name: 'Indie Studio' }), /office/);
+  assert.throws(
+    () =>
+      validPrefab({
+        id: 'indie-studio',
+        name: 'Indie Studio',
+        office: { name: 'Indie Co', accent: 'not-a-real-accent', studios: [] },
+      }),
+    /accent/,
+  );
+  assert.throws(
+    () =>
+      validPrefab({
+        id: 'indie-studio',
+        name: 'Indie Studio',
+        office: {
+          name: 'Indie Co',
+          accent: 'violet',
+          studios: [{ name: 'Game Studio', departments: [{ name: 'Dev', crews: [{ name: 'Core', agents: [{ count: 1 }] }] }] }],
+        },
+      }),
+    /profileId/,
+  );
+  const good = validPrefab({
+    id: 'indie-studio',
+    name: 'Indie Studio',
+    summary: 'A small indie game studio.',
+    doc: 'Sets up a design and dev split for a two-person indie game.',
+    category: 'Games',
+    office: {
+      name: 'Indie Co',
+      accent: 'violet',
+      studios: [
+        {
+          name: 'Game Studio',
+          departments: [
+            {
+              name: 'Development',
+              crews: [{ name: 'Core crew', agents: [{ profileId: 'coder', count: 2 }] }],
+            },
+          ],
+        },
+      ],
+    },
+    tags: ['games', 'indie'],
+  });
+  assert.equal(good.office.accent, 'violet');
+  assert.equal(good.office.studios[0].departments[0].crews[0].agents[0].count, 2);
+  assert.equal(good.source, 'user', 'a prefab with no source defaults to user');
+  assert.ok(OFFICE_ACCENTS.includes('violet'));
+
+  // a count outside 1..20 clamps instead of throwing
+  const clamped = validPrefab({
+    ...good,
+    id: 'indie-studio-2',
+    office: { ...good.office, studios: [{ name: 'S', departments: [{ name: 'D', crews: [{ name: 'C', agents: [{ profileId: 'coder', count: 999 }] }] }] }] },
+  });
+  assert.equal(clamped.office.studios[0].departments[0].crews[0].agents[0].count, 20);
+});
+
+test('prefabs: applyPrefab reassigns bench agents before hiring fresh, and hires fresh once the bench runs dry', async () => {
+  const { applyPrefab, validPrefab } = await import('./prefabs.mjs');
+  const prefab = validPrefab({
+    id: 'indie-studio',
+    name: 'Indie Studio',
+    office: {
+      name: 'Indie Co',
+      accent: 'violet',
+      studios: [
+        {
+          name: 'Game Studio',
+          departments: [
+            {
+              name: 'Development',
+              crews: [{ name: 'Core crew', agents: [{ profileId: 'coder', count: 2 }] }],
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  const store = { data: { offices: [], workspaces: [], departments: [], crews: [], agents: [] } };
+  let nextId = 1;
+  const genId = (prefix) => `${prefix}_${nextId++}`;
+
+  const benchAgent = { id: 'agent_bench', name: 'Idle Coder', category: 'Dev', workspaceId: '' };
+  store.data.agents.push(benchAgent);
+
+  const deps = {
+    officeById: (id) => store.data.offices.find((office) => office.id === id),
+    createOffice: (fields) => {
+      const office = { id: genId('office'), ...fields };
+      store.data.offices.push(office);
+      return office;
+    },
+    createWorkspace: (fields) => {
+      const workspace = { id: genId('ws'), ...fields };
+      store.data.workspaces.push(workspace);
+      return workspace;
+    },
+    createDepartment: (fields) => {
+      const department = { id: genId('dept'), ...fields };
+      store.data.departments.push(department);
+      return department;
+    },
+    createCrew: (fields) => {
+      const crew = { id: genId('crew'), ...fields, agentIds: [] };
+      store.data.crews.push(crew);
+      return crew;
+    },
+    allProfiles: () => [{ id: 'coder', category: 'Dev', name: 'Coder' }],
+    unemployedAgents: () =>
+      store.data.agents.filter((agent) => !agent.workspaceId).map((agent) => ({ id: agent.id, name: agent.name, reason: 'no studio' })),
+    agentById: (id) => store.data.agents.find((agent) => agent.id === id),
+    hireFromProfile: (profile, workspace) => {
+      const agent = { id: genId('agent'), category: profile.category, workspaceId: workspace.id };
+      store.data.agents.push(agent);
+      return agent;
+    },
+    assignAgentToCrew: (agent, crew, workspace) => {
+      agent.workspaceId = workspace.id;
+      crew.agentIds.push(agent.id);
+    },
+  };
+
+  const summary = applyPrefab(store, prefab, { useBenchAgents: true }, deps);
+  assert.equal(summary.studiosCreated, 1);
+  assert.equal(summary.departmentsCreated, 1);
+  assert.equal(summary.crewsCreated, 1);
+  assert.equal(summary.agentsReassigned, 1, 'the one idle bench agent was reused');
+  assert.equal(summary.agentsHired, 1, 'the second seat had no more bench agents left, so it was hired fresh');
+  assert.equal(store.data.agents.length, 2);
+  const crew = store.data.crews[0];
+  assert.equal(crew.agentIds.length, 2);
+  assert.ok(crew.agentIds.includes('agent_bench'), 'the bench agent landed in the crew');
+
+  // useBenchAgents: false always hires fresh, even with an idle agent sitting right there.
+  store.data.agents.push({ id: 'agent_bench2', name: 'Another idle', category: 'Dev', workspaceId: '' });
+  const summary2 = applyPrefab(store, prefab, { useBenchAgents: false }, deps);
+  assert.equal(summary2.agentsReassigned, 0);
+  assert.equal(summary2.agentsHired, 2);
+
+  // Targeting an existing office reuses it instead of creating a new one.
+  const existingOffice = store.data.offices[0];
+  const beforeOffices = store.data.offices.length;
+  const summary3 = applyPrefab(store, prefab, { targetOfficeId: existingOffice.id, useBenchAgents: false }, deps);
+  assert.equal(summary3.office.id, existingOffice.id);
+  assert.equal(store.data.offices.length, beforeOffices, 'no extra office was created when one was targeted');
+
+  // An unknown profileId throws a clean 400, not a crash.
+  const badPrefab = validPrefab({
+    id: 'bad-prefab',
+    name: 'Bad Prefab',
+    office: {
+      name: 'X',
+      accent: 'cyan',
+      studios: [{ name: 'S', departments: [{ name: 'D', crews: [{ name: 'C', agents: [{ profileId: 'does-not-exist', count: 1 }] }] }] }],
+    },
+  });
+  assert.throws(() => applyPrefab(store, badPrefab, {}, deps), /Unknown profile/);
+
+  // An unknown targetOfficeId throws a clean 400 too.
+  assert.throws(() => applyPrefab(store, prefab, { targetOfficeId: 'office_nope' }, deps), /office does not exist/);
+});
+
+test('platform: script library and prefab library: catalog, categories, install, and applying an installed prefab', async (t) => {
+  const goodScript = {
+    id: 'list-todo-comments',
+    name: 'List TODO comments',
+    category: 'Automation',
+    summary: 'Scans the workspace for TODO/FIXME comments.',
+    doc: 'Walks the workspace and collects every line containing TODO or FIXME, returning them as structured JSON on stdout.'.padEnd(140, ' .'),
+    runtime: 'node',
+    scopes: { machine: false, workspace: true, vm: false },
+    tags: ['workspace', 'todo', 'search'],
+    code: "console.log(JSON.stringify({ matches: [] }))\n",
+  };
+  const goodPrefab = {
+    id: 'indie-game-studio',
+    name: 'Indie Game Studio',
+    summary: 'A small two-person indie game studio.',
+    doc: 'Sets up one studio with a development department and a core crew for a small indie game project.',
+    category: 'Games',
+    office: {
+      name: 'Indie Co',
+      accent: 'violet',
+      studios: [
+        {
+          name: 'Game Studio',
+          departments: [
+            {
+              name: 'Development',
+              crews: [{ name: 'Core crew', agents: [{ profileId: 'inbox-organizer', count: 1 }] }],
+            },
+          ],
+        },
+      ],
+    },
+    tags: ['games', 'indie'],
+  };
+
+  const addonsServer = await listen(async (req, res) => {
+    await body(req);
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/scripts/catalog.json') {
+      res.end(JSON.stringify({ count: 1, categories: [{ id: 'automation', name: 'Automation', icon: '⚙️', blurb: 'Automations.', count: 1 }] }));
+      return;
+    }
+    if (req.url === '/scripts/categories/automation.json') {
+      res.end(JSON.stringify({ id: 'automation', name: 'Automation', scripts: [goodScript] }));
+      return;
+    }
+    if (req.url === '/prefabs/catalog.json') {
+      res.end(JSON.stringify({ count: 1, categories: [{ id: 'games', name: 'Games', icon: '🎮', blurb: 'Game studios.', count: 1 }] }));
+      return;
+    }
+    if (req.url === '/prefabs/categories/games.json') {
+      res.end(JSON.stringify({ id: 'games', name: 'Games', prefabs: [goodPrefab] }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+
+  const vmServer = await listen(async (req, res) => {
+    await body(req);
+    res.end(JSON.stringify({ ok: true, container_running: true, stdout: '', stderr: '', exit_code: 0 }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-addons-'));
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(port),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'ws'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      SCRIPT_LIBRARY_URL: `http://127.0.0.1:${addonsServer.address().port}`,
+      PREFAB_LIBRARY_URL: `http://127.0.0.1:${addonsServer.address().port}`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_DISABLE_TELEGRAM: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => addonsServer.close(resolve));
+    await new Promise((resolve) => vmServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${port}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+  const post = (p, payload) =>
+    fetchJson(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+
+  // ---- script library ----
+  const scriptCatalog = await fetchJson(`${base}/api/script-library/catalog`);
+  assert.equal(scriptCatalog.status, 200, JSON.stringify(scriptCatalog.json));
+  assert.equal(scriptCatalog.json.catalog.count, 1);
+  assert.equal(scriptCatalog.json.catalog.categories[0].id, 'automation');
+  assert.equal(scriptCatalog.json.catalog.url, `http://127.0.0.1:${addonsServer.address().port}/scripts`, 'the resolved url folds in the scripts subpath');
+
+  const scriptCategory = await fetchJson(`${base}/api/script-library/categories/automation`);
+  assert.equal(scriptCategory.status, 200, JSON.stringify(scriptCategory.json));
+  assert.equal(scriptCategory.json.category.scripts.length, 1);
+  assert.equal(scriptCategory.json.category.scripts[0].id, 'list-todo-comments');
+
+  const scriptInstalled = await post('/api/script-library/install', { id: 'list-todo-comments' });
+  assert.equal(scriptInstalled.status, 200, JSON.stringify(scriptInstalled.json));
+  assert.equal(scriptInstalled.json.script.id, 'list-todo-comments', 'the library id is kept since nothing collides');
+  assert.equal(scriptInstalled.json.script.source, 'library');
+  assert.equal(scriptInstalled.json.script.enabled, false, 'a library script installs disabled');
+  assert.match(scriptInstalled.json.script.originUrl, /\/scripts\/categories\/automation\.json$/);
+
+  const scriptDup = await post('/api/script-library/install', { id: 'list-todo-comments' });
+  assert.equal(scriptDup.status, 409, 'installing the same script twice is refused, not silently duplicated');
+
+  const scriptMissing = await post('/api/script-library/install', { id: 'does-not-exist' });
+  assert.equal(scriptMissing.status, 404);
+
+  const scriptsList = (await fetchJson(`${base}/api/scripts`)).json.scripts;
+  assert.ok(scriptsList.some((s) => s.id === 'list-todo-comments' && s.source === 'library'));
+  assert.ok(scriptsList.some((s) => s.id === 'queue-pop' && s.source === 'builtin'), 'the built-in catalog is still there');
+
+  // ---- prefab library ----
+  const prefabCatalog = await fetchJson(`${base}/api/prefab-library/catalog`);
+  assert.equal(prefabCatalog.status, 200, JSON.stringify(prefabCatalog.json));
+  assert.equal(prefabCatalog.json.catalog.categories[0].id, 'games');
+  assert.equal(prefabCatalog.json.catalog.url, `http://127.0.0.1:${addonsServer.address().port}/prefabs`);
+
+  const prefabCategory = await fetchJson(`${base}/api/prefab-library/categories/games`);
+  assert.equal(prefabCategory.status, 200, JSON.stringify(prefabCategory.json));
+  assert.equal(prefabCategory.json.category.prefabs[0].id, 'indie-game-studio');
+
+  const prefabInstalled = await post('/api/prefab-library/install', { id: 'indie-game-studio' });
+  assert.equal(prefabInstalled.status, 200, JSON.stringify(prefabInstalled.json));
+  assert.equal(prefabInstalled.json.prefab.source, 'library');
+  assert.match(prefabInstalled.json.prefab.originUrl, /\/prefabs\/categories\/games\.json$/);
+
+  const prefabDup = await post('/api/prefab-library/install', { id: 'indie-game-studio' });
+  assert.equal(prefabDup.status, 409);
+
+  const prefabMissing = await post('/api/prefab-library/install', { id: 'does-not-exist' });
+  assert.equal(prefabMissing.status, 404);
+
+  const prefabsList = await fetchJson(`${base}/api/prefabs`);
+  assert.equal(prefabsList.status, 200);
+  assert.ok(prefabsList.json.prefabs.some((p) => p.id === 'indie-game-studio' && p.source === 'library'));
+
+  // ---- applying the installed prefab ----
+  const applyMissing = await post('/api/prefabs/does-not-exist/apply', {});
+  assert.equal(applyMissing.status, 404);
+
+  const applied = await post('/api/prefabs/indie-game-studio/apply', { useBenchAgents: false });
+  assert.equal(applied.status, 200, JSON.stringify(applied.json));
+  assert.equal(applied.json.studiosCreated, 1);
+  assert.equal(applied.json.departmentsCreated, 1);
+  assert.equal(applied.json.crewsCreated, 1);
+  assert.equal(applied.json.agentsHired, 1);
+  assert.equal(applied.json.agentsReassigned, 0);
+  assert.equal(applied.json.office.name, 'Indie Co');
+
+  const state = (await fetchJson(`${base}/api/state`)).json;
+  assert.ok(state.offices.some((office) => office.id === applied.json.office.id));
+  assert.equal(state.agents.length, 1, 'the apply hired exactly one fresh agent, from the real profile-hiring path');
+  const hired = state.agents[0];
+  assert.equal(hired.workspaceId, state.workspaces.find((w) => w.officeId === applied.json.office.id)?.id);
+  assert.ok(state.crews.some((crew) => crew.agentIds.includes(hired.id)), 'the hired agent landed in the template crew');
+});
+
 test('opencode: a tool_use part names its MCP call site', async () => {
   const { toolNameOf } = await import('./opencode.mjs');
   const part = (code) => ({ type: 'tool_use', tool: 'execute', state: { input: { code } } });
