@@ -267,10 +267,11 @@ catalog is cached, so the library still opens from the last fetch when GitHub is
 
 ![The profile library: ten categories of downloadable agents](docs/screenshots/library.png)
 
-The catalog is its own repository,
-[MadeBySaints/AutoHydra-Profiles](https://github.com/MadeBySaints/AutoHydra-Profiles): one JSON file
-per category, validated by its own script, so adding an agent is a pull request rather than an
-AutoHydra release.
+The catalog lives in the `profiles/` subfolder of
+[MadeBySaints/autohydra-addons](https://github.com/MadeBySaints/autohydra-addons), alongside the
+Scripts and Office prefab catalogs below: one JSON file per category, validated by its own script,
+so adding an agent is a pull request rather than an AutoHydra release. (It moved here from its own
+former repository, `AutoHydra-Profiles`, kept only for history.)
 
 ### Office prefabs
 
@@ -312,12 +313,11 @@ the file again.
 
 ![The one-time risk warning, shown before a script can ever be switched on or downloaded](docs/screenshots/scripts-risk-warning-demo.png)
 
-Both the Scripts and the Office prefab libraries are downloadable catalogs from
-[MadeBySaints/autohydra-addons](https://github.com/MadeBySaints/autohydra-addons), fetched and cached
-the same way the agent-profile library already is — a 404 there just means the repository isn't live
-yet; the tab says so and keeps working from the built-ins. The agent-profile catalog still lives in
-its own separate repository for now (see above); folding it into `autohydra-addons` too is a planned,
-separate migration.
+The Scripts, Office prefab and agent-profile libraries are all downloadable catalogs from
+[MadeBySaints/autohydra-addons](https://github.com/MadeBySaints/autohydra-addons) — one subfolder
+each (`scripts/`, `prefabs/`, `profiles/`) — fetched and cached the same way; a 404 there just means
+the repository or a given subfolder isn't live yet, and the tab says so and keeps working from the
+built-ins.
 
 ### Choose a model
 
