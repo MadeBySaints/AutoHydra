@@ -1,7 +1,8 @@
 # AutoHydra Skills plan — a downloadable, extensible skill library
 
-**Status:** phases 1–5 built on `feature/skills-library` (2026-12-13). The `autohydra-addons/skills/`
-catalog is on `feature/skills-catalog` in that repository, in its own pull request — not merged yet.
+**Status:** phases 1–5 **merged** into `main` (`733e963`, PR #58) and 0.40.0 built and installed on
+this machine (2026-12-13). The `autohydra-addons/skills/` catalog is merged too (that repository's
+PR #1), so the library loads from the published catalog.
 **Target:** 0.40.0.
 **Date:** 2026-12-13.
 **Owner:** you.
@@ -335,11 +336,12 @@ gate the run in `makeExecutor()` and build `toolsFor()`; `grantedSkills()` and `
 take the live id list; `runAgent()` carries `customSkills` and `buildSystemPrompt()` takes the merged
 `catalog`. The Skills tab has Built-in / Library / User sections and `#skill-modal`. `skills.test.mjs`
 (20 pure cases) and one HTTP case in `test.mjs` cover the gate and the routes; the suite is 79/79.
-The addons `skills/` folder exists on `feature/skills-catalog` with the four example skills, a
+The addons `skills/` folder is merged (PR #1) with the four example skills, a
 `build-catalog.mjs` and a generated `tools.json`. Phase 1 item 4 is also in: `POST
 /api/import/agents` keeps the skill ids this install has, reports the rest as `droppedSkills` in the
 response, and the Import card names them. `docs/screenshots/skills.png` is re-shot from a temp store.
-The only phase-5 item still open is the packaged install (R11).
+The packaged install is done: `npm run dist` produced `AutoHydra-Setup-0.40.0.exe`, the installer ran
+silently, and the installed app answers 21 built-in skills, 33 tools and the four library bundles.
 
 ## 9. Tests
 
