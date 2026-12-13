@@ -45,7 +45,18 @@ import {
   providerStatus,
   disconnectProvider,
 } from './providers.mjs';
-import { runAgent, chatToolTurn, Cancelled, SKILLS, grantedSkills, hasSkill, normalizeSkills, skillForTool, REPLY_STYLES } from './operator.mjs';
+import {
+  runAgent,
+  chatToolTurn,
+  Cancelled,
+  SKILLS,
+  grantedSkills,
+  hasSkill,
+  normalizeSkills,
+  skillForTool,
+  skillOwners,
+  REPLY_STYLES,
+} from './operator.mjs';
 import { runCodex } from './codex.mjs';
 import { runOpencode } from './opencode.mjs';
 import * as WS from './workspaces.mjs';
@@ -59,6 +70,17 @@ import { AGENT_PROFILES } from './profiles.mjs';
 import * as LOG from './studio-log.mjs';
 import { createLibrary } from './library.mjs';
 import { createScriptLibrary } from './script-library.mjs';
+import { createSkillLibrary } from './skill-library.mjs';
+import {
+  assertCustomSkillEditable,
+  createCustomSkill,
+  customSkillById,
+  listSkills,
+  pruneCustomSkills,
+  skillIds,
+  toolCatalog,
+  validCustomSkill,
+} from './custom-skills.mjs';
 import { createPrefabLibrary } from './prefab-library.mjs';
 import { applyPrefab, listPrefabs, prefabById, validPrefab, slugifyPrefabId } from './prefabs.mjs';
 import { createDockerManager, createToolsManager } from './runtime.mjs';
@@ -126,6 +148,9 @@ const library = createLibrary(DATA);
 // each under its own subfolder; see script-library.mjs/prefab-library.mjs.
 const scriptLibrary = createScriptLibrary(DATA);
 const prefabLibrary = createPrefabLibrary(DATA);
+// Downloadable skills: the fourth catalog in the same repository, and the
+// storage for the owner's own hand-made ones (custom-skills.mjs).
+const skillLibrary = createSkillLibrary(DATA);
 
 const now = () => new Date().toISOString();
 const newId = (prefix) => `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
@@ -209,6 +234,16 @@ for (const agent of store.data.agents) {
 }
 // The ratings are also written where the owner can read them.
 writePreferences();
+// A custom skill (`source: 'library'` or `'user'`); the built-in stations live
+// in operator.mjs's SKILLS and are never stored here. A tool this build no
+// longer has is dropped from the record and remembered as `droppedTools`, so a
+// store never fails to open because of a skill and never grants a stale tool.
+// This runs before any `normalizeSkills()` below, so a studio's own list keeps
+// a custom id instead of dropping it as unknown at boot.
+store.data.customSkills = Array.isArray(store.data.customSkills)
+  ? store.data.customSkills.filter((skill) => skill && typeof skill === 'object' && skill.id)
+  : [];
+pruneCustomSkills(store);
 store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
 // A workspace is a studio when the owner works in it: `desc` says what it makes,
@@ -216,7 +251,7 @@ store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.worksp
 // `staffing` is its hiring manager.
 for (const workspace of store.data.workspaces) {
   workspace.desc = String(workspace.desc || '').slice(0, 200);
-  workspace.skills = Array.isArray(workspace.skills) ? normalizeSkills(workspace.skills) : null;
+  workspace.skills = Array.isArray(workspace.skills) ? normalizeSkills(workspace.skills, skillIds(store)) : null;
   const staffing = workspace.staffing && typeof workspace.staffing === 'object' ? workspace.staffing : {};
   workspace.staffing = { auto: Boolean(staffing.auto), profile: String(staffing.profile || '') };
 }
@@ -1039,7 +1074,7 @@ function validWorkspace(body, existing = null) {
   // means "no narrowing", never "every station off".
   const desc = String(body.desc ?? existing?.desc ?? '').trim().slice(0, 200);
   const rawSkills = body.skills !== undefined ? body.skills : existing?.skills;
-  const skills = rawSkills === null || rawSkills === undefined ? null : normalizeSkills(rawSkills);
+  const skills = rawSkills === null || rawSkills === undefined ? null : normalizeSkills(rawSkills, skillIds(store));
   const rawStaffing = body.staffing !== undefined ? body.staffing : existing?.staffing;
   const staffing = rawStaffing && typeof rawStaffing === 'object' ? rawStaffing : {};
   // Every studio belongs to one office. The office is a view filter, not an owner.
@@ -1262,7 +1297,7 @@ function validAgent(body, existing = {}) {
     throw Object.assign(new Error('That workspace does not exist.'), { status: 400 });
   }
 
-  const skills = normalizeSkills(body.skills ?? existing.skills);
+  const skills = normalizeSkills(body.skills ?? existing.skills, skillIds(store));
   // The owner's own grouping label for the Agents tab: free text, short, optional.
   const category = String(body.category ?? existing.category ?? '').trim().slice(0, 40);
   const instructions = String(body.instructions ?? existing.instructions ?? '').slice(0, 12000);
@@ -1571,7 +1606,14 @@ function resolveConfig(task) {
     memory: agent?.memory || '',
     session: sessionText(agent),
     learning: preferencesText(agent),
-    skills: grantedSkills(normalizeSkills(agent?.skills), narrowedSkills(scope, workspace?.id || agent?.workspaceId || '')),
+    // The owner's downloaded and hand-made skills travel with the run, in the
+    // grant and in the gate, so a custom id narrows and grants like a station.
+    customSkills: Array.isArray(store.data.customSkills) ? store.data.customSkills : [],
+    skills: grantedSkills(
+      normalizeSkills(agent?.skills, skillIds(store)),
+      narrowedSkills(scope, workspace?.id || agent?.workspaceId || ''),
+      skillIds(store),
+    ),
     dailyTokens: Number(agent?.dailyTokens) || 0,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     style: REPLY_STYLES.includes(agent?.style) ? agent.style : 'normal',
@@ -1606,6 +1648,78 @@ function narrowedSkills(scope, workspaceId) {
   if (!allowed) return studio;
   if (!studio) return allowed;
   return allowed.filter((id) => studio.includes(id));
+}
+
+/**
+ * Everything that lists one custom skill: the agents whose own list names it,
+ * the environment scopes, and the studios. Used to refuse a delete that would
+ * silently strip a working agent, and to name the owner in the message.
+ */
+function customSkillUsage(id) {
+  const saved = (store.data.settings && store.data.settings.skills) || {};
+  return {
+    agents: store.data.agents.filter((agent) => Array.isArray(agent.skills) && agent.skills.includes(id)),
+    scopes: ['machine', 'workspace', 'vm'].filter((scope) => Array.isArray(saved[scope]) && saved[scope].includes(id)),
+    studios: store.data.workspaces.filter((workspace) => Array.isArray(workspace.skills) && workspace.skills.includes(id)),
+  };
+}
+
+function describeCustomSkillUsage(usage) {
+  const names = (rows, nameOf) => rows.slice(0, 3).map(nameOf).join(', ') + (rows.length > 3 ? ', and more' : '');
+  const parts = [];
+  if (usage.agents.length) {
+    parts.push(`${usage.agents.length} agent${usage.agents.length === 1 ? '' : 's'} (${names(usage.agents, (agent) => agent.name)})`);
+  }
+  if (usage.scopes.length) parts.push(`the ${usage.scopes.join(' and ')} environment list`);
+  if (usage.studios.length) {
+    parts.push(`${usage.studios.length} studio${usage.studios.length === 1 ? '' : 's'} (${names(usage.studios, (studio) => studio.name)})`);
+  }
+  return parts.join(', ');
+}
+
+/** True while one of these agents has a run going or waiting in the queue. */
+function agentsBusy(agentIds) {
+  const busy = new Set(agentIds);
+  for (const handle of activeRuns.values()) {
+    if (handle && handle.run && busy.has(handle.run.agentId)) return true;
+  }
+  return queue.some((runId) => busy.has((store.data.runs.find((row) => row.id === runId) || {}).agentId));
+}
+
+/**
+ * Delete one custom skill. A skill an agent, an environment or a studio still
+ * lists is refused (409) and the message names them: removing it silently would
+ * take tools away from an agent mid-work. `force` strips the id from every list
+ * instead, and is still refused while an affected agent has a run going.
+ */
+function removeCustomSkill(id, { force = false } = {}) {
+  const existing = customSkillById(store, id);
+  if (!existing) return { status: 404, error: 'That skill does not exist.' };
+  const usage = customSkillUsage(existing.id);
+  const used = usage.agents.length || usage.scopes.length || usage.studios.length;
+  if (used && !force) {
+    const verb = usage.agents.length + usage.scopes.length + usage.studios.length === 1 ? 'uses' : 'use';
+    return {
+      status: 409,
+      error: `${describeCustomSkillUsage(usage)} ${verb} this skill. Remove it from them first, or delete it everywhere.`,
+    };
+  }
+  if (used && agentsBusy(usage.agents.map((agent) => agent.id))) {
+    return { status: 409, error: 'An agent that uses this skill is working now. Wait for its run to end.' };
+  }
+  for (const agent of usage.agents) {
+    agent.skills = agent.skills.filter((skillId) => skillId !== existing.id);
+    agent.updatedAt = now();
+  }
+  for (const scope of usage.scopes) {
+    store.data.settings.skills[scope] = store.data.settings.skills[scope].filter((skillId) => skillId !== existing.id);
+  }
+  for (const studio of usage.studios) {
+    studio.skills = studio.skills.filter((skillId) => skillId !== existing.id);
+  }
+  store.data.customSkills = store.data.customSkills.filter((skill) => skill.id !== existing.id);
+  store.save();
+  return { status: 200 };
 }
 
 /**
@@ -2068,12 +2182,20 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
     const handler = handlers.get(name);
     // Skills are the agent's stations: a tool from a closed one is refused even
     // if the model calls it, so switching a skill off really removes the power.
-    const station = skillForTool(name) || (handler ? 'connectors' : '');
-    if (station && !hasSkill(cfg.skills, station)) {
-      const label = (SKILLS.find((skill) => skill.id === station) || {}).name || station;
+    // A tool is on when ANY skill that offers it is on, so a custom skill that
+    // names the same tool keeps it available while its built-in station is off.
+    const owners = skillOwners(name, cfg.customSkills);
+    // A connector tool has no built-in station: its owner is Connections.
+    if (!owners.length && handler) owners.push('connectors');
+    if (owners.length && !owners.some((id) => hasSkill(cfg.skills, id))) {
+      // Name every owner, so the message says which switch turns it back on.
+      const label = owners
+        .map((id) => ((SKILLS.find((skill) => skill.id === id)
+          || (cfg.customSkills || []).find((skill) => skill.id === id) || {}).name) || id)
+        .join(', ');
       return {
         ok: false,
-        error: `This agent's ${label} skill is switched off, so ${name} is unavailable. Ask the user to enable it under Skills.`,
+        error: `This agent's ${label} skill is switched off, so ${name} is unavailable. Ask the user to enable one of them under Skills.`,
       };
     }
     if (handler) {
@@ -3013,6 +3135,7 @@ function launchRun(run, task, cfg) {
           session: cfg.session,
           learning: cfg.learning,
           skills: cfg.skills,
+          customSkills: cfg.customSkills,
           effort: cfg.effort,
           style: cfg.style,
           contextTokens: cfg.contextTokens,
@@ -3566,7 +3689,7 @@ async function handle(req, res) {
       vm: vmHealth,
       telegram: telegram.status(),
       profiles: allProfiles(),
-      skills: SKILLS,
+      skills: listSkills(store),
       skillScopes: (store.data.settings && store.data.settings.skills) || {},
       agents: store.data.agents.map((agent) => ({
         ...agent,
@@ -4690,10 +4813,20 @@ async function handle(req, res) {
   if (req.method === 'POST' && pathname === '/api/import/agents') {
     const body = await readJson(req);
     try {
-      sendJson(res, 200, {
-        ok: true,
-        ...parseAgentBackup(body.backup ?? body, { workspaces: store.data.workspaces }),
-      });
+      const parsed = parseAgentBackup(body.backup ?? body, { workspaces: store.data.workspaces });
+      // A skill id this install does not have is library content, not a broken
+      // agent: keep every id it does have, report the rest as `droppedSkills`,
+      // and never 400 the whole backup over one missing bundle.
+      const known = new Set(skillIds(store));
+      const droppedSkills = [];
+      for (const agent of parsed.agents) {
+        if (!Array.isArray(agent.skills)) continue;
+        for (const id of agent.skills) {
+          if (!known.has(id) && !droppedSkills.includes(id)) droppedSkills.push(id);
+        }
+        agent.skills = agent.skills.filter((id) => known.has(id));
+      }
+      sendJson(res, 200, { ok: true, ...parsed, droppedSkills });
     } catch (error) {
       sendJson(res, error.status || 400, { ok: false, error: error.message });
     }
@@ -4724,7 +4857,11 @@ async function handle(req, res) {
   if (req.method === 'GET' && pathname === '/api/skills') {
     sendJson(res, 200, {
       ok: true,
-      skills: SKILLS,
+      // Built-in first, then the owner's own and downloaded ones.
+      skills: listSkills(store),
+      // Every static tool with its real description, so the picker never keeps
+      // a second copy that can drift from what a run can actually call.
+      tools: toolCatalog(),
       scopes: store.data.settings.skills || {},
       database: databaseStatus(),
     });
@@ -4761,7 +4898,7 @@ async function handle(req, res) {
       // `null` lifts the scope's restriction entirely.
       delete skills[scope];
     } else {
-      skills[scope] = normalizeSkills(body.skills)
+      skills[scope] = normalizeSkills(body.skills, skillIds(store))
         .filter((id) => !(SKILLS.find((skill) => skill.id === id) || {}).locked);
     }
     store.data.settings.skills = skills;
@@ -4769,6 +4906,52 @@ async function handle(req, res) {
     statusCache = { at: 0, value: null };
     sendJson(res, 200, { ok: true, scopes: store.data.settings.skills });
     return;
+  }
+
+  /* ----------------------------- custom skills ----------------------------- */
+
+  // A bundle the owner assembles by ticking tools this build already has. No
+  // file, no code, and no risk acknowledgement: see custom-skills.mjs's header
+  // for why that gate belongs to scripts alone.
+  if (req.method === 'POST' && pathname === '/api/skills/custom') {
+    const body = await readJson(req);
+    try {
+      // Whatever the body says for `source` is ignored: this route only ever
+      // creates the owner's own skill.
+      const skill = createCustomSkill(store, body, { source: 'user' });
+      sendJson(res, 201, { ok: true, skill, skills: listSkills(store) });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const customSkillMatch = pathname.match(/^\/api\/skills\/custom\/([^/]+)$/);
+  if (customSkillMatch) {
+    const id = decodeURIComponent(customSkillMatch[1]);
+    if (req.method === 'PATCH') {
+      const existing = customSkillById(store, id);
+      if (!existing) return sendJson(res, 404, { ok: false, error: 'That skill does not exist.' });
+      const body = await readJson(req);
+      try {
+        // A downloaded skill is read-only here; reinstall it to update it.
+        assertCustomSkillEditable(existing);
+        const fields = validCustomSkill(body, { existing, ids: skillIds(store) });
+        const updated = { ...fields, createdAt: existing.createdAt, updatedAt: now() };
+        const index = store.data.customSkills.findIndex((skill) => skill.id === existing.id);
+        store.data.customSkills[index] = updated;
+        store.save();
+        sendJson(res, 200, { ok: true, skill: updated, skills: listSkills(store) });
+      } catch (error) {
+        sendJson(res, error.status || 400, { ok: false, error: error.message });
+      }
+      return;
+    }
+    if (req.method === 'DELETE') {
+      const result = removeCustomSkill(id, { force: url.searchParams.get('force') === '1' });
+      if (result.status !== 200) return sendJson(res, result.status, { ok: false, error: result.error });
+      return sendJson(res, 200, { ok: true, skills: listSkills(store) });
+    }
   }
 
   if (req.method === 'GET' && pathname === '/api/profiles') {
@@ -5000,6 +5183,74 @@ async function handle(req, res) {
       sendJson(res, error.status || 400, { ok: false, error: error.message });
     }
     return;
+  }
+
+  /* ------------------------------ skill library ----------------------------- */
+
+  // The catalog index. Served from the on-disk cache; ?refresh=1 asks GitHub again.
+  if (req.method === 'GET' && pathname === '/api/skill-library/catalog') {
+    const refresh = url.searchParams.get('refresh') === '1';
+    try {
+      const found = await skillLibrary.catalog({ refresh });
+      sendJson(res, 200, {
+        ok: true,
+        catalog: {
+          url: skillLibrary.url,
+          fetchedAt: found.fetchedAt,
+          stale: found.stale === true,
+          error: found.error || null,
+          ...found.data,
+        },
+      });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // One category file, with every skill in it.
+  const skillLibraryCategoryMatch = pathname.match(/^\/api\/skill-library\/categories\/([^/]+)$/);
+  if (req.method === 'GET' && skillLibraryCategoryMatch) {
+    try {
+      const found = await skillLibrary.category(skillLibraryCategoryMatch[1], { refresh: url.searchParams.get('refresh') === '1' });
+      sendJson(res, 200, { ok: true, category: { ...found.data, stale: found.stale === true, error: found.error || null } });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // Download: fetch the entry, check every tool it names against this build's
+  // live registry, then store it as `source: 'library'`. Installing grants
+  // nothing: the owner still switches it on for an agent.
+  if (req.method === 'POST' && pathname === '/api/skill-library/install') {
+    const body = await readJson(req);
+    try {
+      const { entry, categoryId } = await skillLibrary.find(body.id);
+      if (customSkillById(store, entry.id) || SKILLS.some((skill) => skill.id === entry.id)) {
+        return sendJson(res, 409, { ok: false, error: 'That skill is already installed.' });
+      }
+      const skill = createCustomSkill(store, entry, {
+        id: entry.id,
+        source: 'library',
+        originUrl: `${skillLibrary.url}/categories/${categoryId}.json`,
+      });
+      sendJson(res, 200, { ok: true, skill, skills: listSkills(store) });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // Uninstall: the same delete as /api/skills/custom/:id, for symmetry with the
+  // profile library's own remove route.
+  const skillLibraryRemove = pathname.match(/^\/api\/skill-library\/install\/([^/]+)$/);
+  if (req.method === 'DELETE' && skillLibraryRemove) {
+    const result = removeCustomSkill(decodeURIComponent(skillLibraryRemove[1]), {
+      force: url.searchParams.get('force') === '1',
+    });
+    if (result.status !== 200) return sendJson(res, result.status, { ok: false, error: result.error });
+    return sendJson(res, 200, { ok: true, skills: listSkills(store) });
   }
 
   /* --------------------------------- prefabs -------------------------------- */

@@ -4790,6 +4790,322 @@ test('platform: script library and prefab library: catalog, categories, install,
   assert.ok(state.crews.some((crew) => crew.agentIds.includes(hired.id)), 'the hired agent landed in the template crew');
 });
 
+test('platform: custom skills: the gate, the routes, the delete rules, a backup round trip and the cached catalog', async (t) => {
+  const librarySkill = {
+    id: 'read-only-analyst',
+    name: 'Read only analyst',
+    blurb: 'Reads files, runs and tasks; writes nothing.',
+    category: 'Research',
+    summary: 'Looks without touching.',
+    tools: ['list_files', 'read_file', 'read_run', 'read_tasks', 'read_studio_log'],
+    tags: ['read-only'],
+  };
+  // A catalog entry that names a tool this build does not have. The install must
+  // answer 400 and store nothing, instead of half-installing it.
+  const ghostSkill = {
+    id: 'ghost-reader',
+    name: 'Ghost reader',
+    blurb: 'Names a tool this build has not got.',
+    category: 'Research',
+    summary: 'Broken on purpose.',
+    tools: ['read_file', 'ghost_tool'],
+    tags: [],
+  };
+
+  let addonsUp = true;
+  const addonsServer = await listen(async (req, res) => {
+    await body(req);
+    if (!addonsUp) {
+      res.statusCode = 503;
+      res.end('{}');
+      return;
+    }
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/skills/catalog.json') {
+      res.end(JSON.stringify({ count: 1, categories: [{ id: 'research', name: 'Research', icon: 'R', blurb: 'Read-only bundles.', count: 2 }] }));
+      return;
+    }
+    if (req.url === '/skills/categories/research.json') {
+      res.end(JSON.stringify({ id: 'research', name: 'Research', skills: [librarySkill, ghostSkill] }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+
+  const vmServer = await listen(async (req, res) => {
+    await body(req);
+    res.end(JSON.stringify({ ok: true, container_running: true, stdout: '', stderr: '', exit_code: 0 }));
+  });
+
+  // One tool call per conversation: the goal says READ CHECK, so the model asks
+  // for read_file once and then answers. Whether that tool is allowed is the
+  // gate's decision, not the model's.
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const json = JSON.parse((await body(req)) || '{}');
+    const messages = json.messages || [];
+    const user = messages.find((m) => m.role === 'user')?.content || '';
+    const toolResults = messages.filter((m) => m.role === 'tool');
+    if (user.includes('READ CHECK') && toolResults.length === 0) {
+      res.end(JSON.stringify({
+        choices: [{
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'call_read', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: '/workspace/note.txt' }) } }],
+          },
+        }],
+        usage: { prompt_tokens: 5, completion_tokens: 2 },
+      }));
+      return;
+    }
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'read finished' } }],
+      usage: { prompt_tokens: 5, completion_tokens: 2 },
+    }));
+  });
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-skills-'));
+  const dataDir = path.join(root, 'data');
+  const workspaceDir = path.join(root, 'studio');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(workspaceDir, { recursive: true });
+  fs.writeFileSync(path.join(workspaceDir, 'note.txt'), 'hello from the workspace\n');
+
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(port),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(root, 'spaces'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      SKILL_LIBRARY_URL: `http://127.0.0.1:${addonsServer.address().port}`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_DISABLE_TELEGRAM: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => addonsServer.close(resolve));
+    await new Promise((resolve) => vmServer.close(resolve));
+    await new Promise((resolve) => modelServer.close(resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${port}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+  const jsonPost = (url, payload) => fetchJson(base + url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const jsonPatch = (url, payload) => fetchJson(base + url, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const jsonDelete = (url) => fetchJson(base + url, { method: 'DELETE' });
+  const runOnce = async (agentId, goal, label) => {
+    const task = await jsonPost('/api/tasks', { name: label, goal, agentId });
+    assert.equal(task.status, 201, JSON.stringify(task.json));
+    const started = await jsonPost(`/api/tasks/${task.json.task.id}/run`, {});
+    assert.equal(started.status, 202, JSON.stringify(started.json));
+    return waitFor(async () => {
+      const got = await fetchJson(`${base}/api/runs/${started.json.run_id}`);
+      return got.json.run && ['completed', 'failed', 'cancelled', 'capped'].includes(got.json.run.status) ? got.json.run : null;
+    }, 20000, label);
+  };
+
+  // ---- GET /api/skills: built-ins, the merged list and the real tool catalog ----
+  const first = await fetchJson(`${base}/api/skills`);
+  assert.equal(first.status, 200);
+  const builtinFiles = first.json.skills.find((skill) => skill.id === 'files');
+  assert.ok(builtinFiles, 'the built-in stations are still listed');
+  assert.equal(builtinFiles.source, 'builtin');
+  const readFileTool = first.json.tools.find((tool) => tool.name === 'read_file');
+  assert.ok(readFileTool, 'the picker gets every tool');
+  assert.equal(readFileTool.station, 'files');
+  assert.ok(readFileTool.description.length > 0, 'each tool carries its real description');
+
+  // ---- create a user skill, and every refusal around it ----
+  const created = await jsonPost('/api/skills/custom', { name: 'Note reader', blurb: 'Reads one note.', tools: ['read_file'] });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  assert.equal(created.json.skill.id, 'note-reader');
+  assert.equal(created.json.skill.source, 'user');
+  assert.deepEqual(created.json.skill.tools, ['read_file']);
+  const listed = await fetchJson(`${base}/api/skills`);
+  assert.equal(listed.json.skills.find((skill) => skill.id === 'note-reader').source, 'user', 'the created skill joins the same list');
+  assert.ok(listed.json.skills.some((skill) => skill.source === 'builtin'), 'with the built-ins still first');
+
+  const duplicate = await jsonPost('/api/skills/custom', { id: 'note-reader', name: 'Second note reader', tools: ['read_file'] });
+  assert.equal(duplicate.status, 400, 'a taken id is refused, never overwritten');
+  const unknownTool = await jsonPost('/api/skills/custom', { name: 'Ghost tools', tools: ['ghost_tool'] });
+  assert.equal(unknownTool.status, 400);
+  assert.match(unknownTool.json.error, /Unknown tool\(s\): ghost_tool/);
+  const connectorTool = await jsonPost('/api/skills/custom', { name: 'Slack reader', tools: ['custom_slack_read'] });
+  assert.equal(connectorTool.status, 400);
+  assert.match(connectorTool.json.error, /Connections are granted by the Connections skill/);
+
+  // ---- an environment list keeps a custom id and still drops the locked vm ----
+  const scoped = await jsonPatch('/api/skills', { scope: 'machine', skills: ['note-reader', 'files', 'vm'] });
+  assert.equal(scoped.status, 200, JSON.stringify(scoped.json));
+  assert.deepEqual(scoped.json.scopes.machine, ['files', 'note-reader'], 'catalog order, the custom id kept, the locked vm dropped');
+  const unscoped = await jsonPatch('/api/skills', { scope: 'machine', skills: null });
+  assert.equal(unscoped.status, 200);
+  assert.equal('machine' in unscoped.json.scopes, false, 'null lifts the restriction again');
+
+  // ---- an agent keeps a custom id ----
+  const workspace = await jsonPost('/api/workspaces', { name: 'skills-ws', hostPath: workspaceDir });
+  assert.equal(workspace.status, 201, JSON.stringify(workspace.json));
+  // A studio's own list keeps a custom id: `validWorkspace` normalizes it with
+  // the live id list, so a bundle is never dropped as unknown there.
+  const studioList = await jsonPatch(`/api/workspaces/${workspace.json.workspace.id}`, { skills: ['files', 'note-reader'] });
+  assert.equal(studioList.status, 200, JSON.stringify(studioList.json));
+  assert.deepEqual(studioList.json.workspace.skills, ['files', 'note-reader'], 'the studio keeps the custom id');
+  const studioState = (await fetchJson(`${base}/api/state`)).json;
+  assert.deepEqual(
+    studioState.workspaces.find((row) => row.id === workspace.json.workspace.id).skills,
+    ['files', 'note-reader'],
+    'and /api/state agrees',
+  );
+  const agent = await jsonPost('/api/agents', {
+    name: 'Note reader agent',
+    provider: 'local',
+    model: 'fake-local',
+    baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    scope: 'workspace',
+    workspaceId: workspace.json.workspace.id,
+    skills: ['note-reader'],
+  });
+  assert.equal(agent.status, 201, JSON.stringify(agent.json));
+  assert.deepEqual(agent.json.agent.skills, ['note-reader'], 'a custom id is not dropped as unknown');
+  const agentId = agent.json.agent.id;
+  const repatched = await jsonPatch(`/api/agents/${agentId}`, { skills: ['note-reader'] });
+  assert.equal(repatched.status, 200, JSON.stringify(repatched.json));
+  assert.deepEqual(repatched.json.agent.skills, ['note-reader']);
+
+  // ---- the gate, through a real run ----
+  // Files is off; the custom skill is on and names read_file, so the tool runs.
+  const allowedRun = await runOnce(agentId, 'READ CHECK', 'read check allowed');
+  assert.equal(allowedRun.status, 'completed', JSON.stringify(allowedRun.steps) + ' / ' + allowedRun.error);
+  const allowedSteps = allowedRun.steps.filter((step) => step.type === 'tool' && step.tool === 'read_file');
+  assert.equal(allowedSteps.length, 1, JSON.stringify(allowedRun.steps));
+  assert.equal(allowedSteps[0].result.ok, true, 'the custom skill granted the tool while Files was off');
+  assert.match(JSON.stringify(allowedSteps[0].result), /hello from the workspace/);
+
+  // Same agent, now with no skill at all: the same call is refused, and the
+  // message names both owners so the owner knows which switch turns it back on.
+  const cleared = await jsonPatch(`/api/agents/${agentId}`, { skills: [] });
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.json));
+  const refusedRun = await runOnce(agentId, 'READ CHECK', 'read check refused');
+  assert.equal(refusedRun.status, 'completed', JSON.stringify(refusedRun.steps) + ' / ' + refusedRun.error);
+  const refusedSteps = refusedRun.steps.filter((step) => step.type === 'tool' && step.tool === 'read_file');
+  assert.equal(refusedSteps.length, 1, JSON.stringify(refusedRun.steps));
+  assert.equal(refusedSteps[0].result.ok, false, 'a tool from a closed station is refused');
+  assert.match(refusedSteps[0].result.error, /Files, Note reader skill is switched off/);
+  assert.match(refusedSteps[0].result.error, /read_file is unavailable/);
+
+  // ---- the skill library ----
+  const catalog = await fetchJson(`${base}/api/skill-library/catalog`);
+  assert.equal(catalog.status, 200, JSON.stringify(catalog.json));
+  assert.equal(catalog.json.catalog.count, 1);
+  assert.equal(catalog.json.catalog.categories[0].id, 'research');
+  assert.equal(catalog.json.catalog.url, `http://127.0.0.1:${addonsServer.address().port}/skills`, 'the resolved url folds in the skills subpath');
+
+  const category = await fetchJson(`${base}/api/skill-library/categories/research`);
+  assert.equal(category.status, 200, JSON.stringify(category.json));
+  assert.equal(category.json.category.skills.length, 2);
+
+  const installed = await jsonPost('/api/skill-library/install', { id: 'read-only-analyst' });
+  assert.equal(installed.status, 200, JSON.stringify(installed.json));
+  assert.equal(installed.json.skill.source, 'library');
+  assert.equal(installed.json.skill.category, 'Research', 'a library skill keeps its browse fields');
+  assert.match(installed.json.skill.originUrl, /\/skills\/categories\/research\.json$/);
+
+  const installedAgain = await jsonPost('/api/skill-library/install', { id: 'read-only-analyst' });
+  assert.equal(installedAgain.status, 409, 'installing the same skill twice is refused');
+
+  const ghost = await jsonPost('/api/skill-library/install', { id: 'ghost-reader' });
+  assert.equal(ghost.status, 400, JSON.stringify(ghost.json));
+  assert.match(ghost.json.error, /Unknown tool\(s\): ghost_tool/);
+  assert.equal((await fetchJson(`${base}/api/skills`)).json.skills.some((skill) => skill.id === 'ghost-reader'), false, 'a refused install stores nothing');
+
+  const libraryEdit = await jsonPatch('/api/skills/custom/read-only-analyst', { name: 'Renamed' });
+  assert.equal(libraryEdit.status, 400, 'a downloaded skill is read-only in place');
+  assert.match(libraryEdit.json.error, /read-only here/);
+
+  // ---- delete: refused while an agent lists it, forced once it is the intent ----
+  const useIt = await jsonPatch(`/api/agents/${agentId}`, { skills: ['read-only-analyst'] });
+  assert.equal(useIt.status, 200, JSON.stringify(useIt.json));
+  const blocked = await jsonDelete('/api/skills/custom/read-only-analyst');
+  assert.equal(blocked.status, 409, JSON.stringify(blocked.json));
+  assert.match(blocked.json.error, /1 agent \(Note reader agent\) uses this skill/);
+  assert.match(blocked.json.error, /Remove it from them first/);
+  const forced = await jsonDelete('/api/skills/custom/read-only-analyst?force=1');
+  assert.equal(forced.status, 200, JSON.stringify(forced.json));
+  assert.equal(forced.json.skills.some((skill) => skill.id === 'read-only-analyst'), false);
+  const afterForce = (await fetchJson(`${base}/api/state`)).json;
+  const stripped = afterForce.agents.find((row) => row.id === agentId);
+  assert.equal(stripped.skills.includes('read-only-analyst'), false, 'the forced delete stripped the id from the agent');
+
+  // The same rules cover an environment list: refused while it is named there,
+  // then stripped by the forced delete.
+  const scopeOnly = await jsonPost('/api/skills/custom', { name: 'Scope keeper', tools: ['read_run'] });
+  assert.equal(scopeOnly.status, 201, JSON.stringify(scopeOnly.json));
+  const scopeOnlyId = scopeOnly.json.skill.id;
+  const heldByScope = await jsonPatch('/api/skills', { scope: 'working', skills: [scopeOnlyId] });
+  assert.equal(heldByScope.status, 400, 'an unknown environment scope is refused');
+  assert.equal((await jsonPatch('/api/skills', { scope: 'machine', skills: [scopeOnlyId] })).status, 200);
+  const scopeBlocked = await jsonDelete(`/api/skills/custom/${scopeOnlyId}`);
+  assert.equal(scopeBlocked.status, 409, JSON.stringify(scopeBlocked.json));
+  assert.match(scopeBlocked.json.error, /the machine environment list uses this skill/);
+  assert.equal((await jsonDelete(`/api/skills/custom/${scopeOnlyId}?force=1`)).status, 200);
+  const clearedScopes = (await fetchJson(`${base}/api/skills`)).json.scopes;
+  assert.equal((clearedScopes.machine || []).includes(scopeOnlyId), false, 'the forced delete cleaned the environment list');
+
+  // ---- a backup keeps a custom id ----
+  await jsonPatch(`/api/agents/${agentId}`, { skills: ['note-reader'] });
+  const exported = await fetchJson(`${base}/api/export/agents`);
+  assert.equal(exported.status, 200, JSON.stringify(exported.json));
+  assert.deepEqual(exported.json.agents[0].skills, ['note-reader'], 'the backup carries the custom id');
+  const imported = await jsonPost('/api/import/agents', { backup: exported.json });
+  assert.equal(imported.status, 200, JSON.stringify(imported.json));
+  assert.deepEqual(imported.json.agents[0].skills, ['note-reader']);
+  const rebuilt = await jsonPost('/api/agents', { ...imported.json.agents[0], name: 'Note reader agent copy' });
+  assert.equal(rebuilt.status, 201, JSON.stringify(rebuilt.json));
+  assert.deepEqual(rebuilt.json.agent.skills, ['note-reader'], 'an imported custom id survives the Save');
+
+  // A skill this install does not have is reported, never a 400: it is library
+  // content, not a broken agent.
+  const missing = await jsonPost('/api/import/agents', {
+    backup: { ...exported.json, agents: [{ ...exported.json.agents[0], skills: ['note-reader', 'ghost-skill'] }] },
+  });
+  assert.equal(missing.status, 200, JSON.stringify(missing.json));
+  assert.deepEqual(missing.json.droppedSkills, ['ghost-skill'], 'the missing id is named');
+  assert.deepEqual(missing.json.agents[0].skills, ['note-reader'], 'the ids this install has are kept');
+
+  // ---- an install with the upstream down falls back to the cached catalog ----
+  addonsUp = false;
+  const stale = await fetchJson(`${base}/api/skill-library/catalog?refresh=1`);
+  assert.equal(stale.status, 200, JSON.stringify(stale.json));
+  assert.equal(stale.json.catalog.stale, true, 'the cached catalog still answers');
+  assert.ok(stale.json.catalog.error, 'and says why it is stale');
+
+  // ---- the state payload carries both tiers ----
+  const state = (await fetchJson(`${base}/api/state`)).json;
+  assert.equal(state.skills.find((skill) => skill.id === 'note-reader').source, 'user');
+  assert.ok(state.skills.some((skill) => skill.source === 'builtin'));
+});
+
 test('opencode: a tool_use part names its MCP call site', async () => {
   const { toolNameOf } = await import('./opencode.mjs');
   const part = (code) => ({ type: 'tool_use', tool: 'execute', state: { input: { code } } });
