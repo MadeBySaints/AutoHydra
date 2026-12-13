@@ -5364,7 +5364,7 @@ function renderScripts() {
       : '<div class="empty">no built-in scripts</div>';
   $('scr-user-cards').innerHTML = !scriptsData.loaded ? '<div class="empty">loading…</div>'
     : user.length ? user.map(scriptCard).join('')
-      : '<div class="empty">no scripts yet — write one below or download one from the Library</div>';
+      : '<div class="empty">no scripts yet — click Add script to pick a file, or download one from the Library</div>';
 
   const libCats = $('scr-lib-cats');
   const libGrid = $('scr-lib-grid');
