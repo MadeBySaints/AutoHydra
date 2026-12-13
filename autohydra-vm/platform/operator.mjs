@@ -625,6 +625,33 @@ const RUN_SCRIPT_TOOL = {
   },
 };
 
+const WRITE_SCRIPT_TOOL = {
+  type: 'function',
+  function: {
+    name: 'write_script',
+    description: 'Draft a new script for the owner to review — use this when a repeated, mechanical task in this run (or past runs) is worth automating so future runs can do it without spending an agent’s own tokens. The draft is always saved switched OFF: it can never be made runnable from here, only a human can enable it, from the Scripts screen, after reviewing the code.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'A short, human-readable name for the script.' },
+        runtime: { type: 'string', enum: ['node', 'bash', 'cmd'], description: 'Which interpreter runs the script.' },
+        code: { type: 'string', description: 'The script source. It receives one CLI argument: the path to a JSON file holding `args` (process.argv[2] for node, $1 for bash, %1 for cmd). Mention that in `doc` if the script takes args.' },
+        doc: { type: 'string', description: 'What the script does and what `args` (if any) it expects — this is what list_scripts shows other agents later.' },
+        scopes: {
+          type: 'object',
+          description: 'Where the script is allowed to run. At least one must be true.',
+          properties: {
+            machine: { type: 'boolean', description: 'The host machine, with approval.' },
+            workspace: { type: 'boolean', description: 'The workspace sandbox.' },
+            vm: { type: 'boolean', description: 'The always-on desktop VM.' },
+          },
+        },
+      },
+      required: ['name', 'runtime', 'code'],
+    },
+  },
+};
+
 export const SKILLS = [
   {
     id: 'vm',
@@ -748,8 +775,8 @@ export const SKILLS = [
   {
     id: 'scripts',
     name: 'Scripts',
-    blurb: 'List and run scripts the owner has approved for this environment.',
-    tools: ['list_scripts', 'run_script'],
+    blurb: 'List and run approved scripts, and draft new ones for the owner to review.',
+    tools: ['list_scripts', 'run_script', 'write_script'],
   },
   {
     id: 'connectors',
@@ -767,7 +794,7 @@ export const OPTIONAL_SKILLS = SKILLS.filter((skill) => !skill.locked).map((skil
 export const TOOLS = [
   SHELL_TOOL, ...FILE_TOOLS, ...VM_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS, VISION_TOOL, SQL_TOOL,
   RUN_TOOL, TASK_TOOL, STUDIO_LOG_TOOL, PLAN_TOOL, NOTE_TOOL, BUDGET_TOOL, DIFF_TOOL,
-  LIST_SCRIPTS_TOOL, RUN_SCRIPT_TOOL,
+  LIST_SCRIPTS_TOOL, RUN_SCRIPT_TOOL, WRITE_SCRIPT_TOOL,
 ];
 
 /**

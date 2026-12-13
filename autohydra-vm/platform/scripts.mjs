@@ -46,6 +46,7 @@ const CODE_MAX = 20000;
 
 const text = (value) => String(value ?? '').trim();
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
+const now = () => new Date().toISOString();
 
 function normalizeScopes(value) {
   const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -138,6 +139,27 @@ export function scriptById(store, id) {
   const wanted = text(id);
   if (!wanted) return null;
   return listScripts(store).find((script) => script.id === wanted) || null;
+}
+
+/**
+ * Create a new user script from a body (`name`, `runtime`, `code`, `doc`,
+ * `scopes`) — the one creation path `POST /api/scripts` and the `write_script`
+ * tool both call, so there is exactly one place that decides what a freshly
+ * created script looks like. Always `source: 'user'` and always
+ * `enabled: false`, whatever the body itself sends for either: nothing that
+ * creates a script can also make it runnable — only a human, through
+ * `PATCH /api/scripts/:id` (`enabled: true`), can do that. Throws the same
+ * 400 `validScript` already throws on bad input; callers decide how to turn
+ * that into a response.
+ */
+export function createScriptRecord(store, body = {}) {
+  const usedIds = listScripts(store).map((script) => script.id);
+  const id = slugifyScriptId(body.name, usedIds);
+  const fields = validScript({ ...body, id, source: 'user', enabled: false });
+  const script = { ...fields, createdAt: now(), updatedAt: now() };
+  store.data.scripts.push(script);
+  store.save();
+  return script;
 }
 
 /**

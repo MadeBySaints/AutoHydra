@@ -64,10 +64,10 @@ import { classifyAction, riskLabel } from './guard.mjs';
 import {
   MANUAL_RUN_SCOPE_ORDER,
   assertBuiltinPatchAllowed,
+  createScriptRecord,
   listScripts,
   runScript,
   scriptById,
-  slugifyScriptId,
   validScript,
 } from './scripts.mjs';
 
@@ -2502,6 +2502,20 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           });
         }
 
+        case 'write_script': {
+          // createScriptRecord forces source: 'user' and enabled: false no
+          // matter what args send for either — an agent can draft a script,
+          // never switch one on. A bad draft (missing code, unknown runtime,
+          // ...) throws, same as validScript always has; the switch's own
+          // catch below turns that into a clean { ok: false, error } refusal.
+          const script = createScriptRecord(store, args);
+          return {
+            ok: true,
+            script: { id: script.id, name: script.name, runtime: script.runtime, scopes: script.scopes, doc: script.doc },
+            note: `Drafted and saved, but switched off — review it in Acquire → Scripts and enable it when you're ready.`,
+          };
+        }
+
         default:
           return { ok: false, error: `Unknown tool: ${name}` };
       }
@@ -4521,14 +4535,10 @@ async function handle(req, res) {
 
   if (req.method === 'POST' && pathname === '/api/scripts') {
     const body = await readJson(req);
-    const usedIds = listScripts(store).map((script) => script.id);
-    const id = slugifyScriptId(body.name, usedIds);
-    // Whatever the body sends for these three is ignored: a script is always
-    // created as the owner's own, and always off until they enable it.
-    const fields = validScript({ ...body, id, source: 'user', enabled: false });
-    const script = { ...fields, createdAt: now(), updatedAt: now() };
-    store.data.scripts.push(script);
-    store.save();
+    // createScriptRecord ignores whatever the body sends for source/enabled: a
+    // script is always created as the owner's own, and always off until they
+    // enable it.
+    const script = createScriptRecord(store, body);
     sendJson(res, 201, { ok: true, script });
     return;
   }
