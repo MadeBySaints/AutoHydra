@@ -22,6 +22,7 @@ import { classifyAction, riskLabel } from './guard.mjs';
 import { WINGET_IDS, childEnv, createProgress, dockerDashboardOpens, dockerRunArgs, guestInfoFrom, nestedWarning, quietDockerDashboard, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
+import { CHARACTER_CATALOG, defaultCharacter, validCharacter } from './characters.mjs';
 import { NEW_TOOL_XP, STAT_TOOL_LIMIT, WORK_XP, normalizeStats, retrainSuggestion, statsAfterRun, workXp } from './agent-stats.mjs';
 import { buildSystemPrompt, normalizeSkills, SKILLS, styleBlock } from './operator.mjs';
 import { describeImage, imageMediaType, pickVisionModel, seesImages, visionHint } from './vision.mjs';
@@ -316,6 +317,148 @@ test('platform: boot sweeps run files no run references', async (t) => {
   assert.equal(fs.existsSync(staleShot), false, 'an unreferenced screenshot is removed');
   assert.equal(fs.existsSync(staleOutbox), false, 'an unlisted outbox file is removed');
   assert.equal(fs.existsSync(path.join(runsDir, 'run_gone')), false, 'an orphaned run folder is removed');
+});
+
+// Scripts: the CRUD routes, the one-time risk-ack gate, and a manual test-run
+// that actually reaches the (fake) VM. A real `workspace`-scope run is not
+// exercised here — like every other workspace-scope `shell` test in this file,
+// that would need a real Docker sandbox; scripts.test.mjs covers the refusal
+// that happens before runScript ever gets there.
+test('platform: scripts: CRUD, the risk-ack gate, and a manual run through the VM', async (t) => {
+  const shellCalls = [];
+  const vmServer = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/health') {
+      res.end(JSON.stringify({ ok: true, container_running: true, novnc: true }));
+      return;
+    }
+    const raw = await body(req);
+    if (url.pathname === '/shell') {
+      shellCalls.push((JSON.parse(raw || '{}') || {}).command || '');
+      res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: 'vm script output\n', stderr: '' }));
+      return;
+    }
+    res.end(JSON.stringify({ ok: true }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-scripts-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'ws'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_DISABLE_TELEGRAM: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+  t.after(async () => {
+    child.kill();
+    await new Promise((r) => vmServer.close(r));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${platformPort}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+
+  const post = (p, payload) =>
+    fetchJson(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+  const patch = (p, payload) =>
+    fetchJson(base + p, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+
+  const initial = await fetchJson(`${base}/api/scripts`);
+  assert.equal(initial.status, 200);
+  assert.deepEqual(initial.json.scripts, []);
+  assert.deepEqual(initial.json.riskAck, { acknowledged: false, at: null });
+
+  // A bad create (no code) is a 400, the same way a bad validTask/validWorkspace
+  // body is — thrown from validScript and turned into a response by the top-
+  // level error handler, with no local try/catch needed here either.
+  const bad = await post('/api/scripts', { name: 'Broken', runtime: 'node', doc: '', scopes: { machine: true } });
+  assert.equal(bad.status, 400, JSON.stringify(bad.json));
+
+  const created = await post('/api/scripts', {
+    name: 'Queue Pop Test',
+    runtime: 'node',
+    doc: 'test script',
+    code: 'console.log(1)',
+    scopes: { machine: false, workspace: true, vm: false },
+    source: 'library', // ignored: the server always forces 'user'
+    enabled: true, // ignored: the server always forces false on create
+    id: 'not-the-real-id', // ignored: the server slugifies the name itself
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const script = created.json.script;
+  assert.equal(script.id, 'queue-pop-test');
+  assert.equal(script.source, 'user');
+  assert.equal(script.enabled, false);
+
+  // Turning it on before the risk warning is acknowledged is refused with the
+  // exact machine-readable error the UI keys off of to show its warning modal.
+  const blocked = await patch(`/api/scripts/${script.id}`, { enabled: true });
+  assert.equal(blocked.status, 403);
+  assert.deepEqual(blocked.json, { ok: false, error: 'RISK_ACK_REQUIRED' });
+
+  const ack1 = await post('/api/settings/scripts-risk-ack', {});
+  assert.equal(ack1.status, 200);
+  assert.ok(ack1.json.at);
+  const ack2 = await post('/api/settings/scripts-risk-ack', {});
+  assert.equal(ack2.json.at, ack1.json.at, 'acknowledging twice does not move the timestamp');
+  assert.equal((await fetchJson(`${base}/api/scripts`)).json.riskAck.acknowledged, true);
+
+  const enabled = await patch(`/api/scripts/${script.id}`, { enabled: true });
+  assert.equal(enabled.status, 200, JSON.stringify(enabled.json));
+  assert.equal(enabled.json.script.enabled, true);
+
+  // Enabled, but it only declares workspace scope — unreachable from a manual
+  // test-run, which has no agent/run to bind a workspace to.
+  const workspaceOnlyRun = await post(`/api/scripts/${script.id}/run`, { args: {} });
+  assert.equal(workspaceOnlyRun.status, 400);
+  assert.match(workspaceOnlyRun.json.error, /agent\/run context/);
+
+  const vmScript = await post('/api/scripts', {
+    name: 'VM Echo',
+    runtime: 'bash',
+    doc: 'echoes',
+    code: 'echo hi',
+    scopes: { machine: false, workspace: false, vm: true },
+  });
+  assert.equal(vmScript.status, 201);
+  const vmScriptId = vmScript.json.script.id;
+
+  // Still switched off: a manual run refuses outright, before touching the VM.
+  const disabledRun = await post(`/api/scripts/${vmScriptId}/run`, { args: {} });
+  assert.equal(disabledRun.status, 400);
+  assert.match(disabledRun.json.error, /switched off/);
+  assert.equal(shellCalls.length, 0);
+
+  assert.equal((await patch(`/api/scripts/${vmScriptId}`, { enabled: true })).status, 200);
+  const ran = await post(`/api/scripts/${vmScriptId}/run`, { args: { who: 'world' } });
+  assert.equal(ran.status, 200, JSON.stringify(ran.json));
+  assert.equal(ran.json.ok, true);
+  assert.equal(ran.json.exitCode, 0);
+  assert.match(ran.json.output, /vm script output/);
+  assert.equal(shellCalls.length, 1, 'the manual run reached the VM exactly once');
+  assert.match(shellCalls[0], /base64 -d/);
+  assert.ok(
+    shellCalls[0].includes(Buffer.from(JSON.stringify({ who: 'world' }), 'utf8').toString('base64')),
+    'the args travelled as base64, inside the command',
+  );
+
+  // An id that does not exist is a clean 404 either way; deleting a real one
+  // actually removes it (a builtin's delete-refusal is unit-tested in
+  // scripts.test.mjs, since BUILTIN_SCRIPTS is empty in this build).
+  assert.equal((await patch('/api/scripts/does-not-exist', { enabled: true })).status, 404);
+  assert.equal((await fetchJson(`${base}/api/scripts/does-not-exist`, { method: 'DELETE' })).status, 404);
+  const removed = await fetchJson(`${base}/api/scripts/${script.id}`, { method: 'DELETE' });
+  assert.equal(removed.status, 200);
+  const final = (await fetchJson(`${base}/api/scripts`)).json.scripts;
+  assert.equal(final.some((s) => s.id === script.id), false, 'the deleted script is gone');
+  assert.equal(final.some((s) => s.id === vmScriptId), true, 'the other script is untouched');
 });
 
 test('platform: an unreadable store keeps its bytes, its last good save and its run files', async (t) => {
@@ -4040,6 +4183,31 @@ test('a read step reports the path, never the file body', () => {
   assert.equal(stepResultText({ tool: 'write_file', args: { path: '/workspace/a.md' } }, { content: 'saved' }), 'saved');
   assert.equal(stepResultText({ tool: 'list_files', args: { path: '/workspace' } }, { entries: [{ name: 'a.md', bytes: 3 }] }), '- a.md (3b)');
 });
+// The Office look is cosmetic, so it is a fixed catalog with a stable default:
+// the same agent always looks the same, and a bad id is refused, not guessed.
+test('characters: the catalog is fixed and a default look is stable', () => {
+  assert.equal(CHARACTER_CATALOG.sprites.length, 12, 'twelve base characters');
+  assert.equal(CHARACTER_CATALOG.palettes.length, 6, 'six palettes');
+  assert.equal(CHARACTER_CATALOG.accessories.length, 5, 'five accessories');
+  assert.equal(new Set(CHARACTER_CATALOG.sprites.map((row) => row.id)).size, 12, 'sprite ids are unique');
+
+  const one = defaultCharacter('agent_7');
+  assert.deepEqual(defaultCharacter('agent_7'), one, 'the same id always looks the same');
+  const looks = new Set(Array.from({ length: 12 }, (_, i) => defaultCharacter('agent_' + i).sprite));
+  assert.ok(looks.size > 1, 'defaults vary across agents');
+
+  const look = validCharacter({ palette: 'ember' }, one);
+  assert.deepEqual(Object.keys(look).sort(), ['accessory', 'palette', 'sprite'], 'a look has exactly three fields');
+  assert.equal(look.palette, 'ember');
+  assert.equal(look.sprite, one.sprite, 'an omitted field keeps the existing value');
+  assert.equal(validCharacter({}, null, 'agent_9').sprite, defaultCharacter('agent_9').sprite, 'a new agent uses its id as the seed');
+
+  assert.throws(() => validCharacter({ sprite: 'nope' }, one), /sprite/, 'an unknown sprite is named');
+  assert.throws(() => validCharacter({ palette: 'beige' }, one), /palette/, 'an unknown palette is named');
+  assert.throws(() => validCharacter({ accessory: 'crown' }, one), /accessory/, 'an unknown accessory is named');
+  assert.throws(() => validCharacter('red', one), /object/, 'a look must be a record');
+});
+
 // The backup this app writes is the only shape its importer reads back: every
 // field is stated, so a file that leaves one out is refused by name.
 test('platform: an agent backup round-trips and refuses a field left out', () => {
@@ -4049,6 +4217,7 @@ test('platform: an agent backup round-trips and refuses a field left out', () =>
       id: 'a1', name: 'SCRIBE', provider: 'local', model: 'gemma4:26b', scope: 'workspace',
       workspaceId: 'ws_1', instructions: 'Ingest cards into canon.', memory: 'the key file lives here',
       effort: 'auto', contextTokens: 131072, maxSteps: 40, skills: ['files', 'terminal'],
+      character: { sprite: 'mc-f-a', palette: 'ember', accessory: 'headset' },
     },
     {
       id: 'a2', name: 'RUNNER', provider: 'codex', model: '', scope: 'machine',
@@ -4062,6 +4231,8 @@ test('platform: an agent backup round-trips and refuses a field left out', () =>
   assert.equal(backup.agents[0].workspace, 'Crownsworn', 'the workspace travels by name');
   assert.equal(backup.agents[1].model, '', 'a delegate carries its own model');
   assert.equal(backup.agents[1].skills, null, 'an agent with no station list says so');
+  assert.deepEqual(backup.agents[0].character, { sprite: 'mc-f-a', palette: 'ember', accessory: 'headset' }, 'the look travels');
+  assert.equal(backup.agents[1].character, null, 'an agent with no look says so');
 
   const back = parseAgentBackup(JSON.stringify(backup), { workspaces });
   assert.equal(back.count, 2);
@@ -4070,6 +4241,8 @@ test('platform: an agent backup round-trips and refuses a field left out', () =>
   assert.equal(back.agents[0].memory, 'the key file lives here');
   assert.equal(back.agents[0].maxSteps, 40);
   assert.deepEqual(back.agents[0].skills, ['files', 'terminal']);
+  assert.deepEqual(back.agents[0].character, { sprite: 'mc-f-a', palette: 'ember', accessory: 'headset' }, 'the look imports again');
+  assert.equal(back.agents[1].character, null, 'no look stays no look');
   assert.equal(back.agents[1].scope, 'machine');
 
   const row = backup.agents[0];
@@ -4089,6 +4262,8 @@ test('platform: an agent backup round-trips and refuses a field left out', () =>
   assert.throws(() => refuse({ model: '' }), /model/, 'a hosted route needs a model');
   assert.throws(() => refuse({ scope: 'workspace', workspace: 'Nowhere' }), /no workspace named/, 'an unknown workspace is refused');
   assert.throws(() => refuse({ name: '' }), /name/, 'every agent needs a name');
+  assert.throws(() => refuse({ character: { sprite: 'mc-x-z' } }), /sprite/, 'an unknown sprite is refused by name');
+  assert.throws(() => refuse({ character: 'red' }), /character/, 'a look must be a record');
   assert.throws(() => refuse({ effort: 'galaxy' }), /effort/, 'effort is one of four values');
   assert.throws(() => refuse({ contextTokens: 2048 }), /contextTokens/, 'context tokens stay inside the range');
   assert.equal(refuse({ maxSteps: 1000 }).agents[0].maxSteps, 1000, 'a long book run keeps its step budget');
@@ -4768,31 +4943,92 @@ test('studios: a copy makes new ids, keeps the links inside it and copies no his
   assert.equal(after.tasks.find((row) => row.id === task.json.task.id).agentId, agent.id, 'the original task still points home');
 });
 
-test('studios: an agent with no task or no studio waits in the unemployed pool', async (t) => {
+test('studios: the bench holds only agents with no studio or no task', async (t) => {
   const boot = await bootStudio(t);
   const studio = await boot.makeStudio('Alpha');
   const idle = await boot.makeAgent({ name: 'Idle', scope: 'workspace', workspaceId: studio.id });
   const loose = await boot.makeAgent({ name: 'Loose', scope: 'machine' });
   const busy = await boot.makeAgent({ name: 'Busy', scope: 'workspace', workspaceId: studio.id });
-  const parked = await boot.makeAgent({ name: 'Parked', scope: 'workspace', workspaceId: studio.id });
+  const manual = await boot.makeAgent({ name: 'Manual', scope: 'workspace', workspaceId: studio.id });
   assert.equal((await boot.send('POST', '/api/tasks', { name: 'loose work', goal: 'Loose work', agentId: loose.id, enabled: true })).status, 201);
   assert.equal((await boot.send('POST', '/api/tasks', { name: 'busy work', goal: 'Busy work', agentId: busy.id, enabled: true })).status, 201);
-  // A task that is switched off never runs, so its agent is still free to hire.
-  assert.equal((await boot.send('POST', '/api/tasks', { name: 'parked work', goal: 'Parked work', agentId: parked.id })).status, 201);
+  // A manual task never runs on its own, but the owner presses Run: it is work,
+  // so the agent holds its seat and is not offered for hiring.
+  assert.equal((await boot.send('POST', '/api/tasks', { name: 'manual work', goal: 'Manual work', agentId: manual.id })).status, 201);
 
   const state = await boot.state();
   const pool = state.unemployed || [];
   const reasonOf = (id) => boot.fold((pool.find((row) => row.id === id) || {}).reason);
-  assert.equal(pool.length, 3, JSON.stringify(pool));
-  assert.equal(reasonOf(idle.id), 'noenabledtask', 'a studio with no enabled task is the first reason');
+  assert.equal(pool.length, 2, JSON.stringify(pool));
+  assert.equal(reasonOf(idle.id), 'notask', 'a studio with no task at all is the first reason');
   assert.equal(reasonOf(loose.id), 'nostudio', 'a task with no studio is the other');
-  assert.equal(reasonOf(parked.id), 'noenabledtask', 'a task that never runs leaves the agent free');
-  assert.equal(reasonOf(busy.id), '', 'an agent with a studio and a running task is at work');
+  assert.equal(reasonOf(manual.id), '', 'a task that waits for Run still holds its agent');
+  assert.equal(reasonOf(busy.id), '', 'an agent with a studio and a task is at work');
 
-  // The pool is a view: it never changes an agent, and it empties when the task
-  // runs.
-  await boot.send('PATCH', `/api/tasks/${(await boot.state()).tasks.find((row) => row.name === 'parked work').id}`, { enabled: true });
-  assert.equal(boot.fold(((await boot.state()).unemployed || []).find((row) => row.id === parked.id)?.reason), '');
+  // The pool is a view: adding a task card gives the agent a seat, and no
+  // record is touched by the pool itself.
+  const added = await boot.send('POST', '/api/tasks', { name: 'idle work', goal: 'Idle work', agentId: idle.id });
+  assert.equal(added.status, 201, JSON.stringify(added.json));
+  assert.equal(boot.fold(((await boot.state()).unemployed || []).find((row) => row.id === idle.id)?.reason), '', 'a task takes the agent off the bench');
+});
+
+test('agents: the Office look is validated, saved and changes nothing else', async (t) => {
+  const boot = await bootStudio(t);
+  const studio = await boot.makeStudio('Paint');
+  const made = await boot.makeAgent({ name: 'Painter', scope: 'workspace', workspaceId: studio.id });
+  assert.match(made.character.sprite, /^mc-[fm]-[a-f]$/, 'a new agent gets a default look');
+  assert.ok(made.character.updatedAt, 'the look records when it was saved');
+
+  const state = await boot.state();
+  assert.equal(state.characters.sprites.length, 12);
+  assert.equal(state.characters.palettes.length, 6);
+  assert.equal(state.characters.accessories.length, 5);
+  assert.ok(['', '/office/atlas.png'].includes(state.assets.atlas), 'the atlas flag names the image, or is empty until it is rendered');
+  assert.equal((await boot.call('/office/atlas.json')).status, 200, 'the frame map is served read-only');
+  assert.equal((await boot.call('/office/atlas.png')).status, state.assets.atlas ? 200 : 404, 'the image matches the flag');
+  assert.equal((await boot.call('/office/server.mjs')).status, 404, 'the route serves the whitelist only');
+
+  const patched = await boot.send('PATCH', `/api/agents/${made.id}`, { character: { sprite: 'mc-f-a', palette: 'ember', accessory: 'headset' } });
+  assert.equal(patched.status, 200, JSON.stringify(patched.json));
+  assert.deepEqual(
+    {
+      sprite: patched.json.agent.character.sprite,
+      palette: patched.json.agent.character.palette,
+      accessory: patched.json.agent.character.accessory,
+    },
+    { sprite: 'mc-f-a', palette: 'ember', accessory: 'headset' },
+  );
+  assert.equal(patched.json.agent.model, made.model, 'a look never changes the model');
+  assert.equal(patched.json.agent.scope, made.scope, 'a look never changes the scope');
+  assert.equal(patched.json.agent.provider, made.provider, 'a look never changes the route');
+
+  const partial = await boot.send('PATCH', `/api/agents/${made.id}`, { character: { palette: 'moss' } });
+  assert.equal(partial.json.agent.character.sprite, 'mc-f-a', 'an omitted field keeps its value');
+  assert.equal(partial.json.agent.character.palette, 'moss');
+
+  for (const character of [{ sprite: 'mc-x-z' }, { palette: 'beige' }, { accessory: 'crown' }, 'red']) {
+    const bad = await boot.send('PATCH', `/api/agents/${made.id}`, { character });
+    assert.equal(bad.status, 400, JSON.stringify(character));
+    assert.match(bad.json.error, /character/i);
+  }
+  assert.equal((await boot.state()).agents.find((row) => row.id === made.id).character.palette, 'moss', 'a refused write leaves the look alone');
+});
+
+test('agents: a profile hire gets its own default character', async (t) => {
+  const boot = await bootStudio(t);
+  const studio = await boot.makeStudio('Hiring');
+  const patched = await boot.send('PATCH', `/api/workspaces/${studio.id}`, { staffing: { auto: false, profile: 'inbox-organizer' } });
+  assert.equal(patched.status, 200, JSON.stringify(patched.json));
+  const task = await boot.send('POST', '/api/tasks', { name: 'hire one', goal: 'Hire one' });
+  assert.equal(task.status, 201, JSON.stringify(task.json));
+  const staffed = await boot.send('POST', `/api/workspaces/${studio.id}/staff`, { taskId: task.json.task.id });
+  assert.equal(staffed.status, 200, JSON.stringify(staffed.json));
+  assert.equal(staffed.json.created, true, 'the manager hired from the profile');
+  const hiredId = staffed.json.agent?.id;
+  assert.ok(hiredId, 'the response names the hired agent');
+  const hired = (await boot.state()).agents.find((row) => row.id === hiredId);
+  assert.ok(hired.character?.sprite, 'a hired agent has a look without a restart');
+  assert.equal(hired.character.sprite, defaultCharacter(hiredId).sprite, 'the id seeds the look');
 });
 
 test('studios: per-studio skills narrow an agent, and do nothing until the owner turns them on', async (t) => {
@@ -5216,6 +5452,7 @@ test('migration: an old department roster becomes one crew without moving work',
   assert.equal(state.tasks[0].departmentId, 'dept_old', 'the task keeps its department');
   assert.equal(state.tasks[0].agentId, 'agent_old', 'the task keeps its agent');
   assert.equal(state.agents[0].workspaceId, 'ws_old', 'the agent keeps its studio');
+  assert.equal(state.agents[0].character.sprite, defaultCharacter('agent_old').sprite, 'a store from before characters gets a stable default look');
   const counts = (await boot.call('/api/offices')).json.offices[0];
   assert.equal(counts.studios, 1);
   assert.equal(counts.agents, 1);
