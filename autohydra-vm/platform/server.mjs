@@ -71,7 +71,6 @@ import {
   listScripts,
   runScript,
   scriptById,
-  slugifyScriptId,
   validScript,
 } from './scripts.mjs';
 
@@ -2561,6 +2560,20 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
             stderr: result.stderr,
             error: result.error,
           });
+        }
+
+        case 'write_script': {
+          // The { source: 'user', enabled: false } override forces both no
+          // matter what args send for either — an agent can draft a script,
+          // never switch one on. A bad draft (missing code, unknown runtime,
+          // ...) throws, same as validScript always has; the switch's own
+          // catch below turns that into a clean { ok: false, error } refusal.
+          const script = createScriptRecord(store, args, { source: 'user', enabled: false });
+          return {
+            ok: true,
+            script: { id: script.id, name: script.name, runtime: script.runtime, scopes: script.scopes, doc: script.doc },
+            note: `Drafted and saved, but switched off — review it in Acquire → Scripts and enable it when you're ready.`,
+          };
         }
 
         default:
