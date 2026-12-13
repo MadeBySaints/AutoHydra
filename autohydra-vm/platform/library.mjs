@@ -26,7 +26,10 @@ import path from 'node:path';
 import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
 import { createCatalogFetcher } from './catalog-fetcher.mjs';
 
-export const DEFAULT_LIBRARY_URL = 'https://raw.githubusercontent.com/MadeBySaints/AutoHydra-Profiles/main';
+// Migrated from its own former repository (AutoHydra-Profiles, kept for history) into the
+// profiles/ subfolder of the combined autohydra-addons repo, alongside the sibling scripts/ and
+// prefabs/ catalogs.
+export const DEFAULT_LIBRARY_URL = 'https://raw.githubusercontent.com/MadeBySaints/autohydra-addons/main';
 const SCOPES = ['workspace', 'machine'];
 const EFFORTS = ['low', 'medium', 'high'];
 const ID_RE = /^[a-z0-9]+(-[a-z0-9]+)+$/;
@@ -67,6 +70,7 @@ export function createLibrary(dir, options = {}) {
     defaultUrl: DEFAULT_LIBRARY_URL,
     envVarName: 'PROFILE_LIBRARY_URL',
     url: options.url,
+    subpath: 'profiles',
     validateEntry: validProfile,
     entryListKey: 'profiles',
   });

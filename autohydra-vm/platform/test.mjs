@@ -3957,11 +3957,13 @@ test('platform: the profile library fetches, caches and installs a profile', asy
   const libraryServer = await listen(async (req, res) => {
     await body(req);
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/catalog.json') {
+    // profiles/ — library.mjs now fetches under this subpath, since the catalog migrated into
+    // the combined autohydra-addons repo (profiles/, scripts/ and prefabs/ as siblings).
+    if (req.url === '/profiles/catalog.json') {
       res.end(JSON.stringify({ schema: 1, count: 1, categories: [{ id: 'tools', name: 'Tools', icon: '🧰', blurb: 'Toolbox work.', count: 1 }] }));
       return;
     }
-    if (req.url === '/categories/tools.json') {
+    if (req.url === '/profiles/categories/tools.json') {
       res.end(JSON.stringify({ id: 'tools', name: 'Tools', icon: '🧰', profiles: [good] }));
       return;
     }
