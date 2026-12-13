@@ -799,13 +799,16 @@ export const TOOLS = [
 
 /**
  * An agent's skill list, in catalog order. No value at all means every skill,
- * so agents created before skills existed keep working as they did.
+ * so agents created before skills existed keep working as they did. `ids` is
+ * the live id list — the built-in stations plus the owner's custom skills — so
+ * a custom id is kept instead of being dropped as unknown.
  */
-export function normalizeSkills(value) {
-  if (value === undefined || value === null) return ALL_SKILLS.slice();
+export function normalizeSkills(value, ids = ALL_SKILLS) {
+  const known = Array.isArray(ids) ? ids : ALL_SKILLS;
+  if (value === undefined || value === null) return known.slice();
   const wanted = (Array.isArray(value) ? value : [value])
     .map((item) => String(item || '').trim().toLowerCase());
-  return ALL_SKILLS.filter((id) => wanted.includes(id));
+  return known.filter((id) => wanted.includes(id));
 }
 
 export function hasSkill(skills, id) {
