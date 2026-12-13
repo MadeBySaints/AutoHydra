@@ -56,6 +56,7 @@ export function buildSystemPrompt({
   session = '',
   learning = '',
   skills = null,
+  catalog = null,
   style = 'normal',
 } = {}) {
   const lines = [
@@ -101,8 +102,15 @@ export function buildSystemPrompt({
   }
 
   if (Array.isArray(skills)) {
-    const open = SKILLS.filter((skill) => skills.includes(skill.id));
-    const shut = SKILLS.filter((skill) => !skills.includes(skill.id));
+    // `catalog` is the merged list — built-in stations plus the owner's own and
+    // downloaded skills — so a custom skill is named here too. Without it, the
+    // built-ins are all this build has.
+    const all = (Array.isArray(catalog) && catalog.length ? catalog : SKILLS)
+      .filter((skill) => skill && skill.id);
+    const open = all.filter((skill) => skills.includes(skill.id));
+    // A locked station is always granted, so it is never listed as shut: the
+    // sentence below already says the desktop VM is always yours.
+    const shut = all.filter((skill) => !skill.locked && !skills.includes(skill.id));
     lines.push(
       '',
       open.length
@@ -798,14 +806,16 @@ export const TOOLS = [
 ];
 
 /**
- * An agent's skill list, in catalog order. No value at all means every skill,
- * so agents created before skills existed keep working as they did. `ids` is
- * the live id list — the built-in stations plus the owner's custom skills — so
- * a custom id is kept instead of being dropped as unknown.
+ * An agent's skill list, in catalog order. No value at all means every built-in
+ * station, so agents created before skills existed keep working as they did —
+ * and a station or a bundle added after them stays off until the owner turns it
+ * on, the same rule as any new station. `ids` is the live id list — the built-in
+ * stations plus the owner's custom skills — so a custom id is kept instead of
+ * being dropped as unknown.
  */
 export function normalizeSkills(value, ids = ALL_SKILLS) {
   const known = Array.isArray(ids) ? ids : ALL_SKILLS;
-  if (value === undefined || value === null) return known.slice();
+  if (value === undefined || value === null) return ALL_SKILLS.slice();
   const wanted = (Array.isArray(value) ? value : [value])
     .map((item) => String(item || '').trim().toLowerCase());
   return known.filter((id) => wanted.includes(id));
@@ -823,27 +833,62 @@ export function hasSkill(skills, id) {
  * What a run is actually given: the agent's own list narrowed by its scope's list.
  * A missing list means "no restriction" at that level (agents and scopes that
  * predate this keep every station), and a locked station always survives.
+ *
+ * `ids` is the live id list — the built-in stations plus the owner's custom
+ * skills — so a custom id survives the narrowing instead of being dropped as
+ * unknown. Without it this is exactly the built-in answer it always was.
  */
-export function grantedSkills(agentSkills, scopeSkills) {
+export function grantedSkills(agentSkills, scopeSkills, ids = ALL_SKILLS) {
   const agent = Array.isArray(agentSkills) ? agentSkills : null;
   const scope = Array.isArray(scopeSkills) ? scopeSkills : null;
-  return SKILLS.filter((skill) => skill.locked
-    || ((!agent || agent.includes(skill.id)) && (!scope || scope.includes(skill.id))))
-    .map((skill) => skill.id);
+  const known = Array.isArray(ids) && ids.length ? ids : ALL_SKILLS;
+  return known.filter((id) => {
+    const station = SKILLS.find((skill) => skill.id === id);
+    return Boolean(station && station.locked)
+      || ((!agent || agent.includes(id)) && (!scope || scope.includes(id)));
+  });
 }
 
-/** The station that owns a tool; connector tools are their own station. */
+/** The first station that owns a tool; connector tools are their own station. */
 export function skillForTool(name) {
   const hit = SKILLS.find((skill) => skill.tools.includes(name));
   return hit ? hit.id : '';
 }
 
-function toolsFor(scope, skills = null) {
+/**
+ * Every skill that offers a tool: the built-in stations first, then any custom
+ * skill that lists the same name. One tool may have several owners, which is why
+ * `toolAllowed` asks whether ANY of them is on.
+ */
+export function skillOwners(name, custom = []) {
+  const wanted = String(name || '').trim();
+  if (!wanted) return [];
+  const owners = SKILLS.filter((skill) => skill.tools.includes(wanted)).map((skill) => skill.id);
+  for (const skill of Array.isArray(custom) ? custom : []) {
+    if (skill && skill.id && Array.isArray(skill.tools) && skill.tools.includes(wanted) && !owners.includes(skill.id)) {
+      owners.push(skill.id);
+    }
+  }
+  return owners;
+}
+
+/**
+ * A tool is on when any skill that offers it is on. With no custom skills every
+ * tool has exactly one owner, so this is the old single-station answer; with a
+ * custom skill that overlaps a built-in one, either switch grants the tool.
+ * A tool nobody offers is not granted.
+ */
+export function toolAllowed(skills, name, custom = []) {
+  const owners = skillOwners(name, custom);
+  return owners.some((id) => hasSkill(skills, id));
+}
+
+function toolsFor(scope, skills = null, custom = []) {
   // A legacy VM-scope agent has no workspace, so the host file tools stay out of
   // its list; the VM station covers its own files through vm_shell.
   const fileTools = new Set(FILE_TOOLS.map((tool) => tool.function.name));
   const allowed = scope === 'vm' ? TOOLS.filter((tool) => !fileTools.has(tool.function.name)) : TOOLS;
-  return allowed.filter((tool) => hasSkill(skills, skillForTool(tool.function.name)));
+  return allowed.filter((tool) => toolAllowed(skills, tool.function.name, custom));
 }
 
 function addUsage(total, usage) {
@@ -1227,14 +1272,20 @@ export async function runAgent({
   session = '',
   learning = '',
   skills = null,
+  customSkills = [],
   style = 'normal',
 }) {
   const base = String(baseUrl || '').replace(/\/$/, '');
   if (!base) throw new Error('No model endpoint configured.');
   if (!model) throw new Error('No model selected for this agent.');
-  const granted = Array.isArray(skills) ? skills : ALL_SKILLS;
-  const systemPrompt = buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session, learning, skills: granted, style });
-  const tools = [...toolsFor(scope, granted), ...(hasSkill(granted, 'connectors') ? extraTools : [])];
+  const custom = Array.isArray(customSkills) ? customSkills.filter((skill) => skill && skill.id) : [];
+  // A missing list means every built-in station, exactly as `normalizeSkills()`
+  // reads it: a bundle the owner downloaded later stays off until they turn it
+  // on, so no legacy or delegate path can inherit it silently.
+  const granted = Array.isArray(skills) ? skills : ALL_SKILLS.slice();
+  const catalog = [...SKILLS, ...custom];
+  const systemPrompt = buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session, learning, skills: granted, catalog, style });
+  const tools = [...toolsFor(scope, granted, custom), ...(hasSkill(granted, 'connectors') ? extraTools : [])];
   const shared = { baseUrl: base, model, goal, execute, record, run, maxSteps, systemPrompt, tools, effort };
 
   if (provider === 'anthropic') {

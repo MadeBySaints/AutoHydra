@@ -306,13 +306,24 @@
   button.ghost.machine-access{border-color:#4a3d1c;color:#ffe0a3}
   .sk-top{display:flex;align-items:center;gap:8px}
   .sk-name{font-size:12.5px;font-weight:600}
+  .sk-top>.tag{white-space:nowrap}
   .sk-blurb{flex:1;font-size:11.5px;line-height:1.45;opacity:.7}
   .sk-pill{padding:2px 9px;border:1px solid var(--line);border-radius:999px;background:transparent;color:inherit;font-size:10.5px;cursor:pointer}
   .sk-pill.on{border-color:var(--accent,#6ea8fe);color:var(--accent,#6ea8fe)}
   .sk-pill.locked{cursor:default;opacity:.7}
-  .sk-scopes{display:flex;align-items:center;gap:4px}
+  .sk-scopes{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+  .sk-scopes>.tag{white-space:nowrap}
   .sk-scope{display:grid;place-items:center;width:17px;height:17px;border:1px solid var(--line);border-radius:5px;font-size:9px;opacity:.3}
   .sk-scope.on{border-color:var(--accent,#6ea8fe);opacity:.95}
+  /* The skill picker: tools grouped under the station that offers them, each with
+     its real description, so the owner ticks what a run can actually call. */
+  .sk-warn{margin-top:2px;font-size:10.5px;line-height:1.4;color:#ffd08a}
+  .sk-group{margin:10px 0 0}
+  .sk-group>h4{margin:0 0 4px;font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--dim)}
+  .sk-tool{display:flex;align-items:flex-start;gap:7px;padding:4px 0;border-top:1px solid rgba(255,255,255,.04);font-size:11.5px;line-height:1.45;cursor:pointer}
+  .sk-tool input{width:auto;margin:2px 0 0}
+  .sk-tool code{font-size:11px}
+  .sk-tool .desc{color:var(--muted)}
   /* Scripts: one outer card, three labelled subsections, each its own grid of sk-cards. */
   .scr-sub{margin:0;padding:11px 14px 6px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted)}
   .scr-sub:first-of-type{border-top:0;padding-top:5px}
@@ -676,6 +687,26 @@
       <div class="hint">Off by default. When it is on, a studio's own list only narrows what its agents already have: a station switched off here is off for every agent in that studio, and one switched on here never adds a station that an agent or an environment turned off.</div>
     </div>
     <div id="studio-skills-list"><div class="empty">turn it on to choose a studio's stations</div></div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Skill library <span class="spacer"></span><span class="tiny muted">three tiers</span></h2>
+    <div class="body" style="padding-bottom:4px">
+      <div class="hint" style="margin:0">A skill is a named set of tools this app already has. A bundle adds no code and no new tool, so it needs no warning to install or switch on — new capability is a Script. The grids above are what one agent, one environment and one studio get; these sections are where a bundle comes from.</div>
+    </div>
+
+    <h3 class="scr-sub">Built-in <span class="spacer"></span><span class="tiny muted">ships with AutoHydra</span></h3>
+    <div class="skill-cards" id="sk-builtin-cards"><div class="empty">loading…</div></div>
+
+    <h3 class="scr-sub">Library <span class="spacer"></span><span class="tiny muted" id="sk-lib-note">downloadable skills</span><button class="ghost tiny" id="sk-lib-refresh">refresh</button></h3>
+    <div class="body" style="padding-top:0">
+      <div class="lib-cats" id="sk-lib-cats"></div>
+      <div class="hint" id="sk-lib-stale" hidden></div>
+    </div>
+    <div class="skill-cards" id="sk-lib-grid"><div class="empty">open the Skills section once to load the library</div></div>
+
+    <h3 class="scr-sub">User skills <span class="spacer"></span><button class="ghost tiny" id="sk-new">New skill</button></h3>
+    <div class="skill-cards" id="sk-user-cards"><div class="empty">loading…</div></div>
   </section>
 
   <section class="card" style="margin-top:14px">
@@ -1052,6 +1083,17 @@
     <div class="head"><h3 id="hub-modal-title">Model</h3><span class="spacer"></span><button class="ghost" id="hub-modal-close" title="Close">✕</button></div>
     <div class="body" id="hub-modal-body"></div>
     <div class="modal-actions"><button id="hub-modal-cancel">Close</button></div>
+  </div>
+</div>
+
+<div class="modal" id="skill-modal" hidden>
+  <div class="modal-card" style="width:min(680px,100%)">
+    <div class="head"><h3 id="skill-modal-title">New skill</h3><span class="spacer"></span><button class="ghost" id="skill-modal-close" title="Close">✕</button></div>
+    <div class="body" id="skill-modal-body"></div>
+    <div class="modal-actions">
+      <button id="skill-modal-cancel">Cancel</button>
+      <button class="primary" id="skill-modal-save">Save skill</button>
+    </div>
   </div>
 </div>
 
@@ -2575,7 +2617,11 @@ async function readAgentBackup() {
     agentBackupState = await api('/api/import/agents', { method: 'POST', body: JSON.stringify({ backup: raw }) });
     agentBackupImported = 0;
     const warnings = agentBackupState.warnings || [];
+    // A skill this install does not have is library content, not a broken
+    // agent: say which ids were dropped instead of refusing the backup.
+    const dropped = agentBackupState.droppedSkills || [];
     $('bk-note').textContent = `${agentBackupState.count} agent${agentBackupState.count === 1 ? '' : 's'} ready · every field filled`
+      + (dropped.length ? ` · skills this install does not have were dropped: ${dropped.join(', ')}` : '')
       + (warnings.length ? ` · ${warnings.join(' ')}` : '');
   } catch (error) {
     agentBackupState = null;
@@ -3415,7 +3461,7 @@ async function refreshState() {
       tourWasShown = true;
       openTour(Number(state?.settings?.onboarding?.step) || 0);
     }
-    renderHeader(); renderOfficeSwitcher(); populateAgents(); renderTasks(); renderOfficeSetup(false); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram(); renderSkills(); renderStudioSkills(); renderLibrary();
+    renderHeader(); renderOfficeSwitcher(); populateAgents(); renderTasks(); renderOfficeSetup(false); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram(); renderSkills(); renderSkillsBrowse(); renderStudioSkills(); renderLibrary();
     renderAutomation(state?.automation);
     if (tourOpen()) placeTour();
   } catch (e) {
@@ -5251,19 +5297,21 @@ function renderSkills() {
       <div class="sk-card${open ? '' : ' off'}">
         <div class="sk-top">
           <span class="sk-name">${esc(skill.name)}</span>
+          ${skillSourceTag(skill.source)}
           <span class="spacer"></span>
           ${skill.locked
             ? '<span class="sk-pill locked" title="This station is never switched off">always on</span>'
             : `<button class="sk-pill${on.has(skill.id) ? ' on' : ''}" data-skill-toggle="${esc(skill.id)}" aria-pressed="${on.has(skill.id)}">${on.has(skill.id) ? 'on' : 'off'}</button>`}
         </div>
         <div class="sk-blurb">${esc(skill.blurb)}</div>
+        ${skillDroppedWarning(skill)}
         <div class="sk-scopes">${scopes}<span class="spacer"></span><span class="tiny muted">${tools} tool${tools === 1 ? '' : 's'}</span></div>
       </div>`;
     }).join('')
     : '<div class="empty">no skills available</div>';
   const effective = catalog.filter(isOn).length;
   const locked = catalog.filter((skill) => skill.locked).length;
-  $('sk-note').textContent = `${agent.name} · ${effective} of ${catalog.length} stations on${locked ? ' · Desktop VM locked' : ''}`;
+  $('sk-note').textContent = `${agent.name} · ${effective} of ${catalog.length} skills on${locked ? ' · Desktop VM locked' : ''}`;
 }
 
 let skillsScope = 'machine';
@@ -5294,6 +5342,322 @@ function renderSkillScopes() {
   $('sk-scope-note').textContent = saved
     ? `${on.size} of ${catalog.length} stations allowed in ${skillsScope}`
     : `no restriction in ${skillsScope} — all ${catalog.length} stations allowed`;
+}
+
+/* --------------------------- skills: the three tiers --------------------------- */
+// Built-in stations ship with the app. The other two tiers are one stored record
+// each (`source: 'library'` or `'user'`), and they are what this section adds:
+// browse the catalog, install one, or tick your own bundle together. A skill only
+// names tools the app already has — nothing here downloads code.
+
+let skillsLoaded = false;
+let skillToolList = [];
+let skillLibraryData = { catalog: null, categoryId: '', category: null, items: [], error: '' };
+let skillModalId = ''; // '' while the picker is making a new one
+
+const isCustomSkill = (skill) => skill && (skill.source === 'library' || skill.source === 'user');
+const customSkills = () => skillCatalog().filter(isCustomSkill);
+
+// A "write" changes something — a file, the agent's memory, a task, a message or
+// the machine. It is the cautious list on purpose: a tool that can only read is
+// never counted here, so the count can only understate what a bundle can do.
+const SKILL_WRITE_TOOLS = new Set([
+  'write_file', 'replace_in_file', 'deliver', 'note', 'remember', 'schedule_task',
+  'write_plan', 'write_script', 'run_script', 'shell', 'vm_shell', 'git',
+  'open_url', 'click', 'type_text', 'key', 'notify',
+]);
+
+function skillCountLabel(tools) {
+  const list = Array.isArray(tools) ? tools : [];
+  // Connections names no static tool: its tools appear with a live connection.
+  if (!list.length) return 'tools from your connections';
+  const writes = list.filter((name) => SKILL_WRITE_TOOLS.has(name)).length;
+  return `${list.length} tool${list.length === 1 ? '' : 's'} · ${writes ? `${writes} write${writes === 1 ? '' : 's'}` : 'reads only'}`;
+}
+
+function skillSourceTag(source) {
+  if (source === 'library') return '<span class="tag" title="Downloaded from the library — not written by you">From library</span>';
+  if (source === 'user') return '<span class="tag" title="Assembled here by you">Yours</span>';
+  return '';
+}
+
+// A tool a newer or older build no longer has was dropped at boot; say so on the
+// card rather than let the bundle look complete when it is not.
+function skillDroppedWarning(skill) {
+  const gone = Array.isArray(skill.droppedTools) ? skill.droppedTools : [];
+  if (!gone.length) return '';
+  return `<div class="sk-warn">⚠ ${gone.length} tool${gone.length === 1 ? ' does' : 's do'} not exist in this build (${esc(gone.join(', '))}).</div>`;
+}
+
+function skillStationName(id) {
+  const hit = skillCatalog().find((skill) => skill.id === id);
+  return (hit && hit.name) || id || 'other';
+}
+
+/** `GET /api/skills` carries the tools the picker needs; `/api/state` does not. */
+async function loadSkills() {
+  try {
+    const res = await api('/api/skills');
+    if (state) {
+      state.skills = res.skills || state.skills;
+      state.skillScopes = res.scopes || {};
+      state.database = res.database || state.database;
+    }
+    skillToolList = Array.isArray(res.tools) ? res.tools : [];
+    skillsLoaded = true;
+  } catch (error) {
+    toast(error.message);
+  }
+  renderSkills();
+  renderSkillScopes();
+  renderStudioSkills();
+  renderSkillsBrowse();
+  renderDatabase();
+}
+
+/** The browse sections need the tool list and the catalog once per page. */
+async function ensureSkills() {
+  if (!skillsLoaded) await loadSkills();
+  else renderSkillsBrowse();
+  if (!skillLibraryData.catalog && !skillLibraryData.error) void loadSkillLibrary();
+}
+
+function renderSkillsBrowse() {
+  const builtinGrid = $('sk-builtin-cards');
+  if (!builtinGrid) return; // this build predates the browse sections
+  const catalog = skillCatalog();
+  const builtins = catalog.filter((skill) => !isCustomSkill(skill));
+  builtinGrid.innerHTML = builtins.length
+    ? builtins.map((skill) => `
+      <div class="sk-card">
+        <div class="sk-top">
+          <span class="sk-name">${esc(skill.name)}</span>
+          <span class="spacer"></span>
+          ${skill.locked
+            ? '<span class="sk-pill locked" title="This station is never switched off">always on</span>'
+            : '<span class="tag">built-in</span>'}
+        </div>
+        <div class="sk-blurb">${esc(skill.blurb)}</div>
+        <div class="sk-scopes"><span class="tiny muted" title="${esc((skill.tools || []).join(', '))}">${skillCountLabel(skill.tools)}</span></div>
+      </div>`).join('')
+    : '<div class="empty">no built-in skills</div>';
+
+  const users = customSkills();
+  const userGrid = $('sk-user-cards');
+  if (userGrid) {
+    userGrid.innerHTML = users.length
+      ? users.map((skill) => `
+      <div class="sk-card">
+        <div class="sk-top">
+          <span class="sk-name">${esc(skill.name)}</span>
+          ${skillSourceTag(skill.source)}
+          <span class="spacer"></span>
+          ${skill.source === 'library' ? '' : `<button class="ghost tiny" data-sk-edit="${esc(skill.id)}">Edit</button>`}
+          <button class="ghost tiny" data-sk-delete="${esc(skill.id)}">Remove</button>
+        </div>
+        <div class="sk-blurb">${esc(skill.blurb || 'no description')}</div>
+        ${skillDroppedWarning(skill)}
+        <div class="sk-scopes"><span class="tiny muted" title="${esc((skill.tools || []).join(', '))}">${skillCountLabel(skill.tools)}</span><span class="spacer"></span><span class="tiny muted">${esc(skill.category || '')}</span></div>
+      </div>`).join('')
+      : '<div class="empty">no skills of your own yet — press New skill, or install one from the Library above</div>';
+  }
+  renderSkillLibrary();
+}
+
+function renderSkillLibrary() {
+  const cats = $('sk-lib-cats');
+  const grid = $('sk-lib-grid');
+  if (!cats || !grid) return;
+  const data = skillLibraryData;
+  if (data.error && !data.catalog) {
+    cats.innerHTML = '';
+    grid.innerHTML = `<div class="empty">the skill library could not be loaded — ${esc(data.error)}</div>`;
+    return;
+  }
+  cats.innerHTML = ((data.catalog && data.catalog.categories) || []).map((category) => `
+    <button type="button" class="chip lib-cat${category.id === data.categoryId ? ' on' : ''}" data-sk-lib-cat="${esc(category.id)}">
+      ${esc(category.icon || '•')} ${esc(category.name)} <span class="tiny muted">${Number(category.count) || 0}</span>
+    </button>`).join('');
+  const installed = new Set(customSkills().map((skill) => skill.id));
+  const items = data.items || [];
+  grid.innerHTML = items.length
+    ? items.map((entry) => `
+      <div class="sk-card">
+        <div class="sk-top">
+          <span class="sk-name">${esc(entry.name)}</span>
+          <span class="spacer"></span>
+          ${installed.has(entry.id)
+            ? '<span class="tag">installed</span>'
+            : `<button class="sk-pill" data-sk-install="${esc(entry.id)}">Install</button>`}
+        </div>
+        <div class="sk-blurb">${esc(entry.summary || entry.blurb || '')}</div>
+        <div class="sk-scopes"><span class="tiny muted" title="${esc((entry.tools || []).join(', '))}">${skillCountLabel(entry.tools)}</span><span class="spacer"></span>${(entry.tags || []).map((tag) => `<span class="tag">${esc(tag)}</span>`).join('')}</div>
+      </div>`).join('')
+    : '<div class="empty">no skills in this category</div>';
+  if ($('sk-lib-note')) {
+    $('sk-lib-note').textContent = data.catalog ? `${Number(data.catalog.count) || 0} skills` : 'downloadable skills';
+  }
+  const stale = $('sk-lib-stale');
+  if (stale) {
+    const catalog = data.catalog;
+    stale.hidden = !(catalog && catalog.stale);
+    stale.textContent = catalog && catalog.stale
+      ? `Showing the last saved copy: ${catalog.error || 'the catalog could not be reached'}.`
+      : '';
+  }
+}
+
+async function loadSkillLibrary(refresh = false) {
+  try {
+    const res = await api(`/api/skill-library/catalog${refresh ? '?refresh=1' : ''}`);
+    skillLibraryData.catalog = res.catalog || null;
+    skillLibraryData.error = '';
+    const categories = (res.catalog && res.catalog.categories) || [];
+    const wanted = categories.some((category) => category.id === skillLibraryData.categoryId)
+      ? skillLibraryData.categoryId
+      : (categories[0] && categories[0].id);
+    if (wanted) await loadSkillLibraryCategory(wanted, refresh);
+    else skillLibraryData.items = [];
+  } catch (error) {
+    skillLibraryData.catalog = null;
+    skillLibraryData.category = null;
+    skillLibraryData.items = [];
+    skillLibraryData.error = error.message;
+  }
+  renderSkillLibrary();
+}
+
+async function loadSkillLibraryCategory(id, refresh = false) {
+  skillLibraryData.categoryId = id;
+  try {
+    const res = await api(`/api/skill-library/categories/${encodeURIComponent(id)}${refresh ? '?refresh=1' : ''}`);
+    skillLibraryData.category = res.category || null;
+    skillLibraryData.items = (res.category && res.category.skills) || [];
+    skillLibraryData.error = '';
+  } catch (error) {
+    skillLibraryData.category = null;
+    skillLibraryData.items = [];
+    skillLibraryData.error = error.message;
+  }
+  renderSkillLibrary();
+}
+
+async function installSkillFromLibrary(id) {
+  try {
+    const res = await api('/api/skill-library/install', { method: 'POST', body: JSON.stringify({ id }) });
+    toast(`${res.skill?.name || 'Skill'} installed — switch it on for an agent in the grid above.`);
+    await loadSkills();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function deleteCustomSkill(id) {
+  const skill = customSkills().find((row) => row.id === id);
+  const name = (skill && skill.name) || id;
+  if (!confirm(`Remove "${name}"?`)) return;
+  try {
+    await api(`/api/skills/custom/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast(`${name} removed.`);
+    await loadSkills();
+  } catch (error) {
+    // 409: an agent, an environment list or a studio still names it. The server
+    // says which, and the one extra press is the explicit "remove it everywhere".
+    if (!/use this skill|working now/i.test(String(error.message))) { toast(error.message); return; }
+    if (!confirm(`${error.message}\n\nRemove it from every list and delete it?`)) return;
+    try {
+      await api(`/api/skills/custom/${encodeURIComponent(id)}?force=1`, { method: 'DELETE' });
+      toast(`${name} removed everywhere.`);
+      await loadSkills();
+    } catch (forceError) {
+      toast(forceError.message);
+    }
+  }
+}
+
+/** Every tool checkbox currently ticked in the picker, in registry order. */
+function selectedSkillTools() {
+  return [...document.querySelectorAll('#skill-modal-body [data-sk-tool]')]
+    .filter((box) => box.checked)
+    .map((box) => box.dataset.skTool);
+}
+
+function renderSkillPickedCount() {
+  const line = $('sk-count');
+  if (line) line.textContent = skillCountLabel(selectedSkillTools());
+}
+
+async function openSkillModal(id = '') {
+  if (!skillToolList.length) await loadSkills();
+  const existing = id ? customSkills().find((skill) => skill.id === id) : null;
+  if (id && (!existing || existing.source === 'library')) {
+    toast('A library skill is read-only here — reinstall it to update it.');
+    return;
+  }
+  if (!skillToolList.length) {
+    toast('The tool list has not loaded yet. Try again in a moment.');
+    return;
+  }
+  skillModalId = existing ? existing.id : '';
+  $('skill-modal-title').textContent = existing ? `Edit ${existing.name}` : 'New skill';
+  const chosen = new Set(existing ? existing.tools : []);
+  // One group per station, in the order the app lists them, so the same tools
+  // read the same way wherever they are picked.
+  const groups = [];
+  for (const tool of skillToolList) {
+    const key = tool.station || '';
+    let group = groups.find((row) => row.id === key);
+    if (!group) { group = { id: key, tools: [] }; groups.push(group); }
+    group.tools.push(tool);
+  }
+  $('skill-modal-body').innerHTML = `
+    <div class="row">
+      <div class="field"><label for="sk-name">Name</label><input id="sk-name" maxlength="60" value="${esc((existing && existing.name) || '')}" placeholder="e.g. Read-only analyst" /></div>
+      <div class="field"><label for="sk-blurb">One line about it</label><input id="sk-blurb" maxlength="200" value="${esc((existing && existing.blurb) || '')}" placeholder="Reads everything, writes nothing" /></div>
+    </div>
+    <div class="hint" style="margin:0 0 6px">Tick the tools this skill hands an agent. A skill only names tools this app already has: it adds no code and no new capability, and every tool keeps its own approval rule. Write a Script for something new.</div>
+    <div class="inline" style="margin:0 0 2px"><span class="tiny" id="sk-count">${skillCountLabel([...chosen])}</span><span class="spacer"></span><span class="tiny muted">at most 24 tools</span></div>
+    ${groups.map((group) => `
+      <div class="sk-group">
+        <h4>${esc(skillStationName(group.id))}</h4>
+        ${group.tools.map((tool) => `
+          <label class="sk-tool">
+            <input type="checkbox" data-sk-tool="${esc(tool.name)}"${chosen.has(tool.name) ? ' checked' : ''} />
+            <span><code>${esc(tool.name)}</code> <span class="desc">${esc(tool.description)}</span></span>
+          </label>`).join('')}
+      </div>`).join('')}
+    <div class="sk-warn" id="sk-modal-warn" hidden></div>`;
+  $('skill-modal').hidden = false;
+}
+
+function closeSkillModal() {
+  $('skill-modal').hidden = true;
+  skillModalId = '';
+}
+
+async function saveSkillModal() {
+  const name = $('sk-name').value.trim();
+  const blurb = $('sk-blurb').value.trim();
+  const tools = selectedSkillTools();
+  const warn = $('sk-modal-warn');
+  warn.hidden = false;
+  if (!name) { warn.textContent = 'Give the skill a name.'; return; }
+  if (!tools.length) { warn.textContent = 'Tick at least one tool.'; return; }
+  warn.hidden = true;
+  const id = skillModalId;
+  try {
+    if (id) {
+      await api(`/api/skills/custom/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ name, blurb, tools }) });
+    } else {
+      await api('/api/skills/custom', { method: 'POST', body: JSON.stringify({ name, blurb, tools }) });
+    }
+    closeSkillModal();
+    await loadSkills();
+    toast(id ? `${name} updated.` : `${name} added — switch it on for an agent above.`);
+  } catch (error) {
+    warn.hidden = false;
+    warn.textContent = error.message;
+  }
 }
 
 /* --------------------------------- scripts -------------------------------- */
@@ -5978,7 +6342,10 @@ function setView(view) {
       if (!prefabLibrary.catalog) void loadPrefabLibrary();
     }
     if (acquireSub === 'profiles') { renderProfiles(); if (!libraryData.catalog) void loadLibrary(); else renderLibrary(); }
-    if (acquireSub === 'skills') { renderSkills(); renderSkillScopes(); renderStudioSkills(); void loadDatabase(); }
+    if (acquireSub === 'skills') {
+      renderSkills(); renderSkillScopes(); renderStudioSkills(); void loadDatabase();
+      void ensureSkills();
+    }
     if (acquireSub === 'scripts') {
       if (!scriptsData.loaded) void loadScripts(); else renderScripts();
       if (!scriptsLibrary.catalog) void loadScriptLibrary();
@@ -6382,7 +6749,7 @@ document.addEventListener('click', (event) => {
 // A dialog always wins: the tour steps aside and remembers where it was.
 new MutationObserver(() => {
   if (!tourOpen()) return;
-  const covered = ['modal', 'profile-modal', 'dir-modal'].some((id) => { const el = $(id); return el && !el.hidden; });
+  const covered = ['modal', 'profile-modal', 'dir-modal', 'skill-modal'].some((id) => { const el = $(id); return el && !el.hidden; });
   if (covered) closeTour();
 }).observe(document.body, { attributes: true, attributeFilter: ['hidden'], subtree: true });
 
@@ -7004,6 +7371,29 @@ $('sk-cards').addEventListener('click', (event) => {
   const scopeToggle = event.target.closest('[data-scope-toggle]');
   if (scopeToggle) toggleScopeSkill(scopeToggle.dataset.scopeToggle);
 });
+$('sk-new').addEventListener('click', () => void openSkillModal());
+$('sk-lib-refresh').addEventListener('click', () => void loadSkillLibrary(true));
+$('sk-lib-cats').addEventListener('click', (event) => {
+  const chip = event.target.closest('[data-sk-lib-cat]');
+  if (chip) void loadSkillLibraryCategory(chip.dataset.skLibCat);
+});
+$('sk-lib-grid').addEventListener('click', (event) => {
+  const install = event.target.closest('[data-sk-install]');
+  if (install) void installSkillFromLibrary(install.dataset.skInstall);
+});
+$('sk-user-cards').addEventListener('click', (event) => {
+  const edit = event.target.closest('[data-sk-edit]');
+  if (edit) { void openSkillModal(edit.dataset.skEdit); return; }
+  const remove = event.target.closest('[data-sk-delete]');
+  if (remove) void deleteCustomSkill(remove.dataset.skDelete);
+});
+$('skill-modal-body').addEventListener('change', (event) => {
+  if (event.target.closest('[data-sk-tool]')) renderSkillPickedCount();
+});
+$('skill-modal-close').addEventListener('click', closeSkillModal);
+$('skill-modal-cancel').addEventListener('click', closeSkillModal);
+$('skill-modal-save').addEventListener('click', () => void saveSkillModal());
+closeOnBackdrop($('skill-modal'), closeSkillModal);
 $('profile-filter').addEventListener('input', renderProfiles);
 $('profile-source').addEventListener('change', renderProfiles);
 $('lib-refresh').addEventListener('click', () => loadLibrary(true));
@@ -7153,6 +7543,7 @@ document.addEventListener('keydown', (e) => {
   if (tourOpen()) { closeTour(); return; }
   if (!$('dir-modal').hidden) { closeDirPicker(''); return; }
   if (!$('hub-modal').hidden) { closeHubModel(); return; }
+  if (!$('skill-modal').hidden) { closeSkillModal(); return; }
   if (!$('profile-modal').hidden) { closeProfileModal(); return; }
   if (!$('studio-logs-modal').hidden) { closeStudioLogs(); return; }
   if (!$('prefab-apply-modal').hidden) { closePrefabApplyModal(); return; }
