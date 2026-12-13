@@ -61,7 +61,6 @@ import { createLibrary } from './library.mjs';
 import { createDockerManager, createToolsManager } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
-import { CHARACTER_CATALOG, normalizeCharacter, validCharacter } from './characters.mjs';
 import {
   MANUAL_RUN_SCOPE_ORDER,
   assertBuiltinPatchAllowed,
@@ -129,8 +128,6 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, Number(n) || min));
 const modelOptional = (provider) => provider === 'codex' || provider === 'opencode';
 // An office's accent is a look preset, never a permission.
 const OFFICE_ACCENTS = ['cyan', 'violet', 'ember', 'moss', 'slate'];
-// The rendered Office art. It ships with the platform tree; nothing writes here.
-const OFFICE_ASSETS = path.join(here, 'office');
 
 /** The machine facts a fit badge is measured against, for the dashboard. */
 function machineFit(hardware, contextLength) {
@@ -202,9 +199,6 @@ for (const agent of store.data.agents) {
   agent.learning = normalizeLearning(agent.learning);
   // Lifetime counters: the run list is capped at 50, so the totals live here.
   agent.stats = normalizeStats(agent.stats);
-  // The Office look is cosmetic and always present. A store from before
-  // characters gets a stable default derived from the agent id.
-  agent.character = normalizeCharacter(agent.character, agent.id);
 }
 // The ratings are also written where the owner can read them.
 writePreferences();
@@ -1603,7 +1597,6 @@ function agentFromProfile(profile, workspace) {
     session: { entries: [], runs: 0, updatedAt: '' },
     stats: normalizeStats(null),
     learning: normalizeLearning(null),
-    character: { ...normalizeCharacter(null, id), updatedAt: now() },
     createdAt: now(),
   };
   store.data.agents.push(agent);
@@ -3289,15 +3282,6 @@ async function listHostDirs(raw) {
   };
 }
 
-/** The Office art this install actually has; empty until the atlas is rendered. */
-function officeAssets() {
-  const has = (name) => fs.existsSync(path.join(OFFICE_ASSETS, name));
-  return {
-    atlas: has('atlas.png') ? '/office/atlas.png' : '',
-    map: has('atlas.json') ? '/office/atlas.json' : '',
-  };
-}
-
 /** The built-in catalog plus everything downloaded from the library. */
 function allProfiles() {
   return [
@@ -3316,20 +3300,6 @@ async function handle(req, res) {
     const html = fs.readFileSync(path.join(here, 'ui.html'), 'utf8');
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     res.end(html);
-    return;
-  }
-
-  // Office art is read-only and whitelisted: the atlas and its frame map are the
-  // only files this route will ever serve, and a missing one is a plain 404.
-  const officeAssetMatch = pathname.match(/^\/office\/(atlas\.png|atlas\.json)$/);
-  if (req.method === 'GET' && officeAssetMatch) {
-    const file = path.join(OFFICE_ASSETS, officeAssetMatch[1]);
-    if (!fs.existsSync(file)) return sendJson(res, 404, { ok: false, error: 'That Office asset is not rendered yet.' });
-    res.writeHead(200, {
-      'content-type': officeAssetMatch[1].endsWith('.png') ? 'image/png' : 'application/json; charset=utf-8',
-      'cache-control': 'no-cache',
-    });
-    res.end(fs.readFileSync(file));
     return;
   }
 
@@ -3363,8 +3333,6 @@ async function handle(req, res) {
         spendTokensToday: agentTokensToday(agent.id),
       })),
       offices: store.data.offices,
-      characters: CHARACTER_CATALOG,
-      assets: officeAssets(),
       crews: store.data.crews,
       workspaces: store.data.workspaces,
       tasks: store.data.tasks,
@@ -4655,7 +4623,6 @@ async function handle(req, res) {
     const agent = {
       id,
       ...fields,
-      character: { ...validCharacter(body.character || {}, null, id), updatedAt: now() },
       createdAt: now(),
     };
     store.data.agents.push(agent);
@@ -4673,11 +4640,6 @@ async function handle(req, res) {
       const body = await readJson(req);
       const beforeWorkspace = agent.workspaceId || '';
       Object.assign(agent, validAgent(body, agent), { updatedAt: now() });
-      // A look is its own record: PATCH may send it alone, and an unknown id is
-      // a 400 instead of a silent fallback.
-      if (body.character !== undefined) {
-        agent.character = { ...validCharacter(body.character, agent.character, agent.id), updatedAt: now() };
-      }
       // A crew and a task group belong to one studio. A moved agent leaves the
       // crew and keeps only the task groups in its new studio.
       if ((agent.workspaceId || '') !== beforeWorkspace) {
