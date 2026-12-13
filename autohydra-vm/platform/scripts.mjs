@@ -46,6 +46,7 @@ const CODE_MAX = 20000;
 
 const text = (value) => String(value ?? '').trim();
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
+const now = () => new Date().toISOString();
 
 function normalizeScopes(value) {
   const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
