@@ -578,6 +578,9 @@
         <div class="lib-cats" id="prefab-lib-cats"></div>
       </div>
       <div class="skill-cards" id="prefab-lib-grid"><div class="empty">open the Office prefabs tab once to load the library</div></div>
+
+      <h3 class="scr-sub">User library <span class="spacer"></span><span class="tiny muted" id="prefab-user-note"></span></h3>
+      <div class="skill-cards" id="prefab-user-cards"><div class="empty">loading…</div></div>
     </section>
   </div>
 
@@ -909,6 +912,16 @@
   </section>
 
   <section class="card" style="margin-top:14px">
+    <h2>Platform export <span class="spacer"></span><span class="tiny muted">everything on this machine, in one file</span></h2>
+    <div class="body">
+      <div class="hint">Every office, studio, department, crew, agent and task on this machine — no keys, no secrets. This is a one-way export; there is no import for it here.</div>
+      <div class="inline" style="margin-top:8px">
+        <button class="ghost tiny" id="plat-export">Export entire platform</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
     <h2>How defaults apply</h2>
     <div class="body">
       <div class="provider"><div class="prow"><span class="pname">New agents</span></div><div class="pmeta">Start with this route, model and effort. You can still override them per agent.</div></div>
@@ -1074,6 +1087,17 @@
     <div class="modal-actions">
       <button id="prefab-apply-cancel">Cancel</button>
       <button class="primary" id="prefab-apply-submit">Apply</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="office-export-modal" hidden>
+  <div class="modal-card" style="width:min(480px,100%)">
+    <div class="head"><h3>Export to library</h3><span class="spacer"></span><button class="ghost" id="office-export-close" title="Close">✕</button></div>
+    <div class="body" id="office-export-body"></div>
+    <div class="modal-actions">
+      <button id="office-export-cancel">Cancel</button>
+      <button class="primary" id="office-export-submit">Export</button>
     </div>
   </div>
 </div>
@@ -1592,6 +1616,7 @@ function renderOfficeDetail() {
           <button class="primary" data-office-act="save-office">${office ? 'Save office' : 'Create office'}</button>
           ${office && activeOfficeId() !== office.id ? '<button class="ghost" data-office-act="activate-office">Set as active</button>' : ''}
           ${office ? '<button class="ghost" data-office-act="new-studio">+ studio</button>' : ''}
+          ${office ? '<button class="ghost" data-office-act="export-prefab" title="Export this office as a prefab into the user library">Export to library</button>' : ''}
           ${office && offices().length > 1 ? '<button class="ghost danger" data-office-act="delete-office">Delete</button>' : ''}
           ${!office ? '<button class="ghost" data-office-act="cancel">Cancel</button>' : ''}
         </div>
@@ -1768,6 +1793,7 @@ async function officeAction(event) {
     return;
   }
   if (act === 'activate-office') { await activateOffice(id); return; }
+  if (act === 'export-prefab') { openOfficeExportModal(id); return; }
   if (act === 'delete-office') {
     if (!confirm('Delete this office? A studio must be moved to another office first.')) return;
     try {
@@ -1861,6 +1887,71 @@ async function officeAction(event) {
       toast('Crew saved.');
     } catch (error) { toast(error.message); }
   }
+}
+
+/* --------------------------- office export ------------------------------ */
+// Exports one office — its studios, departments and crews — as a prefab a
+// user can re-apply anywhere. The button that opens this only ever renders
+// for a real, saved office (see renderOfficeDetail's sel.kind === 'office'
+// branch), never for a studio/department/crew node or the "new office" form,
+// so by the time this runs exactly one specific office is already chosen.
+let officeExportState = { officeId: '', result: null, error: '', busy: false };
+
+function openOfficeExportModal(id) {
+  const office = officeOf(id);
+  if (!office) return;
+  officeExportState = { officeId: id, result: null, error: '', busy: false };
+  $('office-export-modal').hidden = false;
+  renderOfficeExportModal();
+}
+
+function closeOfficeExportModal() {
+  $('office-export-modal').hidden = true;
+  officeExportState = { officeId: '', result: null, error: '', busy: false };
+}
+
+function renderOfficeExportModal() {
+  const body = $('office-export-body');
+  if (!body) return;
+  const office = officeOf(officeExportState.officeId);
+  const submitBtn = $('office-export-submit');
+  const cancelBtn = $('office-export-cancel');
+  if (officeExportState.result) {
+    body.innerHTML = `
+      <div class="hint" style="margin:0 0 10px">Exported — find it under <b>Acquire → Office prefabs → User library</b>.</div>
+      <button class="ghost tiny" id="office-export-goto">Go to Office prefabs</button>`;
+    if (submitBtn) submitBtn.hidden = true;
+    if (cancelBtn) cancelBtn.textContent = 'Close';
+    return;
+  }
+  if (submitBtn) { submitBtn.hidden = false; submitBtn.disabled = officeExportState.busy; submitBtn.textContent = officeExportState.busy ? 'Exporting…' : 'Export'; }
+  if (cancelBtn) cancelBtn.textContent = 'Cancel';
+  body.innerHTML = `
+    <div class="field"><label for="office-export-name">Name</label><input id="office-export-name" maxlength="80" value="${esc(office?.name || '')}" autocomplete="off" /></div>
+    <div class="field"><label for="office-export-doc">Description <span class="tiny muted">(optional, one line)</span></label><input id="office-export-doc" maxlength="200" spellcheck="false" placeholder="What this office sets up" /></div>
+    ${officeExportState.error ? `<div class="hint" style="color:#ffb3b3;margin-top:10px">${esc(officeExportState.error)}</div>` : ''}`;
+}
+
+async function submitOfficeExport() {
+  const id = officeExportState.officeId;
+  if (!id || officeExportState.busy || officeExportState.result) return;
+  const name = $('office-export-name')?.value.trim() || '';
+  const doc = $('office-export-doc')?.value.trim() || '';
+  if (!name) { officeExportState.error = 'Name it first.'; renderOfficeExportModal(); return; }
+  officeExportState.busy = true;
+  officeExportState.error = '';
+  renderOfficeExportModal();
+  try {
+    const res = await api(`/api/offices/${encodeURIComponent(id)}/export-prefab`, {
+      method: 'POST',
+      body: JSON.stringify({ name, doc }),
+    });
+    officeExportState.result = res;
+  } catch (error) {
+    officeExportState.error = error.message;
+  }
+  officeExportState.busy = false;
+  renderOfficeExportModal();
 }
 
 function toggleDepartment(id) {
@@ -2448,6 +2539,19 @@ async function exportAgentBackup() {
   } finally {
     button.disabled = false;
   }
+}
+
+// The Options tab's "Export entire platform" button, mirroring the download
+// mechanism above: a link element built, clicked and removed on the fly. The
+// difference is the file itself — GET /api/platform/export already streams a
+// ready-made file, so there is no JSON to hold client-side or display first.
+function exportPlatform() {
+  const link = document.createElement('a');
+  link.href = '/api/platform/export';
+  link.download = `autohydra-platform-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 async function copyAgentBackup() {
@@ -5584,10 +5688,12 @@ async function toggleSkill(id) {
 /* ------------------------------- prefabs -------------------------------- */
 // Office prefabs are templates, not switches: there is no enable/disable
 // concept, only Apply. The Library section mirrors the Scripts tab's library
-// browse exactly (catalog + categories/:id + install), but since prefabs have
-// no "user-authored" concept, a downloaded prefab stays in the Library grid
-// (marked installed, with its own Apply button) instead of moving to a third
-// section the way an installed script moves to "User scripts".
+// browse exactly (catalog + categories/:id + install) — a downloaded prefab
+// stays in the Library grid (marked installed, with its own Apply button)
+// rather than moving to a third section, unlike a downloaded script moving
+// to "User scripts". The User library section below IS a third section, but
+// it holds a different thing entirely: prefabs exported from a real office
+// (source === 'user'), never anything downloaded from the Library catalog.
 
 let prefabsData = { items: [], loaded: false, error: '' };
 let prefabLibrary = { catalog: null, categoryId: '', category: null, items: [], error: '' };
@@ -5696,11 +5802,26 @@ function renderPrefabs() {
 
   // No source field is promised on a prefab, so anything not explicitly
   // marked otherwise is shown as built-in — the safe default before any
-  // library prefab has been downloaded.
+  // library prefab has been downloaded. A prefab exported from a real office
+  // carries source: 'user' explicitly, so it is never swept in here.
   const builtin = prefabsData.items.filter((p) => (p.source || 'builtin') === 'builtin');
   $('prefab-builtin-cards').innerHTML = !prefabsData.loaded ? '<div class="empty">loading…</div>'
     : builtin.length ? builtin.map(prefabCard).join('')
       : '<div class="empty">no built-in prefabs</div>';
+
+  // User library: prefabs exported from a real office (Office tab → Export
+  // to library). These come from the same /api/prefabs list as Built-in —
+  // never from the Library catalog below — so the same prefabCard() and
+  // Apply flow apply unchanged.
+  const userPrefabs = prefabsData.items.filter((p) => p.source === 'user');
+  if ($('prefab-user-cards')) {
+    $('prefab-user-cards').innerHTML = !prefabsData.loaded ? '<div class="empty">loading…</div>'
+      : userPrefabs.length ? userPrefabs.map(prefabCard).join('')
+        : '<div class="empty">no prefabs exported from an office yet</div>';
+  }
+  if ($('prefab-user-note')) {
+    $('prefab-user-note').textContent = userPrefabs.length ? `${userPrefabs.length} exported` : '';
+  }
 
   const libCats = $('prefab-lib-cats');
   const libGrid = $('prefab-lib-grid');
@@ -6934,6 +7055,18 @@ $('prefab-apply-close').addEventListener('click', closePrefabApplyModal);
 $('prefab-apply-cancel').addEventListener('click', closePrefabApplyModal);
 $('prefab-apply-submit').addEventListener('click', () => void submitPrefabApply());
 closeOnBackdrop($('prefab-apply-modal'), closePrefabApplyModal);
+$('office-export-close').addEventListener('click', closeOfficeExportModal);
+$('office-export-cancel').addEventListener('click', closeOfficeExportModal);
+$('office-export-submit').addEventListener('click', () => void submitOfficeExport());
+$('office-export-body').addEventListener('click', (event) => {
+  if (event.target.closest('#office-export-goto')) {
+    closeOfficeExportModal();
+    setView('prefabs');
+    void loadPrefabs();
+  }
+});
+closeOnBackdrop($('office-export-modal'), closeOfficeExportModal);
+$('plat-export').addEventListener('click', exportPlatform);
 $('sn-read').addEventListener('click', readStarNetBackup);
 $('sn-file').addEventListener('change', async (event) => {
   const file = event.target.files?.[0];
@@ -7023,6 +7156,7 @@ document.addEventListener('keydown', (e) => {
   if (!$('profile-modal').hidden) { closeProfileModal(); return; }
   if (!$('studio-logs-modal').hidden) { closeStudioLogs(); return; }
   if (!$('prefab-apply-modal').hidden) { closePrefabApplyModal(); return; }
+  if (!$('office-export-modal').hidden) { closeOfficeExportModal(); return; }
   if (!$('modal').hidden) closeModal();
 });
 document.addEventListener('change', (e) => {
