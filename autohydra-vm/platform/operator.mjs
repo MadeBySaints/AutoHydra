@@ -600,6 +600,31 @@ const DIFF_TOOL = {
   },
 };
 
+const LIST_SCRIPTS_TOOL = {
+  type: 'function',
+  function: {
+    name: 'list_scripts',
+    description: 'List the scripts the owner has enabled for this environment: each one’s id, name, doc and which scopes it allows. Read-only.',
+    parameters: { type: 'object', properties: {} },
+  },
+};
+
+const RUN_SCRIPT_TOOL = {
+  type: 'function',
+  function: {
+    name: 'run_script',
+    description: 'Run one enabled script by id, in this run’s own scope. Read its `doc` (from list_scripts) first for what it does and what `args` it expects.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'A script id from list_scripts.' },
+        args: { type: 'object', description: 'Arguments the script expects. Written to a JSON file whose path the script receives as its one CLI argument.' },
+      },
+      required: ['id'],
+    },
+  },
+};
+
 export const SKILLS = [
   {
     id: 'vm',
@@ -721,6 +746,12 @@ export const SKILLS = [
     tools: ['diff_file'],
   },
   {
+    id: 'scripts',
+    name: 'Scripts',
+    blurb: 'List and run scripts the owner has approved for this environment.',
+    tools: ['list_scripts', 'run_script'],
+  },
+  {
     id: 'connectors',
     name: 'Connections',
     blurb: 'Use the tools from the services you connected. A write asks for approval first.',
@@ -736,6 +767,7 @@ export const OPTIONAL_SKILLS = SKILLS.filter((skill) => !skill.locked).map((skil
 export const TOOLS = [
   SHELL_TOOL, ...FILE_TOOLS, ...VM_TOOLS, ...GUI_TOOLS, ...AGENT_TOOLS, VISION_TOOL, SQL_TOOL,
   RUN_TOOL, TASK_TOOL, STUDIO_LOG_TOOL, PLAN_TOOL, NOTE_TOOL, BUDGET_TOOL, DIFF_TOOL,
+  LIST_SCRIPTS_TOOL, RUN_SCRIPT_TOOL,
 ];
 
 /**
@@ -966,8 +998,59 @@ async function ollamaLoop({ baseUrl, model, goal, execute, record, run, maxSteps
   };
   fitContext();
 
+  // If a long run (many tool steps) pushes the transcript past the model's
+  // real ceiling, Ollama hard-fails the whole request with a 400 instead of
+  // truncating. Rather than let that kill the run, evict the oldest
+  // tool-exchange pairs first — each is an assistant message with tool_calls
+  // plus the 'tool' messages that answered those calls, matched positionally
+  // since this loop doesn't send tool_call_id back. The assistant message
+  // keeps its tool_calls field (removing it would break the pairing the
+  // model expects), only its own content text is blanked.
+  const estimateTokens = () => Math.ceil(JSON.stringify({ messages, tools }).length / 4);
+  const evictedExchanges = new WeakSet();
+  const trimTranscriptForContext = () => {
+    if (estimateTokens() <= ceiling) return;
+
+    const exchanges = [];
+    for (let i = 2; i < messages.length; i++) {
+      const msg = messages[i];
+      if (msg?.role === 'assistant' && Array.isArray(msg.tool_calls) && msg.tool_calls.length) {
+        const toolIndices = [];
+        let j = i + 1;
+        while (j < messages.length && messages[j]?.role === 'tool') {
+          toolIndices.push(j);
+          j++;
+        }
+        exchanges.push({ assistant: msg, toolIndices });
+        i = j - 1;
+      }
+    }
+
+    // Never touch the system/goal messages (handled by starting at index 2
+    // above) or the most recent 2 full exchanges, so the model always has
+    // recent context to act on.
+    const evictable = exchanges.slice(0, Math.max(0, exchanges.length - 2));
+
+    let trimmed = false;
+    for (const ex of evictable) {
+      if (estimateTokens() <= ceiling) break;
+      if (evictedExchanges.has(ex.assistant)) continue;
+      evictedExchanges.add(ex.assistant);
+      ex.assistant.content = '';
+      for (const idx of ex.toolIndices) {
+        messages[idx].content = JSON.stringify({ ok: true, note: 'output omitted to stay inside the context window' });
+      }
+      trimmed = true;
+    }
+
+    if (trimmed) {
+      record({ type: 'thought', text: 'Trimmed older tool output to stay inside the context window.' });
+    }
+  };
+
   for (let step = 0; step < maxSteps; step++) {
     if (run.cancelRequested) throw new Cancelled();
+    trimTranscriptForContext();
     fitContext();
 
     const body = {
