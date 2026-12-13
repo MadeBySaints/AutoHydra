@@ -4300,6 +4300,193 @@ test('prefabs: applyPrefab reassigns bench agents before hiring fresh, and hires
   assert.throws(() => applyPrefab(store, prefab, { targetOfficeId: 'office_nope' }, deps), /office does not exist/);
 });
 
+test('prefabs: validPrefab accepts a profile seat or an agent snapshot slot, and rejects neither/both', async () => {
+  const { validPrefab } = await import('./prefabs.mjs');
+  const snapshotAgent = {
+    name: 'Custom QA',
+    instructions: 'Review every PR for regressions.',
+    route: 'local',
+    model: 'qwen2.5:7b',
+    scope: 'workspace',
+    effort: 'high',
+    contextTokens: 65536,
+    maxSteps: 20,
+    memory: 'Remembers nothing yet.',
+    style: 'terse',
+    category: 'QA',
+  };
+
+  const makePrefab = (agents, tasks, id = 'snap-studio') => validPrefab({
+    id,
+    name: 'Snap Studio',
+    office: {
+      name: 'Snap Co',
+      accent: 'cyan',
+      studios: [{ name: 'S', departments: [{ name: 'D', crews: [{ name: 'C', agents, tasks }] }] }],
+    },
+  });
+
+  const good = makePrefab([{ agentSnapshot: snapshotAgent }, { profileId: 'coder', count: 2 }]);
+  const slots = good.office.studios[0].departments[0].crews[0].agents;
+  assert.equal(slots.length, 2);
+  assert.equal(slots[0].agentSnapshot.name, 'Custom QA');
+  assert.equal(slots[0].agentSnapshot.route, 'local');
+  assert.equal(slots[0].agentSnapshot.model, 'qwen2.5:7b');
+  assert.equal(slots[0].agentSnapshot.contextTokens, 65536);
+  assert.equal(slots[0].agentSnapshot.maxSteps, 20);
+  assert.equal(slots[0].agentSnapshot.memory, 'Remembers nothing yet.');
+  assert.equal(slots[0].agentSnapshot.style, 'terse');
+  assert.equal(slots[0].agentSnapshot.category, 'QA');
+  assert.equal(slots[1].profileId, 'coder');
+  assert.equal(slots[1].count, 2);
+  assert.deepEqual(good.office.studios[0].departments[0].crews[0].tasks, [], 'tasks default to an empty array');
+
+  // Neither profileId nor agentSnapshot: a clear 400, not a crash.
+  assert.throws(() => makePrefab([{}], [], 'snap-studio-2'), /profileId.*agentSnapshot/);
+
+  // Both at once: refused too.
+  assert.throws(
+    () => makePrefab([{ profileId: 'coder', count: 1, agentSnapshot: snapshotAgent }], [], 'snap-studio-3'),
+    /not both/,
+  );
+
+  // A snapshot missing a field agentBackup()'s own shape requires (route) is a clean 400.
+  assert.throws(
+    () => makePrefab([{ agentSnapshot: { ...snapshotAgent, route: '' } }], [], 'snap-studio-4'),
+    /route/,
+  );
+
+  // The crew-level `tasks` array: agentSlotIndex must name a real slot, and
+  // a well-formed task is kept as given.
+  const withTask = makePrefab(
+    [{ agentSnapshot: snapshotAgent }],
+    [{ name: 'Sweep', goal: 'Sweep the repo for regressions.', agentSlotIndex: 0, effort: 'high', maxSteps: 15, everyMinutes: 60 }],
+    'snap-studio-5',
+  );
+  const task = withTask.office.studios[0].departments[0].crews[0].tasks[0];
+  assert.equal(task.goal, 'Sweep the repo for regressions.');
+  assert.equal(task.agentSlotIndex, 0);
+  assert.equal(task.effort, 'high');
+  assert.equal(task.maxSteps, 15);
+  assert.equal(task.everyMinutes, 60);
+
+  assert.throws(
+    () => makePrefab([{ agentSnapshot: snapshotAgent }], [{ goal: 'Out of range.', agentSlotIndex: 5 }], 'snap-studio-6'),
+    /agentSlotIndex/,
+  );
+  assert.throws(
+    () => makePrefab([{ agentSnapshot: snapshotAgent }], [{ agentSlotIndex: 0 }], 'snap-studio-7'),
+    /goal/,
+  );
+});
+
+test('prefabs: applyPrefab creates a fresh agent from an agentSnapshot slot (bench reuse never applies to it), and binds its crew task to the new agent', async () => {
+  const { applyPrefab, validPrefab } = await import('./prefabs.mjs');
+  const snapshotAgent = {
+    name: 'Custom QA',
+    instructions: 'Review every PR for regressions.',
+    route: 'local',
+    model: 'qwen2.5:7b',
+    scope: 'workspace',
+    effort: 'high',
+    contextTokens: 65536,
+    maxSteps: 20,
+    memory: '',
+  };
+  const prefab = validPrefab({
+    id: 'snap-studio',
+    name: 'Snap Studio',
+    office: {
+      name: 'Snap Co',
+      accent: 'cyan',
+      studios: [{
+        name: 'Studio',
+        departments: [{
+          name: 'Dept',
+          crews: [{
+            name: 'Crew',
+            agents: [{ agentSnapshot: snapshotAgent }],
+            tasks: [{ name: 'Sweep', goal: 'Sweep for regressions.', agentSlotIndex: 0, effort: 'high', maxSteps: 15, everyMinutes: 60 }],
+          }],
+        }],
+      }],
+    },
+  });
+
+  const store = { data: { offices: [], workspaces: [], departments: [], crews: [], agents: [], tasks: [] } };
+  let nextId = 1;
+  const genId = (prefix) => `${prefix}_${nextId++}`;
+
+  // A bench agent sits idle with a category that would match nothing here
+  // (there is no profile at all in this prefab) — present only to prove bench
+  // reuse never even looks at it for a snapshot slot.
+  const benchAgent = { id: 'agent_bench', name: 'Idle QA', category: 'QA', workspaceId: '' };
+  store.data.agents.push(benchAgent);
+
+  const deps = {
+    officeById: (id) => store.data.offices.find((o) => o.id === id),
+    createOffice: (fields) => {
+      const office = { id: genId('office'), ...fields };
+      store.data.offices.push(office);
+      return office;
+    },
+    createWorkspace: (fields) => {
+      const workspace = { id: genId('ws'), ...fields };
+      store.data.workspaces.push(workspace);
+      return workspace;
+    },
+    createDepartment: (fields) => {
+      const department = { id: genId('dept'), ...fields };
+      store.data.departments.push(department);
+      return department;
+    },
+    createCrew: (fields) => {
+      const crew = { id: genId('crew'), ...fields, agentIds: [] };
+      store.data.crews.push(crew);
+      return crew;
+    },
+    allProfiles: () => [],
+    unemployedAgents: () =>
+      store.data.agents.filter((agent) => !agent.workspaceId).map((agent) => ({ id: agent.id, name: agent.name, reason: 'no studio' })),
+    agentById: (id) => store.data.agents.find((agent) => agent.id === id),
+    hireFromProfile: () => { throw new Error('should not hire from a profile: the only seat is a snapshot'); },
+    createAgentFromSnapshot: (snapshot, workspace) => {
+      const agent = { id: genId('agent'), name: snapshot.name, category: snapshot.category || '', workspaceId: workspace.id, fromSnapshot: true };
+      store.data.agents.push(agent);
+      return agent;
+    },
+    assignAgentToCrew: (agent, crew, workspace) => {
+      agent.workspaceId = workspace.id;
+      crew.agentIds.push(agent.id);
+    },
+    createTask: (fields) => {
+      const task = { id: genId('task'), ...fields };
+      store.data.tasks.push(task);
+      return task;
+    },
+  };
+
+  const summary = applyPrefab(store, prefab, { useBenchAgents: true }, deps);
+  assert.equal(summary.agentsHired, 1, 'the snapshot slot counts as a fresh hire');
+  assert.equal(summary.agentsReassigned, 0, 'bench reuse never applies to an agentSnapshot slot');
+  assert.equal(summary.tasksCreated, 1);
+  assert.equal(store.data.agents.length, 2, 'the idle bench agent was left alone; one brand-new agent was created');
+  const bench = store.data.agents.find((a) => a.id === 'agent_bench');
+  assert.equal(bench.workspaceId, '', 'the bench agent is still idle, untouched');
+
+  const created = store.data.agents.find((a) => a.fromSnapshot);
+  assert.ok(created, 'a brand-new agent was built from the snapshot');
+  assert.equal(created.name, 'Custom QA');
+  assert.ok(store.data.crews[0].agentIds.includes(created.id), 'the new agent landed in the crew');
+
+  assert.equal(store.data.tasks.length, 1);
+  const task = store.data.tasks[0];
+  assert.equal(task.goal, 'Sweep for regressions.');
+  assert.equal(task.agentId, created.id, 'the task is bound to the new agent the snapshot slot produced');
+  assert.equal(task.everyMinutes, 60);
+  assert.equal(task.departmentId, store.data.departments[0].id);
+});
+
 test('platform: script library and prefab library: catalog, categories, install, and applying an installed prefab', async (t) => {
   const goodScript = {
     id: 'list-todo-comments',
@@ -5795,4 +5982,120 @@ test('migration: an old department roster becomes one crew without moving work',
   const counts = (await boot.call('/api/offices')).json.offices[0];
   assert.equal(counts.studios, 1);
   assert.equal(counts.agents, 1);
+});
+
+test('offices: exporting an office into a prefab, then applying it, recreates the structure with exact agent/task copies', async (t) => {
+  const boot = await bootStudio(t);
+
+  const officeMade = await boot.send('POST', '/api/offices', { name: 'Export Office', accent: 'moss' });
+  assert.equal(officeMade.status, 201, JSON.stringify(officeMade.json));
+  const office = officeMade.json.office;
+
+  const studio = await boot.makeStudio('Studio A', { officeId: office.id });
+  const department = (await boot.send('POST', '/api/departments', { name: 'Dept A', workspaceId: studio.id })).json.department;
+  const agent = await boot.makeAgent({
+    name: 'Agent A',
+    scope: 'workspace',
+    workspaceId: studio.id,
+    instructions: 'Review every PR for regressions.',
+    memory: 'Remembers nothing yet.',
+    effort: 'high',
+    contextTokens: 65536,
+    maxSteps: 20,
+    style: 'terse',
+    category: 'QA',
+  });
+  const crewMade = await boot.send('POST', '/api/crews', { name: 'Crew A', departmentId: department.id, agentIds: [agent.id] });
+  assert.equal(crewMade.status, 201, JSON.stringify(crewMade.json));
+
+  const taskMade = await boot.send('POST', '/api/tasks', {
+    name: 'Sweep',
+    goal: 'Sweep the repo for regressions.',
+    agentId: agent.id,
+    departmentId: department.id,
+    effort: 'high',
+    maxSteps: 15,
+    everyMinutes: 90,
+    enabled: true,
+  });
+  assert.equal(taskMade.status, 201, JSON.stringify(taskMade.json));
+
+  // Exporting a missing office is a clean 404.
+  const missing = await boot.send('POST', '/api/offices/office_missing/export-prefab', {});
+  assert.equal(missing.status, 404);
+
+  // Export with no body: the name/doc default from the office and its own counts.
+  const exported = await boot.send('POST', `/api/offices/${office.id}/export-prefab`, {});
+  assert.equal(exported.status, 200, JSON.stringify(exported.json));
+  const prefab = exported.json.prefab;
+  assert.equal(prefab.source, 'user');
+  assert.equal(prefab.name, 'Export Office');
+  assert.match(prefab.doc, /1 studios, 1 departments, 1 crews, 1 agents, 1 tasks/);
+  assert.equal(prefab.office.name, 'Export Office');
+  assert.equal(prefab.office.accent, 'moss');
+
+  const crewTpl = prefab.office.studios[0].departments[0].crews[0];
+  assert.equal(crewTpl.agents.length, 1);
+  const snapshot = crewTpl.agents[0].agentSnapshot;
+  assert.equal(snapshot.name, 'Agent A');
+  assert.equal(snapshot.instructions, 'Review every PR for regressions.');
+  assert.equal(snapshot.model, 'fake-local');
+  assert.equal(snapshot.effort, 'high');
+  assert.equal(snapshot.contextTokens, 65536);
+  assert.equal(snapshot.maxSteps, 20);
+  assert.equal(snapshot.memory, 'Remembers nothing yet.');
+  assert.equal(snapshot.style, 'terse');
+  assert.equal(snapshot.category, 'QA');
+
+  assert.equal(crewTpl.tasks.length, 1);
+  assert.equal(crewTpl.tasks[0].goal, 'Sweep the repo for regressions.');
+  assert.equal(crewTpl.tasks[0].agentSlotIndex, 0);
+  assert.equal(crewTpl.tasks[0].effort, 'high');
+  assert.equal(crewTpl.tasks[0].maxSteps, 15);
+  assert.equal(crewTpl.tasks[0].everyMinutes, 90);
+
+  // The exported prefab lives in the owner's own library alongside the built-ins.
+  const prefabsList = await boot.call('/api/prefabs');
+  assert.ok(prefabsList.json.prefabs.some((row) => row.id === prefab.id && row.source === 'user'));
+
+  // Applying the exported prefab recreates the structure with exact copies —
+  // a new office (the original is untouched), a new agent built from the
+  // snapshot, and a new task bound to that new agent.
+  const applied = await boot.send('POST', `/api/prefabs/${prefab.id}/apply`, {});
+  assert.equal(applied.status, 200, JSON.stringify(applied.json));
+  assert.equal(applied.json.studiosCreated, 1);
+  assert.equal(applied.json.departmentsCreated, 1);
+  assert.equal(applied.json.crewsCreated, 1);
+  assert.equal(applied.json.agentsHired, 1);
+  assert.equal(applied.json.agentsReassigned, 0);
+  assert.equal(applied.json.tasksCreated, 1);
+  assert.notEqual(applied.json.office.id, office.id, 'a new office was created; the original is untouched');
+
+  const state = await boot.state();
+  assert.ok(state.offices.some((row) => row.id === office.id), 'the original office is still there');
+  const newAgent = state.agents.find((row) => row.id !== agent.id && row.name === 'Agent A');
+  assert.ok(newAgent, 'a new agent was created from the snapshot');
+  assert.equal(newAgent.instructions, 'Review every PR for regressions.');
+  assert.equal(newAgent.model, 'fake-local');
+  assert.equal(newAgent.effort, 'high');
+  assert.equal(newAgent.contextTokens, 65536);
+  assert.equal(newAgent.maxSteps, 20);
+  assert.equal(newAgent.memory, 'Remembers nothing yet.');
+  assert.equal(newAgent.style, 'terse');
+  assert.equal(newAgent.category, 'QA');
+
+  const newTask = state.tasks.find((row) => row.agentId === newAgent.id);
+  assert.ok(newTask, 'a new task is bound to the new agent');
+  assert.equal(newTask.goal, 'Sweep the repo for regressions.');
+  assert.equal(newTask.effort, 'high');
+  assert.equal(newTask.maxSteps, 15);
+  assert.equal(newTask.everyMinutes, 90);
+  assert.equal(newTask.enabled, true);
+
+  const newCrew = state.crews.find((row) => (row.agentIds || []).includes(newAgent.id));
+  assert.ok(newCrew, 'the new agent landed in a crew');
+  const newDepartment = state.departments.find((row) => row.id === newCrew.departmentId);
+  assert.ok(newDepartment);
+  const newWorkspace = state.workspaces.find((row) => row.id === newDepartment.workspaceId);
+  assert.ok(newWorkspace && newWorkspace.officeId === applied.json.office.id, 'the new structure sits under the newly created office');
 });
