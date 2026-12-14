@@ -6870,7 +6870,7 @@ test('platform: one office map per office, validated, served with its assets', a
   assert.equal(catalogue.json.pieces.every((piece) => categoryIds.has(piece.category)), true, 'every piece has a listed category');
   assert.equal(categoryIds.has('misc'), false, 'there is no catch-all category');
 
-  const png = await fetch(`${boot.base}/office/packs/factory-kit/Previews/arrow-basic-rounded.png`);
+  const png = await fetch(`${boot.base}/office/packs/factory-kit/Previews-hd/arrow-basic-rounded.png`);
   assert.equal(png.status, 200);
   assert.equal(png.headers.get('content-type'), 'image/png');
   assert.equal(png.headers.get('cache-control'), 'public, max-age=31536000, immutable');

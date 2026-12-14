@@ -134,7 +134,7 @@ Every job has a tab of its own, so no page turns into a long scroll.
   keeps its schedule. **Set as active** sets the office filter; the studio switch narrows it further.
   **Build** is the map builder: one map per office, a backdrop, and pieces from the 17 Kenney
   packs on 1–8 named layers (the five defaults are ground, build, prop, character and overhead).
-  All 55 floor pieces use 256-pixel renders, and right-click deletes the piece under the pointer.
+  Every one of the 1,646 pieces uses a 256-pixel render of its GLB, and right-click deletes the piece under the pointer.
   **Watch** is a placeholder for the future summoned-agent scene; it does no work yet.
   A map is 16–64 cells on each side, or a custom 8–96; large maps show a performance warning. The
   palette filters 33 granular categories, and a piece placed on an occupied cell of the same layer

@@ -25,11 +25,12 @@
  * margin, so a fixed bottom-centre would float a floor above a wall. The builder
  * draws at (cellX - anchor.x * scale, cellY - anchor.y * scale).
  *
- * Every floor piece has a 256×256 `Previews-hd/` render, and Building Kit's plain
- * wall has one too. When present it becomes `src`. Building Kit's five floors add
- * `cellFrame` and draw in the 64-unit cell instead of using an affine; the other
- * floors keep their original preview frame, anchor and size. The wall keeps its
- * affine.
+ * Every piece has a 256×256 `Previews-hd/` render of the same model. It becomes
+ * `src`; a missing one fails the build so the palette can never quietly fall back
+ * to a blurry 64px preview. Building Kit's five floors add `cellFrame` and draw
+ * in the 64-unit cell instead of using an affine; its plain wall keeps a
+ * `cellFit`, and every other piece keeps its original preview frame, anchor and
+ * size.
  */
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -83,9 +84,6 @@ const BUILDING_KIT_CELL_BLEED = {
   'floor-corner-diagonal': 1.04,
   'floor-corner-round': 1.04,
 };
-
-/** Flat props the owner sees beside the floor tiles, kept sharp at the same zoom. */
-const HD_FLAT_PROPS = new Set(['mini-arcade/air-hockey']);
 
 const BUILDING_KIT_HD_FLOORS = new Set([
   'floor',
@@ -493,17 +491,12 @@ async function buildManifest() {
       const box = pngVisibleBox(await readFile(join(dir, 'Previews', file)), `${id}/${file}`);
       if (box.w !== 64 || box.h !== 64) throw new Error(`${id}/${file}: ${box.w}x${box.h}, expected 64x64`);
       const category = categoryFor(id, base);
-      const hdFile = category === 'floors'
-        || (id === 'building-kit' && base === 'wall')
-        || HD_FLAT_PROPS.has(pieceId)
-        ? join(dir, 'Previews-hd', file)
-        : null;
-      let src = `packs/${id}/Previews/${file}`;
-      if (hdFile) {
-        const hd = pngVisibleBox(await readFile(hdFile), `${id}/Previews-hd/${file}`);
-        if (hd.w !== 256 || hd.h !== 256) throw new Error(`${id}/Previews-hd/${file}: ${hd.w}x${hd.h}, expected 256x256`);
-        src = `packs/${id}/Previews-hd/${file}`;
-      }
+      const hdFile = join(dir, 'Previews-hd', file);
+      const hd = await readFile(hdFile).catch(() => null);
+      if (!hd) throw new Error(`${pieceId}: missing 256px render at Previews-hd/${file}`);
+      const hdBox = pngVisibleBox(hd, `${id}/Previews-hd/${file}`);
+      if (hdBox.w !== 256 || hdBox.h !== 256) throw new Error(`${id}/Previews-hd/${file}: ${hdBox.w}x${hdBox.h}, expected 256x256`);
+      const src = `packs/${id}/Previews-hd/${file}`;
       pieces.push({
         id: pieceId,
         pack: id,
