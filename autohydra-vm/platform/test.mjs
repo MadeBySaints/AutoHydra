@@ -24,6 +24,8 @@ import { parseStarNetBackup } from './starnet-import.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
 import { NEW_TOOL_XP, STAT_TOOL_LIMIT, WORK_XP, normalizeStats, retrainSuggestion, statsAfterRun, workXp } from './agent-stats.mjs';
 import { buildSystemPrompt, normalizeSkills, SKILLS, styleBlock } from './operator.mjs';
+import { createMapStore, emptyMap, normalizeMap, MAP_DEFAULT_SIZE, MAP_MAX_ITEMS, MAP_MAX_SIZE, MAP_MIN_SIZE, MAP_SIZE, MAP_VERSION } from './office-map.mjs';
+import { CHARACTER_CATALOG, defaultCharacter, validCharacter } from './characters.mjs';
 import { describeImage, imageMediaType, pickVisionModel, seesImages, visionHint } from './vision.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1813,18 +1815,44 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
   assert.equal(overBudget.status, 429, JSON.stringify(overBudget.json));
   assert.match(overBudget.json.error, /daily tokens/);
 
-  const settings = await fetchJson(`${base}/api/settings`, {
+  // The run limit is one integer, 0 meaning unlimited. The old checkbox payload
+  // still lands as 1 or 0, and the stored settings never keep both fields.
+  const noLimit = await fetchJson(`${base}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ maxConcurrentRuns: 0 }),
+  });
+  assert.equal(noLimit.status, 200, JSON.stringify(noLimit.json));
+  assert.equal(noLimit.json.settings.maxConcurrentRuns, 0);
+  const maxLimit = await fetchJson(`${base}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ maxConcurrentRuns: 100 }),
+  });
+  assert.equal(maxLimit.json.settings.maxConcurrentRuns, 100);
+  assert.equal(Object.hasOwn(maxLimit.json.settings, 'serializeRuns'), false, 'the old switch is gone');
+  for (const bad of [-1, 101, 1.5, '2']) {
+    const rejected = await fetchJson(`${base}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ maxConcurrentRuns: bad }),
+    });
+    assert.equal(rejected.status, 400, `maxConcurrentRuns ${JSON.stringify(bad)} is refused`);
+    assert.match(rejected.json.error, /maxConcurrentRuns/);
+  }
+  const legacyOff = await fetchJson(`${base}/api/settings`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ serializeRuns: false }),
   });
-  assert.equal(settings.json.settings.serializeRuns, false);
+  assert.equal(legacyOff.json.settings.maxConcurrentRuns, 0, 'the old off switch means unlimited');
   const settingsBack = await fetchJson(`${base}/api/settings`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ serializeRuns: true }),
   });
-  assert.equal(settingsBack.json.settings.serializeRuns, true);
+  assert.equal(settingsBack.json.settings.maxConcurrentRuns, 1, 'the old on switch means one run');
+  assert.equal(Object.hasOwn(settingsBack.json.settings, 'serializeRuns'), false);
 
   // The first-run guide is persisted: finishing it keeps it from reopening, and
   // the flag is validated rather than coerced.
@@ -3903,15 +3931,20 @@ test('automation: a finished scheduled task starts its chain, and the stop halts
   const firstId = first.json.task.id;
   const secondId = second.json.task.id;
 
-  // A loop is refused, so every chain ends.
+  // A cycle and a self-link are allowed now: the owner asked for unlimited
+  // repetition. Unlink them again so the rest of this test still ends.
   const link = await send('/api/tasks/' + firstId, { nextTaskId: secondId }, 'PATCH');
   assert.equal(link.status, 200, JSON.stringify(link.json));
   assert.equal(link.json.task.nextTaskId, secondId);
   const loop = await send('/api/tasks/' + secondId, { nextTaskId: firstId }, 'PATCH');
-  assert.equal(loop.status, 400, 'a chain cannot loop back on itself');
-  assert.match(loop.json.error, /loop/i);
+  assert.equal(loop.status, 200, 'a chain may loop back on itself');
+  assert.equal(loop.json.task.nextTaskId, firstId);
   const self = await send('/api/tasks/' + firstId, { nextTaskId: firstId }, 'PATCH');
-  assert.equal(self.status, 400, 'a task cannot chain to itself');
+  assert.equal(self.status, 200, 'a task may chain to itself');
+  assert.equal(self.json.task.nextTaskId, firstId);
+  await send('/api/tasks/' + secondId, { nextTaskId: '' }, 'PATCH');
+  const relinked = await send('/api/tasks/' + firstId, { nextTaskId: secondId }, 'PATCH');
+  assert.equal(relinked.status, 200, JSON.stringify(relinked.json));
 
   // Schedule the first step; the scheduler starts it, and finishing starts the next one.
   const scheduled = await send('/api/tasks/' + firstId, { enabled: true, everyMinutes: 1 }, 'PATCH');
@@ -3964,6 +3997,211 @@ test('automation: a finished scheduled task starts its chain, and the stop halts
   const after = (await fetchJson(base + '/api/state')).json;
   assert.equal((after.runs || []).length, before, 'the scheduler starts nothing while stopped');
   assert.ok(!(after.runs || []).some((r) => r.taskName === 'third step'), 'the stopped chain never started');
+});
+
+// One run stops without the emergency stop; the limit is a number of active
+// runs; and a self-linked task repeats with no depth cap.
+test('platform: one run stops alone, the limit queues, and a chain may repeat', async (t) => {
+  const slow = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'slow-model' }] }));
+      return;
+    }
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (!url.pathname.endsWith('/chat/completions')) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    const payload = JSON.parse(await body(req));
+    const lastUser = [...(payload.messages || [])].reverse().find((m) => m.role === 'user');
+    if (String(lastUser?.content || '').includes('APPROVAL CHECK')) {
+      res.end(JSON.stringify({
+        choices: [{
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'call_stop_at_approval', type: 'function', function: { name: 'shell', arguments: JSON.stringify({ command: 'echo stopped' }) } }],
+          },
+        }],
+        usage: { prompt_tokens: 2, completion_tokens: 1 },
+      }));
+      return;
+    }
+    await sleep(2500);
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'slow done' } }],
+      usage: { prompt_tokens: 2, completion_tokens: 1 },
+    }));
+  });
+  const vmServer = await listen(async (req, res) => {
+    await body(req);
+    res.end(JSON.stringify({ ok: true, exit_code: 0, stdout: '', stderr: '' }));
+  });
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-stop-'));
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'workspaces'),
+      VM_API_URL: 'http://127.0.0.1:' + vmServer.address().port,
+      PLATFORM_MODEL_URL: 'http://127.0.0.1:' + slow.address().port + '/v1',
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => slow.close(resolve));
+    await new Promise((resolve) => vmServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const base = 'http://127.0.0.1:' + platformPort;
+  await waitFor(async () => (await fetchJson(base + '/api/state')).status === 200, 15000, 'platform boot');
+  const send = (pathname, payload, method = 'POST') => fetchJson(base + pathname, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: payload === undefined ? undefined : JSON.stringify(payload),
+  });
+  const agent = await send('/api/agents', {
+    name: 'slow agent',
+    provider: 'local',
+    model: 'slow-model',
+    baseUrl: 'http://127.0.0.1:' + slow.address().port + '/v1',
+    scope: 'machine',
+    maxSteps: 2,
+  });
+  assert.equal(agent.status, 201, JSON.stringify(agent.json));
+  const agentId = agent.json.agent.id;
+  const makeTask = async (name) => {
+    const made = await send('/api/tasks', { name, goal: `${name} goal`, agentId });
+    assert.equal(made.status, 201, JSON.stringify(made.json));
+    return made.json.task;
+  };
+  const runTask = async (task) => {
+    const res = await send(`/api/tasks/${task.id}/run`, {});
+    assert.equal(res.status, 202, JSON.stringify(res.json));
+    return res.json.run_id;
+  };
+  const runOf = async (id) => (await fetchJson(`${base}/api/runs/${id}`)).json.run;
+  const settledStatus = ['completed', 'failed', 'cancelled', 'capped'];
+
+  const missing = await send('/api/runs/run_nope/cancel', {});
+  assert.equal(missing.status, 404);
+
+  // A queued run cancels at once and never starts; the active run is untouched.
+  await send('/api/settings', { maxConcurrentRuns: 1 }, 'PATCH');
+  const taskA = await makeTask('stop A');
+  const taskB = await makeTask('stop B');
+  const runA = await runTask(taskA);
+  await waitFor(async () => (await runOf(runA))?.status === 'running', 10000, 'run A running');
+  const runB = await runTask(taskB);
+  const queuedB = await waitFor(async () => {
+    const got = await runOf(runB);
+    return got?.status === 'queued' ? got : null;
+  }, 10000, 'run B queued');
+  const queuedCancel = await send(`/api/runs/${queuedB.id}/cancel`, {});
+  assert.equal(queuedCancel.status, 200, JSON.stringify(queuedCancel.json));
+  assert.equal(queuedCancel.json.run.status, 'cancelled');
+  assert.equal(queuedCancel.json.run.error, 'Stopped before it started.');
+  assert.ok(queuedCancel.json.run.steps.some((step) => step.type === 'notice' && step.text === 'Stopped by you.'));
+  assert.equal((await runOf(runA)).status, 'running', 'the other run keeps going');
+  await sleep(1200);
+  const stillB = await runOf(runB);
+  assert.equal(stillB.status, 'cancelled', 'a cancelled queued run never starts');
+  assert.equal(stillB.steps.filter((step) => step.type === 'tool').length, 0);
+  const alreadySettled = await send(`/api/runs/${runB}/cancel`, {});
+  assert.equal(alreadySettled.status, 409, JSON.stringify(alreadySettled.json));
+
+  const stopA = await send(`/api/runs/${runA}/cancel`, {});
+  assert.equal(stopA.status, 202, JSON.stringify(stopA.json));
+  const doneA = await waitFor(async () => {
+    const got = await runOf(runA);
+    return got && settledStatus.includes(got.status) ? got : null;
+  }, 15000, 'run A settled');
+  assert.equal(doneA.status, 'cancelled');
+  assert.ok(doneA.steps.some((step) => step.type === 'notice' && step.text === 'Stopped by you.'));
+  const automationAfter = (await fetchJson(base + '/api/state')).json.automation;
+  assert.equal(automationAfter.stopped, false, 'a per-run stop is not the emergency stop');
+
+  // A run waiting on the owner stops too, and never asks again.
+  const waitTask = await makeTask('APPROVAL CHECK');
+  const waitRun = await runTask(waitTask);
+  const atApproval = await waitFor(async () => {
+    const got = await runOf(waitRun);
+    return got?.status === 'waiting_approval' ? got : null;
+  }, 10000, 'approval prompt');
+  assert.equal(atApproval.pendingApproval.kind, 'shell');
+  const stopWaiting = await send(`/api/runs/${waitRun}/cancel`, {});
+  assert.equal(stopWaiting.status, 202, JSON.stringify(stopWaiting.json));
+  const settledWaiting = await waitFor(async () => {
+    const got = await runOf(waitRun);
+    return got && settledStatus.includes(got.status) ? got : null;
+  }, 10000, 'approval run settled');
+  assert.equal(settledWaiting.status, 'cancelled');
+  assert.equal(settledWaiting.pendingApproval, null);
+  await sleep(1200);
+  assert.equal((await runOf(waitRun)).status, 'cancelled', 'a stopped approval run never asks again');
+  assert.equal((await send(`/api/runs/${waitRun}/approval`, { approve: true })).status, 409);
+
+  // Two runs fit when the limit is two.
+  await send('/api/settings', { maxConcurrentRuns: 2 }, 'PATCH');
+  const taskC = await makeTask('stop C');
+  const taskD = await makeTask('stop D');
+  const runC = await runTask(taskC);
+  const runD = await runTask(taskD);
+  await waitFor(async () => {
+    const a = await runOf(runC);
+    const b = await runOf(runD);
+    return a?.status === 'running' && b?.status === 'running';
+  }, 10000, 'two runs at once');
+  assert.equal((await send(`/api/runs/${runC}/cancel`, {})).status, 202);
+  assert.equal((await send(`/api/runs/${runD}/cancel`, {})).status, 202);
+  await waitFor(async () => {
+    const a = await runOf(runC);
+    const b = await runOf(runD);
+    return a && b && settledStatus.includes(a.status) && settledStatus.includes(b.status);
+  }, 15000, 'both runs stopped');
+
+  // Zero means unlimited: three slow runs are active together.
+  await send('/api/settings', { maxConcurrentRuns: 0 }, 'PATCH');
+  const unlimitedTasks = [];
+  for (const name of ['unlimited one', 'unlimited two', 'unlimited three']) unlimitedTasks.push(await makeTask(name));
+  const unlimitedRuns = [];
+  for (const task of unlimitedTasks) unlimitedRuns.push(await runTask(task));
+  await waitFor(async () => {
+    const got = await Promise.all(unlimitedRuns.map((id) => runOf(id)));
+    return got.every((run) => run?.status === 'running');
+  }, 10000, 'three runs at once');
+  for (const id of unlimitedRuns) assert.equal((await send(`/api/runs/${id}/cancel`, {})).status, 202);
+  await waitFor(async () => {
+    const got = await Promise.all(unlimitedRuns.map((id) => runOf(id)));
+    return got.every((run) => run && settledStatus.includes(run.status));
+  }, 15000, 'the unlimited runs stop');
+
+  // A task that links to itself repeats; the automation stop is the brake.
+  const taskSelf = await makeTask('repeat me');
+  const linked = await send(`/api/tasks/${taskSelf.id}`, { nextTaskId: taskSelf.id }, 'PATCH');
+  assert.equal(linked.status, 200, JSON.stringify(linked.json));
+  assert.equal(linked.json.task.nextTaskId, taskSelf.id);
+  await runTask(linked.json.task);
+  await waitFor(async () => {
+    const runs = ((await fetchJson(base + '/api/state')).json.runs || [])
+      .filter((run) => run.taskId === taskSelf.id);
+    return runs.some((run) => run.trigger === 'chain' && run.chainDepth === 1) ? runs : null;
+  }, 25000, 'the self-chain repeats');
+  const stopping = await send('/api/automation/stop', {});
+  assert.equal(stopping.status, 200, JSON.stringify(stopping.json));
+  await waitFor(async () => {
+    const runs = (await fetchJson(base + '/api/state')).json.runs || [];
+    return runs.every((run) => !['queued', 'running', 'waiting_approval', 'awaiting_input'].includes(run.status));
+  }, 15000, 'the self-chain stops');
+  await send('/api/automation/resume', {});
+  await send('/api/settings', { maxConcurrentRuns: 1 }, 'PATCH');
 });
 
 test('compatible: finds the FreeLLMAPI desktop app without a saved base URL', async (t) => {
@@ -5251,6 +5489,43 @@ test('a read step reports the path, never the file body', () => {
   assert.equal(stepResultText({ tool: 'write_file', args: { path: '/workspace/a.md' } }, { content: 'saved' }), 'saved');
   assert.equal(stepResultText({ tool: 'list_files', args: { path: '/workspace' } }, { entries: [{ name: 'a.md', bytes: 3 }] }), '- a.md (3b)');
 });
+// The Office look is cosmetic, so it is a fixed catalog with a stable default:
+// the same agent always looks the same, and a bad id is refused, not guessed.
+test('characters: the catalog is fixed and a default look is stable', () => {
+  assert.equal(CHARACTER_CATALOG.sprites.length, 12, 'twelve base characters');
+  assert.equal(CHARACTER_CATALOG.palettes.length, 6, 'six palettes');
+  assert.equal(CHARACTER_CATALOG.accessories.length, 5, 'five accessories');
+  assert.equal(new Set(CHARACTER_CATALOG.sprites.map((row) => row.id)).size, 12, 'sprite ids are unique');
+
+  const one = defaultCharacter('agent_7');
+  assert.deepEqual(defaultCharacter('agent_7'), one, 'the same id always looks the same');
+  const looks = new Set(Array.from({ length: 12 }, (_, i) => defaultCharacter('agent_' + i).sprite));
+  assert.ok(looks.size > 1, 'defaults vary across agents');
+
+  const look = validCharacter({ palette: 'ember' }, one);
+  assert.deepEqual(Object.keys(look).sort(), ['accessory', 'palette', 'sprite'], 'a look has exactly three fields');
+  assert.equal(look.palette, 'ember');
+  assert.equal(look.sprite, one.sprite, 'an omitted field keeps the existing value');
+  assert.equal(validCharacter({}, null, 'agent_9').sprite, defaultCharacter('agent_9').sprite, 'a new agent uses its id as the seed');
+
+  assert.throws(() => validCharacter({ sprite: 'nope' }, one), /sprite/, 'an unknown sprite is named');
+  assert.throws(() => validCharacter({ palette: 'beige' }, one), /palette/, 'an unknown palette is named');
+  assert.throws(() => validCharacter({ accessory: 'crown' }, one), /accessory/, 'an unknown accessory is named');
+  assert.throws(() => validCharacter('red', one), /object/, 'a look must be a record');
+});
+
+// The dashboard draws a look for every catalog sprite. A sprite added to the
+// catalog without a drawn look would be a blank token, so the lists must match.
+test('characters: the dashboard draws every sprite and saves through the agent route', () => {
+  const html = fs.readFileSync(path.join(here, 'ui.html'), 'utf8');
+  assert.match(html, /id="char-modal"/, 'the character modal exists');
+  assert.match(html, /function openCharacter\(/, 'the creator opens from the UI');
+  assert.match(html, /method: 'PATCH',[\s\S]{0,80}character:\s*\{\s*\.\.\.charDraft/, 'the creator saves the look');
+  for (const sprite of CHARACTER_CATALOG.sprites) {
+    assert.ok(html.includes(`'${sprite.id}':`), `${sprite.id} has a drawn look`);
+  }
+});
+
 // The backup this app writes is the only shape its importer reads back: every
 // field is stated, so a file that leaves one out is refused by name.
 test('platform: an agent backup round-trips and refuses a field left out', () => {
@@ -6433,6 +6708,365 @@ test('migration: an old department roster becomes one crew without moving work',
   const counts = (await boot.call('/api/offices')).json.offices[0];
   assert.equal(counts.studios, 1);
   assert.equal(counts.agents, 1);
+});
+
+/* ------------------------------- office maps ------------------------------ */
+
+const MAP_ASSET = 'factory-kit/arrow-basic-rounded';
+const MAP_TEST_LAYERS = ['ground', 'build', 'prop', 'character', 'overhead'];
+const mapItems = () => MAP_TEST_LAYERS.map((layer, index) => ({
+  id: (index + 1).toString(16).padStart(2, '0').repeat(4),
+  asset: MAP_ASSET,
+  u: 4 + index,
+  v: 6 + index,
+  layer,
+  flip: index % 2 === 0,
+  scale: index === 0 ? 1 : 1.25,
+}));
+
+test('platform: an office map store holds one map and prunes only a deleted office', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-mapstore-'));
+  const offices = new Set(['office_a', 'office_b', 'office_c']);
+  const mapStore = createMapStore({
+    dir,
+    knownAsset: (id) => id === MAP_ASSET,
+    officeExists: (id) => offices.has(id),
+  });
+  try {
+    const empty = mapStore.read('office_a');
+    assert.deepEqual(empty, { ok: true, map: emptyMap('office_a'), exists: false });
+
+    mapStore.save('office_a', { backdrop: 'desert', items: mapItems() });
+    assert.equal(mapStore.cacheInfo().count, 1, 'one map is cached');
+    assert.equal(mapStore.cacheInfo().officeId, 'office_a');
+    mapStore.save('office_b', { backdrop: 'void', items: [] });
+    assert.equal(mapStore.cacheInfo().count, 1, 'saving another office still holds one map');
+    assert.equal(mapStore.cacheInfo().officeId, 'office_b');
+    assert.equal(mapStore.read('office_a').map.items.length, 5, 'the other office map reads back');
+    assert.equal(mapStore.cacheInfo().count, 1);
+    assert.equal(mapStore.cacheInfo().officeId, 'office_a');
+
+    assert.throws(() => mapStore.save('office_a', { backdrop: 'space', items: mapItems().map((item) => ({ ...item, layer: 9 })) }), (error) => error.status === 400);
+    assert.throws(() => mapStore.save('office_a', { backdrop: 'space', items: mapItems().map((item) => ({ ...item, u: 32 })) }), (error) => error.status === 400);
+    assert.throws(() => mapStore.save('office_a', { backdrop: 'space', items: mapItems().map((item) => ({ ...item, scale: 0.1 })) }), (error) => error.status === 400);
+    assert.throws(() => mapStore.save('office_a', { backdrop: 'space', items: mapItems().map((item) => ({ ...item, id: 'NOPE' })) }), (error) => error.status === 400);
+    assert.throws(() => mapStore.save('office_a', { backdrop: 'space', items: mapItems().map((item) => ({ ...item, asset: 'nope/none' })) }), (error) => error.status === 400);
+    assert.throws(() => mapStore.save('office_a', { backdrop: 7, items: [] }), (error) => error.status === 400);
+    assert.throws(() => mapStore.save('office_a', { backdrop: 'space', items: Array.from({ length: MAP_MAX_ITEMS + 1 }, (_, index) => ({ ...mapItems()[1], id: index.toString(16).padStart(8, '0') })) }), (error) => error.status === 400);
+    assert.deepEqual(mapStore.read('office_a').map.items.length, 5, 'a refused save leaves the map alone');
+
+    // A map whose office is gone is pruned; a corrupt file is kept and is a 500.
+    offices.delete('office_b');
+    assert.deepEqual(mapStore.prune().removed, ['office_b']);
+    assert.equal(fs.existsSync(mapStore.pathFor('office_b')), false);
+    assert.equal(fs.existsSync(mapStore.pathFor('office_a')), true);
+
+    // Reading a third office drops A from the single-entry cache.
+    mapStore.read('office_c');
+    assert.equal(mapStore.cacheInfo().count, 0);
+    fs.writeFileSync(mapStore.pathFor('office_a'), '{ not json');
+    assert.throws(() => mapStore.read('office_a'), (error) => error.status === 500 && /unreadable/.test(error.message));
+    assert.throws(() => mapStore.read('office_a'), (error) => error.status === 500);
+    assert.equal(fs.readFileSync(mapStore.pathFor('office_a'), 'utf8'), '{ not json', 'the bad bytes are not replaced');
+    assert.equal(fs.readdirSync(dir).filter((name) => name.includes('.corrupt-')).length, 1, 'a second read makes no second copy');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('platform: one office map per office, validated, served with its assets', async (t) => {
+  const boot = await bootStudio(t);
+  const state = await boot.state();
+  const officeA = state.offices[0].id;
+  const made = await boot.send('POST', '/api/offices', { name: 'Map second', accent: 'moss' });
+  assert.equal(made.status, 201, JSON.stringify(made.json));
+  const officeB = made.json.office.id;
+
+  const empty = await boot.call(`/api/offices/${officeA}/map`);
+  assert.equal(empty.status, 200);
+  assert.equal(empty.json.exists, false);
+  assert.equal(empty.json.map.size, 32);
+  assert.deepEqual(empty.json.map.items, []);
+
+  const saved = await boot.send('PUT', `/api/offices/${officeA}/map`, { backdrop: 'desert', size: 32, items: mapItems() });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal(saved.json.map.items.length, 5);
+  assert.equal(saved.json.map.size, MAP_DEFAULT_SIZE);
+  assert.deepEqual(saved.json.map.layers, MAP_TEST_LAYERS.map((name) => ({ id: name, name, flat: name === 'ground' })));
+  assert.deepEqual(saved.json.map.items.map((item) => item.layer), MAP_TEST_LAYERS);
+  const fileA = path.join(boot.dataDir, 'maps', `${officeA}.json`);
+  const onDisk = JSON.parse(fs.readFileSync(fileA, 'utf8'));
+  assert.equal(onDisk.backdrop, 'desert');
+  assert.equal(onDisk.items.length, 5);
+
+  const again = await boot.call(`/api/offices/${officeA}/map`);
+  assert.equal(again.status, 200);
+  assert.equal(again.json.exists, true);
+  assert.equal(again.json.map.items.length, 5);
+
+  const savedB = await boot.send('PUT', `/api/offices/${officeB}/map`, {
+    backdrop: 'void',
+    items: [{ ...mapItems()[1], id: 'bbbbbbbb' }],
+  });
+  assert.equal(savedB.status, 200, JSON.stringify(savedB.json));
+  assert.equal((await boot.call(`/api/offices/${officeA}/map`)).json.map.items.length, 5, 'saving B leaves A alone');
+  assert.equal((await boot.call(`/api/offices/${officeB}/map`)).json.map.items.length, 1);
+  assert.equal(fs.existsSync(path.join(boot.dataDir, 'maps', `${officeB}.json`)), true);
+
+  const bad = [
+    ['asset', { backdrop: 'space', items: [{ ...mapItems()[0], asset: 'nope/none' }] }, 'asset'],
+    ['layer', { backdrop: 'space', items: [{ ...mapItems()[0], layer: 9 }] }, 'layer'],
+    ['unknown layer', { backdrop: 'space', items: [{ ...mapItems()[0], layer: 'nowhere' }] }, 'layer'],
+    ['size', { backdrop: 'space', size: MAP_MIN_SIZE - 1, items: [] }, 'size'],
+    ['u', { backdrop: 'space', items: [{ ...mapItems()[0], u: 32 }] }, 'u'],
+    ['scale', { backdrop: 'space', items: [{ ...mapItems()[0], scale: 0.1 }] }, 'scale'],
+    ['id', { backdrop: 'space', items: [{ ...mapItems()[0], id: 'bad' }] }, 'id'],
+    ['backdrop', { backdrop: 9, items: [] }, 'backdrop'],
+    ['ground scale', { backdrop: 'space', items: [{ ...mapItems()[0], layer: 0, scale: 2 }] }, 'ground'],
+    ['same cell and layer', { backdrop: 'space', items: [{ ...mapItems()[0] }, { ...mapItems()[1], u: 4, v: 6, layer: 'ground', scale: 1 }] }, 'cell'],
+    ['too many', { backdrop: 'space', items: Array.from({ length: MAP_MAX_ITEMS + 1 }, (_, index) => ({ ...mapItems()[1], id: index.toString(16).padStart(8, '0') })) }, 'items'],
+  ];
+  for (const [label, payload, field] of bad) {
+    const res = await boot.send('PUT', `/api/offices/${officeA}/map`, payload);
+    assert.equal(res.status, 400, `${label}: ${JSON.stringify(res.json)}`);
+    assert.match(res.json.error, new RegExp(field, 'i'), `${label} names its field`);
+  }
+  assert.equal((await boot.call(`/api/offices/${officeA}/map`)).json.map.items.length, 5, 'a refused map leaves the saved one');
+
+  // A 64-cell map with two named layers goes through the route and comes back.
+  const customLayers = [{ id: 'floor', name: 'Floor', flat: true }, { id: 'props', name: 'Props' }];
+  const big = await boot.send('PUT', `/api/offices/${officeA}/map`, {
+    backdrop: 'forest',
+    size: 64,
+    layers: customLayers,
+    items: [
+      { id: 'aaaa0001', asset: MAP_ASSET, u: 63, v: 63, layer: 'floor' },
+      { id: 'aaaa0002', asset: MAP_ASSET, u: 62, v: 61, layer: 'props', scale: 2 },
+    ],
+  });
+  assert.equal(big.status, 200, JSON.stringify(big.json));
+  const bigBack = await boot.call(`/api/offices/${officeA}/map`);
+  assert.equal(bigBack.json.map.size, 64);
+  assert.deepEqual(bigBack.json.map.layers, [{ id: 'floor', name: 'Floor', flat: true }, { id: 'props', name: 'Props', flat: false }]);
+  assert.deepEqual(bigBack.json.map.items.map((item) => item.layer), ['floor', 'props']);
+
+  // The map is a file: no office map payload appears in the dashboard state.
+  const after = await boot.state();
+  assert.equal(after.offices[0].map, undefined);
+  assert.equal(JSON.stringify(after).includes('"backdrop"'), false);
+  assert.equal(after.assets.map, '/office/atlas.json', 'assets.map is the atlas frame map, not an office map');
+
+  const catalogue = await boot.call('/api/office/assets');
+  assert.equal(catalogue.status, 200);
+  assert.equal(catalogue.json.packs.length, 17);
+  assert.equal(catalogue.json.pieces.length, 1646);
+  assert.deepEqual(catalogue.json.layers, ['ground', 'build', 'prop', 'character', 'overhead']);
+  assert.equal(catalogue.json.cell.width, 64);
+  assert.equal(catalogue.json.categories.length, 33, 'the palette gets the granular categories');
+  assert.equal(catalogue.json.categories.reduce((total, category) => total + category.count, 0), 1646);
+  const categoryIds = new Set(catalogue.json.categories.map((category) => category.id));
+  assert.equal(catalogue.json.pieces.every((piece) => categoryIds.has(piece.category)), true, 'every piece has a listed category');
+  assert.equal(categoryIds.has('misc'), false, 'there is no catch-all category');
+
+  const png = await fetch(`${boot.base}/office/packs/factory-kit/Previews/arrow-basic-rounded.png`);
+  assert.equal(png.status, 200);
+  assert.equal(png.headers.get('content-type'), 'image/png');
+  assert.equal(png.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  const banner = await fetch(`${boot.base}/office/packs/factory-kit/Preview.png`);
+  assert.equal(banner.status, 200, 'the pack banner is listed too');
+  assert.equal((await boot.call('/office/packs/factory-kit/Previews/nope.png')).status, 404);
+  assert.equal((await boot.call('/office/packs/%2e%2e/%2e%2e/server.mjs')).status, 404);
+  assert.equal((await boot.call('/office/packs/factory-kit/License.txt')).status, 404);
+
+  // Deleting the map clears the file; deleting the office takes its map with it.
+  assert.equal((await boot.call(`/api/offices/${officeB}/map`, { method: 'DELETE' })).status, 200);
+  assert.equal((await boot.call(`/api/offices/${officeB}/map`)).json.exists, false);
+  assert.equal(fs.existsSync(path.join(boot.dataDir, 'maps', `${officeB}.json`)), false);
+  assert.equal((await boot.send('PUT', `/api/offices/${officeB}/map`, { backdrop: 'snow', items: [] })).status, 200);
+  assert.equal((await boot.call(`/api/offices/${officeB}`, { method: 'DELETE' })).status, 200);
+  assert.equal(fs.existsSync(path.join(boot.dataDir, 'maps', `${officeB}.json`)), false, 'the office takes its map');
+  assert.equal((await boot.call(`/api/offices/${officeB}/map`)).status, 404);
+});
+
+test('platform: office map size is bounded and belongs to each map', () => {
+  const knownAsset = (id) => id === MAP_ASSET;
+  const item = (patch = {}) => ({ id: 'abcdef01', asset: MAP_ASSET, u: 0, v: 0, layer: 'ground', ...patch });
+  assert.equal(MAP_SIZE, MAP_DEFAULT_SIZE);
+  assert.equal(MAP_DEFAULT_SIZE, 32);
+  assert.equal(emptyMap('office_a').size, 32);
+  assert.equal(emptyMap('office_a', 64).size, 64);
+  assert.equal(normalizeMap({ backdrop: 'space', items: [] }, 'office_a', knownAsset).size, 32, 'no size means 32');
+
+  for (const size of [MAP_MIN_SIZE, 64, MAP_MAX_SIZE]) {
+    const map = normalizeMap({ backdrop: 'space', size, items: [item({ u: size - 1, v: size - 1 })] }, 'office_a', knownAsset);
+    assert.equal(map.size, size);
+    assert.equal(map.version, MAP_VERSION);
+    assert.equal(map.items[0].u, size - 1, 'a cell on the far edge is inside');
+  }
+  for (const size of [MAP_MIN_SIZE - 1, MAP_MAX_SIZE + 1, 0, -8, 8.5, '32', null]) {
+    assert.throws(
+      () => normalizeMap({ backdrop: 'space', size, items: [] }, 'office_a', knownAsset),
+      (error) => error.status === 400 && /size/.test(error.message),
+      `size ${String(size)} must be refused`,
+    );
+  }
+  assert.throws(() => normalizeMap({ backdrop: 'space', size: 8, items: [item({ u: 8 })] }, 'office_a', knownAsset), /u/, 'u outside an 8-cell map');
+  assert.throws(() => normalizeMap({ backdrop: 'space', size: 8, items: [item({ v: 8 })] }, 'office_a', knownAsset), /v/, 'v outside an 8-cell map');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-mapsize-'));
+  const mapStore = createMapStore({ dir, knownAsset, officeExists: () => true });
+  try {
+    mapStore.save('office_a', { backdrop: 'desert', size: 64, items: [item({ u: 63, v: 63 })] });
+    assert.equal(mapStore.read('office_a').map.size, 64);
+    assert.equal(mapStore.read('office_a').map.items[0].u, 63);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('platform: office map layers are nameable, ordered and migrate from numbers', () => {
+  const knownAsset = (id) => id === MAP_ASSET;
+  const oldShape = { version: 1, officeId: 'office_a', backdrop: 'space', size: 32, items: mapItems() };
+  const migrated = normalizeMap(oldShape, 'office_a', knownAsset);
+  assert.equal(migrated.version, MAP_VERSION);
+  assert.deepEqual(migrated.layers, MAP_TEST_LAYERS.map((name) => ({ id: name, name, flat: name === 'ground' })));
+  assert.deepEqual(migrated.items.map((item) => item.layer), MAP_TEST_LAYERS, 'numeric layers 0-4 become ids');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-maplayers-'));
+  const mapStore = createMapStore({ dir, knownAsset, officeExists: () => true });
+  try {
+    // An old file on disk reads through the same migration.
+    fs.writeFileSync(mapStore.pathFor('office_a'), JSON.stringify(oldShape));
+    const oldRead = mapStore.read('office_a').map;
+    assert.equal(oldRead.version, 2);
+    assert.deepEqual(oldRead.items.map((item) => item.layer), MAP_TEST_LAYERS);
+
+    const layers = [
+      { id: 'floor', name: 'Floor', flat: true },
+      { id: 'furniture', name: 'Furniture' },
+      { id: 'lights', name: 'Lights' },
+    ];
+    const custom = {
+      backdrop: 'desert',
+      size: 48,
+      layers,
+      items: [
+        { id: '00000001', asset: MAP_ASSET, u: 0, v: 0, layer: 'floor' },
+        { id: '00000002', asset: MAP_ASSET, u: 1, v: 1, layer: 'furniture', scale: 2 },
+        { id: '00000003', asset: MAP_ASSET, u: 2, v: 2, layer: 'lights', scale: 1.5 },
+      ],
+    };
+    const saved = mapStore.save('office_a', custom);
+    assert.equal(saved.map.size, 48);
+    assert.deepEqual(saved.map.layers, layers.map((layer) => ({ ...layer, flat: layer.flat === true })));
+    assert.deepEqual(saved.map.items.map((item) => item.layer), ['floor', 'furniture', 'lights']);
+    const back = mapStore.read('office_a').map;
+    assert.deepEqual(back.layers, saved.map.layers, 'the layer list reads back');
+    assert.equal(back.items[1].scale, 2, 'a non-flat layer allows scale 2');
+    const onDisk = JSON.parse(fs.readFileSync(mapStore.pathFor('office_a'), 'utf8'));
+    assert.deepEqual(onDisk.layers, saved.map.layers, 'the layer list is in the file');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  const body = (layers, items = []) => ({ backdrop: 'space', layers, items });
+  const two = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+  assert.throws(() => normalizeMap(body(two, [{ id: '00000001', asset: MAP_ASSET, u: 0, v: 0, layer: 'missing' }]), 'office_a', knownAsset), /layer/, 'unknown layer id');
+  assert.throws(() => normalizeMap(body([{ id: 'a', name: 'A' }, { id: 'a', name: 'B' }]), 'office_a', knownAsset), /unique/, 'duplicate id');
+  assert.throws(() => normalizeMap(body([{ id: 'a', name: 'Same' }, { id: 'b', name: 'same' }]), 'office_a', knownAsset), /unique/, 'duplicate name');
+  assert.throws(() => normalizeMap(body([]), 'office_a', knownAsset), /layers/, 'no layers');
+  assert.throws(() => normalizeMap(body(Array.from({ length: 9 }, (_, index) => ({ id: `l${index}`, name: `L${index}` }))), 'office_a', knownAsset), /layers/, 'nine layers');
+  assert.throws(() => normalizeMap(body([{ id: 'floor', name: 'Floor', flat: true }], [{ id: '00000001', asset: MAP_ASSET, u: 0, v: 0, layer: 'floor', scale: 2 }]), 'office_a', knownAsset), /flat/, 'flat layer scale');
+  assert.throws(() => normalizeMap(body([{ id: 'Bad Id', name: 'Bad' }]), 'office_a', knownAsset), /id/, 'bad layer id');
+
+  const twice = [
+    { id: '00000011', asset: MAP_ASSET, u: 3, v: 3, layer: 'floor' },
+    { id: '00000012', asset: MAP_ASSET, u: 3, v: 3, layer: 'floor' },
+  ];
+  const stacked = body([{ id: 'floor', name: 'Floor', flat: true }], twice);
+  assert.throws(() => normalizeMap(stacked, 'office_a', knownAsset), /cell/, 'a save refuses two pieces on one cell and layer');
+  const deduped = normalizeMap(stacked, 'office_a', knownAsset, { dedupe: true });
+  assert.equal(deduped.items.length, 1, 'a read of an old file keeps one piece');
+  assert.equal(deduped.items[0].id, '00000012', 'the top-most piece wins');
+});
+
+test('platform: a corrupt office map is copied aside and answers 500', async (t) => {
+  const boot = await bootStudio(t);
+  const office = (await boot.state()).offices[0].id;
+  await boot.send('PUT', `/api/offices/${office}/map`, { backdrop: 'space', items: mapItems() });
+  await boot.call(`/api/offices/${office}/map`);
+  const other = (await boot.send('POST', '/api/offices', { name: 'Map other' })).json.office.id;
+  // Opening another office drops the cache entry before the disk read.
+  await boot.call(`/api/offices/${other}/map`);
+
+  const file = path.join(boot.dataDir, 'maps', `${office}.json`);
+  fs.writeFileSync(file, '{ not json');
+  const res = await boot.call(`/api/offices/${office}/map`);
+  assert.equal(res.status, 500, JSON.stringify(res.json));
+  assert.match(res.json.error, /unreadable/i);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{ not json', 'the bad file is never silently replaced');
+  assert.equal(fs.readdirSync(path.join(boot.dataDir, 'maps')).filter((name) => name.includes('.corrupt-')).length, 1);
+});
+
+test('platform: boot prunes maps only with a clean store', async (t) => {
+  const dirs = [];
+  const boots = [];
+  t.after(async () => {
+    for (const row of boots) {
+      row.child.kill();
+      await new Promise((resolve) => row.vmServer.close(resolve));
+    }
+    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const boot = async (dataDir) => {
+    const vmServer = await listen(async (req, res) => {
+      if (new URL(req.url, 'http://127.0.0.1').pathname === '/health') {
+        res.end(JSON.stringify({ ok: true, container_running: true }));
+        return;
+      }
+      await body(req);
+      res.end('{}');
+    });
+    const port = await freePort();
+    const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+      env: {
+        ...process.env,
+        PLATFORM_PORT: String(port),
+        PLATFORM_DATA: dataDir,
+        PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'ws'),
+        VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+        PLATFORM_DISABLE_SCHEDULER: '1',
+        PLATFORM_DISABLE_TELEGRAM: '1',
+        PLATFORM_AUTOSTART_DOCKER: '0',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stderr.on('data', () => {});
+    boots.push({ child, vmServer });
+    await waitFor(async () => (await fetchJson(`http://127.0.0.1:${port}/api/state`)).status === 200, 15000, 'platform boot');
+  };
+
+  const clean = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-mapboot-clean-'));
+  const recovered = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-mapboot-recovered-'));
+  dirs.push(clean, recovered);
+  const orphan = JSON.stringify({ version: 1, officeId: 'office_gone', backdrop: 'void', size: 32, items: [] });
+  for (const dir of [clean, recovered]) {
+    fs.mkdirSync(path.join(dir, 'maps'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'maps', 'office_gone.json'), orphan);
+    fs.writeFileSync(path.join(dir, 'maps', 'office_default.json'), orphan.replace('office_gone', 'office_default'));
+  }
+  // A store that cannot be read puts boot in recovery; a map file is not proof
+  // of anything then, so the sweep must leave every map alone.
+  fs.writeFileSync(path.join(recovered, 'platform.json'), '{ not json');
+
+  await boot(clean);
+  assert.equal(fs.existsSync(path.join(clean, 'maps', 'office_gone.json')), false, 'a clean boot prunes a gone office');
+  assert.equal(fs.existsSync(path.join(clean, 'maps', 'office_default.json')), true, 'a live office keeps its map');
+
+  await boot(recovered);
+  assert.equal(fs.existsSync(path.join(recovered, 'maps', 'office_gone.json')), true, 'a recovered store never prunes maps');
+  assert.equal(fs.readdirSync(recovered).some((name) => name.startsWith('platform.json.corrupt-')), true, 'the unreadable store was kept');
 });
 
 test('platform export: GET /api/platform/export downloads the whole tree, with no secret-looking field anywhere', async (t) => {

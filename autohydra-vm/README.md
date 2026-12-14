@@ -45,10 +45,9 @@ build-desktop.cmd
 ```
 
 This builds the portable `autohydra-vm/desktop/dist/AutoHydra.exe` and the per-user installer
-`autohydra-vm/desktop/dist/AutoHydra-Setup-<version>.exe`, and refreshes the `AutoHydra` shortcut
-on the Desktop and in the project folder (pointing at the portable build). Install the setup
-exe for the versioned install; run it silently with `/S`. Rebuild after each finished section,
-then open the shortcut. The packaged app keeps its state in `%APPDATA%\AutoHydra\data` and its default
+`autohydra-vm/desktop/dist/AutoHydra-Setup-<version>.exe`, runs that installer silently (closing a
+running copy), and points the `AutoHydra` shortcut on the Desktop and in the project folder at the
+installed app. Rebuild after each finished section, then open the shortcut. The packaged app keeps its state in `%APPDATA%\AutoHydra\data` and its default
 workspaces in `Documents\AutoHydra\workspaces`; the development data and secrets under
 `autohydra-vm/platform/data` are not packaged.
 
@@ -138,6 +137,20 @@ any number of `/context/<name>` read-only directories.
 A **run** records one step per tool call. A read step logs one line — `read file: <path>` with its
 line and character count — and never the file's text, so the log stays readable. The model still
 receives the whole file; every other tool keeps its output in the log.
+
+### Office and the map builder
+
+The dashboard's landing tab has three modes: **HUD**, **build** and **Setup**. Build edits one map
+per office: pick a backdrop and a size (16–64, or a custom 8–96), then place pieces from the 17
+Kenney packs on 1–8 named layers. The five defaults are ground, build, prop, character and
+overhead; the owner can rename, add, reorder and delete layers. The palette filters 33 categories
+and five top groups, and a piece placed on an occupied cell of the same layer replaces the old
+one. Maps are files in `platform/data/maps/<officeId>.json`; only the open office's map is in
+memory. A map is never a field in `platform.json` or `/api/state`. `GET /api/office/assets`
+returns the 1,646-piece catalogue with its categories, `GET|PUT|DELETE /api/offices/:id/map` reads,
+saves and clears one map, and `GET /office/packs/<path>` serves a sprite only when
+`platform/office/packs/manifest.json` names that exact path. See `docs/map-builder-plan.md`; the
+workstation design is `docs/office-stations-plan.md`.
 
 ### Agent profiles
 
@@ -269,12 +282,14 @@ Windows through `cmd.exe` for `npx`/`.cmd` shims). The environment field is wher
 go; it is encrypted with the other secrets. Press **test** after adding or changing a server to
 rediscover its tools.
 
-### One at a time (VRAM guard)
+### Models at once (VRAM guard)
 
-The header toggle **one at a time** (default on) queues runs instead of starting them
-concurrently. A queued run shows `queued`, starts automatically when the active run finishes,
-and can be cancelled while queued. Turn it off if you want overlapping runs; turn it on before
-loading two different models on a small GPU.
+**Options → Automation → Models at once** sets how many runs may be active together: 1–100, or
+**unlimited**. The default is 1, which queues every other run; a queued run shows `queued`, starts
+automatically when a slot frees, and can be stopped while queued. Every live run on the Runs tab,
+and the selected run's header, has a **stop** that ends that run only. Each run loads its model, so
+a high number — and especially unlimited — can load many models at once and use all your GPU
+memory. Leave it at 1 unless you have the memory to spare.
 
 Local runs use Ollama's native `/api/chat` (not the OpenAI-compatible `/v1` shim), with
 `options.num_ctx` from the agent (default 32768) and `keep_alive: 30m`. That is the mechanism
@@ -386,7 +401,7 @@ for saved keys before it reaches the run log.
 | Method | Path | |
 | --- | --- | --- |
 | GET | `/api/state` | tasks, runs, agents, offices, workspaces, departments, crews, settings, VM status |
-| GET/PATCH | `/api/settings` | `{serializeRuns, defaultRoute, defaultModel, defaultEffort}` |
+| GET/PATCH | `/api/settings` | `{maxConcurrentRuns (1–100, 0 = unlimited), defaultRoute, defaultModel, defaultEffort}` |
 | GET | `/api/providers` | provider health, key presence, models |
 | POST | `/api/providers/test` | list models / Codex status |
 | POST | `/api/providers/anthropic` | save or clear the Claude key |
@@ -426,7 +441,7 @@ for saved keys before it reaches the run log.
 | POST | `/api/tasks/:id/run` | queue or start a run |
 | POST | `/api/runs` | `{goal, agentId?, provider?, model?, maxSteps?, leash?: {minutes, tokens}}` — one-shot run; its task is deleted when the run ends |
 | GET | `/api/runs/:id` | full run with steps and any pending approval |
-| POST | `/api/runs/:id/cancel` | cancel queued/running |
+| POST | `/api/runs/:id/cancel` | stop one queued/running run (not the emergency stop; returns the run) |
 | POST | `/api/runs/:id/approval` | `{approve, all}` for a waiting run |
 | GET | `/api/connectors` | connector catalog and configured connections (no secrets) |
 | POST | `/api/connections` | `{type, name, fields}` — add a connection |

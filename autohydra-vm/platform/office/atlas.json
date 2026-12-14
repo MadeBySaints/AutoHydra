@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "image": "atlas.png",
+  "cell": { "width": 64, "height": 96 },
+  "pivot": { "x": 32, "y": 90 },
+  "directions": ["n", "e", "s", "w"],
+  "animations": ["idle", "walk", "sit", "type", "talk", "carry", "wave", "use"],
+  "frames": []
+}

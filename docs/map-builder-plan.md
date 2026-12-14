@@ -1,0 +1,289 @@
+# Map builder plan (0.42.0 → 0.43.0)
+
+Status: **built in 0.43.0**, 2026-12-14. 0.42.0 shipped the map builder. 0.43.0 adds custom map
+sizes, configurable named layers, 33 granular asset categories, a larger canvas, the measured
+isometric grid and replace-on-placement.
+
+What built it:
+
+- `platform/office-map.mjs` — the single-entry map cache, `normalizeMap()`, the 8–96 size, the 1–8
+  named layers, atomic save, corrupt copy and `prune()`.
+- `platform/office-assets.mjs` — the lazy manifest reader, the 33 categories and the image
+  whitelist.
+- `platform/office/build-manifest.mjs` — the deterministic category classifier. It never guesses a
+  catch-all: an unknown name fails the build.
+- `server.mjs` — `GET /api/office/assets`, `GET|PUT|DELETE /api/offices/:id/map`, the
+  `GET /office/packs/<path>` image route, and the boot prune.
+- `ui.html` — the `build` mode: the canvas, eight painted backdrops, category and group filters,
+  the layer editor, the size control, undo, autosave and preview.
+- `docs/office-stations-plan.md` — the workstation design for the next release. Stations are not
+  built in 0.43.0.
+- `docs/screenshots/map-builder.png` — a 1280×720 pass with a 24×24 desert demo map.
+
+## The short version
+
+- The Office tab has three modes: **HUD**, **build** and **Setup**.
+- One map per office, in `platform/data/maps/<officeId>.json`. Only the selected office's map is
+  loaded, on the server and in the client.
+- A map is 8–96 cells a side. The presets are 16, 24, 32, 48 and 64; **custom** takes any whole
+  number in that range. Sizes from 48 up show **large maps may not perform well**.
+- A map has 1–8 ordered layers. Each layer has an id, a name and a `flat` flag. The owner renames,
+  adds, reorders, deletes and marks a layer flat in the builder.
+- Every piece has a category more granular than its depth layer. The palette filters by group, by
+  category, by pack and by search.
+- The map is drawn on the art's own **30° yaw / 30° pitch** projection. The grid, the selection
+  outline and the floor pieces share one parallelogram. Flat pieces sit on the cell centre; every
+  other piece stands with its visible bottom-centre on the same point.
+- Placing a piece on a cell that already holds a piece on the same layer **replaces** it. One cell
+  keeps one piece per layer, on placement, a nudge, a layer change and a drag. The server refuses a
+  duplicate on save; an old file that has one is read with the top-most piece kept.
+
+## What the owner sees
+
+1. **Office → build.** The office picker starts on the active office, so the header filter and the
+   builder agree. Picking another office changes only the map being edited.
+2. **Pick a backdrop.** Space, desert, forest, meadow, snow, city night, dungeon or void. The
+   backdrop is painted behind the grid, not a piece and not a layer.
+3. **Pick a layer.** The right palette lists the map's layers, top to bottom, with a piece count and
+   an eye. **edit** turns the list into the layer editor.
+4. **Rename, add, reorder or delete a layer.** The editor has a name field, a **flat** toggle, up and
+   down buttons, and a delete button. **+ layer** adds one above the selected layer. A map keeps 1–8
+   layers.
+5. **Find a piece.** Search, pack, group and category filters narrow 1,646 pieces. A click holds a
+   piece; the next click on the map places or replaces it.
+6. **Shape the map.** Drag a piece to move it. The item bar flips it, scales it 0.5–2×, sends it to
+   another layer or deletes it. A flat layer keeps every piece at 1× because a scaled floor no
+   longer fills its cell.
+7. **Choose the size.** **size** has five presets and **custom**. A shrink asks first and names the
+   pieces it will cut. Undo puts them back.
+8. **It saves itself.** A 900 ms debounce writes the map file. **preview** hides the palettes.
+   **clear** empties the map after a confirm.
+
+## One map at a time
+
+- Server: `office-map.mjs` holds **one** cache entry, `{ officeId, map }`. A read for another office
+  drops the entry first. There is no path that keeps two maps and no all-maps list.
+- Client: one `mb.doc` and one `mb.officeId`. Opening another office flushes the save, clears both,
+  then fetches. A request token drops a late response.
+- Disk: `platform/data/maps/<officeId>.json`. It is not in `platform.json` and never in
+  `GET /api/state`.
+- A map whose office no longer exists is deleted at boot by `prune()`, inside `maps/` only. The
+  prune is skipped when `store.recovered` is set.
+- Deleting an office deletes its map file. A corrupt map is copied to `.corrupt-<stamp>` and loading
+  answers 500. It is never silently replaced with an empty map.
+
+## The map shape (version 2)
+
+```json
+{
+  "version": 2,
+  "officeId": "office_default",
+  "backdrop": "desert",
+  "size": 24,
+  "layers": [
+    { "id": "ground", "name": "Floor", "flat": true },
+    { "id": "build", "name": "Walls", "flat": false },
+    { "id": "prop", "name": "Shop", "flat": false },
+    { "id": "character", "name": "Crew", "flat": false },
+    { "id": "overhead", "name": "Canopy", "flat": false }
+  ],
+  "items": [
+    { "id": "a1b2c3d4", "asset": "mini-shop/floor-wood", "u": 16, "v": 12, "layer": "ground", "flip": false, "scale": 1 },
+    { "id": "e5f60718", "asset": "mini-characters/character-worker", "u": 17, "v": 13, "layer": "character", "flip": false, "scale": 1 }
+  ],
+  "updatedAt": "2026-12-14T19:00:00.000Z"
+}
+```
+
+- `size` is a whole number 8–96. A missing size in an old file means 32.
+- `layers` is ordered bottom to top. Each entry is `{id, name, flat}`. `id` matches
+  `^[a-z0-9][a-z0-9_-]{0,23}$` and is unique. `name` is 1–32 printable characters and is unique,
+  ignoring case. `flat` marks a floor-like layer and defaults to false.
+- `items[].layer` is the layer **id**. 0.42 files with numeric layers 0–4 migrate to the five
+  default ids.
+- `u` and `v` are whole cells inside the map's own size.
+- `asset` is `<pack>/<name>` from the manifest. The server refuses a name it does not list.
+- `flip` is a boolean. `scale` is 0.5–2 in 0.25 steps. A piece on a flat layer must be scale 1.
+- `id` is 8 lowercase hex characters, unique inside the map.
+- No two items share a cell and a layer. The save is refused with the cell and layer name; a read of
+  an old file keeps the last (top-most) item and drops the earlier duplicate.
+- Limit: **11,216 items** — a full 96×96 ground layer (9,216) plus 2,000 props. The map route still
+  caps the body at 4 MB; a full map is about 1.1 MB.
+
+Unknown fields are dropped. `officeId` and `updatedAt` are server-owned. A read does not rewrite an
+old file; the next save writes version 2.
+
+## The isometric grid
+
+All 17 Kenney kits use a camera at **30° yaw and 30° pitch**. A cell is a parallelogram, not a 2:1
+diamond. The measured basis of one cell is:
+
+```
+A = (40.57437, 11.71281)    // +u
+B = (-23.42562, 20.28718)   // +v
+```
+
+One cell still measures 64×32 on screen, so the world size does not change:
+
+```
+world.w = size * 64 + 256
+world.h = size * 32 + 256
+originX = 160 + (size - 1) * 23.42562
+originY = 144
+screen  = origin + u*A + v*B
+```
+
+The inverse uses the 2×2 determinant of A and B. A `64×64` preview is never rotated: its own
+parallelogram comes from the camera. A floor piece draws with the **centre of its 64×64 frame** on
+the cell centre. A wall, prop or character draws with its **visible bottom-centre** on the same
+cell centre. The grid draws two families of lattice lines along A and B, and the hover and selection
+outlines trace the four cell corners.
+
+Do not substitute a single `tileW:tileH` ratio. The two basis vectors are unequal; a diamond cannot
+hold this art.
+
+## Layers
+
+The default five are `ground` (flat), `build`, `prop`, `character` and `overhead`. They are a
+starting layout, not a rule.
+
+- Draw order is the array order, bottom to top. Inside one layer, items sort by `(u + v)` then `u`.
+- A new piece goes to the selected layer. A piece can move to another layer from the item bar, the
+  `[` and `]` keys, or a drop.
+- Hide/show is a view setting in `localStorage`; it is not in the map file.
+- A layer id is stable. Renaming a layer does not touch its items. Reordering changes only the draw
+  order. Deleting a layer asks if it holds pieces and removes them in the same undo step.
+- The **flat** flag follows the layer, not the index. The first layer is flat by default. A flat
+  layer refuses scale and draws its pieces on the cell centre.
+- A layer can be empty. A map always has at least one layer.
+
+## Sizes and performance
+
+- Presets: 16, 24, 32, 48, 64. Custom: 8–96.
+- At 48 and above the bar shows **large maps may not perform well**. The warning is advice, not a
+  block.
+- The canvas, world, backdrop and fit all use the map's own size. Fit can zoom out to **0.08** so a
+  96×96 world fits a 720p window. The zoom-in ceiling stays 2.5.
+- The backdrop is painted at the map's world size and cached as one canvas per backdrop and size.
+- A shrink is confirmed and removes the pieces outside the new edge. Undo restores the size, the
+  pieces and the layers.
+- The item cap covers a full 96×96 floor plus 2,000 props. A full ground layer is never refused for
+  being large.
+
+## Asset categories
+
+`build-manifest.mjs` sorts every piece by pack and by name, not by layer. The manifest carries a
+top-level ordered `categories` list and a `category` on every piece:
+
+```json
+"categories": [{ "id": "floors", "label": "Floors", "group": "structure", "count": 55 }],
+"pieces": [{ "id": "mini-shop/floor-wood", "category": "floors" }]
+```
+
+- 33 categories, grouped into structure, interior, nature, people, transit, play and theme.
+- No piece is uncategorised. There is no `misc` category. A future unclassified name fails the
+  manifest build with its piece id.
+- The palette has group chips and one grouped category select. Search also matches the category
+  label. The pack filter stays.
+- The palette sorts by category order, then label, so the first 60 pieces of an unfiltered palette
+  are one coherent group. It still shows 60 at a time with **more**.
+- `GET /api/office/assets` returns `{ version, license, cell, layers, counts, categories, packs,
+  pieces }`.
+
+## Backdrops
+
+Eight drawn presets, no image files and no new licence: `space`, `desert`, `forest`, `meadow`,
+`snow`, `city-night`, `dungeon`, `void`. Each is painted on a canvas of the map's world size from a
+gradient and a few shapes. The same function serves the builder and the later HUD.
+
+## API and safety
+
+| Route | Behaviour |
+| --- | --- |
+| `GET /api/office/assets` | the manifest: 33 categories, 17 packs, 1,646 pieces, layer names and the 64×64 cell |
+| `GET /api/offices/:id/map` | the office's map, or an empty one with `exists: false`; 404 for an unknown office |
+| `PUT /api/offices/:id/map` | validate, save atomically, return the saved map and `savedAt` |
+| `DELETE /api/offices/:id/map` | delete the file and the cache entry; returns `{ ok: true }` |
+| `GET /office/packs/<path>` | one PNG the manifest lists as a piece `src` or a pack `banner`; anything else is a 404 |
+
+- No route lists all maps, and no route returns another office's map.
+- The office id must exist in `store.data.offices`; the file name is built from the stored id.
+- Request body cap 4 MB. Validation errors are `{ ok: false, error }` with status 400 and a short
+  sentence that names the field.
+- Writes are atomic: `maps/<id>.json.tmp`, keep the current file as `maps/<id>.json.prev`, rename
+  the tmp over it. A failed write leaves the last good map.
+- No map mutation goes through `store.save()`. Loopback only; no new port or key.
+
+## The build view
+
+```
+┌ Office  [hud] [build] [setup] ───────────── office ▾  save: saved ┐
+│ backdrop: [space] [desert] … [void]        size ▾  large maps…    │
+│ ┌ palette 280 ┐                                                   │
+│ │ search      │          the map (canvas, full width)             │
+│ │ pack ▾      │                                                   │
+│ │ category ▾  │                                 ┌ layers 224 ┐    │
+│ │ groups      │                                 │ Lighting  0 │    │
+│ │ [pieces]    │                                 │ Canopy    2 │    │
+│ └─────────────┘                                 │ Crew      3 │    │
+│   −   fit   +    grid    preview    clear        └────────────┘    │
+└───────────────────────────────────────────────────────────────────┘
+```
+
+- The canvas is `clamp(430px, calc(100vh - 273px), 900px)` tall: **447 px** at 1280×720, up from
+  390 px in 0.42. The page fits 720 px without a scroll.
+- One `<canvas>` with `devicePixelRatio` scaling. Pan with space-drag or the middle mouse button;
+  zoom with the wheel at the cursor. Fit resets the view.
+- The piece palette floats on the left and the layer palette on the right. Both hide in **preview**.
+  Under 1000 px they stack around the canvas.
+- Keyboard: `Delete` removes, arrows nudge one cell (`Shift` ten), `F` flips, `[` / `]` move the
+  piece down/up a layer, `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo, `Esc` clears the selection.
+- Undo keeps 30 snapshots of the map JSON, including size and layers.
+- The 2 s state poll must not rebuild the canvas, drop a held piece, reset the selected layer or
+  steal focus from a layer name field.
+- Placing on a cell with a piece on the selected layer replaces it in one undo step. The hover
+  preview turns amber and says **replace**. A drag, an arrow-key nudge and a layer change that land
+  on an occupied cell and layer also replace the other piece. A piece on another layer is not a
+  conflict. One helper, `mbSettleCell`, owns the rule for all four paths.
+
+## Tests and checks
+
+- `node --test autohydra-vm/platform/test.mjs` → **80/80 pass** at 0.43.0.
+- The map tests cover the single-entry cache, the API, a corrupt file, the boot prune, sizes 8/64/96
+  and the refused 7/97, cells outside a custom size, custom layers, migration from numeric layers,
+  duplicate ids and names, 0 and 9 layers, flat-layer scale, a refused duplicate cell/layer save and
+  the top-most-wins read of an old duplicate.
+- The asset test checks 33 categories, their counts sum to 1,646, every piece names a listed
+  category, and there is no `misc`.
+- `build-manifest.mjs --check` passes: 17 packs, 1,646 pieces.
+- A full 96×96 ground layer plus 2,000 props normalises at 11,216 items and about 1.1 MB.
+- Browser pass at 1280×720 on a temp store: the category filter, group chips, rename/add/reorder/
+  flat/delete layers, focus across the state poll, 48, custom 40, 96, shrink with undo, replace on
+  one layer, three pieces on one cell on three layers, drag-to-replace, autosave, reload, no page
+  errors. A focused pass also covers a layer change and an arrow-key nudge onto an occupied cell,
+  plus the server's 400 for a duplicate cell and layer. The page is exactly 720 px tall and the
+  whole map fits.
+- A 900×800 pass has no horizontal overflow and keeps the canvas 480 px tall.
+- The floor grid is checked against the measured basis and a close-up image; a 5×5 floor patch has
+  no seams or overlaps.
+
+## Release steps
+
+1. Keep one map per office and one cache entry; no store field and no map in `/api/state`.
+2. Bump all five version places to 0.43.0 and the three local doc headers.
+3. Run the full suite, the manifest check and the temp-store browser pass.
+4. Shoot `docs/screenshots/map-builder.png` at 1280×720 and add it to the README.
+5. `npm run dist` in `autohydra-vm/desktop`, close the app, install `/S`, and compare the installed
+   `resources/platform` hashes with the repo.
+6. Update `README.md`, `autohydra-vm/README.md`, `index.md`, `wiki.md`, `agents.md`,
+   `docs/handoff.md`, `docs/office-assets.md`, `plan.md` and this file.
+7. Mark the 0.43.0 cards complete. A commit, if asked, carries their `bh-` tags.
+
+## Not in 0.43.0
+
+- Agents standing on the map in the HUD (next: `docs/office-stations-plan.md`).
+- Building the station editor, HUD tokens or run claims (planned in four phases).
+- High-resolution GLB renders (the previews are 64 px).
+- Map export/import, sharing, templates, or more than one map per office.
+- Auto-tiling roads, joining walls, terrain brushes, or piece rotation (the light angle is baked in).
+- Multi-select or copy/paste.
