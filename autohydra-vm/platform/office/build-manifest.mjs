@@ -1,0 +1,501 @@
+#!/usr/bin/env node
+/**
+ * Rebuild `packs/manifest.json` from the packs committed beside this file.
+ *
+ * The manifest is generated, not hand-edited: it is the one list of pieces the
+ * map builder may place, and the server will serve only a path it names. Run
+ * `node autohydra-vm/platform/office/build-manifest.mjs` after adding or
+ * updating a pack, or with `--check` to prove the committed manifest is current.
+ *
+ * Every pack here is CC0 1.0 from Kenney. `layer` is a starting guess from the
+ * piece name, never a permission: the owner can move any piece to another layer
+ * in the builder. 0 ground, 1 build, 2 prop, 3 character, 4 overhead.
+ *
+ * `category` is a finer, palette-facing sort: floors, walls, furniture, nature,
+ * people and so on. It is derived only from the pack and the piece name, in a
+ * fixed rule order, so regenerating the manifest is deterministic. The ordered
+ * `categories` list carries the label, the palette group and the count. The five
+ * `layers` stay as they are: a category is a finding aid, not a depth rule.
+ *
+ * There is no catch-all category on purpose: a name no rule knows fails the
+ * build with its piece id, so the list can never quietly fill with "Other".
+ *
+ * `anchor` is the point a piece stands on: the horizontal centre of its visible
+ * pixels and the bottom row of them. The previews have 0-26 px of transparent
+ * margin, so a fixed bottom-centre would float a floor above a wall. The builder
+ * draws at (cellX - anchor.x * scale, cellY - anchor.y * scale).
+ */
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { inflateSync } from 'node:zlib';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PACKS_DIR = join(HERE, 'packs');
+const OUT = join(PACKS_DIR, 'manifest.json');
+const CHECK = process.argv.includes('--check');
+
+/** Display name and the Kenney page each pack came from. Order is the palette order. */
+const PACKS = [
+  ['factory-kit', 'Factory Kit'],
+  ['modular-space-kit', 'Modular Space Kit'],
+  ['mini-shop', 'Mini Shop'],
+  ['fantasy-town-kit', 'Fantasy Town Kit'],
+  ['graveyard-kit', 'Graveyard Kit'],
+  ['holiday-kit', 'Holiday Kit'],
+  ['prototype-kit', 'Prototype Kit'],
+  ['mini-arcade', 'Mini Arcade'],
+  ['train-kit', 'Train Kit'],
+  ['building-kit', 'Building Kit'],
+  ['brick-kit', 'Brick Kit'],
+  ['survival-kit', 'Survival Kit'],
+  ['castle-kit', 'Castle Kit'],
+  ['space-station-kit', 'Space Station Kit'],
+  ['mini-characters', 'Mini Characters'],
+  ['mini-skate', 'Mini Skate'],
+  ['city-kit-roads', 'City Kit Roads'],
+];
+
+export const LAYER_NAMES = ['ground', 'build', 'prop', 'character', 'overhead'];
+
+/**
+ * The palette categories, in palette order. `group` is the small heading the
+ * category dropdown uses; `id` is stable and stored only in the generated
+ * manifest, never in a map (a map stores a piece id, not a category).
+ */
+export const CATEGORIES = [
+  { id: 'floors', label: 'Floors', group: 'structure' },
+  { id: 'roads', label: 'Roads', group: 'structure' },
+  { id: 'walls', label: 'Walls', group: 'structure' },
+  { id: 'doors-windows', label: 'Doors & windows', group: 'structure' },
+  { id: 'roofs', label: 'Roofs', group: 'structure' },
+  { id: 'stairs', label: 'Stairs', group: 'structure' },
+  { id: 'fences', label: 'Fences & rails', group: 'structure' },
+  { id: 'columns', label: 'Columns', group: 'structure' },
+  { id: 'blocks', label: 'Bricks & plates', group: 'structure' },
+  { id: 'bridges', label: 'Bridges & walkways', group: 'structure' },
+  { id: 'rooms', label: 'Rooms & corridors', group: 'structure' },
+  { id: 'furniture', label: 'Furniture', group: 'interior' },
+  { id: 'storage', label: 'Storage', group: 'interior' },
+  { id: 'decor', label: 'Decor', group: 'interior' },
+  { id: 'food', label: 'Food', group: 'interior' },
+  { id: 'lighting', label: 'Lighting', group: 'interior' },
+  { id: 'signage', label: 'Signs', group: 'interior' },
+  { id: 'technology', label: 'Tech', group: 'interior' },
+  { id: 'machinery', label: 'Machinery', group: 'interior' },
+  { id: 'nature', label: 'Nature', group: 'nature' },
+  { id: 'rocks', label: 'Rocks', group: 'nature' },
+  { id: 'people', label: 'People', group: 'people' },
+  { id: 'creatures', label: 'Creatures', group: 'people' },
+  { id: 'weapons', label: 'Weapons', group: 'people' },
+  { id: 'tools', label: 'Tools', group: 'people' },
+  { id: 'vehicles', label: 'Vehicles', group: 'transit' },
+  { id: 'trains', label: 'Trains', group: 'transit' },
+  { id: 'toys', label: 'Arcade', group: 'play' },
+  { id: 'sports', label: 'Skate park', group: 'play' },
+  { id: 'holiday', label: 'Holiday', group: 'theme' },
+  { id: 'castle', label: 'Castle', group: 'theme' },
+  { id: 'space', label: 'Space', group: 'theme' },
+  { id: 'construction', label: 'Construction', group: 'theme' },
+];
+
+const CATEGORY_IDS = new Set(CATEGORIES.map((category) => category.id));
+
+const RULES = [
+  [/^(ground|floor|tile|road|path|grass|dirt|sand|snow|water|rug|carpet|pavement|sidewalk|stairs|arrow|indicator)/, 0],
+  [/^(character|aid[-_]|wheelchair|weapon|shield|employee|gamer|customer)/, 3],
+  [/^(cloud|smoke|fog|fire|flame|spark|flag|banner|pennant|wires?|hanging)/, 4],
+  [/^(wall|door|gate|roof|tower|building|house|window|fence|bridge|pillar|column|arch|conveyor|pipe|structure|catwalk|machine|hopper|silo|platform|track|rail|pole|light|barrier|cone|dumpster|construction|crane|scanner|screen|lever|button|piston|brick|robot-arm)/, 1],
+];
+
+/** The palette a piece starts in. A name that matches nothing is a prop. */
+export function layerFor(name) {
+  const key = String(name || '').toLowerCase();
+  for (const [pattern, layer] of RULES) if (pattern.test(key)) return layer;
+  return 2;
+}
+
+/**
+ * The palette category for one piece. Pack rules come first (a brick kit is
+ * bricks, a train kit is trains, holiday decorations are holiday), then the
+ * piece's own words, most specific first. There is no catch-all: a name no rule
+ * knows fails the build. Nothing here touches `layer`: a category is a finding
+ * aid, not depth.
+ */
+export function categoryFor(pack, name) {
+  const key = String(name || '').toLowerCase();
+
+  // Whole-pack sorts and packs whose words mean something else elsewhere.
+  if (pack === 'brick-kit') return 'blocks';
+  if (pack === 'train-kit') return 'trains';
+
+  if (pack === 'mini-arcade') {
+    if (/^floor/.test(key)) return 'floors';
+    if (/^wall-(door|window)/.test(key)) return 'doors-windows';
+    if (/^wall/.test(key)) return 'walls';
+    if (/^column/.test(key)) return 'columns';
+    if (/^character/.test(key)) return 'people';
+    if (/^cash-register/.test(key)) return 'technology';
+    return 'toys';
+  }
+  if (pack === 'mini-skate') {
+    if (/^floor/.test(key)) return 'floors';
+    if (/^fence/.test(key)) return 'fences';
+    if (/^bench/.test(key)) return 'furniture';
+    if (/^character/.test(key)) return 'people';
+    if (/^(vehicle|scooter|skateboard)/.test(key)) return 'vehicles';
+    return 'sports';
+  }
+  if (pack === 'holiday-kit') {
+    if (/^train|^trainset/.test(key)) return 'trains';
+    if (/^cabin/.test(key)) {
+      if (/window|door/.test(key)) return 'doors-windows';
+      if (/fence/.test(key)) return 'fences';
+      if (/roof|overhang/.test(key)) return 'roofs';
+      return 'walls';
+    }
+    if (/^floor/.test(key) || /^snow-flat/.test(key)) return 'floors';
+    if (/^bench/.test(key)) return 'furniture';
+    if (/^lantern/.test(key)) return 'lighting';
+    if (/^tree/.test(key)) return /decorated|snow/.test(key) ? 'holiday' : 'nature';
+    if (/^snow/.test(key) || /^(present|candy-cane|gingerbread|hanukkah|kwanzaa|dreidel|menorah|kinara|kikombe|festivus|nutcracker|reindeer|sled|snowman|snowflake|sock|wreath|lights-)/.test(key)) return 'holiday';
+    if (/^rocks/.test(key)) return 'rocks';
+  }
+  if (pack === 'castle-kit') {
+    if (/tower|siege/.test(key)) return 'castle';
+    if (/^rocks/.test(key)) return 'rocks';
+    if (/^tree/.test(key)) return 'nature';
+    if (/^flag/.test(key)) return 'decor';
+  }
+  if (pack === 'graveyard-kit') {
+    if (/^character-(ghost|skeleton|vampire|zombie)/.test(key)) return 'creatures';
+    if (/^pumpkin/.test(key)) return 'holiday';
+    if (/^(column|pillar|cross-column|border-pillar|border-column)/.test(key)) return 'columns';
+    if (/^(iron-fence|fence)/.test(key)) return 'fences';
+    if (/^fire/.test(key)) return 'lighting';
+    if (/^(crypt|grave|coffin|altar|urn|cross|debris|hay|detail-)/.test(key)) return 'decor';
+    if (/^(rocks|trunk|pine)/.test(key)) return /^rocks/.test(key) ? 'rocks' : 'nature';
+    // iron-fence and stone-wall use their generic words.
+  }
+  if (pack === 'factory-kit') {
+    if (/^oopi$/.test(key)) return 'people';
+    if (/^(top|floor)/.test(key)) return 'floors';
+    if (/^catwalk/.test(key)) return 'bridges';
+    if (/^box/.test(key)) return 'storage';
+    if (/^(conveyor|machine|pipe|cog|hopper|crane|piston|robot-arm|scanner|valve)/.test(key)) return 'machinery';
+    if (/^(screen|button|lever)/.test(key)) return 'technology';
+    if (/^(indicator|arrow|warning)/.test(key)) return 'signage';
+    if (/^structure/.test(key)) {
+      if (/window|doorway/.test(key)) return 'doors-windows';
+      return 'walls';
+    }
+  }
+  if (pack === 'modular-space-kit') {
+    if (/^template/.test(key)) return 'space';
+    if (/^corridor|^room/.test(key)) return 'rooms';
+    if (/^cables/.test(key)) return 'machinery';
+  }
+  if (pack === 'space-station-kit') {
+    if (/^structure/.test(key)) return 'space';
+    if (/^balcony-rail/.test(key)) return 'fences';
+    if (/^balcony-floor/.test(key)) return 'floors';
+    if (/^balcony/.test(key)) return 'rooms';
+    if (/^(container|skip)/.test(key)) return 'storage';
+    if (/^computer|^wall-switch/.test(key)) return 'technology';
+    if (/^display/.test(key)) return 'furniture';
+    if (/^pipe/.test(key)) return 'machinery';
+  }
+  if (pack === 'city-kit-roads') {
+    if (/^construction/.test(key)) return 'construction';
+    if (/^dumpster/.test(key)) return 'storage';
+    if (/^(electricity|light|traffic-light)/.test(key)) return 'lighting';
+    if (/^(sign|road-sign)/.test(key)) return 'signage';
+    if (/^tile/.test(key)) return 'floors';
+    if (/^bridge|^road-bridge/.test(key)) return 'bridges';
+  }
+  if (pack === 'survival-kit') {
+    if (/^tool|^workbench/.test(key)) return 'tools';
+    if (/^signpost/.test(key)) return 'signage';
+    if (/^campfire/.test(key)) return 'lighting';
+    if (/^(box|barrel|chest|bucket)/.test(key)) return 'storage';
+    if (/^(resource|metal-panel)/.test(key)) return /^resource/.test(key) ? 'construction' : 'walls';
+    if (/^patch-grass/.test(key)) return 'floors';
+    if (/^tent|^structure-canvas/.test(key)) return 'decor';
+    if (/^structure/.test(key)) {
+      if (/roof/.test(key)) return 'roofs';
+      if (/floor/.test(key)) return 'floors';
+      if (/doorway/.test(key)) return 'doors-windows';
+      if (/wall/.test(key)) return 'walls';
+      return 'construction';
+    }
+    if (/^(grass|patch-grass|rock|tree)/.test(key)) return /^rock/.test(key) ? 'rocks' : 'nature';
+  }
+  if (pack === 'fantasy-town-kit') {
+    if (/^fountain|^banner|^flag/.test(key)) return 'decor';
+    if (/^hedge.*gate/.test(key)) return 'fences';
+    if (/^hedge|^tree/.test(key)) return 'nature';
+    if (/^rock/.test(key)) return 'rocks';
+    if (/^(planks|poles)/.test(key)) return 'construction';
+    if (/^cart/.test(key)) return 'vehicles';
+    if (/^stall/.test(key)) return 'furniture';
+    if (/^lantern/.test(key)) return 'lighting';
+  }
+  if (pack === 'prototype-kit') {
+    if (/^animal/.test(key)) return 'creatures';
+    if (/^(number|indicator|arrow|target)/.test(key)) return 'signage';
+    if (/^(figurine|coin|flag)/.test(key)) return 'decor';
+    if (/^shape/.test(key)) return 'blocks';
+    if (/^hat/.test(key)) return 'decor';
+    if (/^crate/.test(key)) return 'storage';
+  }
+  if (pack === 'mini-shop') {
+    if (/^fence/.test(key)) return 'fences';
+    if (/^display-(bread|cans|fruit)/.test(key)) return 'food';
+    if (/^display-flowers/.test(key)) return 'nature';
+    if (/^display-small$/.test(key)) return 'furniture';
+    if (/^bottle-return|^cash-register/.test(key)) return 'technology';
+    if (/^shelf/.test(key)) return 'storage';
+    if (/^shopping-(cart|basket)/.test(key)) return 'vehicles';
+    if (/^gacha/.test(key)) return 'toys';
+  }
+  if (pack === 'building-kit') {
+    if (/^barricade|^gutter/.test(key)) return 'construction';
+  }
+
+  // A word is matched between separators, so `structure-metal-doorway` and
+  // `cabin-window` still find their door or window. Order is the decision: the
+  // first word wins, and `wall-window` is a window, not a wall.
+  const word = (list) => new RegExp(`(^|[-_])(${list})(s?)([-_]|$)`);
+  const rules = [
+    [/^(character-(ghost|skeleton|vampire|zombie)|animal-)/, 'creatures'],
+    [word('door|doorway|gate|window|shutter'), 'doors-windows'],
+    [word('roof|chimney|overhang|gable|dormer'), 'roofs'],
+    [word('floor|ground|tile'), 'floors', /patch-grass|snow-flat/],
+    [word('road|sidewalk|pavement|crossing|crossroad|roundabout|driveway|curb|path'), 'roads'],
+    [word('wall|border|plating|panel'), 'walls'],
+    [word('stairs|stair|steps|ladder|ramp'), 'stairs'],
+    [word('catwalk|bridge|platform|walkway'), 'bridges'],
+    [word('corridor|room|balcony|tunnel'), 'rooms'],
+    [word('fence|rail|railing'), 'fences'],
+    [word('column|pillar'), 'columns'],
+    [word('brick|bevel|shape'), 'blocks'],
+    [word('table|chair|bench|bed|bedroll|stall|shelf|workbench|clothing-rack|clothing-table|mannequin|display|freezer|desk'), 'furniture'],
+    [word('box|crate|barrel|chest|container|basket|luggage|skip|dumpster|bucket'), 'storage'],
+    [word('cash-register|computer|screen|button|lever|switch|bottle-return'), 'technology'],
+    [word('conveyor|machine|pipe|cog|crane|piston|robot-arm|scanner|valve|hopper|wires|cables|screws'), 'machinery'],
+    [word('cart|truck|scooter|skateboard|vehicle|hand-truck|carriage|wheel'), 'vehicles'],
+    [word('train|railroad|track|locomotive|wagon|spline|tram|subway|tender|flatbed'), 'trains'],
+    [word('arcade|pinball|claw-machine|air-hockey|basketball-game|dance-machine|gambling|prize|gacha'), 'toys'],
+    [word('tree|pine|grass|flowers|plant|log|trunk|hedge|watermill|windmill'), 'nature'],
+    [word('rock|stone'), 'rocks'],
+    [word('character|oopi|aid|wheelchair'), 'people'],
+    [word('weapon|shield|blade|sword|bow|spear'), 'weapons'],
+    [word('tool|shovel|axe|hammer|hoe|pickaxe'), 'tools'],
+    [word('fountain|statue|figurine|urn|altar|grave|crypt|coffin|cross|decor|banner|flag|pennant|debris|coin|hat|detail-bowl|detail-chalice|detail-plate'), 'decor'],
+    [word('sign|signpost|indicator|number|target|warning|arrow'), 'signage'],
+    [word('light|candle|lantern|lightpost|electricity|traffic-light|lamp|fire'), 'lighting'],
+    [word('food|bread|fruit|cans|gingerbread|candy|pumpkin|fish|bottle'), 'food'],
+    [word('planks|poles|construction|resource|cone|gutter'), 'construction'],
+  ];
+  for (const [pattern, category, extra] of rules) {
+    if (extra && extra.test(key)) return category;
+    if (pattern.test(key)) return category;
+  }
+  throw new Error(`no category for ${pack}/${name}`);
+}
+
+/** `road-crossing` → `Road crossing`. */
+function labelFor(name) {
+  const text = String(name).replace(/[-_]+/g, ' ').trim();
+  return text ? text[0].toUpperCase() + text.slice(1) : String(name);
+}
+
+/**
+ * Decode an 8-bit PNG enough to find its visible pixels. Handles the two shapes
+ * Kenney ships: indexed colour with tRNS (most previews) and RGBA (three room
+ * renders). A transparent pixel is alpha <= 8, which ignores the soft edge.
+ */
+function pngVisibleBox(buffer, file) {
+  if (buffer.subarray(1, 4).toString() !== 'PNG') throw new Error(`${file}: not a PNG`);
+  let off = 8;
+  let ihdr = null;
+  let palette = null;
+  let transparency = null;
+  const idat = [];
+  while (off + 8 <= buffer.length) {
+    const length = buffer.readUInt32BE(off);
+    const type = buffer.toString('latin1', off + 4, off + 8);
+    const data = buffer.subarray(off + 8, off + 8 + length);
+    if (type === 'IHDR') {
+      ihdr = {
+        width: data.readUInt32BE(0),
+        height: data.readUInt32BE(4),
+        depth: data[8],
+        color: data[9],
+        interlace: data[12],
+      };
+    } else if (type === 'PLTE') palette = data;
+    else if (type === 'tRNS') transparency = data;
+    else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    off += 12 + length;
+  }
+  if (!ihdr) throw new Error(`${file}: no IHDR`);
+  if (ihdr.depth !== 8 || ihdr.interlace !== 0) {
+    throw new Error(`${file}: expected 8-bit non-interlaced, got depth ${ihdr.depth}, interlace ${ihdr.interlace}`);
+  }
+  if (ihdr.color !== 3 && ihdr.color !== 6) throw new Error(`${file}: expected indexed or RGBA, got colour type ${ihdr.color}`);
+  if (ihdr.color === 3 && !palette) throw new Error(`${file}: indexed PNG without a palette`);
+  const channels = ihdr.color === 6 ? 4 : 1;
+  const stride = ihdr.width * channels;
+  const raw = inflateSync(Buffer.concat(idat));
+  if (raw.length < (stride + 1) * ihdr.height) throw new Error(`${file}: short image data`);
+  // Unfilter every scanline. Filters 0-4 are the only ones a PNG defines.
+  const pixels = Buffer.alloc(stride * ihdr.height);
+  let pos = 0;
+  for (let y = 0; y < ihdr.height; y += 1) {
+    const filter = raw[pos];
+    pos += 1;
+    const row = raw.subarray(pos, pos + stride);
+    pos += stride;
+    const out = pixels.subarray(y * stride, (y + 1) * stride);
+    const prev = y ? pixels.subarray((y - 1) * stride, y * stride) : null;
+    for (let x = 0; x < stride; x += 1) {
+      const a = x >= channels ? out[x - channels] : 0;
+      const b = prev ? prev[x] : 0;
+      const c = prev && x >= channels ? prev[x - channels] : 0;
+      let value = row[x];
+      if (filter === 1) value = (value + a) & 255;
+      else if (filter === 2) value = (value + b) & 255;
+      else if (filter === 3) value = (value + ((a + b) >> 1)) & 255;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        value = (value + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+      } else if (filter !== 0) throw new Error(`${file}: bad filter ${filter}`);
+      out[x] = value;
+    }
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < ihdr.height; y += 1) {
+    for (let x = 0; x < ihdr.width; x += 1) {
+      let alpha = 255;
+      if (ihdr.color === 6) alpha = pixels[y * stride + x * 4 + 3];
+      else {
+        const index = pixels[y * stride + x];
+        alpha = transparency && index < transparency.length ? transparency[index] : 255;
+      }
+      if (alpha <= 8) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < 0) throw new Error(`${file}: every pixel is transparent`);
+  return {
+    w: ihdr.width,
+    h: ihdr.height,
+    anchor: {
+      x: Math.round((minX + maxX + 1) / 2),
+      y: maxY + 1,
+    },
+    box: { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 },
+  };
+}
+
+async function buildManifest() {
+  const packs = [];
+  const pieces = [];
+  const seen = new Set();
+  for (const [id, name] of PACKS) {
+    const dir = join(PACKS_DIR, id);
+    const license = await readFile(join(dir, 'License.txt'), 'utf8').catch(() => '');
+    if (!/CC0|Creative Commons Zero/i.test(license)) throw new Error(`${id}: License.txt does not declare CC0`);
+    const files = (await readdir(join(dir, 'Previews'))).filter((file) => file.toLowerCase().endsWith('.png')).sort();
+    if (!files.length) throw new Error(`${id}: no previews`);
+    packs.push({
+      id,
+      name,
+      version: await readVersion(dir, name),
+      count: files.length,
+      license: 'CC0 1.0',
+      source: `https://kenney.nl/assets/${id}`,
+      banner: `packs/${id}/Preview.png`,
+    });
+    for (const file of files) {
+      const base = file.slice(0, -4);
+      const pieceId = `${id}/${base}`;
+      if (seen.has(pieceId)) throw new Error(`duplicate piece id ${pieceId}`);
+      seen.add(pieceId);
+      const box = pngVisibleBox(await readFile(join(dir, 'Previews', file)), `${id}/${file}`);
+      if (box.w !== 64 || box.h !== 64) throw new Error(`${id}/${file}: ${box.w}x${box.h}, expected 64x64`);
+      pieces.push({
+        id: pieceId,
+        pack: id,
+        name: base,
+        label: labelFor(base),
+        layer: layerFor(base),
+        category: categoryFor(id, base),
+        src: `packs/${id}/Previews/${file}`,
+        w: box.w,
+        h: box.h,
+        anchor: box.anchor,
+      });
+    }
+  }
+  const counts = LAYER_NAMES.map((layer, index) => [layer, pieces.filter((piece) => piece.layer === index).length]);
+  const categories = CATEGORIES.map((category) => ({
+    ...category,
+    count: pieces.filter((piece) => piece.category === category.id).length,
+  }));
+  const loose = pieces.filter((piece) => !CATEGORY_IDS.has(piece.category));
+  if (loose.length) throw new Error(`unlisted category on ${loose.length} piece(s): ${loose.slice(0, 3).map((piece) => piece.id).join(', ')}`);
+  const empty = categories.filter((category) => category.count === 0);
+  if (empty.length) throw new Error(`empty category: ${empty.map((category) => category.id).join(', ')}`);
+  return {
+    version: 2,
+    license: 'CC0 1.0',
+    cell: { width: 64, height: 64 },
+    layers: LAYER_NAMES,
+    counts: Object.fromEntries(counts),
+    categories,
+    packs,
+    pieces,
+  };
+}
+
+async function readVersion(packDir, fallback) {
+  try {
+    const text = await readFile(join(packDir, 'License.txt'), 'utf8');
+    const line = text.split(/\r?\n/).map((row) => row.trim()).find(Boolean) || '';
+    // "Castle Kit (2.0)" keeps "2.0"; a line with no parenthetical is the version.
+    const found = line.match(/\(([^)]+)\)\s*$/);
+    return found ? found[1].trim() : (line || fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+const manifest = await buildManifest();
+const text = `${JSON.stringify(manifest, null, 2)}\n`;
+const summary = `${manifest.packs.length} packs, ${manifest.pieces.length} pieces`;
+
+if (CHECK) {
+  const current = await readFile(OUT, 'utf8').catch(() => '');
+  if (current !== text) {
+    console.error(`${relative(process.cwd(), OUT)} is stale: run node autohydra-vm/platform/office/build-manifest.mjs`);
+    process.exit(1);
+  }
+  console.log(`${relative(process.cwd(), OUT)} is current: ${summary}`);
+  console.log(manifest.counts);
+} else {
+  await writeFile(OUT, text);
+  console.log(`${relative(process.cwd(), OUT)}: ${summary}`);
+  console.log(manifest.counts);
+}

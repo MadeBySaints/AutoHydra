@@ -14,6 +14,7 @@
 
 import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
 import { REPLY_STYLES } from './operator.mjs';
+import { validCharacter } from './characters.mjs';
 
 export const BACKUP_FORMAT = 'autohydra-agents';
 export const BACKUP_VERSION = 1;
@@ -22,9 +23,10 @@ export const BACKUP_FIELDS = [
   'name', 'instructions', 'route', 'model', 'scope', 'workspace',
   'effort', 'contextTokens', 'maxSteps', 'memory',
 ];
-// Carried when set, never required: an agent's own endpoint, its stations and
-// its reply style (a file from before styles imports as `normal`).
-export const BACKUP_EXTRAS = ['baseUrl', 'skills', 'style', 'category'];
+// Carried when set, never required: an agent's own endpoint, its stations, its
+// reply style (a file from before styles imports as `normal`) and its Office
+// look (a file from before characters gets the default from its new id).
+export const BACKUP_EXTRAS = ['baseUrl', 'skills', 'style', 'category', 'character'];
 
 const ROUTES = ['local', 'anthropic', 'openrouter', 'compatible', 'codex', 'opencode'];
 const DELEGATES = ['codex', 'opencode'];
@@ -76,6 +78,13 @@ export function agentBackup(agents = [], workspaces = []) {
     skills: Array.isArray(agent.skills) ? agent.skills : null,
     style: text(agent.style) || 'normal',
     category: text(agent.category).slice(0, 40),
+    character: agent.character
+      ? {
+        sprite: text(agent.character.sprite),
+        palette: text(agent.character.palette),
+        accessory: text(agent.character.accessory),
+      }
+      : null,
   }));
   return {
     format: BACKUP_FORMAT,
@@ -167,6 +176,19 @@ function validRow(row, index, workspaces) {
   const style = text(row.style) || 'normal';
   if (!REPLY_STYLES.includes(style)) throw fail(`${who}: \`style\` must be normal, brief or terse.`);
   const category = text(row.category).slice(0, 40);
+  // The look is carried as a plain record. An id outside the catalog is an
+  // error that names the agent, not a silent fallback to a different look.
+  let character = null;
+  if (row.character !== undefined && row.character !== null) {
+    if (typeof row.character !== 'object' || Array.isArray(row.character)) {
+      throw fail(`${who}: \`character\` must be an object.`);
+    }
+    try {
+      character = validCharacter(row.character, null);
+    } catch (error) {
+      throw fail(`${who}: ${error.message}`);
+    }
+  }
   // A keyless local route or a saved gateway: only carried when it is written.
   const baseUrl = text(row.baseUrl);
   if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
@@ -192,6 +214,7 @@ function validRow(row, index, workspaces) {
       skills,
       style,
       category,
+      character,
     },
   };
 }

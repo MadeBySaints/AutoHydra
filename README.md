@@ -46,7 +46,7 @@ build-desktop.cmd
 
 That produces a portable `autohydra-vm\desktop\dist\AutoHydra.exe` and a per-user installer
 `autohydra-vm\desktop\dist\AutoHydra-Setup-<version>.exe`. Run the installer (or it silently with
-`/S`); it installs under `%LOCALAPPDATA%\Programs\autohydra-desktop`, adds Desktop and Start Menu
+`/S`, which `build-desktop.cmd` does for you); it installs under `%LOCALAPPDATA%\Programs\autohydra-desktop`, adds Desktop and Start Menu
 shortcuts, and appears in **Settings → Apps**. Builds are unsigned, so Windows SmartScreen may ask
 you to confirm — choose *More info → Run anyway*.
 
@@ -106,7 +106,7 @@ about 3 GB more RAM for the desktop image.
 ## First run: the guided tour
 
 The first time the dashboard opens, a spotlight tour highlights the real controls: the **Office**
-tree and its office filter, **Tasks**, **Runs**, the **Machine**, the **bench** and the agent cards,
+floor and its Setup tree, **Tasks**, **Runs**, the **Machine**, the **bench** and the agent cards,
 the **Skills** stations and their environments, **Profiles** and **Models**, **Options** (automation
 and runtime), and **Connectors**. It points at each one instead of describing it, dims the rest, and
 moves on when you click the highlighted control or press *next*. Nothing is blocked: the page stays
@@ -124,12 +124,20 @@ the start whenever you want.
 
 Every job has a tab of its own, so no page turns into a long scroll.
 
-- **Office** is the landing tab: an **office → studio → department → crew** tree on the left and an
-  editor for the selected record on the right. An office holds studios, a studio holds departments,
+- **Office** is the landing tab, in three modes. **HUD** is the office floor: each studio is a room,
+  each department a zone, each crew a desk row, and each token is a real agent with its live status
+  (green running, amber waiting for you, dashed bench). Select a room, a crew or an agent for its
+  panel, or press **list view** for a table. **Setup** is the **office → studio → department → crew**
+  tree with an editor for the selected record. An office holds studios, a studio holds departments,
   a department holds crews, and a crew holds agents. The **office** and **studio** switches in the
   header are filters: they narrow Tasks, Runs and Agents without moving a record, so every studio
   keeps its schedule. **Set as active** sets the office filter; the studio switch narrows it further.
-  The old Dashboard cards now sit in **Options**.
+  **Build** is the map builder: one map per office, a backdrop, and pieces from the 17 Kenney
+  packs on 1–8 named layers (the five defaults are ground, build, prop, character and overhead).
+  A map is 16–64 cells on each side, or a custom 8–96; large maps show a performance warning. The
+  palette filters 33 granular categories, and a piece placed on an occupied cell of the same layer
+  replaces the old one. Only the office you are editing is loaded. The old Dashboard cards now sit
+  in **Options**.
 - **Tasks**: the *New task* form on the left, one card per task on the right. A card holds the name,
   the goal, the agent and model, the tool-step budget, the cadence, when it ran last, and **Run**,
   **Edit** and **Delete**. Cards flow into a grid, so a long list stays short on the page.
@@ -144,6 +152,8 @@ Every job has a tab of its own, so no page turns into a long scroll.
 - **Profiles**, **Skills**, **Models**, **Options**, **Connectors**: the profile catalog, the tool
   stations and their environments, one card per model route with the model browser under it, the
   defaults, and the outside apps.
+
+![The Office build mode: a 24×24 desert shop with named layers, category filters and a selected crew member](docs/screenshots/map-builder.png)
 
 ![The Tasks tab: the form on the left, one card per task](docs/screenshots/tasks.png)
 
@@ -325,9 +335,11 @@ the provider you configured.
 3. If the agent needs permission, the run waits on an *Approve / Deny* prompt in the detail panel.
 4. Results and files it chooses to keep land in the run's **OUTBOX** and can be downloaded.
 
-Tasks can be scheduled (*Repeat every N minutes*), queued one at a time to protect VRAM, and
-cancelled while queued or running. Press **Edit** on a task to change its goal, agent, cadence,
-chain link or tool-step budget; **cancel edit** leaves it as it was.
+Tasks can be scheduled (*Repeat every N minutes*) and queued behind a settable run limit (**Options →
+Automation → Models at once**, default 1). Every live run has its own **stop** on the Runs tab, so
+you can end one run without the emergency stop. Press **Edit** on a task to change its goal, agent,
+cadence, chain link or tool-step budget; **cancel edit** leaves it as it was. A task can chain to
+itself, and a loop repeats until you stop automation.
 
 ### Lifetime stats and retraining
 
