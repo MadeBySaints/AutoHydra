@@ -62,6 +62,8 @@ import { createDockerManager, createToolsManager } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
 import { CHARACTER_CATALOG, normalizeCharacter, validCharacter } from './characters.mjs';
+import { createMapStore } from './office-map.mjs';
+import { ASSET_ROUTE_PREFIX, assetSrcFromUrl, createAssetCatalogue } from './office-assets.mjs';
 import {
   MANUAL_RUN_SCOPE_ORDER,
   assertBuiltinPatchAllowed,
@@ -83,8 +85,6 @@ const EFFORTS = ['auto', 'low', 'medium', 'high'];
 const DELIVER_MAX_BYTES = 25 * 1024 * 1024;
 const LEASH_MAX_MINUTES = 720;
 const LEASH_MAX_TOKENS = 500000000;
-// A chain is acyclic by validation; the depth cap is the seatbelt.
-const CHAIN_MAX_DEPTH = 20;
 // The context a route asks for by default, set on the Models tab's endpoint cards.
 const CONTEXT_ROUTES = ['local', 'anthropic', 'openrouter', 'compatible'];
 const DEFAULT_CONTEXT_TOKENS = 32768;
@@ -131,6 +131,8 @@ const modelOptional = (provider) => provider === 'codex' || provider === 'openco
 const OFFICE_ACCENTS = ['cyan', 'violet', 'ember', 'moss', 'slate'];
 // The rendered Office art. It ships with the platform tree; nothing writes here.
 const OFFICE_ASSETS = path.join(here, 'office');
+// Maps are files beside the store, never fields in it: one per office.
+const MAPS_DIR = path.join(DATA, 'maps');
 
 /** The machine facts a fit badge is measured against, for the dashboard. */
 function machineFit(hardware, contextLength) {
@@ -155,16 +157,32 @@ function log(line) {
   }
 }
 
+/** How many runs may be active at once: 0 is unlimited, and 1 is the default. */
+function runLimit() {
+  const value = Number(store.data.settings.maxConcurrentRuns);
+  return Number.isInteger(value) && value >= 0 && value <= 100 ? value : 1;
+}
+
 /* ------------------------------- migration ------------------------------- */
 
 store.data.version = 2;
+const storedSettings = store.data.settings && typeof store.data.settings === 'object' ? store.data.settings : {};
 store.data.settings = {
-  serializeRuns: true,
+  maxConcurrentRuns: 1,
   defaultRoute: 'local',
   defaultModel: LOCAL_DEFAULT_MODEL,
   defaultEffort: 'auto',
-  ...(store.data.settings || {}),
+  ...storedSettings,
 };
+// One run limit replaces the old on/off switch. 0 is unlimited; anything
+// missing or invalid lands on one, which is what the old switch meant by "on".
+const storedLimit = Number(storedSettings.maxConcurrentRuns);
+const hasStoredLimit = Object.prototype.hasOwnProperty.call(storedSettings, 'maxConcurrentRuns');
+store.data.settings.maxConcurrentRuns = hasStoredLimit
+  && Number.isInteger(storedLimit) && storedLimit >= 0 && storedLimit <= 100
+  ? storedLimit
+  : (storedSettings.serializeRuns === false ? 0 : 1);
+delete store.data.settings.serializeRuns;
 if (!PROVIDERS[store.data.settings.defaultRoute]) {
   store.data.settings.defaultRoute = 'local';
   store.data.settings.defaultModel = LOCAL_DEFAULT_MODEL;
@@ -2722,12 +2740,6 @@ function startRun(task, trigger = 'manual', leash = null, chain = null) {
     throw Object.assign(new Error('Scheduled automation is off. Turn it on in the Automation card.'), { status: 409 });
   }
   const chainDepth = Math.max(0, Number(chain && chain.depth) || 0);
-  if (chainDepth > CHAIN_MAX_DEPTH) {
-    throw Object.assign(
-      new Error('This chain is longer than ' + CHAIN_MAX_DEPTH + ' tasks. Split it or link it by hand.'),
-      { status: 409 },
-    );
-  }
   const cfg = resolveConfig(task);
   if (cfg.dailyTokens > 0) {
     const used = agentTokensToday(cfg.agentId);
@@ -2741,7 +2753,8 @@ function startRun(task, trigger = 'manual', leash = null, chain = null) {
       );
     }
   }
-  const shouldQueue = store.data.settings.serializeRuns && (activeRuns.size > 0 || queue.length > 0);
+  const limit = runLimit();
+  const shouldQueue = limit > 0 && (activeRuns.size >= limit || queue.length > 0);
   const run = {
     id: newId('run'),
     taskId: task.id,
@@ -2991,8 +3004,9 @@ function finishRun(run) {
 }
 
 function pumpQueue() {
+  const limit = runLimit();
   while (queue.length) {
-    if (store.data.settings.serializeRuns && activeRuns.size > 0) return;
+    if (limit > 0 && activeRuns.size >= limit) return;
     const id = queue.shift();
     const run = runById(id);
     if (!run || run.status !== 'queued') continue;
@@ -3015,7 +3029,7 @@ function pumpQueue() {
       continue;
     }
     launchRun(run, task, cfg);
-    if (store.data.settings.serializeRuns) return;
+    if (limit > 0 && activeRuns.size >= limit) return;
   }
 }
 
@@ -3108,14 +3122,14 @@ function sendJson(res, status, value) {
   res.end(JSON.stringify(value, null, 2));
 }
 
-function readJson(req) {
+function readJson(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > 1024 * 1024) {
-        reject(new Error('Body too large.'));
+      if (size > maxBytes) {
+        reject(Object.assign(new Error('Body too large.'), { status: 400 }));
         req.destroy();
         return;
       }
@@ -3184,26 +3198,12 @@ function validTask(body, existing = {}) {
   const effort = validEffort(agent?.effort ?? body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
 
   // `nextTaskId` is the chain link: a finished run of this task starts it (a
-  // scheduled, chained or manual run alike). It must exist and must not loop
-  // back, so a chain always ends.
+  // scheduled, chained or manual run alike). Any existing task is allowed,
+  // including this one and a cycle: the owner asked for unlimited repetition,
+  // so a loop runs until automation is stopped or the switch is off.
   const nextTaskId = String(body.nextTaskId ?? existing.nextTaskId ?? '').trim();
-  if (nextTaskId) {
-    if (!taskById(nextTaskId)) {
-      throw Object.assign(new Error('That next task does not exist.'), { status: 400 });
-    }
-    const seen = new Set();
-    let walk = taskById(nextTaskId);
-    while (walk) {
-      if (existing && walk.id === existing.id) {
-        throw Object.assign(new Error('A chain cannot loop back on itself.'), { status: 400 });
-      }
-      if (seen.has(walk.id)) {
-        throw Object.assign(new Error('That chain already loops; pick a task that ends.'), { status: 400 });
-      }
-      seen.add(walk.id);
-      const link = String(walk.nextTaskId || '').trim();
-      walk = link ? taskById(link) : null;
-    }
+  if (nextTaskId && !taskById(nextTaskId)) {
+    throw Object.assign(new Error('That next task does not exist.'), { status: 400 });
   }
 
   return { name, goal, agentId, provider, model, baseUrl, everyMinutes, enabled, maxSteps, effort, nextTaskId, departmentId };
@@ -3289,6 +3289,22 @@ async function listHostDirs(raw) {
   };
 }
 
+// One catalogue, one map cache. The manifest is the whitelist for both a map
+// item's `asset` and every image path the packs route will serve.
+const assets = createAssetCatalogue();
+const maps = createMapStore({
+  dir: MAPS_DIR,
+  knownAsset: (id) => Boolean(assets.piece(id)),
+  officeExists: (id) => Boolean(officeById(id)),
+  log,
+});
+// A store rebuilt from nothing is not proof that every map is garbage, so the
+// same rule the run-file sweep uses applies here: never prune after recovery.
+if (!storeRecovery) {
+  const pruned = maps.prune();
+  if (pruned.removed.length) log(`removed ${pruned.removed.length} map file(s) for offices that no longer exist`);
+}
+
 /** The Office art this install actually has; empty until the atlas is rendered. */
 function officeAssets() {
   const has = (name) => fs.existsSync(path.join(OFFICE_ASSETS, name));
@@ -3330,6 +3346,28 @@ async function handle(req, res) {
       'cache-control': 'no-cache',
     });
     res.end(fs.readFileSync(file));
+    return;
+  }
+
+  // Piece images are content-addressed by the manifest, not by a path guess: a
+  // file the manifest does not name is a 404, and a pack only changes on a build.
+  if (req.method === 'GET' && pathname.startsWith(ASSET_ROUTE_PREFIX)) {
+    const src = assetSrcFromUrl(pathname);
+    const file = src ? assets.fileFor(src) : null;
+    if (!file) return sendJson(res, 404, { ok: false, error: 'That piece is not in the Office packs.' });
+    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=31536000, immutable' });
+    res.end(fs.readFileSync(file));
+    return;
+  }
+
+  // The builder asks for the 1,646-piece catalogue once. /api/state never
+  // carries it, because the dashboard does not need it and would pay every poll.
+  if (req.method === 'GET' && pathname === '/api/office/assets') {
+    try {
+      sendJson(res, 200, { ok: true, ...assets.catalogue() });
+    } catch (error) {
+      sendJson(res, error.status || 500, { ok: false, error: error.message });
+    }
     return;
   }
 
@@ -3390,7 +3428,18 @@ async function handle(req, res) {
 
   if (req.method === 'PATCH' && pathname === '/api/settings') {
     const body = await readJson(req);
-    if (body.serializeRuns !== undefined) store.data.settings.serializeRuns = Boolean(body.serializeRuns);
+    if (body.maxConcurrentRuns !== undefined) {
+      if (typeof body.maxConcurrentRuns !== 'number'
+        || !Number.isInteger(body.maxConcurrentRuns)
+        || body.maxConcurrentRuns < 0
+        || body.maxConcurrentRuns > 100) {
+        return sendJson(res, 400, { ok: false, error: '`maxConcurrentRuns` must be a whole number from 0 (unlimited) to 100.' });
+      }
+      store.data.settings.maxConcurrentRuns = body.maxConcurrentRuns;
+    } else if (body.serializeRuns !== undefined) {
+      // The old checkbox payload still lands: on meant one run at a time.
+      store.data.settings.maxConcurrentRuns = body.serializeRuns === false ? 0 : 1;
+    }
 
     // The studio switcher and the two studio-wide switches are settings, not
     // workspace fields, so switching studios never touches a stored record.
@@ -3946,8 +3995,37 @@ async function handle(req, res) {
       }
       store.data.offices = store.data.offices.filter((row) => row.id !== office.id);
       if (store.data.settings.activeOfficeId === office.id) store.data.settings.activeOfficeId = '';
+      // The map belongs to the office record, so it goes with it. The route
+      // checks that the office exists before this point, so the id is stored.
+      maps.remove(office.id);
       store.save();
       return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  // One office, one map document. There is no route that lists maps and no
+  // route that returns another office's map. The file name comes from the
+  // stored office id, never from the request string.
+  const officeMapMatch = pathname.match(/^\/api\/offices\/([^/]+)\/map$/);
+  if (officeMapMatch) {
+    const office = officeById(officeMapMatch[1]);
+    if (!office) return sendJson(res, 404, { ok: false, error: 'Office not found.' });
+    try {
+      if (req.method === 'GET') {
+        return sendJson(res, 200, { ok: true, ...maps.read(office.id) });
+      }
+      if (req.method === 'PUT') {
+        // A full 96x96 map is about 1.1 MB; a 4 MB cap leaves room for a
+        // busy map and still refuses a body that is not a map.
+        const body = await readJson(req, 4 * 1024 * 1024);
+        return sendJson(res, 200, { ok: true, ...maps.save(office.id, body) });
+      }
+      if (req.method === 'DELETE') {
+        maps.remove(office.id);
+        return sendJson(res, 200, { ok: true });
+      }
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
     }
   }
 
@@ -5130,24 +5208,37 @@ async function handle(req, res) {
   if (req.method === 'POST' && cancelMatch) {
     const run = runById(cancelMatch[1]);
     if (!run) return sendJson(res, 404, { ok: false, error: 'Run not found.' });
+    if (!['queued', 'running', 'waiting_approval', 'awaiting_input'].includes(run.status)) {
+      return sendJson(res, 409, { ok: false, error: `Run is already ${run.status}.` });
+    }
+    // One run, not the platform: this never touches settings.automation, never
+    // cancels another run and never starts a chain.
     if (run.status === 'queued') {
       const at = queue.indexOf(run.id);
       if (at !== -1) queue.splice(at, 1);
       run.status = 'cancelled';
       run.endedAt = now();
+      run.error = 'Stopped before it started.';
+      run.steps.push({ type: 'notice', at: now(), text: 'Stopped by you.' });
       store.save();
-      return sendJson(res, 200, { ok: true });
+      pumpQueue();
+      return sendJson(res, 200, { ok: true, run });
     }
-    if (!['running', 'waiting_approval', 'awaiting_input'].includes(run.status)) {
-      return sendJson(res, 409, { ok: false, error: `Run is already ${run.status}.` });
-    }
+    // A live run asks its own loop to stop; the loop settles it as cancelled.
     run.cancelRequested = true;
-    settleApproval(run.id, false, 'Run cancelled.');
+    run.steps.push({ type: 'notice', at: now(), text: 'Stopped by you.' });
+    settleApproval(run.id, false, 'Stopped by you.');
     settleQuestion(run.id, '');
     const handle = activeRuns.get(run.id);
     if (handle?.kill) handle.kill();
+    if (!handle) {
+      // A live record with no loop behind it would stay live forever.
+      run.status = 'cancelled';
+      run.endedAt = now();
+      run.error = 'Stopped by you.';
+    }
     store.save();
-    return sendJson(res, 202, { ok: true });
+    return sendJson(res, 202, { ok: true, run });
   }
 
   const approvalMatch = pathname.match(/^\/api\/runs\/([^/]+)\/approval$/);

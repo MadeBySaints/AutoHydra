@@ -1,6 +1,6 @@
 # AutoHydra Office plan — Office HUD, crews, setup, connections and themes
 
-**Status:** decisions recorded on 2026-12-12. The prerequisite `feature/custom-connections` branch is merged into `main` (`6dc878c`). **P1 is built at 0.38.0 and merged into `main` (`bc7a954`, pushed)**: office → studio → department → crew, the Office Setup tree, bench cards and Dashboard retirement. The owner's Crownsworn studio is set up in the live store (one office, five departments, eight crews, every task grouped). The 0.38.0 build is installed and smoke-tested on this machine (2026-12-12), so graphics work can start. The HUD, characters, Access, the connections hub and themes are not built yet.
+**Status:** decisions recorded on 2026-12-12. The prerequisite `feature/custom-connections` branch is merged into `main` (`6dc878c`). **P1 is built at 0.38.0 and merged into `main` (`bc7a954`, pushed)**: office → studio → department → crew, the Office Setup tree, bench cards and Dashboard retirement. The owner's Crownsworn studio is set up in the live store (one office, five departments, eight crews, every task grouped). The 0.38.0 build is installed and smoke-tested on this machine (2026-12-12). **The graphics groundwork is built and installed at 0.39.0 (2026-12-12):** the `agent.character` record and its catalog, the `platform/office/` asset folder and its read-only atlas route, the Office HUD shell (HUD is the default mode; Setup is one press away), and the bench rule fix. **The character creator and the drawn figure are built (2026-12-13):** every agent has a creator with the 12 base looks, 6 palettes and 5 accessories, a live idle/walk stage and a nameplate; the same figure stands on the office floor, the bench card and the agent card. The figure is drawn in canvas, so the HUD needs no image file. **The map builder is built and installed at 0.43.0 (2026-12-14):** one map per office, exact 30°/30° isometric geometry, 8–96 cells, 1–8 named layers, 33 categories, replacement and eight drawn backdrops. Workstations are planned in `docs/office-stations-plan.md`, not built. The rendered Kenney atlas, the canvas floor scene, movement, stations, Access, the connections hub and themes are not built yet.
 **Branch:** P1 was built on `feature/office-setup` (version 0.38.0), merged into `main` at `bc7a954`, and the branch is deleted.
 **Date:** 2026-12-12.
 **Owner:** you.
@@ -103,8 +103,9 @@ Workspace (called "studio" in the UI)
 └── logs          studio-log.mjs
 ```
 
-There is no office and no crew. An agent with no studio, or with no enabled task, appears
-in the **unemployed** pool. A department owns no agent and no task; it groups tasks under a
+There is no office and no crew. An agent with no studio, or with no task card at all, appears
+in the **unemployed** pool (since 0.39.0 a switched-off task still counts as work).
+A department owns no agent and no task; it groups tasks under a
 heading and holds a roster.
 
 ### 2.2 The current tabs
@@ -298,7 +299,7 @@ after a mutation.
 The existing department staffing route keeps working: it fills empty seats in the
 department's crews from the roster first, the bench second, and reports blocked seats.
 `GET /api/state` adds `offices`, `crews`, `activeOfficeId` and `appearance`; `unemployed`
-gains `reason` (`no studio`, `no enabled task`, `not in a crew`) so the bench card can say
+gains `reason` (`no studio`, `no task`, `not in a crew`) so the bench card can say
 why it is on the bench.
 
 ### 3.7 Backup and export
@@ -391,6 +392,11 @@ The checklist is a view over real state. It never marks something done that is n
 ---
 
 ## 5. The Office HUD (the visual view)
+
+**Built at 0.39.0 (shell):** the HUD is the default Office mode, the floor is a DOM grid
+(studio room → department zone → crew desk → agent token), the panel is blank until a
+selection, the list/table view, Escape and the drawn character tokens are in. The canvas scene and
+the rendered atlas are the next step; the data contract below is the one the shell uses.
 
 ### 5.1 The screen
 
@@ -549,7 +555,7 @@ room's stop button is the same `POST /api/automation/stop`, with the same confir
 | `completed` recently | Its desk, then the printer | walk to the printer, return |
 | `failed` / `capped` | Its desk | a red status ring; no celebration |
 | `idle` with an enabled task | Its desk or the kitchen | wander within the room |
-| `idle` with no enabled task | The bench lounge | sit / stand; a `bench` chip |
+| `idle` with no task card | The bench lounge | sit / stand; a `bench` chip |
 | Machine-wide, not in a crew | The lobby | wander; a `floating` chip |
 | No model or offline | Its desk, greyed | static, no fake work |
 
@@ -629,6 +635,8 @@ count, not a per-agent ownership claim.
 **Where:** Agents → an agent card → **Character**, or Office → an empty desk → **Create
 character**, or the bench card → **Character**.
 
+**As built (2026-12-13):** the creator opens from an agent card, a bench card or the HUD panel. It shows the 12 base looks as live tiles, the 6 palettes, the 5 accessories, a 210 × 232 stage with an idle/walk toggle and the agent's nameplate. **Save** writes `PATCH /api/agents/:id {character}`; **Cancel** and Escape write nothing. The desk step is derived by the floor and is not in the creator yet. The figure is drawn in canvas from `FIGURE_LOOKS` in `ui.html`, so it works with `atlas.json` still empty.
+
 **Steps:**
 
 1. **Base character** — a gallery of 12 (6 female, 6 male) from Kenney Mini Characters,
@@ -656,13 +664,13 @@ gets a deterministic default from its id.
 Replace the current list with `.bench-card`s in a responsive grid:
 
 - Avatar, name, category, scope (`machine` / studio name), model and route.
-- A **reason chip**: `no studio`, `no enabled task`, `not in a crew`.
+- A **reason chip**: `no studio`, `no task`, `not in a crew`.
 - Last run (status + time), level/XP, skills count.
 - Buttons: **Edit** (the existing agent modal), **Assign** (studio/department/crew picker),
   **Chat**, **Character**.
 - A filter row: office, studio, department, crew, search.
 - Empty state: "No one is on the bench. An agent lands here when it has no studio or no
-  enabled task."
+  task card at all." A manual task counts as work: the owner presses Run, so it keeps its agent.
 - In the office, the bench is a lounge room. Clicking it opens the same cards in a drawer;
   the cards and the room always agree.
 
@@ -1060,7 +1068,8 @@ If the render pipeline is too much for the first release:
    8 MB; use PNG with alpha, and a 2× scale for high-DPI.
 6. Serve them read-only from the platform (`GET /office/atlas.png`, `/office/atlas.json`)
    with a path whitelist. The packaged `extraResources` already copies the platform tree,
-   so a new `platform/office/` folder ships automatically.
+   so a new `platform/office/` folder ships automatically. **This route and folder ship at
+   0.39.0; `atlas.json` is empty until the render.**
 7. The UI falls back to a plain grid if the atlas is missing or the fetch fails. The HUD and
    selection still work.
 
@@ -1116,8 +1125,22 @@ must pass `test.mjs`'s target/view check.
 - **0.37.0** — the Custom API connector and the weather profile.
 - **0.38.0** — P1: offices, workspaces with an office, departments without a roster, crews,
   the Office Setup tab, bench cards, the office filter and Dashboard retirement.
-- **0.39.0** — the Office HUD, characters, movement, stations.
+- **0.39.0** — the graphics groundwork: the character record and catalog, the asset folder and
+  the read-only atlas route, the DOM HUD shell, and the bench rule (a task card, manual or not,
+  keeps its agent off the bench). The canvas scene, rendered atlas, movement, stations and the
+  character creator follow.
 - **0.40.0** — Discord (webhook, then bot) and outgoing webhooks.
+- **0.41.0** — the character creator and the drawn figure (built on the 0.39.0 groundwork),
+  per-run **stop** on the Runs tab, the **Models at once** run limit in Options (1–100, unlimited),
+  and unlimited task chains (a self-link or a loop repeats until automation is stopped). Built and
+  installed on 2026-12-13. The canvas floor scene, movement and stations are still next.
+- **0.42.0** — the map builder: Office → build, one map per office (only the selected map loaded),
+  isometric 32×32 cells, five layers, eight drawn backdrops and the palette over 1,646 Kenney
+  sprites. Built and installed on 2026-12-14.
+- **0.43.0** — the map builder update: a larger canvas, 8–96 cells with a large-map warning, 1–8
+  named layers, 33 granular categories, the measured 30°/30° grid and flat anchoring,
+  replace-on-placement, and the station plan. Built and installed on 2026-12-14. Plan and build
+  record: `docs/map-builder-plan.md`; stations: `docs/office-stations-plan.md`.
 - **Future** — an inbound listener. No version yet; it needs its own design review and the
   BoardHydra card `bh-0d1a1789`.
 
@@ -1135,7 +1158,9 @@ reviewed and installed on its own.
   retired, Discord webhook first, outgoing webhooks only, and the three live permission
   layers plus a crew preset. See §14 and §17.
 - Still open: items 4 and 8–20 in §14, and the custom-connection branch merge.
-- Download the packs, record licenses/hashes, render a 10-frame proof for one character.
+- Packs: downloaded 2026-12-13, 17 CC0 kits and 1,646 isometric previews, with the archive hashes in
+  `docs/office-assets.md` and the generated manifest in `platform/office/packs/manifest.json`.
+- Still open: render a 10-frame proof for one character.
 - Wireframe the HUD and the setup tree on paper or in a static HTML mock.
 - **Done when:** the choices are recorded in this file and the proof sprite looks right at
   2× on a dark floor.
@@ -1149,6 +1174,7 @@ reviewed and installed on its own.
   studio move, delete guards and crew membership. The old Studios and Departments cards are
   gone; `#view-workspaces` and `#view-dashboard` no longer exist.
 - Bench cards with Edit and the crew picker; the reason is **no enabled task** or **no studio**.
+  (0.39.0 changed the rule to **no task**: a manual task still holds its agent. See §6.2.)
 - The office and studio header switches; the active office filter on Tasks/Runs/Agents; the
   scope lines can drop either filter.
 - The old Dashboard cards moved to **Options**; the tour has an Office stop and no Dashboard stop.
@@ -1181,6 +1207,8 @@ reviewed and installed on its own.
 
 ### P3 — Office scene and HUD
 
+**Partial (0.39.0):** the DOM shell is built — HUD/Setup modes, the floor, selection panel, list view, Escape, zoom/fit and the tour stop. The agent token now carries the agent's drawn character (2026-12-13). The canvas scene, camera and stations are not built.
+
 - The canvas scene from the tree, camera, zoom, pan, fit, selection, keyboard, mini-map.
 - The HUD for agent/studio/department/crew/desk/station, the empty state, the list/table
   fallback.
@@ -1192,6 +1220,8 @@ reviewed and installed on its own.
   office never starts work.
 
 ### P4 — Characters, movement and the bench lounge
+
+**Partial (0.39.0):** the `agent.character` record, the 12/6/5 catalog, validation, the stable default and the backup travel. **Built (2026-12-13):** the creator UI with its live stage, and the drawn figure on the floor, the bench card and the agent card. The walk/idle floor animations, station trips and the bench lounge are not built.
 
 - Character creator, 12 sprites, palettes, accessories, validation, backup.
 - Walk/idle/type/wait animations, station trips, the bench lounge, the status mapping.
@@ -1354,7 +1384,7 @@ Blender.
 - **Department** — a named team inside one studio. It groups tasks and holds a roster.
 - **Crew** — a small group inside one department. It groups agents for display and staffing.
   It owns no task and no permission.
-- **Bench** — agents with no studio or no enabled task. A view, not a record.
+- **Bench** — agents with no studio or no task card. A view, not a record.
 - **Station** — a skill station (terminal, files, web, …), or, in the office scene, a place
   (desk, server room, printer). The context makes it clear; the HUD says `STATION` for the
   place.

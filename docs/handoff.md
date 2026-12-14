@@ -1,0 +1,347 @@
+# AutoHydra handoff prompt
+
+A self-contained prompt for the next coding agent. Give it this file, or copy everything from
+**You are taking over** to the end. It is a dated snapshot: update it whenever the state, the
+version or the next step changes.
+
+---
+
+## You are taking over AutoHydra
+
+You are the coding agent for **AutoHydra**, a Windows-first local agent platform that now ships as
+a desktop application. The working copy is `C:\Users\hunsi\Desktop\Hydra Software\AutoHydra` (Git
+Bash on Windows, branch `feature/map-builder`; the Office/HUD, 0.41.0, 0.42.0 and 0.43.0 work is
+uncommitted). The repository is private: `github.com/MadeBySaints/AutoHydra`.
+
+Your job is to continue the build from the current state (app **0.43.0**) without breaking the
+rules below. Read the project's own map and rulebook before you change anything.
+
+### 1. What the product is
+
+AutoHydra is two things in one Electron window:
+
+- **A Linux desktop** — Debian + XFCE at 1440×900 inside the Docker container `autohydra-vm`, with
+  Chromium. Agents drive it with screenshots, mouse, keyboard and shell.
+- **A place to run agents** — agents with instructions, a model route, a scope and skills; durable
+  runs with step logs, approvals and an OUTBOX; a scheduler; office → studio → department → crew;
+  connectors; Telegram; a one-shot CLI (`hydra -p`).
+
+Three host processes matter:
+
+| Port | Process | Notes |
+| --- | --- | --- |
+| 8791 | `autohydra-vm/platform/server.mjs` | Platform API + the single-page dashboard. Health is `GET /api/state`. |
+| 8790 | `autohydra-vm/server/server.mjs` | VM control API and viewer. Health is `GET /health`. |
+| 11434 | Ollama | External, optional. |
+
+Every service binds `127.0.0.1` and has **no authentication**. That is deliberate. Never add a
+public bind, a tunnel, CORS `*`, or a second open port.
+
+### 2. Where it runs and the key locations
+
+- The live store has the owner's **Crownsworn** office (`office_b9238b546c9e`) and studio
+  (`ws_ccac21aec569`): 16 agents, 15 task cards, five departments, eight crews. Treat it as user
+  data. Do not write to it from a second server while the installed app is open — the app holds the
+  store in memory and its next save would drop your records. Use a temp `PLATFORM_DATA` for tests.
+- The app was built, installed and verified at **0.43.0** on 2026-12-14: the installed `resources/platform` has the map modules, the 17 packs and the manifest, and the six checked hashes matched the repo. AutoHydra was closed for the install, restarted, and answers `GET /api/state` 200 on 8791. The map builder's server modules are `platform/office-map.mjs` and `platform/office-assets.mjs`; the UI is the third Office mode in `ui.html`.
+
+| What | Where |
+| --- | --- |
+| Project repo (Git Bash, branch `feature/map-builder`) | `C:\Users\hunsi\Desktop\Hydra Software\AutoHydra` — private `MadeBySaints/AutoHydra` |
+| Platform server (port 8791) | `autohydra-vm/platform/server.mjs` |
+| Dashboard — all markup, CSS and client JS | `autohydra-vm/platform/ui.html` |
+| Character catalog and validation | `autohydra-vm/platform/characters.mjs` |
+| Office art slot | `autohydra-vm/platform/office/` — `atlas.json` now, `atlas.png` when rendered; `packs/` holds the 17 Kenney kits and the generated manifest |
+| Offline test suite | `autohydra-vm/platform/test.mjs` |
+| Desktop shell and packaging | `autohydra-vm/desktop/` (`main.mjs`, `package.json`, `build/icon.ico`) |
+| Build output | `autohydra-vm/desktop/dist/` — portable `AutoHydra.exe`, per-user NSIS installer `AutoHydra-Setup-<version>.exe` (`/S` is silent) |
+| Installed app and its payload | `%LOCALAPPDATA%\Programs\autohydra-desktop` (from the package `name`), payload in `resources\platform\` |
+| Packaged store | `%APPDATA%\AutoHydra\data\` — `platform.json`, `secrets.json`, `connections.enc` |
+| Source store (gitignored) | `autohydra-vm/platform/data/` — tests must not write here |
+| Run files (screenshots, OUTBOX) | `autohydra-vm/platform/data/runs/<runId>/` |
+| Local notes (never committed) | `index.md`, `agents.md`, `wiki.md` |
+| Plan and art notes | `plan.md`, `docs/office-assets.md`, `docs/map-builder-plan.md` |
+| README screenshots | `docs/screenshots/` |
+| Board tracking | <https://boardhydra.com>, board id `0d09b4a77b9c2a0fc7f932d4` |
+| BoardHydra key | Windows Credential Manager, generic target `BoardHydra-AutoHydra` (`cmdkey //list` in Git Bash shows it; read it with CredRead), plus a temp copy at `%TEMP%\bh-key.txt`. Never in the repo, the store or chat |
+| Provider keys (OpenRouter, compatible, Claude, Telegram) | `platform/data/secrets.json` (source) or `%APPDATA%\AutoHydra\data\secrets.json` (packaged) — a plain JSON file, not encrypted. Env names: `OPENROUTER_API_KEY`, `COMPATIBLE_API_KEY`, `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN` |
+| Encrypted connections | `connections.enc` next to the store, with its key file `vault.key` (`vault.key.safe` when the desktop shell uses safeStorage). Never copy either |
+| FreeLLMAPI unified key | `%APPDATA%\FreeLLMAPI\freeapi.db`, `settings.unified_api_key`, read-only through `node:sqlite`; never copied |
+| Desktop home volume | Docker volume `autohydra-vm-home`; it survives restarts |
+
+`.env` files and anything under `platform/data/` are gitignored. Never read, print or commit them.
+
+### 3. Read these first, in this order
+
+1. **`index.md`** — the file map, ports, commands and "where to go for a change".
+2. **`agents.md`** — the rulebook (R1–R17). It is binding: loopback only, no secrets, one
+   `ui.html`, `valid*()` validators, migrations, version bumps, packaging, BoardHydra.
+3. **`wiki.md`** — how the system works, the API shapes, the store schema, and §8 "Known quirks and
+   traps". Read §8 before you debug anything.
+4. **`plan.md`** — the Office design contract. §1 is the short version, §12 the phases and
+   acceptance criteria, §11.3 the version sequence.
+5. **`docs/office-assets.md`** — the art packs, licences, atlas contract and the render step.
+6. **`docs/map-builder-plan.md`** — the map builder build record through 0.43.0: size, named
+   layers, 33 categories, the measured 30°/30° grid, replacement and the checks. The workstation
+   design is `docs/office-stations-plan.md`.
+7. **`README.md`** and **`autohydra-vm/README.md`** — the user-facing guide and the platform's own
+   API notes. A change that a user can see or call updates them.
+
+`index.md`, `agents.md` and `wiki.md` are **local notes**: gitignored and never committed, never
+force-added, never referenced from `README.md`. Update them at the end of every run that makes them
+stale (R1).
+
+### 4. Current state — 0.43.0, uncommitted
+
+The working tree has 0.43.0 (the map builder update), 0.42.0 (the map builder), the 0.41.0 run
+controls, the 0.39.0 Office groundwork and the 17 asset packs. It is **built, installed and verified
+at 0.43.0**, on branch `feature/map-builder`, but **not committed**: the owner did not ask for a
+commit. Do not discard it.
+
+Modified: `README.md`, `autohydra-vm/README.md`, `plan.md`, both `package.json`s and lock files,
+`autohydra-vm/mcp/server.mjs`, `platform/cli.mjs`, `platform/server.mjs`, `platform/ui.html`,
+`platform/agent-backup.mjs`, `platform/test.mjs`.
+
+New and untracked: `autohydra-vm/platform/characters.mjs`, `autohydra-vm/platform/office-map.mjs`,
+`autohydra-vm/platform/office-assets.mjs`, `autohydra-vm/platform/office/` (`atlas.json`,
+`README.md`, `build-manifest.mjs` and the 17 `packs/`), `docs/office-assets.md`,
+`docs/map-builder-plan.md`, `docs/office-stations-plan.md`, `docs/screenshots/map-builder.png`, and
+this file, `docs/handoff.md`.
+
+Also untracked: `docs/screenshots/departments-card-demo.png` and
+`docs/screenshots/tasks-departments-demo.png`. They are older demo shots. Leave them alone.
+
+Verified at handoff:
+
+- `node --test autohydra-vm/platform/test.mjs` → **80/80 pass** at 0.43.0.
+- Installed 0.43.0 payload hashes for `ui.html`, `server.mjs`, `office-map.mjs` and
+  `office-assets.mjs` matched the repo; `resources/platform/office/packs/manifest.json` is present.
+- The live store migrated normally; the map folder is `%APPDATA%\AutoHydra\data\maps\`.
+- A 1280×720 Edge pass on a temp store covered: group and category filters, all 33 categories, all
+  layers on one cell, replacement and undo, layer rename/add/reorder/flat/delete, sizes 48, 40 and
+  96, shrink and undo, autosave, reload, and no page errors. A focused pass covered a layer change
+  and a nudge onto an occupied cell (both replace), and the server's 400 for a duplicate. The page
+  is exactly 720 px tall. A 900 px wide pass has no horizontal overflow. The screenshot is
+  `docs/screenshots/map-builder.png`.
+
+`packs/manifest.json` is generated and deterministic; verify with
+`node autohydra-vm/platform/office/build-manifest.mjs` and its `--check` mode.
+
+The remaining git step is a commit. If the owner asks for it: stage the code and docs but **not**
+`index.md`, `wiki.md`, `agents.md` or the two demo PNGs. Read the board for each finished card's
+`bh-` tag. Commit this handoff file separately. Do not push unless asked.
+
+### 5. What 0.39.0 built — do not redo it
+
+**The organization model (P1, merged at `bc7a954`).** `Office → Studio → Department → Crew →
+Agent → work`. An office is a record above a studio; a studio is the existing workspace; a
+department is a named team inside one studio and owns no agent or task; a crew is a named group of
+agents inside one department. One agent belongs to at most one crew. Offices and studios are view
+filters only — a switch moves no record and no schedule. The Office tab has three modes: **HUD**
+is the landing view, **build** is the 0.42.0 map builder (`#office-build`), and **Setup** is the tree
+editor (`#office-setup`, `#office-tree`, `#office-detail`).
+
+**The character record.** `agent.character = {sprite, palette, accessory, updatedAt}` is a look,
+never a permission. The catalog is `platform/characters.mjs`: 12 sprites, 6 palettes, 5
+accessories. A missing record is filled by `normalizeCharacter(value, agent.id)` with a stable
+default (FNV hash of the id), so an old store keeps one stable look per agent. Every client write
+goes through `validCharacter()`; an unknown id is a 400. It travels in the agent backup
+(`platform/agent-backup.mjs`) and never touches scope, provider, model, skills or a task.
+
+**The asset slot.** `platform/office/` holds the Office art. `atlas.json` is part of the
+uncommitted change, with an empty `frames` list: cell 64×96, pivot (32, 90), four directions, eight
+animations. `GET /office/atlas.png` and `GET /office/atlas.json` are the atlas routes (path
+whitelist; anything else, or a missing file, is a 404). `GET /api/state` reports
+`assets: {atlas, map}`; `atlas` is `''` until the image exists and `map` is the atlas frame-map URL.
+The folder ships through `extraResources`.
+
+**The map builder (0.42.0 → 0.43.0).** `#office-build` is a third Office mode. `office-assets.mjs`
+reads `office/packs/manifest.json` lazily and is the whitelist for `GET /office/packs/<path>` (a
+listed piece or pack banner only; one-year immutable cache). `office-map.mjs` stores one version 2
+JSON map per office at `data/maps/<officeId>.json` and holds exactly one cache entry. A map is 8–96
+cells with 1–8 named layers, an optional `flat` flag and a cap of 11,216 items. Routes:
+`GET /api/office/assets`, `GET|PUT|DELETE /api/offices/:id/map`. The client keeps one `mb.doc` and
+one token, draws the measured 30°/30° grid on one canvas, paints eight backdrops, filters 33
+categories, edits the layer list and replaces a piece on an occupied cell. It never puts a map in
+`platform.json` or in `/api/state`; see `docs/map-builder-plan.md`. Workstations are a plan only:
+`docs/office-stations-plan.md`.
+
+**The HUD shell.** `#office-hud` is a DOM floor drawn from real state: each studio is a room, each
+department a zone, each crew a desk row, each agent one token. The panel is blank until a
+selection, then opens in the upper left with the real record and the agent's last runs, each with
+its status and time. It has a
+list-view table, Escape to clear, zoom/fit, empty and loading states. It draws the agent's canvas
+figure (see below); the atlas stays optional. It never fakes work, never starts or stops
+anything, and never adds a timer that implies activity. One token per agent: a bench agent sits
+only in the lounge.
+
+**The character creator (2026-12-13).** `#char-modal` opens from an agent card, a bench card or
+the HUD panel's **character** button. It has the 12 base looks, 6 palettes, 5 accessories, a live
+idle/walk stage and the nameplate; **Save** writes `PATCH /api/agents/:id {character}`, Cancel and
+Escape write nothing. The figure itself is drawn in `ui.html` (`FIGURE_LOOKS`,
+`drawOfficeFigure`), so `platform/office/atlas.json` can stay empty. The drawing supports four
+facings; the HUD and creator use south until movement lands.
+
+**The bench rule.** The bench is `state.unemployed`, a view: an agent is on it when it has **no
+studio or no task card at all**. A manual task (`enabled: false`, `everyMinutes: 0`) is work the
+owner presses Run for, so it holds its agent off the bench. Never filter this pool by
+`task.enabled`. The reason text is `no task` or `no studio` (not "no enabled task").
+
+### 6. What to build next
+
+Take the next item from the plan and the board's **To Do** list; do not invent scope.
+
+| Phase | State | Work |
+| --- | --- | --- |
+| P2 — Access and Options | not built | Rename Skills → Access; one permission matrix with the effective column and a "why is this off?" answer; the Data card; a crew preset as an explicit copy, never a fourth gate. Options gets theme tokens, accent, density, motion, font scale, defaults (moved from Models), About. Telegram moves to Connectors. Tests: same agent has the same tools before and after; theme values clamp; the database URL is never returned. |
+| P3 — Office scene and HUD | partial (DOM shell + drawn figures) | Render the atlas, then draw the floor on canvas: camera, zoom/pan/fit, selection, keyboard, mini-map; panels for agent/studio/department/crew/desk/station; 40 agents at 60 fps; reduced-motion path; the atlas-missing fallback. The office is still a view: real numbers only, no simulation. |
+| 0.42.0 — Map builder | **built and installed 2026-12-14** | `platform/office-map.mjs`, `platform/office-assets.mjs`, the map routes in `server.mjs`, the `build` mode in `ui.html`, four tests, the 0.42.0 build/install and `docs/screenshots/map-builder.png`. |
+| 0.43.0 — Map builder update | **built and installed 2026-12-14** | Larger canvas; 8–96 sizes with a large-map warning; 1–8 named, editable, flat-capable layers; 33 categories in seven groups; the measured 30°/30° grid and flat anchoring; replace-on-placement; the station plan in `docs/office-stations-plan.md`; 80 tests and two browser passes. |
+| P4 — Characters, movement, stations | partial (record, creator and drawn figures) | Walk/idle/type/wait animations on the floor; station trips; the bench lounge; status mapping. A valid character round-trips through the backup; an invalid sprite is a 400; `prefers-reduced-motion` keeps the stage still. |
+| P5 — Discord and webhooks | not built | Outgoing webhook with a wizard, HMAC signature, retries, delivery log and Test; then the Discord bot spike. Never an inbound port. Target release is 0.40.0 per `plan.md` §11.3. |
+| P6 — Docs, screenshots, install | per release | Tour stops, the three local notes, `README.md`, `autohydra-vm/README.md`, re-shot screenshots, five version locations, build, silent install, payload check. |
+
+0.43.0 finished the map builder pass. The next work is the HUD canvas scene and the Kenney atlas
+render (the map loads per office the same way), then the four station phases, then Discord and
+outgoing webhooks (`plan.md` §11.3). Ask the owner before you renumber the plan.
+
+### 7. Rules you must not break
+
+`agents.md` is canonical. This is the short version a new session must not miss; when the two
+disagree, fix one of them in the same run.
+
+- **One dashboard file.** `platform/ui.html` holds all markup, CSS and client JS; no framework, no
+  build step. Use the existing `$`, `esc`, `api`, `toast` helpers and escape every interpolated user
+  value. A new feature area gets its own tab; the Dashboard tab is retired and must not come back.
+- **Server shape.** Handlers validate with a `valid*()` helper and throw
+  `Object.assign(new Error('message'), { status: 400 })`; routes answer `{ok: true, ...}` or
+  `{ok: false, error}` through `sendJson`. Any mutation of `store.data` is followed by
+  `store.save()`. New state goes through the migration block at the top of `server.mjs` with a safe
+  default, so an existing `platform.json` keeps working.
+- **Agents.** An agent is `name + instructions + provider + model + scope (+ workspaceId) + style`,
+  plus optional `category`, `skills`, `character`, `memory` and state fields. Never seed or
+  auto-create an agent. Never let a character, a category, an office or a crew change what an agent
+  may do.
+- **The HUD is a view.** No forms that write, no fake activity, no second source of truth. Actions
+  call the existing routes.
+- **Loopback and secrets.** Never print, echo, log, commit or copy `.env` files, `platform/data/`,
+  `secrets.json`, `connections.enc`, `vault.key.safe`, API keys or the BoardHydra key. Provider keys
+  live in the vault; the BoardHydra key lives in Windows Credential Manager (`BoardHydra-AutoHydra`)
+  and a temp file only.
+- **Docker.** The platform may start the engine and the container; it never installs Docker or
+  Ollama by itself. Only the dashboard's **Set up** buttons do, after the user confirms. Never
+  `docker rm -f`, `docker volume rm` or prune without an explicit request.
+- **Packaging.** After any UI or route change: bump all five version locations, `npm run dist`,
+  install silently with the app closed, and verify the installed `resources/platform` payload
+  before saying it is installed. Builds are unsigned on purpose.
+- **Smallest change, no leftovers.** Do the asked work, nothing around it. Delete what a build or
+  refactor supersedes (R15); git history and the three notes are the archive.
+- **Verify honestly.** Run the narrowest real check, keep its exit status (in Git Bash, `| tail`
+  returns `tail`'s status), and report what you did not check. Never weaken a test to get green.
+  Do not launch the packaged GUI or drive the owner's mouse/keyboard unless asked.
+
+### 8. Commands
+
+```bash
+# Offline suite — hermetic (fake VM, fake models, fake Claude/OpenRouter/Telegram)
+node --test autohydra-vm/platform/test.mjs
+
+# Dev server on a temp store, no Docker (use a free port; never the live store)
+PLATFORM_NO_VM=1 PLATFORM_PORT=8797 PLATFORM_DATA="$(mktemp -d)" \
+  node autohydra-vm/platform/server.mjs
+
+# Build both targets
+cd autohydra-vm/desktop && npm run dist && cd ../..
+
+# Silent install (AutoHydra must be closed). Run in PowerShell from the repo root.
+# $p = Start-Process -FilePath "autohydra-vm\desktop\dist\AutoHydra-Setup-<version>.exe" -ArgumentList "/S" -Wait -PassThru
+# $p.ExitCode
+
+# Prove the installed payload matches the repo
+sha256sum autohydra-vm/platform/ui.html \
+  "$LOCALAPPDATA/Programs/autohydra-desktop/resources/platform/ui.html"
+```
+
+The dev dashboard is <http://127.0.0.1:8797> when you pass the port above. The installed app uses
+8791. Do not start two servers on the same store. At handoff 8797 and 8798 were free; 8799 is held
+by another local app and 8801 by a leftover platform server from an earlier test. Check a port
+before you use it, and do not assume every listener is yours.
+
+### 9. Traps already paid for
+
+- **The installed app can be behind the source.** Rebuild and reinstall in the same run for any UI
+  change; verify the payload hash. An old copy answers 404 to new routes.
+- **`| tail` hides failures** in Git Bash. Redirect to a file or check the command's own status.
+- **A spawned Electron app inherits node mode.** `desktop/main.mjs` starts the platform with
+  `ELECTRON_RUN_AS_NODE=1`; every desktop app the platform launches must go through `childEnv()`,
+  which drops it. Never spawn one with raw `process.env`.
+- **Stale X lock.** A container restart can leave `/tmp/.X1-lock`; `entrypoint.sh` clears it. The
+  `_XSERVTransmkdir` warning is harmless.
+- **The preview panel stamps a "Freebuff" badge** into screenshots. Shoot the dashboard headless for
+  `docs/screenshots/` (wiki §8 has the Electron recipe), never through the preview.
+- **A task's step budget loses to its agent's.** `runConfig()` reads `agent.maxSteps` first; raise
+  the agent's value when a task needs more room.
+- **`platform/package.json` vs packaging.** `platform/data/` is not packaged, but
+  `platform/node_modules/` is copied separately — a new runtime dependency needs a local install and
+  a rebuild.
+- **The live store is shared state.** The packaged app keeps it in memory. Do not run a second
+  server against it.
+
+### 10. BoardHydra — board tracking for every run
+
+The owner watches the work on the **AutoHydra** board (URL and id in §2), connected to this GitHub
+repo so pushed commits pin themselves. Lists, in order: **To Do → Doing → Review → Waiting on you →
+Blocked → Done**.
+Labels: *Priority, Idea, Blocked, release, docs, needs owner, shipped, agent*.
+
+Track every non-trivial run there (R16), as the work happens — not in one batch at the end:
+
+1. **Before starting**, open one card per shippable step. `desc` says what done means; `checklists`
+   holds the steps. A card must be judgeable without the chat log.
+2. Move it to **Doing** when you start.
+3. Move it to **Review** when it builds and its check passes.
+4. Finish it with `PATCH /api/v1/cards/:id {dueComplete: true}` once it is installed or merged. The
+   *Completed → Done* automation moves it to **Done** and clears its labels.
+5. Put the tag of each finished card in the commit message. BoardHydra derives the tag as `bh-` plus
+   the last 8 characters of the card id, and pins the commit to the card.
+
+Never use `closed: true`: that archives the card and the board then looks untouched. *Waiting on
+you* is only for what the owner must do (open the app, decide something); *Blocked* is for work that
+cannot proceed. Keep a **To Do** backlog of known next steps, so a later run starts from the board.
+
+The four active automations do the bookkeeping: *Completed → Done* (`card_completed` → move to Done,
+clear labels), *Done means complete* (move into Done → mark complete, complete the checklist),
+*Reopen → back to start* (`card_uncompleted` → To Do), and *Commit pinned → shipped* (adds the
+*shipped* label). Do not hand-fix what a rule covers.
+
+**API.** The key and its location are in the §2 table; ask the owner if it is missing. Never paste
+it into chat, a commit, the store or a log. Send it as
+`Authorization: Bearer <key>`, never `x-api-key` (401). The key can read `GET /api/v1/boards`,
+`/api/v1/me`, `/api/v1/boards/:id`, `/api/v1/cards/:id`, update with `PATCH /api/v1/cards/:id`, and
+create with `POST /api/v1/boards/:id/cards`. Lists and labels need the signed-in browser tab. Read
+the board after each write and act on what came back. If the board is unreachable, do the work and
+say so: a card is a report, not a gate.
+
+**Cards now.** The eight 0.43.0 cards are **Done**: larger window `bh-f77e211b`, categories
+`bh-f4e33f35`, size `bh-6af91e83`, layers `bh-5298d248`, stations plan `bh-c5ed050c`, isometric
+`bh-79e18389`, placement `bh-50c028ad` and the 0.43.0 release card `bh-97cc95c1`. The station plan
+card is complete; the four station phase cards stay in **To Do**. The two older **Idea** cards hold the
+HUD placement and a higher-resolution GLB render. The inbound listener is still
+`1bc2f7a07565b55d0d1a1789` (tag `bh-0d1a1789`) in **To Do**. Read the board for current ids; do
+not trust this file for them.
+
+### 11. Your first actions
+
+1. Read the files in §3. Run `git status` and `git log --oneline -5`; confirm the 0.43.0 tree on
+   `feature/map-builder` and the 17 asset packs are intact.
+2. Run `node --test autohydra-vm/platform/test.mjs`. Expect 80/80. Also run
+   `node autohydra-vm/platform/office/build-manifest.mjs --check`. Expect 17 packs, 1,646 pieces,
+   33 categories.
+3. Open the board and read **To Do**; the 0.43.0 cards are done, and the station phases plus the
+   two follow-ups are backlog.
+4. If the owner asks to commit: stage code and docs only (never the three local notes, never the two
+   demo PNGs), use the finished cards' `bh-` tags, and do not push. Commit `docs/handoff.md`
+   separately.
+5. Otherwise pick the next phase in §6, open its card, and start. Do the work completely, check it
+   with the narrowest real command, update the three notes and the docs it made stale, and say
+   plainly what you ran, what passed and what you could not check.
