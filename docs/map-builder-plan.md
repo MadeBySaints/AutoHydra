@@ -1,21 +1,29 @@
-# Map builder plan (0.42.0 → 0.43.0)
+# Map builder plan (0.42.0 → 0.44.6)
 
-Status: **built in 0.43.0**, 2026-12-14. 0.42.0 shipped the map builder. 0.43.0 adds custom map
-sizes, configurable named layers, 33 granular asset categories, a larger canvas, the measured
-isometric grid and replace-on-placement.
+Status: **0.44.6 built; push complete, installation pending**. The installed builder opened with Draw available for a selected brush and the “remove top snapping” control on placed items. 0.44.5 adds drag-to-draw and automatic top snapping by measured GLB height, with a toggle to sit at grid height. 0.44.4's five core layers and height controls were visually verified. 0.42.0 shipped the map builder. 0.43.0 adds custom map sizes, configurable
+named layers, 33 granular asset categories, a larger canvas, the measured isometric grid and
+replace-on-placement. 0.44.0 places the Kenney GLB model itself in a Three.js view; the preview
+PNGs are unchanged and remain the palette thumbnails and the 2D fallback. 0.44.1 clones a skinned
+model with `SkeletonUtils.clone`, so the mini-characters render; `Object3D.clone` shared the
+source bones and left them invisible. 0.44.4 adds permanent structural layers, role-based placement
+and per-piece height offsets. 0.44.5 adds a draw brush and measured, default top snapping; 0.44.6 preserves the eight-custom-layer allowance alongside five permanent role layers. The item
+toggle removes snapping and returns the base to the grid.
 
 What built it:
 
-- `platform/office-map.mjs` — the single-entry map cache, `normalizeMap()`, the 8–96 size, the 1–8
+- `platform/office-map.mjs` — the single-entry map cache, `normalizeMap()`, the 8–96 size, the five
+  permanent role layers plus up to eight additional layers,
   named layers, atomic save, corrupt copy and `prune()`.
-- `platform/office-assets.mjs` — the lazy manifest reader, the 33 categories and the image
-  whitelist.
+- `platform/office-assets.mjs` — the lazy manifest reader, the 33 categories and the PNG/GLB/
+  texture whitelist.
 - `platform/office/build-manifest.mjs` — the deterministic category classifier. It never guesses a
   catch-all: an unknown name fails the build.
 - `server.mjs` — `GET /api/office/assets`, `GET|PUT|DELETE /api/offices/:id/map`, the
   `GET /office/packs/<path>` image route, and the boot prune.
-- `ui.html` — the `build` mode: the canvas, eight painted backdrops, category and group filters,
-  the layer editor, the size control, undo, autosave and preview.
+- `platform/office/vendor/` — vendored Three.js, the GLTF loader, `SkeletonUtils.js` and
+  `map3d.js`, the 3D scene.
+- `ui.html` — the `build` mode: the 2D click canvas and its 3D canvas, eight painted backdrops,
+  category and group filters, the layer editor, the size control, undo, autosave and preview.
 - `docs/office-stations-plan.md` — the workstation design for the next release. Stations are not
   built in 0.43.0.
 - `docs/screenshots/map-builder.png` — a 1280×720 pass with a 24×24 desert demo map.
@@ -27,8 +35,9 @@ What built it:
   loaded, on the server and in the client.
 - A map is 8–96 cells a side. The presets are 16, 24, 32, 48 and 64; **custom** takes any whole
   number in that range. Sizes from 48 up show **large maps may not perform well**.
-- A map has 1–8 ordered layers. Each layer has an id, a name and a `flat` flag. The owner renames,
-  adds, reorders, deletes and marks a layer flat in the builder.
+- A map has five permanent ordered role layers—ground, walls, props, character and overhead—and up
+  to eight additional named layers. Extra layers can share a core role; only extra layers can be
+  renamed, reordered, deleted or marked flat.
 - Every piece has a category more granular than its depth layer. The palette filters by group, by
   category, by pack and by search.
 - The map is drawn on the art's own **30° yaw / 30° pitch** projection. The grid, the selection
@@ -50,8 +59,8 @@ What built it:
 3. **Pick a layer.** The right palette lists the map's layers, top to bottom, with a piece count and
    an eye. **edit** turns the list into the layer editor.
 4. **Rename, add, reorder or delete a layer.** The editor has a name field, a **flat** toggle, up and
-   down buttons, and a delete button. **+ layer** adds one above the selected layer. A map keeps 1–8
-   layers.
+   down buttons, and a delete button. **+ layer** adds one above the selected layer. A map keeps
+   five permanent layers and up to eight additional layers.
 5. **Find a piece.** Search, pack, group and category filters narrow 1,646 pieces. A click holds a
    piece; the next click on the map places or replaces it.
 6. **Shape the map.** Drag a piece to move it. Right-click a piece to delete it. The item bar flips
@@ -167,14 +176,50 @@ Most `64×64` previews are never rotated: their own parallelogram comes from the
 substitute a single `tileW:tileH` ratio. The two basis vectors are unequal; a diamond cannot hold this
 art.
 
+### 3D view (0.44.0)
+
+The map itself is drawn from the Kenney **GLB** models, not from the preview PNGs. The 2D canvas
+stays on top of the 3D canvas, transparent, and keeps doing what it already did: the hover diamond,
+the replace label, the selection outline and the pointer hit test. If the 3D module or WebGL is
+unavailable, the same 2D canvas paints the PNG fallback and the map remains editable.
+
+`office/vendor/map3d.js` owns the Three.js scene. Its orthographic camera uses the same A/B basis
+as the 2D grid: the camera direction is 30° yaw / 30° pitch, and one map cell projects to
+`MB_TILE_A`/`MB_TILE_B` at the builder's zoom. The camera target is the **fractional** cell under
+the canvas centre (not a rounded cell), so an even-sized map does not start half a cell off and
+`mb.panX`, `mb.panY` and `mb.zoom` drive both views.
+
+Each item loads `/office/<piece.model>` once and is cloned per placement with
+`SkeletonUtils.clone`: a skinned character needs its own skeleton. The scale is
+`1 / piece.cellUnits`, so Building Kit's 2-unit cell, Brick Kit's 0.08-unit footprint, Survival Kit's
+half-unit cell and the rest scale to the grid. Every model puts its **bottom** at the resolved base
+height, including floors and roads. Height defaults to zero. When `item.snap` is enabled (the
+default), a piece rests on the highest lower-layer model in the same cell using its measured GLB
+bounds. Turning snapping off returns it to its height offset above the grid. `item.rot` turns the
+model in 90° steps and `item.flip` mirrors it around the
+model origin. The **origin is the cell centre**: do not re-centre on the bounding box, or a road-side
+sidewalk, a hedge on a cell edge and a wall-mounted freezer lose the offset the kit authored. The
+pack's `Textures/colormap.png` is applied by the loader. The grid is a Three.js `GridHelper` at
+`y = -0.002` and follows the grid button.
+
+The map backdrop is painted on its own canvas below the transparent 3D scene, at the same pan and
+zoom. The space/desert/forest control therefore still works in the GLB view. The 3D scene itself is
+transparent, and the 2D canvas stays on top for the click, hover and selection layer. The hover ghost
+is a translucent cyan silhouette of the model, not a faded atlas copy: the atlas alpha that an opaque
+piece ignores would otherwise hide the ghost.
+
 ## Layers
 
-The default five are `ground` (flat), `build`, `prop`, `character` and `overhead`. They are a
-starting layout, not a rule.
+The five permanent, locked layers are `ground` (flat), `walls`, `props`, `character` and `overhead`.
+Assets are assigned to one of these roles; the palette selects a compatible layer automatically,
+and an item's layer selector only offers layers with its role. Additional named layers can share a
+role, but cannot replace or reorder the core five. The layer order controls drawing; height offsets
+control physical separation. “Snap to top” places the selected item's base on the highest lower-layer
+piece in its cell using each GLB's measured bounds.
 
 - Draw order is the array order, bottom to top. Inside one layer, items sort by `(u + v)` then `u`.
-- A new piece goes to the selected layer. A piece can move to another layer from the item bar, the
-  `[` and `]` keys, or a drop.
+- A new piece goes to a layer that matches its asset role. A piece can move only to another layer
+  with that same role.
 - Hide/show is a view setting in `localStorage`; it is not in the map file.
 - A layer id is stable. Renaming a layer does not touch its items. Reordering changes only the draw
   order. Deleting a layer asks if it holds pieces and removes them in the same undo step.
@@ -275,13 +320,17 @@ gradient and a few shapes. The same function serves the builder and the later HU
 
 ## Tests and checks
 
-- `node --test autohydra-vm/platform/test.mjs` → **88/88 pass** on the merged 0.43.0 tree.
+- `node --test autohydra-vm/platform/test.mjs` → **88/88 pass** on the 0.44.1 tree.
 - The map tests cover the single-entry cache, the API, a corrupt file, the boot prune, sizes 8/64/96
   and the refused 7/97, cells outside a custom size, custom layers, migration from numeric layers,
   duplicate ids and names, 0 and 9 layers, flat-layer scale, a refused duplicate cell/layer save and
   the top-most-wins read of an old duplicate.
 - The asset test checks 33 categories, their counts sum to 1,646, every piece names a listed
-  category, and there is no `misc`.
+  category, and there is no `misc`. It also checks that every piece has a `model` and `cellUnits`,
+  every pack has its `textures`, a GLB is served as `model/gltf-binary`, the texture is served as
+  `image/png`, and `/office/vendor/*` serves the viewer while refusing other names. The vendor test
+  also checks that `map3d.js` imports `SkeletonUtils.js` and calls `cloneSkeleton(model.root)`; a
+  return to `model.root.clone(true)` fails the suite.
 - `build-manifest.mjs --check` passes: 17 packs, 1,646 pieces.
 - A full 96×96 ground layer plus 2,000 props normalises at 11,216 items and about 1.1 MB.
 - Browser pass at 1280×720 on a temp store: the category filter, group chips, rename/add/reorder/
@@ -291,6 +340,16 @@ gradient and a few shapes. The same function serves the builder and the later HU
   plus the server's 400 for a duplicate cell and layer. The page is exactly 720 px tall and the
   whole map fits.
 - A 900×800 pass has no horizontal overflow and keeps the canvas 480 px tall.
+- A 1396×852 headless pass on a temp store placed `building-kit/wall` at (10,10) on the build
+  layer through a real canvas click: the map item became `building-kit/wall`, its GLB returned 200,
+  and the 3D scene placed every visible item. A second pass blocked `map3d.js`: the 2D fallback
+  painted the map, kept 44 items editable, and the page had no errors. The only 404 was the
+  missing `/favicon.ico`.
+- After the audit, a 900 px wide pass measured the backdrop, 3D and 2D canvases at the same
+  866×480 box (the stage no longer stretches over the palette). A backdrop change altered the
+  stage image; two map keys with the same `version` placed 44, then 0, then 5 items; and a wall
+  ghost sat on its 2D diamond at 2.4× zoom. The ghost was invisible until its material kept a
+  single material and dropped the atlas alpha.
 - The floor grid is checked against the measured basis and a close-up image; a 5×5 floor patch has
   no seams or overlaps. A later pass adds `building-kit/floor` and a 3×3 patch: the HD tile sits
   inside the selection outline and its seams follow the grid lines. The half, quarter and both corner
@@ -302,16 +361,16 @@ gradient and a few shapes. The same function serves the builder and the later HU
 ## Release steps
 
 1. Keep one map per office and one cache entry; no store field and no map in `/api/state`.
-2. Bump all five version places to 0.43.0 and the three local doc headers.
+2. Bump all five version places to 0.44.1 and the three local doc headers.
 3. Run the full suite, the manifest check and the temp-store browser pass.
 4. Shoot `docs/screenshots/map-builder.png` at 1280×720 and add it to the README.
 5. `npm run dist` in `autohydra-vm/desktop`, close the app, install `/S`, and compare the installed
    `resources/platform` hashes with the repo.
 6. Update `README.md`, `autohydra-vm/README.md`, `index.md`, `wiki.md`, `agents.md`,
    `docs/handoff.md`, `docs/office-assets.md`, `plan.md` and this file.
-7. Mark the 0.43.0 cards complete. A commit, if asked, carries their `bh-` tags.
+7. Mark the finished cards complete. A commit, if asked, carries their `bh-` tags.
 
-## Not in 0.43.0
+## Not in 0.44.1
 
 - Agents standing on the map in the HUD (next: `docs/office-stations-plan.md`).
 - Building the station editor, HUD tokens or run claims (planned in four phases).

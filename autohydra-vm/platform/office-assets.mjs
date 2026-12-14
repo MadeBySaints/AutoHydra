@@ -52,8 +52,16 @@ export function createAssetCatalogue(options = {}) {
     }
     byId = new Map(parsed.pieces.filter((piece) => piece && typeof piece.id === 'string').map((piece) => [piece.id, piece]));
     allowed = new Set();
-    for (const piece of parsed.pieces) if (piece && typeof piece.src === 'string') allowed.add(piece.src);
-    for (const pack of parsed.packs) if (pack && typeof pack.banner === 'string') allowed.add(pack.banner);
+    for (const piece of parsed.pieces) {
+      if (piece && typeof piece.src === 'string') allowed.add(piece.src);
+      if (piece && typeof piece.model === 'string') allowed.add(piece.model);
+    }
+    for (const pack of parsed.packs) {
+      if (pack && typeof pack.banner === 'string') allowed.add(pack.banner);
+      if (pack && Array.isArray(pack.textures)) {
+        for (const texture of pack.textures) if (typeof texture === 'string') allowed.add(texture);
+      }
+    }
     data = parsed;
     return data;
   };
@@ -80,14 +88,14 @@ export function createAssetCatalogue(options = {}) {
   };
 
   /**
-   * Resolve a manifest-relative image path to a real file, or null. Membership
-   * in the manifest is checked before the disk, and the resolved path must stay
-   * inside the packs folder: `..`, absolute paths, backslashes and other image
-   * types are all refused.
+   * Resolve a manifest-relative image or model path to a real file, or null.
+   * Membership in the manifest is checked before the disk, and the resolved path
+   * must stay inside the packs folder: `..`, absolute paths, backslashes and
+   * other file types are all refused.
    */
   const fileFor = (src) => {
     if (typeof src !== 'string' || !src || src.length > 400) return null;
-    if (!/\.png$/i.test(src) || path.isAbsolute(src) || src.includes('\\') || src.includes('%')) return null;
+    if (!/\.(png|glb)$/i.test(src) || path.isAbsolute(src) || src.includes('\\') || src.includes('%')) return null;
     if (!src.startsWith('packs/')) return null;
     if (src.split('/').some((part) => !part || part === '.' || part === '..')) return null;
     catalogue();
@@ -117,9 +125,14 @@ export function createAssetCatalogue(options = {}) {
  */
 export function assetSrcFromUrl(pathname) {
   if (typeof pathname !== 'string' || !pathname.startsWith(ASSET_ROUTE_PREFIX)) return null;
-  if (pathname.includes('\\') || /%2e|%5c/i.test(pathname) || pathname.includes('%')) return null;
-  const rest = pathname.slice(ASSET_ROUTE_PREFIX.length);
-  if (!rest || !/\.png$/i.test(rest)) return null;
+  if (pathname.includes('\\') || /%(?!20)/i.test(pathname) || /%2e|%5c/i.test(pathname)) return null;
+  let rest;
+  try {
+    rest = decodeURIComponent(pathname.slice(ASSET_ROUTE_PREFIX.length));
+  } catch {
+    return null;
+  }
+  if (!rest || !/\.(png|glb)$/i.test(rest)) return null;
   if (rest.split('/').some((part) => !part || part === '.' || part === '..')) return null;
   return `packs/${rest}`;
 }

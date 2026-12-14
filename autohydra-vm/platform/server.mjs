@@ -3638,6 +3638,7 @@ const assets = createAssetCatalogue();
 const maps = createMapStore({
   dir: MAPS_DIR,
   knownAsset: (id) => Boolean(assets.piece(id)),
+  layerForAsset: (id) => assets.piece(id)?.layer,
   officeExists: (id) => Boolean(officeById(id)),
   log,
 });
@@ -3709,13 +3710,28 @@ async function handle(req, res) {
     return;
   }
 
-  // Piece images are content-addressed by the manifest, not by a path guess: a
-  // file the manifest does not name is a 404, and a pack only changes on a build.
+  // The 3D viewer is a fixed, read-only vendor set. It is not a pack file and
+  // never comes from a request path beyond these three names.
+  const officeVendorMatch = pathname.match(/^\/office\/vendor\/(three\.module\.js|three\.core\.js|map3d\.js|loaders\/GLTFLoader\.js|utils\/BufferGeometryUtils\.js|utils\/SkeletonUtils\.js)$/);
+  if (req.method === 'GET' && officeVendorMatch) {
+    const file = path.join(OFFICE_ASSETS, 'vendor', officeVendorMatch[1]);
+    if (!fs.existsSync(file)) return sendJson(res, 404, { ok: false, error: 'That Office viewer file is missing.' });
+    // Not immutable: the URL is fixed, so a new release must not keep an old
+    // viewer in the Electron cache.
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' });
+    res.end(fs.readFileSync(file));
+    return;
+  }
+
+  // Piece images and GLB models are content-addressed by the manifest, not by a
+  // path guess: a file the manifest does not name is a 404, and a pack only
+  // changes on a build.
   if (req.method === 'GET' && pathname.startsWith(ASSET_ROUTE_PREFIX)) {
     const src = assetSrcFromUrl(pathname);
     const file = src ? assets.fileFor(src) : null;
     if (!file) return sendJson(res, 404, { ok: false, error: 'That piece is not in the Office packs.' });
-    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=31536000, immutable' });
+    const type = src.endsWith('.glb') ? 'model/gltf-binary' : 'image/png';
+    res.writeHead(200, { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable' });
     res.end(fs.readFileSync(file));
     return;
   }

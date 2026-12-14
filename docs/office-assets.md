@@ -4,17 +4,18 @@ The Office uses two kinds of art:
 
 1. **Drawn figures** (original app art) for every agent token, bench card, agent card and the
    character creator. They need no file and carry no licence condition.
-2. **Kenney asset packs** (CC0 1.0) for the map builder: 17 kits, 1,646 isometric sprites, kept in
-   `autohydra-vm/platform/office/packs/`.
+2. **Kenney asset packs** (CC0 1.0) for the map builder: 17 kits, 1,646 GLB models and their
+   isometric sprites, kept in `autohydra-vm/platform/office/packs/`.
 
 The rendered character atlas is still a later art pass. `atlas.json` has `frames: []` and
 `GET /api/state` reports `assets.atlas` as `''`.
 
 ## The 17 packs
 
-Downloaded **2026-12-13** from kenney.nl. Every archive is CC0 1.0. All 17 are **3D kits**: the 2D
-art in each is Kenney's own isometric render, one 64×64 PNG per model in `Previews/`. Those renders
-are what the map builder places; the GLB source is kept for a later high-resolution render.
+Downloaded **2026-12-13** from kenney.nl. Every archive is CC0 1.0. All 17 are **3D kits**: each
+model ships as a GLB with the pack's shared colormap texture, plus Kenney's isometric render in
+`Previews/` (64×64) and our 256×256 render in `Previews-hd/`. The 3D map builder places the **GLB**
+itself. The PNGs are the palette thumbnails and the 2D fallback, and are not changed by the builder.
 
 | Pack | Version | Pieces | Used for |
 | --- | --- | --- | --- |
@@ -40,15 +41,16 @@ Layer split from the generated manifest: **ground 195 · build 522 · prop 866 �
 overhead 9**. The split is a name-based guess, not a rule; the owner can move any piece.
 
 Totals: **1,646 pieces**, **54.7 MiB of files** (57,328,045 bytes; 64 MB on disk). The previews are
-2.6 MiB; the GLB source is 45.6 MiB and is a future-render cost in the installer.
+2.6 MiB; the GLB source is 45.6 MiB and ships because the 3D builder loads it.
 
 ## What is in each pack folder
 
 `autohydra-vm/platform/office/packs/<pack>/`:
 
-- `Previews/<name>.png` — one 64×64 isometric render per model. The map sprite.
+- `Previews/<name>.png` — one 64×64 isometric render per model. Palette thumbnail and 2D fallback.
 - `Preview.png` — the pack banner. The palette uses it.
-- `Models/GLB format/` — the modern 3D source, with its own `Textures/` folder.
+- `Models/GLB format/` — the model the 3D builder places, with `Textures/colormap.png` shared by
+  every piece in the pack.
 - `Models/Textures/` — the shared material textures.
 - `License.txt` — Kenney's CC0 notice for that pack.
 
@@ -73,9 +75,15 @@ node autohydra-vm/platform/office/build-manifest.mjs
 It reads every `Previews/*.png`, verifies the PNG and its 64×64 size, computes the visible-pixel box,
 guesses a starting layer **and a category** from the pack and name, and writes a deterministic
 file: `version`, `license`, `cell`, `layers`, `counts`, `categories`, `packs` and `pieces`. Each
-piece is `{ id, pack, name, label, layer, category, src, w, h, anchor }`, plus optional `cellFrame`,
-`cellFit`, `cellPivot`, `cellFitFlip` and `cellPivotFlip`; `id` is `<pack>/<name>`, `src` is the path
-under `office/`, and `anchor` is the content's horizontal centre and bottom row.
+piece is `{ id, pack, name, label, layer, category, src, model, cellUnits, w, h, anchor }`, plus
+optional `cellFrame`, `cellFit`, `cellPivot`, `cellFitFlip` and `cellPivotFlip`; `id` is
+`<pack>/<name>`, `src` is the PNG under `office/`, `model` is the GLB under `office/`, and `anchor`
+is the PNG's horizontal centre and bottom row. Each pack also names its one `textures` file.
+
+`cellUnits` is how many model units the pack uses for one map cell: **2** for Building Kit, **0.08** for Brick Kit, **0.5**
+for Survival Kit, **0.8** for Graveyard Kit, **1** for the rest. The 3D builder divides the model by
+this number, so one cell is one cell on the grid. A missing GLB or `Textures/colormap.png` fails the
+build, like a missing preview.
 
 Every one of the **1,646** pieces has a 256×256 `Previews-hd/*.png`. The build script checks that
 size and uses it as `src`; a missing render fails the build, so the palette can never silently fall
@@ -145,9 +153,12 @@ the folder ships through the desktop `extraResources` copy of `platform/`. `GET 
 `assets: { atlas, map }`; `atlas` is `''` until the image exists.
 
 `packs/` is served by `GET /office/packs/<path>` since 0.42.0. `platform/office-assets.mjs` reads
-`manifest.json` once and uses it as the whitelist: a piece `src` or a pack banner is served with a
-one-year immutable cache, and any other path (including traversal, a made-up name or a non-PNG) is
-a 404. See `docs/map-builder-plan.md`.
+`manifest.json` once and uses it as the whitelist: a piece `src`, a piece `model`, a pack banner or
+a pack texture is served with a one-year immutable cache, and any other path (including traversal, a
+made-up name or another file type) is a 404. A GLB is `model/gltf-binary`, everything else is
+`image/png`. The 3D viewer's fixed files are served by `GET /office/vendor/*` (Three.js, the GLTF
+loader, `SkeletonUtils.js` and `map3d.js`); that route takes only those six names. See
+`docs/map-builder-plan.md`.
 
 ## Drawn figures
 
@@ -163,9 +174,9 @@ The plan's pipeline is a headless Blender script, `tools/render-office-sprites.m
 each character in each animation and direction to the atlas and writes `atlas.json`. **That script
 is not written yet, and Blender is not installed on this machine.**
 
-The same idea applies to map pieces: a fixed isometric camera over each `Models/GLB format/*.glb`
-would give 128–192 px sprites for the builder, with the same per-piece anchor. Until then the 64×64
-previews are the sprite set. Do not upscale them into the committed assets; render from the GLB.
+Map pieces no longer wait for that pipeline: the builder places each `Models/GLB format/*.glb`
+directly in a Three.js view. The 64×64 and 256×256 PNGs stay the palette thumbnails and the 2D
+fallback. Do not upscale them into the committed assets; draw from the GLB.
 
 ## Credits
 

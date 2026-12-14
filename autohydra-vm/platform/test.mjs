@@ -6714,9 +6714,11 @@ test('migration: an old department roster becomes one crew without moving work',
 
 const MAP_ASSET = 'factory-kit/arrow-basic-rounded';
 const MAP_TEST_LAYERS = ['ground', 'build', 'prop', 'character', 'overhead'];
+const MAP_TEST_ASSETS = ['building-kit/floor', 'building-kit/wall', MAP_ASSET, 'mini-characters/character-robot', 'castle-kit/flag-banner-long'];
+const MAP_CORE_LAYERS = ['ground', 'walls', 'props', 'character', 'overhead'];
 const mapItems = () => MAP_TEST_LAYERS.map((layer, index) => ({
   id: (index + 1).toString(16).padStart(2, '0').repeat(4),
-  asset: MAP_ASSET,
+  asset: MAP_TEST_ASSETS[index],
   u: 4 + index,
   v: 6 + index,
   layer,
@@ -6730,7 +6732,7 @@ test('platform: an office map store holds one map and prunes only a deleted offi
   const offices = new Set(['office_a', 'office_b', 'office_c']);
   const mapStore = createMapStore({
     dir,
-    knownAsset: (id) => id === MAP_ASSET,
+    knownAsset: (id) => MAP_TEST_ASSETS.includes(id),
     officeExists: (id) => offices.has(id),
   });
   try {
@@ -6792,9 +6794,10 @@ test('platform: one office map per office, validated, served with its assets', a
   const saved = await boot.send('PUT', `/api/offices/${officeA}/map`, { backdrop: 'desert', size: 32, items: mapItems() });
   assert.equal(saved.status, 200, JSON.stringify(saved.json));
   assert.equal(saved.json.map.items.length, 5);
+  assert.equal(saved.json.map.items.every((item) => item.snap === true), true, 'newly saved items default to top snapping');
   assert.equal(saved.json.map.size, MAP_DEFAULT_SIZE);
-  assert.deepEqual(saved.json.map.layers, MAP_TEST_LAYERS.map((name) => ({ id: name, name, flat: name === 'ground' })));
-  assert.deepEqual(saved.json.map.items.map((item) => item.layer), MAP_TEST_LAYERS);
+  assert.deepEqual(saved.json.map.layers.slice(0, 5), MAP_CORE_LAYERS.map((name, index) => ({ id: name, name, role: name, locked: true, flat: index === 0 })));
+  assert.deepEqual(saved.json.map.items.map((item) => item.layer), MAP_CORE_LAYERS);
   const fileA = path.join(boot.dataDir, 'maps', `${officeA}.json`);
   const onDisk = JSON.parse(fs.readFileSync(fileA, 'utf8'));
   assert.equal(onDisk.backdrop, 'desert');
@@ -6822,10 +6825,11 @@ test('platform: one office map per office, validated, served with its assets', a
     ['u', { backdrop: 'space', items: [{ ...mapItems()[0], u: 32 }] }, 'u'],
     ['scale', { backdrop: 'space', items: [{ ...mapItems()[0], scale: 0.1 }] }, 'scale'],
     ['rot', { backdrop: 'space', items: [{ ...mapItems()[0], rot: 4 }] }, 'rot'],
+    ['snap', { backdrop: 'space', items: [{ ...mapItems()[0], snap: 'yes' }] }, 'snap'],
     ['id', { backdrop: 'space', items: [{ ...mapItems()[0], id: 'bad' }] }, 'id'],
     ['backdrop', { backdrop: 9, items: [] }, 'backdrop'],
     ['ground scale', { backdrop: 'space', items: [{ ...mapItems()[0], layer: 0, scale: 2 }] }, 'ground'],
-    ['same cell and layer', { backdrop: 'space', items: [{ ...mapItems()[0] }, { ...mapItems()[1], u: 4, v: 6, layer: 'ground', scale: 1 }] }, 'cell'],
+    ['same cell and layer', { backdrop: 'space', items: [{ ...mapItems()[0] }, { ...mapItems()[0], id: 'bbbbbbbb', scale: 1 }] }, 'cell'],
     ['too many', { backdrop: 'space', items: Array.from({ length: MAP_MAX_ITEMS + 1 }, (_, index) => ({ ...mapItems()[1], id: index.toString(16).padStart(8, '0') })) }, 'items'],
   ];
   for (const [label, payload, field] of bad) {
@@ -6849,7 +6853,10 @@ test('platform: one office map per office, validated, served with its assets', a
   assert.equal(big.status, 200, JSON.stringify(big.json));
   const bigBack = await boot.call(`/api/offices/${officeA}/map`);
   assert.equal(bigBack.json.map.size, 64);
-  assert.deepEqual(bigBack.json.map.layers, [{ id: 'floor', name: 'Floor', flat: true }, { id: 'props', name: 'Props', flat: false }]);
+  assert.equal(bigBack.json.map.layers.length, 6);
+  assert.deepEqual(bigBack.json.map.layers.slice(5), [
+    { id: 'floor', name: 'Floor', role: 'props', locked: false, flat: true },
+  ]);
   assert.deepEqual(bigBack.json.map.items.map((item) => item.layer), ['floor', 'props']);
 
   // The map is a file: no office map payload appears in the dashboard state.
@@ -6862,13 +6869,45 @@ test('platform: one office map per office, validated, served with its assets', a
   assert.equal(catalogue.status, 200);
   assert.equal(catalogue.json.packs.length, 17);
   assert.equal(catalogue.json.pieces.length, 1646);
-  assert.deepEqual(catalogue.json.layers, ['ground', 'build', 'prop', 'character', 'overhead']);
+  assert.deepEqual(catalogue.json.layers, MAP_CORE_LAYERS);
   assert.equal(catalogue.json.cell.width, 64);
   assert.equal(catalogue.json.categories.length, 33, 'the palette gets the granular categories');
   assert.equal(catalogue.json.categories.reduce((total, category) => total + category.count, 0), 1646);
   const categoryIds = new Set(catalogue.json.categories.map((category) => category.id));
   assert.equal(catalogue.json.pieces.every((piece) => categoryIds.has(piece.category)), true, 'every piece has a listed category');
   assert.equal(categoryIds.has('misc'), false, 'there is no catch-all category');
+
+  // Every piece places its Kenney GLB, not its preview image. The manifest names
+  // the model and each pack's one texture; the 3D builder loads those files.
+  assert.equal(catalogue.json.pieces.every((piece) => typeof piece.model === 'string' && piece.model.endsWith('.glb')), true, 'every piece names its GLB model');
+  assert.equal(catalogue.json.pieces.every((piece) => Number.isFinite(piece.cellUnits) && piece.cellUnits > 0), true, 'every piece names its cell units');
+  assert.equal(catalogue.json.packs.every((pack) => Array.isArray(pack.textures) && pack.textures.length === 1 && pack.textures[0].endsWith('Textures/colormap.png')), true, 'every pack names its texture');
+  assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'building-kit/wall').cellUnits, 2, 'Building Kit builds a cell from 2 units');
+  assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'brick-kit/bevel-hq-brick-1x1').cellUnits, 0.08, 'Brick Kit nominal footprint is scaled from its 0.08-unit GLB width');
+  assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'survival-kit/floor-old').cellUnits, 0.5, 'Survival Kit builds a cell from half a unit');
+
+  const wall = catalogue.json.pieces.find((piece) => piece.id === 'building-kit/wall');
+  const glb = await fetch(`${boot.base}/office/${wall.model}`);
+  assert.equal(glb.status, 200, 'a manifest GLB is served');
+  assert.equal(glb.headers.get('content-type'), 'model/gltf-binary');
+  assert.equal((await glb.arrayBuffer()).byteLength > 12, true, 'the GLB has bytes');
+  const texture = await fetch(`${boot.base}/office/${catalogue.json.packs.find((pack) => pack.id === 'building-kit').textures[0]}`);
+  assert.equal(texture.status, 200, 'the pack texture is served');
+  assert.equal(texture.headers.get('content-type'), 'image/png');
+  const vendor = await fetch(`${boot.base}/office/vendor/map3d.js`);
+  assert.equal(vendor.status, 200, 'the 3D viewer is served');
+  assert.equal(vendor.headers.get('content-type'), 'text/javascript; charset=utf-8');
+  const skeleton = await fetch(`${boot.base}/office/vendor/utils/SkeletonUtils.js`);
+  assert.equal(skeleton.status, 200, 'the skinned-model clone helper is served');
+  assert.equal(skeleton.headers.get('content-type'), 'text/javascript; charset=utf-8');
+  const viewer = await (await fetch(`${boot.base}/office/vendor/map3d.js`)).text();
+  assert.match(viewer, /SkeletonUtils\.js/, 'the viewer imports the skeleton helper');
+  assert.match(viewer, /cloneSkeleton\(model\.root\)/, 'placed models are cloned with their own skeleton');
+  assert.match(viewer, /const y = -model\.box\.min\.y \* scale/, 'every model bottom rests on the grid plane');
+  assert.doesNotMatch(viewer, /model\.box\.max\.y \* scale/, 'floors are not top-aligned to the grid');
+  assert.doesNotMatch(viewer, /model\.root\.clone\(true\)/, 'a raw clone would share the source bones');
+  assert.equal((await boot.call('/office/vendor/nope.js')).status, 404);
+  assert.equal((await boot.call('/office/packs/building-kit/Models/GLB%20format/nope.glb')).status, 404);
 
   const png = await fetch(`${boot.base}/office/packs/factory-kit/Previews-hd/arrow-basic-rounded.png`);
   assert.equal(png.status, 200);
@@ -6891,7 +6930,7 @@ test('platform: one office map per office, validated, served with its assets', a
 });
 
 test('platform: office map size is bounded and belongs to each map', () => {
-  const knownAsset = (id) => id === MAP_ASSET;
+  const knownAsset = (id) => [...MAP_TEST_ASSETS, MAP_ASSET].includes(id);
   const item = (patch = {}) => ({ id: 'abcdef01', asset: MAP_ASSET, u: 0, v: 0, layer: 'ground', ...patch });
   assert.equal(MAP_SIZE, MAP_DEFAULT_SIZE);
   assert.equal(MAP_DEFAULT_SIZE, 32);
@@ -6927,12 +6966,15 @@ test('platform: office map size is bounded and belongs to each map', () => {
 });
 
 test('platform: office map layers are nameable, ordered and migrate from numbers', () => {
-  const knownAsset = (id) => id === MAP_ASSET;
+  const knownAsset = (id) => [...MAP_TEST_ASSETS, MAP_ASSET].includes(id);
   const oldShape = { version: 1, officeId: 'office_a', backdrop: 'space', size: 32, items: mapItems() };
   const migrated = normalizeMap(oldShape, 'office_a', knownAsset);
   assert.equal(migrated.version, MAP_VERSION);
-  assert.deepEqual(migrated.layers, MAP_TEST_LAYERS.map((name) => ({ id: name, name, flat: name === 'ground' })));
-  assert.deepEqual(migrated.items.map((item) => item.layer), MAP_TEST_LAYERS, 'numeric layers 0-4 become ids');
+  assert.deepEqual(migrated.layers.slice(0, 5), MAP_CORE_LAYERS.map((name, index) => ({ id: name, name, role: name, locked: true, flat: index === 0 })));
+  assert.deepEqual(migrated.items.map((item) => item.layer), MAP_CORE_LAYERS, 'legacy layer aliases normalize to core ids');
+  assert.equal(migrated.items.every((item) => item.snap === true), true, 'legacy items enable top snapping by default');
+  const optOut = normalizeMap({ backdrop: 'space', items: [{ id: 'eeee0001', asset: MAP_ASSET, u: 0, v: 0, layer: 'props', snap: false }] }, 'office_a', knownAsset);
+  assert.equal(optOut.items[0].snap, false, 'the item can opt out and sit at grid height');
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-maplayers-'));
   const mapStore = createMapStore({ dir, knownAsset, officeExists: () => true });
@@ -6940,8 +6982,8 @@ test('platform: office map layers are nameable, ordered and migrate from numbers
     // An old file on disk reads through the same migration.
     fs.writeFileSync(mapStore.pathFor('office_a'), JSON.stringify(oldShape));
     const oldRead = mapStore.read('office_a').map;
-    assert.equal(oldRead.version, 2);
-    assert.deepEqual(oldRead.items.map((item) => item.layer), MAP_TEST_LAYERS);
+    assert.equal(oldRead.version, MAP_VERSION);
+    assert.deepEqual(oldRead.items.map((item) => item.layer), MAP_CORE_LAYERS);
 
     const layers = [
       { id: 'floor', name: 'Floor', flat: true },
@@ -6960,7 +7002,7 @@ test('platform: office map layers are nameable, ordered and migrate from numbers
     };
     const saved = mapStore.save('office_a', custom);
     assert.equal(saved.map.size, 48);
-    assert.deepEqual(saved.map.layers, layers.map((layer) => ({ ...layer, flat: layer.flat === true })));
+    assert.deepEqual(saved.map.layers.slice(5), layers.map((layer) => ({ ...layer, role: 'props', locked: false, flat: layer.flat === true })));
     assert.deepEqual(saved.map.items.map((item) => item.layer), ['floor', 'furniture', 'lights']);
     const back = mapStore.read('office_a').map;
     assert.deepEqual(back.layers, saved.map.layers, 'the layer list reads back');
