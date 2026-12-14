@@ -54,8 +54,8 @@ What built it:
    layers.
 5. **Find a piece.** Search, pack, group and category filters narrow 1,646 pieces. A click holds a
    piece; the next click on the map places or replaces it.
-6. **Shape the map.** Drag a piece to move it. The item bar flips it, scales it 0.5–2×, sends it to
-   another layer or deletes it. A flat layer keeps every piece at 1× because a scaled floor no
+6. **Shape the map.** Drag a piece to move it. Right-click a piece to delete it. The item bar flips
+   it, scales it 0.5–2×, sends it to another layer or deletes it. A flat layer keeps every piece at 1× because a scaled floor no
    longer fills its cell.
 7. **Choose the size.** **size** has five presets and **custom**. A shrink asks first and names the
    pieces it will cut. Undo puts them back.
@@ -141,22 +141,24 @@ frame** on the cell centre. A wall, prop or character draws with its **visible b
 same cell centre. The grid draws two families of lattice lines along A and B, and the hover and
 selection outlines trace the four cell corners.
 
-**Building Kit is the exception.** Its previews use a camera about 20° away from this one, so the
-64×64 floors looked rotated against the cell, and scaling them up made the baked shadow blurry. The
-five floors now use a 256×256 render from the pack's GLBs at the shared 30/30 camera, in
-`Previews-hd/`; `cellFrame` draws it in the 64-unit cell without an affine. The full floor and both
+**Floors use a high-resolution source.** All 55 floor pieces now have a 256×256 render from their
+GLBs at the shared 30/30 camera, in `Previews-hd/`; the flat air-hockey table in the same report is
+included. For 50 of them the render is fitted to the
+original preview frame, so the existing anchor and footprint do not change; the 64×64 original stays
+untouched. Building Kit's five floors are the exception: its preview camera is about 20° away, so
+`cellFrame` draws those renders in the 64-unit cell without an affine. The full floor and both
 corners sit inside the cell with a small margin; the 1×2 half occupies its middle half and the 1×1
-quarter its back-middle quadrant, matching the model bounds. The corner renders are clipped to the cell so the cut face
-cannot spill outside. Each floor takes a `rot` of 0–3 (90° steps) in cell space, so one render covers
+quarter its back-middle quadrant, matching the model bounds. The corner renders are clipped to the
+cell so the cut face cannot spill outside. A small `cellBleed` closes the visible seam between full
+floors and corners. Each floor takes a `rot` of 0–3 (90° steps) in cell space, so one render covers
 all four corner and half orientations; the R key or the item panel turns it.
 
 The plain wall uses a 256×256 render in the same frame, with `cellFit` to map its base onto the
-cell's back-left edge,
-`cellPivot` keeps that base fixed when the wall is scaled, and `cellFitFlip`/`cellPivotFlip` put the
-flipped wall on the back-right edge. This is a 2D approximation: other Building Kit vertical pieces
-are still off-camera and need their own fits or a re-render. Every other piece, and the grid itself,
-keeps the A/B basis above. Do not "fix" the grid to an individual sprite: the rest of the art uses
-A/B.
+cell's back-left edge; `cellPivot` keeps that base fixed when the wall is scaled, and
+`cellFitFlip`/`cellPivotFlip` put the flipped wall on the back-right edge. This is a 2D
+approximation: other Building Kit vertical pieces are still off-camera and need their own fits or a
+re-render. Every other piece, and the grid itself, keeps the A/B basis above. Do not "fix" the grid
+to an individual sprite: the rest of the art uses A/B.
 
 Most `64×64` previews are never rotated: their own parallelogram comes from the camera. Do not
 substitute a single `tileW:tileH` ratio. The two basis vectors are unequal; a diamond cannot hold this
@@ -256,6 +258,8 @@ gradient and a few shapes. The same function serves the builder and the later HU
   zoom with the wheel at the cursor. Fit resets the view.
 - The piece palette floats on the left and the layer palette on the right. Both hide in **preview**.
   Under 1000 px they stack around the canvas.
+- Right-click removes the topmost visible piece on the clicked cell, through the same delete path
+  as the Delete key. It never opens the browser menu.
 - Keyboard: `Delete` removes, arrows nudge one cell (`Shift` ten), `F` flips, `[` / `]` move the
   piece down/up a layer, `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo, `Esc` clears the selection.
 - Undo keeps 30 snapshots of the map JSON, including size and layers.

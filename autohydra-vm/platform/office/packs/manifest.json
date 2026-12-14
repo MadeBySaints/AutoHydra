@@ -1417,7 +1417,7 @@
       "label": "Floor large",
       "layer": 0,
       "category": "floors",
-      "src": "packs/factory-kit/Previews/floor-large.png",
+      "src": "packs/factory-kit/Previews-hd/floor-large.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -1432,7 +1432,7 @@
       "label": "Floor",
       "layer": 0,
       "category": "floors",
-      "src": "packs/factory-kit/Previews/floor.png",
+      "src": "packs/factory-kit/Previews-hd/floor.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -2452,7 +2452,7 @@
       "label": "Top large checkerboard",
       "layer": 2,
       "category": "floors",
-      "src": "packs/factory-kit/Previews/top-large-checkerboard.png",
+      "src": "packs/factory-kit/Previews-hd/top-large-checkerboard.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -2467,7 +2467,7 @@
       "label": "Top large",
       "layer": 2,
       "category": "floors",
-      "src": "packs/factory-kit/Previews/top-large.png",
+      "src": "packs/factory-kit/Previews-hd/top-large.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -2482,7 +2482,7 @@
       "label": "Top",
       "layer": 2,
       "category": "floors",
-      "src": "packs/factory-kit/Previews/top.png",
+      "src": "packs/factory-kit/Previews-hd/top.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3337,7 +3337,7 @@
       "label": "Floor wood",
       "layer": 0,
       "category": "floors",
-      "src": "packs/mini-shop/Previews/floor-wood.png",
+      "src": "packs/mini-shop/Previews-hd/floor-wood.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3352,7 +3352,7 @@
       "label": "Floor",
       "layer": 0,
       "category": "floors",
-      "src": "packs/mini-shop/Previews/floor.png",
+      "src": "packs/mini-shop/Previews-hd/floor.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -7987,7 +7987,7 @@
       "label": "Floor stone",
       "layer": 0,
       "category": "floors",
-      "src": "packs/holiday-kit/Previews/floor-stone.png",
+      "src": "packs/holiday-kit/Previews-hd/floor-stone.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -8002,7 +8002,7 @@
       "label": "Floor wood snow",
       "layer": 0,
       "category": "floors",
-      "src": "packs/holiday-kit/Previews/floor-wood-snow.png",
+      "src": "packs/holiday-kit/Previews-hd/floor-wood-snow.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -8017,7 +8017,7 @@
       "label": "Floor wood",
       "layer": 0,
       "category": "floors",
-      "src": "packs/holiday-kit/Previews/floor-wood.png",
+      "src": "packs/holiday-kit/Previews-hd/floor-wood.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -8437,7 +8437,7 @@
       "label": "Snow flat large",
       "layer": 0,
       "category": "floors",
-      "src": "packs/holiday-kit/Previews/snow-flat-large.png",
+      "src": "packs/holiday-kit/Previews-hd/snow-flat-large.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -8452,7 +8452,7 @@
       "label": "Snow flat",
       "layer": 0,
       "category": "floors",
-      "src": "packs/holiday-kit/Previews/snow-flat.png",
+      "src": "packs/holiday-kit/Previews-hd/snow-flat.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -8977,7 +8977,7 @@
       "label": "Button floor round small",
       "layer": 1,
       "category": "floors",
-      "src": "packs/prototype-kit/Previews/button-floor-round-small.png",
+      "src": "packs/prototype-kit/Previews-hd/button-floor-round-small.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -8992,7 +8992,7 @@
       "label": "Button floor round",
       "layer": 1,
       "category": "floors",
-      "src": "packs/prototype-kit/Previews/button-floor-round.png",
+      "src": "packs/prototype-kit/Previews-hd/button-floor-round.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -9007,7 +9007,7 @@
       "label": "Button floor square small",
       "layer": 1,
       "category": "floors",
-      "src": "packs/prototype-kit/Previews/button-floor-square-small.png",
+      "src": "packs/prototype-kit/Previews-hd/button-floor-square-small.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -9022,7 +9022,7 @@
       "label": "Button floor square",
       "layer": 1,
       "category": "floors",
-      "src": "packs/prototype-kit/Previews/button-floor-square.png",
+      "src": "packs/prototype-kit/Previews-hd/button-floor-square.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -9337,7 +9337,7 @@
       "label": "Floor diagonal",
       "layer": 0,
       "category": "floors",
-      "src": "packs/prototype-kit/Previews/floor-diagonal.png",
+      "src": "packs/prototype-kit/Previews-hd/floor-diagonal.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -9352,7 +9352,7 @@
       "label": "Floor small diagonal",
       "layer": 0,
       "category": "floors",
-      "src": "packs/prototype-kit/Previews/floor-small-diagonal.png",
+      "src": "packs/prototype-kit/Previews-hd/floor-small-diagonal.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -9367,7 +9367,7 @@
       "label": "Floor small square",
       "layer": 0,
       "category": "floors",
-      "src": "packs/prototype-kit/Previews/floor-small-square.png",
+      "src": "packs/prototype-kit/Previews-hd/floor-small-square.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -9382,7 +9382,7 @@
       "label": "Floor square",
       "layer": 0,
       "category": "floors",
-      "src": "packs/prototype-kit/Previews/floor-square.png",
+      "src": "packs/prototype-kit/Previews-hd/floor-square.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -9397,7 +9397,7 @@
       "label": "Floor thick corner diagonal",
       "layer": 0,
       "category": "floors",
-      "src": "packs/prototype-kit/Previews/floor-thick-corner-diagonal.png",
+      "src": "packs/prototype-kit/Previews-hd/floor-thick-corner-diagonal.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -9412,7 +9412,7 @@
       "label": "Floor thick corner round",
       "layer": 0,
       "category": "floors",
-      "src": "packs/prototype-kit/Previews/floor-thick-corner-round.png",
+      "src": "packs/prototype-kit/Previews-hd/floor-thick-corner-round.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -9427,7 +9427,7 @@
       "label": "Floor thick corner rounded",
       "layer": 0,
       "category": "floors",
-      "src": "packs/prototype-kit/Previews/floor-thick-corner-rounded.png",
+      "src": "packs/prototype-kit/Previews-hd/floor-thick-corner-rounded.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -9442,7 +9442,7 @@
       "label": "Floor thick",
       "layer": 0,
       "category": "floors",
-      "src": "packs/prototype-kit/Previews/floor-thick.png",
+      "src": "packs/prototype-kit/Previews-hd/floor-thick.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -11107,7 +11107,7 @@
       "label": "Air hockey",
       "layer": 2,
       "category": "toys",
-      "src": "packs/mini-arcade/Previews/air-hockey.png",
+      "src": "packs/mini-arcade/Previews-hd/air-hockey.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -11242,7 +11242,7 @@
       "label": "Floor",
       "layer": 0,
       "category": "floors",
-      "src": "packs/mini-arcade/Previews/floor.png",
+      "src": "packs/mini-arcade/Previews-hd/floor.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -13379,7 +13379,8 @@
         "x": 32,
         "y": 49
       },
-      "cellFrame": true
+      "cellFrame": true,
+      "cellBleed": 1.04
     },
     {
       "id": "building-kit/floor-corner-round",
@@ -13395,7 +13396,8 @@
         "x": 32,
         "y": 49
       },
-      "cellFrame": true
+      "cellFrame": true,
+      "cellBleed": 1.04
     },
     {
       "id": "building-kit/floor-half",
@@ -13411,7 +13413,8 @@
         "x": 32,
         "y": 47
       },
-      "cellFrame": true
+      "cellFrame": true,
+      "cellBleed": 1.03
     },
     {
       "id": "building-kit/floor-quarter",
@@ -13427,7 +13430,8 @@
         "x": 32,
         "y": 50
       },
-      "cellFrame": true
+      "cellFrame": true,
+      "cellBleed": 1.03
     },
     {
       "id": "building-kit/floor",
@@ -13443,7 +13447,8 @@
         "x": 32,
         "y": 49
       },
-      "cellFrame": true
+      "cellFrame": true,
+      "cellBleed": 1.06
     },
     {
       "id": "building-kit/gutter-vertical-bottom",
@@ -18921,7 +18926,7 @@
       "label": "Floor hole",
       "layer": 0,
       "category": "floors",
-      "src": "packs/survival-kit/Previews/floor-hole.png",
+      "src": "packs/survival-kit/Previews-hd/floor-hole.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -18936,7 +18941,7 @@
       "label": "Floor old",
       "layer": 0,
       "category": "floors",
-      "src": "packs/survival-kit/Previews/floor-old.png",
+      "src": "packs/survival-kit/Previews-hd/floor-old.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -18951,7 +18956,7 @@
       "label": "Floor",
       "layer": 0,
       "category": "floors",
-      "src": "packs/survival-kit/Previews/floor.png",
+      "src": "packs/survival-kit/Previews-hd/floor.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -19071,7 +19076,7 @@
       "label": "Patch grass large",
       "layer": 2,
       "category": "floors",
-      "src": "packs/survival-kit/Previews/patch-grass-large.png",
+      "src": "packs/survival-kit/Previews-hd/patch-grass-large.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -19086,7 +19091,7 @@
       "label": "Patch grass",
       "layer": 2,
       "category": "floors",
-      "src": "packs/survival-kit/Previews/patch-grass.png",
+      "src": "packs/survival-kit/Previews-hd/patch-grass.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -19326,7 +19331,7 @@
       "label": "Structure floor",
       "layer": 1,
       "category": "floors",
-      "src": "packs/survival-kit/Previews/structure-floor.png",
+      "src": "packs/survival-kit/Previews-hd/structure-floor.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -19356,7 +19361,7 @@
       "label": "Structure metal floor",
       "layer": 1,
       "category": "floors",
-      "src": "packs/survival-kit/Previews/structure-metal-floor.png",
+      "src": "packs/survival-kit/Previews-hd/structure-metal-floor.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -19956,7 +19961,7 @@
       "label": "Ground hills",
       "layer": 0,
       "category": "floors",
-      "src": "packs/castle-kit/Previews/ground-hills.png",
+      "src": "packs/castle-kit/Previews-hd/ground-hills.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -19971,7 +19976,7 @@
       "label": "Ground",
       "layer": 0,
       "category": "floors",
-      "src": "packs/castle-kit/Previews/ground.png",
+      "src": "packs/castle-kit/Previews-hd/ground.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -20946,7 +20951,7 @@
       "label": "Balcony floor center",
       "layer": 2,
       "category": "floors",
-      "src": "packs/space-station-kit/Previews/balcony-floor-center.png",
+      "src": "packs/space-station-kit/Previews-hd/balcony-floor-center.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -20961,7 +20966,7 @@
       "label": "Balcony floor corner",
       "layer": 2,
       "category": "floors",
-      "src": "packs/space-station-kit/Previews/balcony-floor-corner.png",
+      "src": "packs/space-station-kit/Previews-hd/balcony-floor-corner.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -20976,7 +20981,7 @@
       "label": "Balcony floor",
       "layer": 2,
       "category": "floors",
-      "src": "packs/space-station-kit/Previews/balcony-floor.png",
+      "src": "packs/space-station-kit/Previews-hd/balcony-floor.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -21441,7 +21446,7 @@
       "label": "Floor corner",
       "layer": 0,
       "category": "floors",
-      "src": "packs/space-station-kit/Previews/floor-corner.png",
+      "src": "packs/space-station-kit/Previews-hd/floor-corner.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -21456,7 +21461,7 @@
       "label": "Floor detail",
       "layer": 0,
       "category": "floors",
-      "src": "packs/space-station-kit/Previews/floor-detail.png",
+      "src": "packs/space-station-kit/Previews-hd/floor-detail.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -21471,7 +21476,7 @@
       "label": "Floor panel corner",
       "layer": 0,
       "category": "floors",
-      "src": "packs/space-station-kit/Previews/floor-panel-corner.png",
+      "src": "packs/space-station-kit/Previews-hd/floor-panel-corner.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -21486,7 +21491,7 @@
       "label": "Floor panel end",
       "layer": 0,
       "category": "floors",
-      "src": "packs/space-station-kit/Previews/floor-panel-end.png",
+      "src": "packs/space-station-kit/Previews-hd/floor-panel-end.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -21501,7 +21506,7 @@
       "label": "Floor panel straight",
       "layer": 0,
       "category": "floors",
-      "src": "packs/space-station-kit/Previews/floor-panel-straight.png",
+      "src": "packs/space-station-kit/Previews-hd/floor-panel-straight.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -21516,7 +21521,7 @@
       "label": "Floor panel",
       "layer": 0,
       "category": "floors",
-      "src": "packs/space-station-kit/Previews/floor-panel.png",
+      "src": "packs/space-station-kit/Previews-hd/floor-panel.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -21531,7 +21536,7 @@
       "label": "Floor",
       "layer": 0,
       "category": "floors",
-      "src": "packs/space-station-kit/Previews/floor.png",
+      "src": "packs/space-station-kit/Previews-hd/floor.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -23226,7 +23231,7 @@
       "label": "Floor concrete",
       "layer": 0,
       "category": "floors",
-      "src": "packs/mini-skate/Previews/floor-concrete.png",
+      "src": "packs/mini-skate/Previews-hd/floor-concrete.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -23241,7 +23246,7 @@
       "label": "Floor wood",
       "layer": 0,
       "category": "floors",
-      "src": "packs/mini-skate/Previews/floor-wood.png",
+      "src": "packs/mini-skate/Previews-hd/floor-wood.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -24966,7 +24971,7 @@
       "label": "Tile high",
       "layer": 0,
       "category": "floors",
-      "src": "packs/city-kit-roads/Previews/tile-high.png",
+      "src": "packs/city-kit-roads/Previews-hd/tile-high.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -24981,7 +24986,7 @@
       "label": "Tile low",
       "layer": 0,
       "category": "floors",
-      "src": "packs/city-kit-roads/Previews/tile-low.png",
+      "src": "packs/city-kit-roads/Previews-hd/tile-low.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -24996,7 +25001,7 @@
       "label": "Tile slant",
       "layer": 0,
       "category": "floors",
-      "src": "packs/city-kit-roads/Previews/tile-slant.png",
+      "src": "packs/city-kit-roads/Previews-hd/tile-slant.png",
       "w": 64,
       "h": 64,
       "anchor": {
@@ -25011,7 +25016,7 @@
       "label": "Tile slantHigh",
       "layer": 0,
       "category": "floors",
-      "src": "packs/city-kit-roads/Previews/tile-slantHigh.png",
+      "src": "packs/city-kit-roads/Previews-hd/tile-slantHigh.png",
       "w": 64,
       "h": 64,
       "anchor": {

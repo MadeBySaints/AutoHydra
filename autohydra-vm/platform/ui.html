@@ -203,6 +203,11 @@
   .bench-actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:auto}
   /* The Office HUD: a floor of real agents. It never animates work that is not
      happening: a token is in this store, and its ring is a real run status. */
+  .watch-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:14px}
+  .watch-feature{border:1px solid var(--line);border-radius:9px;background:var(--panel2);padding:12px;display:flex;flex-direction:column;gap:5px}
+  .watch-feature b{font-size:12px;color:var(--text)}
+  .watch-feature span{font-size:11px;line-height:1.45;color:var(--muted)}
+  @media(max-width:820px){.watch-grid{grid-template-columns:1fr}}
   #view-office{max-width:1560px}
   #view-office .card>h2{flex-wrap:wrap;row-gap:6px}
   #office-create{display:inline-flex;gap:6px;flex-wrap:wrap}
@@ -601,6 +606,7 @@
   <span class="chip auto-switch" title="Scheduled runs. Stop cancels active and queued work."><label for="header-auto">auto</label><select id="header-auto" aria-label="Scheduled runs"><option value="1">on</option><option value="0">off</option></select></span>
   <nav class="tabbar" aria-label="Main views">
     <button class="tab active" type="button" data-view="office">Office</button>
+    <button class="tab" type="button" data-view="watch">Watch</button>
     <button class="tab" type="button" data-view="tasks">Tasks</button>
     <button class="tab" type="button" data-view="runs">Runs</button>
     <button class="tab" type="button" data-view="machine">Machine</button>
@@ -622,6 +628,21 @@
   <h2>Store recovered</h2>
   <div class="body" id="store-warn-text"></div>
 </section>
+
+<main id="view-watch" class="options wide" hidden>
+  <section class="card">
+    <h2>Watch <span class="spacer"></span><span class="chip">not built yet</span></h2>
+    <div class="body">
+      <div class="hint">This will be the living office: the agents you summon walk the floor, do their real tasks and gain XP. It is a view, not a second agent system. Nothing here can start work or change an agent.</div>
+      <div class="watch-grid">
+        <div class="watch-feature"><b>Summoned agents</b><span>Pick the agents you want to watch. A summon never changes a studio, a crew or a task.</span></div>
+        <div class="watch-feature"><b>Real work only</b><span>A live run shows its true status at the agent's place; an idle agent is idle.</span></div>
+        <div class="watch-feature"><b>XP that was earned</b><span>Work XP comes from completed runs. Walking and talking never pay work XP.</span></div>
+      </div>
+      <p class="hint" style="margin:14px 0 0">The first Watch release will be a scene over the active office map. The full plan is <code>docs/agent-life-plan.md</code>.</p>
+    </div>
+  </section>
+</main>
 
 <main id="view-tasks" hidden>
   <div class="col">
@@ -730,7 +751,7 @@
     </h2>
     <div class="body" style="padding-bottom:0">
       <div class="hint" id="office-hud-hint">The floor is live: a green dot is a run in progress, amber waits for you, and a dashed token is on the bench. Each token wears the agent's character; select it for the panel, or press <b>character</b> to change the look. Select a studio, a crew or an agent for its panel. <b>Setup</b> edits the records; the header filters still narrow every tab.</div>
-      <div class="hint" id="office-build-hint" hidden>One map per office. Pick a backdrop and a size, pick a named layer, click a piece, then click the map. A piece on an occupied cell of the same layer replaces the old one. Drag a piece to move it; the item panel flips it, scales it, sends it to another layer or deletes it. Every other office map waits on disk; only this one is loaded.</div>
+      <div class="hint" id="office-build-hint" hidden>One map per office. Pick a backdrop and a size, pick a named layer, click a piece, then click the map. A piece on an occupied cell of the same layer replaces the old one. Drag a piece to move it; right-click it to delete it; the item panel flips it, scales it or sends it to another layer. Every other office map waits on disk; only this one is loaded.</div>
       <div class="hint" id="office-setup-hint" hidden>An office is the top level. It holds studios; a studio holds departments; a department holds crews; a crew holds agents. <b>Set as active</b> is a filter: the Tasks, Runs and Agents tabs show that office only, and every studio keeps its schedule. The tree edits the record you select; it never moves work by itself.</div>
     </div>
     <div id="office-hud">
@@ -6669,6 +6690,7 @@ function setView(view) {
   if (isAcquireSub) acquireSub = view;
   document.querySelectorAll('nav[aria-label="Main views"] > .tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === topView));
   $('view-office').hidden = topView !== 'office';
+  $('view-watch').hidden = topView !== 'watch';
   $('view-tasks').hidden = topView !== 'tasks';
   $('view-runs').hidden = topView !== 'runs';
   $('view-machine').hidden = topView !== 'machine';
@@ -8154,9 +8176,12 @@ function mbDrawOne(ctx, piece, item, screen, alpha = 1) {
     ctx.scale(scale, scale);
     ctx.translate(-MB_CELL / 2, -MB_CELL / 2);
     const rot = ((Number(item.rot) || 0) % 4 + 4) % 4;
+    const bleed = Number(piece.cellBleed) || 1;
+    const drawSize = MB_CELL * bleed;
+    const edge = -(drawSize - MB_CELL) / 2;
     if (rot) ctx.transform(...MB_CELL_ROTATION[rot]);
     if (item.flip) ctx.transform(-1, 0, 0, 1, MB_CELL, 0);
-    ctx.drawImage(image, 0, 0, MB_CELL, MB_CELL);
+    ctx.drawImage(image, edge, edge, drawSize, drawSize);
   } else if (Array.isArray(piece.cellFit) && piece.cellFit.length === 6) {
     // A piece from a pack whose camera differs from the shared cell. The six
     // numbers map its 64×64 frame into cell space: floors at their 2×2, 1×2 or
@@ -8716,6 +8741,24 @@ function mbEndPointer(event) {
 }
 $('mb-canvas').addEventListener('pointerup', mbEndPointer);
 $('mb-canvas').addEventListener('pointercancel', mbEndPointer);
+
+// Right-click deletes the topmost visible piece on the clicked cell. It uses
+// the same selected-item path as Delete and the panel button, so it also takes
+// the undo snapshot and the save. A click on empty space does nothing, which
+// keeps the current selection and the canvas context intact.
+$('mb-canvas').addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  if (!mb.doc || mb.held) return;
+  const point = mbCanvasPoint(event);
+  const cell = mbCellAt(point.x, point.y);
+  if (!cell) return;
+  const item = mbDrawOrder().filter(({ item }) => item.u === cell.u && item.v === cell.v).at(-1)?.item;
+  if (!item) return;
+  const label = mbPiece(item.asset)?.label || item.asset;
+  mb.sel = item.id;
+  mbDeleteSelected();
+  toast(`${label} deleted.`);
+});
 $('mb-canvas').addEventListener('pointerleave', () => {
   if (mb.hover) { mb.hover = null; mbPaint(); }
 });
