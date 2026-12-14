@@ -73,8 +73,10 @@ node autohydra-vm/platform/office/build-manifest.mjs
 It reads every `Previews/*.png`, verifies the PNG and its 64×64 size, computes the visible-pixel box,
 guesses a starting layer **and a category** from the pack and name, and writes a deterministic
 file: `version`, `license`, `cell`, `layers`, `counts`, `categories`, `packs` and `pieces`. Each
-piece is `{ id, pack, name, label, layer, category, src, w, h, anchor }`; `id` is `<pack>/<name>`,
-`src` is the path under `office/`, and `anchor` is the content's horizontal centre and bottom row.
+piece is `{ id, pack, name, label, layer, category, src, w, h, anchor }`, plus an optional `cellFit`;
+`id` is `<pack>/<name>`, `src` is the path under `office/`, and `anchor` is the content's horizontal
+centre and bottom row. `cellFit` is a six-number Canvas affine used on a flat layer for the five
+Building Kit floors, whose preview camera differs from the shared 30°/30° cell.
 
 The classifier gives **33 categories** in seven groups (structure, interior, nature, people,
 transit, play, theme). No piece is uncategorised, there is no `misc` bucket, and an unknown future
@@ -83,7 +85,8 @@ guess. The palette filters by group, category, pack and search.
 
 A preview arrow, wall or ground tile has 0–26 px of transparent margin, so the image corner is not a
 usable placement point. A **flat** layer draws with the centre of the 64×64 frame on the cell
-centre (`cellX - 32`, `cellY - 32`); every other piece draws at `cellX - anchor.x * scale` and
+centre (`cellX - 32`, `cellY - 32`); when the piece carries `cellFit`, that affine is applied inside
+the 64×64 frame first. Every other piece draws at `cellX - anchor.x * scale` and
 `cellY - anchor.y * scale`. The later HUD must use the same rule. The grid itself is the 30°/30°
 parallelogram measured in 0.43; see `docs/map-builder-plan.md`.
 

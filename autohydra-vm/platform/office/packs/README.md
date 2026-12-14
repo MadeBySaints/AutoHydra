@@ -3,7 +3,9 @@
 17 CC0 1.0 kits from Kenney, for the Office map builder. **1,646** isometric 64×64 sprites.
 
 Every kit is 3D. Each model has one isometric render in `<pack>/Previews/`; those renders are the
-2.5D map pieces. The GLB source is kept for a later high-resolution render.
+2.5D map pieces. The GLB source is kept for a later high-resolution render. Building Kit's five
+floor previews use a different camera, so the generated manifest gives them a `cellFit` affine that
+maps the slab into the shared 30°/30° cell.
 
 ```
 <pack>/

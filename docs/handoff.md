@@ -10,8 +10,9 @@ version or the next step changes.
 
 You are the coding agent for **AutoHydra**, a Windows-first local agent platform that now ships as
 a desktop application. The working copy is `C:\Users\hunsi\Desktop\Hydra Software\AutoHydra` (Git
-Bash on Windows, branch `feature/map-builder`; the Office/HUD, 0.41.0, 0.42.0 and 0.43.0 work is
-uncommitted). The repository is private: `github.com/MadeBySaints/AutoHydra`.
+Bash on Windows, branch `main`). The Office/HUD and map work is committed, and `origin/main` was
+merged at `8c7bf2a` on 2026-12-14. The repository is private:
+`github.com/MadeBySaints/AutoHydra`.
 
 Your job is to continue the build from the current state (app **0.43.0**) without breaking the
 rules below. Read the project's own map and rulebook before you change anything.
@@ -43,11 +44,15 @@ public bind, a tunnel, CORS `*`, or a second open port.
   (`ws_ccac21aec569`): 16 agents, 15 task cards, five departments, eight crews. Treat it as user
   data. Do not write to it from a second server while the installed app is open — the app holds the
   store in memory and its next save would drop your records. Use a temp `PLATFORM_DATA` for tests.
-- The app was built, installed and verified at **0.43.0** on 2026-12-14: the installed `resources/platform` has the map modules, the 17 packs and the manifest, and the six checked hashes matched the repo. AutoHydra was closed for the install, restarted, and answers `GET /api/state` 200 on 8791. The map builder's server modules are `platform/office-map.mjs` and `platform/office-assets.mjs`; the UI is the third Office mode in `ui.html`.
+- The app was built, installed and verified at **0.43.0** on 2026-12-14, before the `origin/main`
+  merge and the Building Kit floor fit. The installed `resources/platform` has the map modules, 17
+  packs and the manifest, but it is now older than `main`; rebuild and install after the next release
+  decision. The map builder's server modules are `platform/office-map.mjs` and
+  `platform/office-assets.mjs`; the UI is the third Office mode in `ui.html`.
 
 | What | Where |
 | --- | --- |
-| Project repo (Git Bash, branch `feature/map-builder`) | `C:\Users\hunsi\Desktop\Hydra Software\AutoHydra` — private `MadeBySaints/AutoHydra` |
+| Project repo (Git Bash, branch `main`) | `C:\Users\hunsi\Desktop\Hydra Software\AutoHydra` — private `MadeBySaints/AutoHydra` |
 | Platform server (port 8791) | `autohydra-vm/platform/server.mjs` |
 | Dashboard — all markup, CSS and client JS | `autohydra-vm/platform/ui.html` |
 | Character catalog and validation | `autohydra-vm/platform/characters.mjs` |
@@ -82,8 +87,8 @@ public bind, a tunnel, CORS `*`, or a second open port.
    acceptance criteria, §11.3 the version sequence.
 5. **`docs/office-assets.md`** — the art packs, licences, atlas contract and the render step.
 6. **`docs/map-builder-plan.md`** — the map builder build record through 0.43.0: size, named
-   layers, 33 categories, the measured 30°/30° grid, replacement and the checks. The workstation
-   design is `docs/office-stations-plan.md`.
+   layers, 33 categories, the measured 30°/30° grid with the Building Kit floor `cellFit`, replacement
+   and the checks. The workstation design is `docs/office-stations-plan.md`.
 7. **`README.md`** and **`autohydra-vm/README.md`** — the user-facing guide and the platform's own
    API notes. A change that a user can see or call updates them.
 
@@ -91,12 +96,13 @@ public bind, a tunnel, CORS `*`, or a second open port.
 force-added, never referenced from `README.md`. Update them at the end of every run that makes them
 stale (R1).
 
-### 4. Current state — 0.43.0, uncommitted
+### 4. Current state — 0.43.0 on `main`
 
 The working tree has 0.43.0 (the map builder update), 0.42.0 (the map builder), the 0.41.0 run
-controls, the 0.39.0 Office groundwork and the 17 asset packs. It is **built, installed and verified
-at 0.43.0**, on branch `feature/map-builder`, but **not committed**: the owner did not ask for a
-commit. Do not discard it.
+controls, the 0.39.0 Office groundwork, main's Acquire/skills/scripts/prefabs work and the 17 asset
+packs. The Office work was committed on `feature/map-builder`, `origin/main` was merged at `8c7bf2a`,
+and `main` now holds both. The full suite passes **88/88**. The installed app predates that merge; see
+§2. Nothing is pushed.
 
 Modified: `README.md`, `autohydra-vm/README.md`, `plan.md`, both `package.json`s and lock files,
 `autohydra-vm/mcp/server.mjs`, `platform/cli.mjs`, `platform/server.mjs`, `platform/ui.html`,
@@ -113,7 +119,7 @@ Also untracked: `docs/screenshots/departments-card-demo.png` and
 
 Verified at handoff:
 
-- `node --test autohydra-vm/platform/test.mjs` → **80/80 pass** at 0.43.0.
+- `node --test autohydra-vm/platform/test.mjs` → **88/88 pass** on the merged tree.
 - Installed 0.43.0 payload hashes for `ui.html`, `server.mjs`, `office-map.mjs` and
   `office-assets.mjs` matched the repo; `resources/platform/office/packs/manifest.json` is present.
 - The live store migrated normally; the map folder is `%APPDATA%\AutoHydra\data\maps\`.
@@ -148,9 +154,8 @@ default (FNV hash of the id), so an old store keeps one stable look per agent. E
 goes through `validCharacter()`; an unknown id is a 400. It travels in the agent backup
 (`platform/agent-backup.mjs`) and never touches scope, provider, model, skills or a task.
 
-**The asset slot.** `platform/office/` holds the Office art. `atlas.json` is part of the
-uncommitted change, with an empty `frames` list: cell 64×96, pivot (32, 90), four directions, eight
-animations. `GET /office/atlas.png` and `GET /office/atlas.json` are the atlas routes (path
+**The asset slot.** `platform/office/` holds the Office art. `atlas.json` ships with an empty
+`frames` list: cell 64×96, pivot (32, 90), four directions, eight animations. `GET /office/atlas.png` and `GET /office/atlas.json` are the atlas routes (path
 whitelist; anything else, or a missing file, is a 404). `GET /api/state` reports
 `assets: {atlas, map}`; `atlas` is `''` until the image exists and `map` is the atlas frame-map URL.
 The folder ships through `extraResources`.
@@ -196,7 +201,7 @@ Take the next item from the plan and the board's **To Do** list; do not invent s
 | P2 — Access and Options | not built | Rename Skills → Access; one permission matrix with the effective column and a "why is this off?" answer; the Data card; a crew preset as an explicit copy, never a fourth gate. Options gets theme tokens, accent, density, motion, font scale, defaults (moved from Models), About. Telegram moves to Connectors. Tests: same agent has the same tools before and after; theme values clamp; the database URL is never returned. |
 | P3 — Office scene and HUD | partial (DOM shell + drawn figures) | Render the atlas, then draw the floor on canvas: camera, zoom/pan/fit, selection, keyboard, mini-map; panels for agent/studio/department/crew/desk/station; 40 agents at 60 fps; reduced-motion path; the atlas-missing fallback. The office is still a view: real numbers only, no simulation. |
 | 0.42.0 — Map builder | **built and installed 2026-12-14** | `platform/office-map.mjs`, `platform/office-assets.mjs`, the map routes in `server.mjs`, the `build` mode in `ui.html`, four tests, the 0.42.0 build/install and `docs/screenshots/map-builder.png`. |
-| 0.43.0 — Map builder update | **built and installed 2026-12-14** | Larger canvas; 8–96 sizes with a large-map warning; 1–8 named, editable, flat-capable layers; 33 categories in seven groups; the measured 30°/30° grid and flat anchoring; replace-on-placement; the station plan in `docs/office-stations-plan.md`; 80 tests and two browser passes. |
+| 0.43.0 — Map builder update | **built and installed 2026-12-14** | Larger canvas; 8–96 sizes with a large-map warning; 1–8 named, editable, flat-capable layers; 33 categories in seven groups; the measured 30°/30° grid and flat anchoring; the Building Kit floor `cellFit`; replace-on-placement; the station plan in `docs/office-stations-plan.md`; 88 tests and three browser passes. |
 | P4 — Characters, movement, stations | partial (record, creator and drawn figures) | Walk/idle/type/wait animations on the floor; station trips; the bench lounge; status mapping. A valid character round-trips through the backup; an invalid sprite is a 400; `prefers-reduced-motion` keeps the stage still. |
 | P5 — Discord and webhooks | not built | Outgoing webhook with a wizard, HMAC signature, retries, delivery log and Test; then the Discord bot spike. Never an inbound port. Target release is 0.40.0 per `plan.md` §11.3. |
 | P6 — Docs, screenshots, install | per release | Tour stops, the three local notes, `README.md`, `autohydra-vm/README.md`, re-shot screenshots, five version locations, build, silent install, payload check. |
