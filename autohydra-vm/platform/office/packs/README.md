@@ -4,8 +4,8 @@
 
 Every kit is 3D. Each model has one isometric render in `<pack>/Previews/`; those renders are the
 2.5D map pieces. The GLB source is kept for a later high-resolution render. Building Kit's five
-floor previews use a different camera, so the generated manifest gives them a `cellFit` affine that
-maps the slab into the shared 30°/30° cell.
+floor previews and plain wall use a different camera, so the generated manifest gives each one a
+`cellFit` affine: floors fill the shared 30°/30° cell, and the wall stands on its back-left edge.
 
 ```
 <pack>/

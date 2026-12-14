@@ -59,18 +59,26 @@ const PACKS = [
 export const LAYER_NAMES = ['ground', 'build', 'prop', 'character', 'overhead'];
 
 /**
- * Building Kit's floor previews come from a camera that is roughly 20° away
- * from the 30°/30° camera almost every other floor uses, so its tiles looked
- * rotated against the cell. This affine maps that pack's 64×64 floor frame onto
- * the shared cell (the same corners `mbCellDiamond` draws). It applies to the
- * pack's `floors` category only; its walls and props keep the normal anchor.
+ * Building Kit's previews come from a camera that is roughly 20° away from the
+ * 30°/30° camera almost every other pack uses, and each preview frames its model
+ * differently. These affines map the five floor pieces onto the shared cell (the
+ * same corners `mbCellDiamond` draws), and the plain wall onto the cell's
+ * back-left edge with its sides vertical. Canvas `transform(a, b, c, d, e, f)`
+ * order: x' = ax + cy + e, y' = bx + dy + f.
  */
-// In Canvas `transform(a, b, c, d, e, f)` order: x' = ax + cy + e, y' = bx + dy + f.
-// The source corners are the *outside* of the slab, side faces included, so the
-// whole tile sits inside the cell instead of its top face alone.
-const BUILDING_KIT_CELL_FIT = [
-  1.04694892, -0.34562603, 0.97995517, 0.78350335, -31.84747966, 18.20686452,
-];
+const BUILDING_KIT_CELL_FITS = {
+  floor: [1.03615561, -0.34206289, 0.96985252, 0.775426, -31.18925599, 18.34906222],
+  'floor-half': [1.44951327, -0.06618232, 1.91722956, 0.99769236, -74.05239932, 2.65743389],
+  'floor-quarter': [1.05990812, -0.33693157, 0.86404585, 0.75256831, -28.60455015, 18.90744288],
+  'floor-corner-diagonal': [1.03615561, -0.34206289, 0.96985252, 0.775426, -31.18925599, 18.34906222],
+  'floor-corner-round': [1.03615561, -0.34206289, 0.96985252, 0.775426, -31.18925599, 18.34906222],
+  wall: [0.88919257, -0.37739317, -0.03066181, 1.04749632, -15.33090631, -9.96465617],
+};
+
+/** Fitted pieces that scale around their base instead of the cell centre. */
+const BUILDING_KIT_CELL_PIVOTS = {
+  wall: [11.7128125, 26.1435925],
+};
 
 /**
  * The palette categories, in palette order. `group` is the small heading the
@@ -461,7 +469,13 @@ async function buildManifest() {
         w: box.w,
         h: box.h,
         anchor: box.anchor,
-        ...(id === 'building-kit' && category === 'floors' ? { cellFit: BUILDING_KIT_CELL_FIT } : {}),
+        ...(id === 'building-kit' && BUILDING_KIT_CELL_FITS[base]
+          ? {
+            cellFit: BUILDING_KIT_CELL_FITS[base],
+            ...(BUILDING_KIT_CELL_PIVOTS[base] ? { cellPivot: BUILDING_KIT_CELL_PIVOTS[base] } : {}),
+            ...(base === 'floor-corner-diagonal' ? { cellClip: true } : {}),
+          }
+          : {}),
       });
     }
   }

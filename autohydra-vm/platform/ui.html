@@ -7336,8 +7336,8 @@ const MB_MAX_SIZE = 96;
 const MB_CELL = 64;
 const MB_MIN_ZOOM = 0.08;
 // Most Kenney previews use a 30° yaw / 30° pitch camera, not a 2:1 diamond:
-// one cell is this parallelogram. Building Kit's floors are the exception; the
-// manifest gives those a `cellFit` so their whole slab still lands in this cell.
+// one cell is this parallelogram. Building Kit's floors and plain wall are the
+// exception; the manifest gives those a `cellFit` into this cell.
 const MB_TILE_A = { x: 40.57437, y: 11.71281 };
 const MB_TILE_B = { x: -23.42562, y: 20.28718 };
 
@@ -8135,14 +8135,30 @@ function mbDrawOne(ctx, piece, item, screen, alpha = 1) {
   const scale = Number(item.scale) || 1;
   ctx.save();
   ctx.globalAlpha = alpha;
-  if (flat && Array.isArray(piece.cellFit) && piece.cellFit.length === 6) {
-    // A floor from a pack whose camera differs from the shared cell. The six
-    // numbers map its 64×64 frame onto the cell, so rotate, flip and scale all
-    // stay in the same place as the grid.
+  if (Array.isArray(piece.cellFit) && piece.cellFit.length === 6) {
+    // A piece from a pack whose camera differs from the shared cell. The six
+    // numbers map its 64×64 frame into cell space: floors onto the cell, the
+    // plain wall onto its back-left edge. A flip or item scale happens after.
     const [a, b, c, d, e, f] = piece.cellFit;
+    const pivot = Array.isArray(piece.cellPivot) ? piece.cellPivot : [MB_CELL / 2, MB_CELL / 2];
     ctx.translate(screen.x, screen.y);
+    ctx.translate(pivot[0], pivot[1]);
     ctx.scale(scale, scale);
+    ctx.translate(-pivot[0], -pivot[1]);
     ctx.translate(-MB_CELL / 2, -MB_CELL / 2);
+    if (piece.cellClip) {
+      // The diagonal corner's cut face is a 3D sliver that sticks outside the
+      // cell. Keep the floor itself inside the same cell outline the grid draws.
+      const cx = MB_CELL / 2;
+      const cy = MB_CELL / 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - (MB_TILE_A.x + MB_TILE_B.x) / 2, cy - (MB_TILE_A.y + MB_TILE_B.y) / 2);
+      ctx.lineTo(cx + (MB_TILE_A.x - MB_TILE_B.x) / 2, cy + (MB_TILE_A.y - MB_TILE_B.y) / 2);
+      ctx.lineTo(cx + (MB_TILE_A.x + MB_TILE_B.x) / 2, cy + (MB_TILE_A.y + MB_TILE_B.y) / 2);
+      ctx.lineTo(cx + (MB_TILE_B.x - MB_TILE_A.x) / 2, cy + (MB_TILE_B.y - MB_TILE_A.y) / 2);
+      ctx.closePath();
+      ctx.clip();
+    }
     if (item.flip) ctx.transform(-a, -b, c, d, MB_CELL * a + e, MB_CELL * b + f);
     else ctx.transform(a, b, c, d, e, f);
     ctx.drawImage(image, 0, 0, MB_CELL, MB_CELL);
