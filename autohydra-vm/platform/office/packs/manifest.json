@@ -14127,7 +14127,7 @@
       "label": "Wall",
       "layer": 1,
       "category": "walls",
-      "src": "packs/building-kit/Previews/wall.png",
+      "src": "packs/building-kit/Previews-hd/wall.png",
       "w": 64,
       "h": 64,
       "anchor": {
