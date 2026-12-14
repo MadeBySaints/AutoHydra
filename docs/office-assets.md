@@ -77,14 +77,25 @@ piece is `{ id, pack, name, label, layer, category, src, w, h, anchor }`, plus o
 `cellFit`, `cellPivot`, `cellFitFlip` and `cellPivotFlip`; `id` is `<pack>/<name>`, `src` is the path
 under `office/`, and `anchor` is the content's horizontal centre and bottom row.
 
-Building Kit's five floor pieces and its plain wall also have a 256×256 `Previews-hd/*.png`. The
-build script checks that size and uses it as `src`. The floors add `cellFrame: true`: their render
-was made from the GLB at the shared 30°/30° camera, so the builder draws it in the 64-unit cell
-frame with no affine. That keeps the 2×2 floor, 1×2 half, 1×1 quarter and both corners crisp at
-4× zoom and at their true footprint. The source 64×64 previews stay unchanged. A `cellFrame` floor
-takes a 90° rotation (`rot` 0–3); the corner, half and quarter footprints turn with it.
+Every one of the 55 floor pieces has a 256×256 `Previews-hd/*.png`, and Building Kit's plain wall
+and the flat `mini-arcade/air-hockey` table have one too. The build script checks that size and uses
+it as `src`. For the 50 non-Building floors
+the render is fitted to the original 64×64 preview frame, so `w`, `h` and `anchor` do not change and
+the normal draw path stays sharp at every zoom. The source 64×64 previews stay unchanged.
 
-The plain wall uses the same 256×256 render but keeps `cellFit`, because its base must move onto the
+Building Kit's five floors add `cellFrame: true`: their render was made from the GLB at the shared
+30°/30° camera, so the builder draws it in the 64-unit cell frame with no affine. That keeps the 2×2
+floor, 1×2 half, 1×1 quarter and both corners crisp and at their true footprint. `cellBleed` (1.04
+on the corners, 1.06 on the full floor) closes the visible seam between adjacent full floors and
+corners. A `cellFrame` floor takes a 90° rotation (`rot` 0–3); the corner, half and quarter
+footprints turn with it.
+
+The floor renders were made with a one-off Three.js pass from each GLB at the shared 30/30
+orthographic camera, then fitted to the original preview's visible box at 4× so the manifest's
+`w`, `h` and `anchor` stay valid. The 64×64 originals remain the reference; the committed 256px PNGs
+are the source the builder loads.
+
+The plain wall uses a 256×256 render but keeps `cellFit`, because its base must move onto the
 cell's back-left edge. `cellFit` is a six-number Canvas affine; `cellPivot` is the edge midpoint that
 item scale keeps fixed, and `cellFitFlip`/`cellPivotFlip` give the wall its second, back-right edge.
 
