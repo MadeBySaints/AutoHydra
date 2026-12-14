@@ -24,6 +24,10 @@
  * pixels and the bottom row of them. The previews have 0-26 px of transparent
  * margin, so a fixed bottom-centre would float a floor above a wall. The builder
  * draws at (cellX - anchor.x * scale, cellY - anchor.y * scale).
+ *
+ * Building Kit's five floors also have a 256×256 `Previews-hd/` render made at
+ * the shared 30/30 camera. When present it becomes `src`, and `cellFrame` tells
+ * the builder to draw it in the 64-unit cell instead of using an affine.
  */
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -59,23 +63,23 @@ const PACKS = [
 export const LAYER_NAMES = ['ground', 'build', 'prop', 'character', 'overhead'];
 
 /**
- * Building Kit's previews come from a camera that is roughly 20° away from the
- * 30°/30° camera almost every other pack uses, and each preview frames its model
- * differently. These affines map the five floor pieces into the shared cell at
- * their true 2×2, 1×2 or 1×1 footprint (the same corners `mbCellDiamond`
- * draws), and the plain wall onto the cell's back-left edge with its sides
- * vertical. Canvas `transform(a, b, c, d, e, f)`
+ * Building Kit's 64×64 previews come from a camera that is roughly 20° away
+ * from the 30°/30° camera almost every other pack uses. Its five floor pieces
+ * have a 256×256 re-render in `Previews-hd/`, made from the same GLB with the
+ * shared 30/30 orthographic camera and the cell frame around the model. Those
+ * draw at native cell coordinates (`cellFrame`) and need no affine. The plain
+ * wall still uses its 64×64 preview, so its affine lands its base on the cell's
+ * back-left edge with its sides vertical. Canvas `transform(a, b, c, d, e, f)`
  * order: x' = ax + cy + e, y' = bx + dy + f.
  */
+const BUILDING_KIT_HD_FLOORS = new Set([
+  'floor',
+  'floor-half',
+  'floor-quarter',
+  'floor-corner-diagonal',
+  'floor-corner-round',
+]);
 const BUILDING_KIT_CELL_FITS = {
-  floor: [1.03615561, -0.34206289, 0.96985252, 0.775426, -31.18925599, 18.34906222],
-  // The GLBs are 1×2 and 1×1 against the 2×2 floor. Their previews are framed
-  // to fit each model, so these maps shrink them back to one half or quadrant
-  // of the cell instead of stretching them across the whole cell.
-  'floor-half': [0.97354544, -0.22377497, 0.79818247, 0.69316099, -23.80942918, 17.21434049],
-  'floor-quarter': [0.55203553, -0.1754852, 0.45002391, 0.39196264, 6.29153291, 20.10916415],
-  'floor-corner-diagonal': [1.03615561, -0.34206289, 0.96985252, 0.775426, -31.18925599, 18.34906222],
-  'floor-corner-round': [1.03615561, -0.34206289, 0.96985252, 0.775426, -31.18925599, 18.34906222],
   wall: [0.88919257, -0.37739317, -0.03066181, 1.04749632, -15.33090631, -9.96465617],
 };
 
@@ -474,6 +478,13 @@ async function buildManifest() {
       const box = pngVisibleBox(await readFile(join(dir, 'Previews', file)), `${id}/${file}`);
       if (box.w !== 64 || box.h !== 64) throw new Error(`${id}/${file}: ${box.w}x${box.h}, expected 64x64`);
       const category = categoryFor(id, base);
+      const hdFile = id === 'building-kit' && BUILDING_KIT_HD_FLOORS.has(base) ? join(dir, 'Previews-hd', file) : null;
+      let src = `packs/${id}/Previews/${file}`;
+      if (hdFile) {
+        const hd = pngVisibleBox(await readFile(hdFile), `${id}/Previews-hd/${file}`);
+        if (hd.w !== 256 || hd.h !== 256) throw new Error(`${id}/Previews-hd/${file}: ${hd.w}x${hd.h}, expected 256x256`);
+        src = `packs/${id}/Previews-hd/${file}`;
+      }
       pieces.push({
         id: pieceId,
         pack: id,
@@ -481,10 +492,11 @@ async function buildManifest() {
         label: labelFor(base),
         layer: layerFor(base),
         category,
-        src: `packs/${id}/Previews/${file}`,
+        src,
         w: box.w,
         h: box.h,
         anchor: box.anchor,
+        ...(hdFile ? { cellFrame: true } : {}),
         ...(id === 'building-kit' && BUILDING_KIT_CELL_FITS[base]
           ? {
             cellFit: BUILDING_KIT_CELL_FITS[base],
@@ -495,7 +507,6 @@ async function buildManifest() {
                 cellPivotFlip: BUILDING_KIT_FLIP_FITS[base].pivot,
               }
               : {}),
-            ...(base === 'floor-corner-diagonal' ? { cellClip: true } : {}),
           }
           : {}),
       });

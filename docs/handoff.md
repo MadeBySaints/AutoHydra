@@ -45,8 +45,8 @@ public bind, a tunnel, CORS `*`, or a second open port.
   data. Do not write to it from a second server while the installed app is open — the app holds the
   store in memory and its next save would drop your records. Use a temp `PLATFORM_DATA` for tests.
 - The app was rebuilt, installed and verified at **0.43.0** on 2026-12-14, after the `origin/main`
-  merge and the Building Kit floor and wall fits. The installed `resources/platform` has the map
-  modules, 17
+  merge, the HD Building Kit floor renders and the plain-wall fit. The installed `resources/platform`
+  has the map modules, 17
   packs and the manifest, and its `ui.html` and manifest hashes match `main`. The owner's real map
   was checked read-only in the running app. The map builder's server modules are
   `platform/office-map.mjs` and `platform/office-assets.mjs`; the UI is the third Office mode in
@@ -89,8 +89,8 @@ public bind, a tunnel, CORS `*`, or a second open port.
    acceptance criteria, §11.3 the version sequence.
 5. **`docs/office-assets.md`** — the art packs, licences, atlas contract and the render step.
 6. **`docs/map-builder-plan.md`** — the map builder build record through 0.43.0: size, named
-   layers, 33 categories, the measured 30°/30° grid with the Building Kit floor and wall `cellFit`,
-   replacement
+   layers, 33 categories, the measured 30°/30° grid with 256-pixel `cellFrame` Building Kit floors
+   (90° rotation) and the plain-wall `cellFit`, replacement
    and the checks. The workstation design is `docs/office-stations-plan.md`.
 7. **`README.md`** and **`autohydra-vm/README.md`** — the user-facing guide and the platform's own
    API notes. A change that a user can see or call updates them.
@@ -204,7 +204,7 @@ Take the next item from the plan and the board's **To Do** list; do not invent s
 | P2 — Access and Options | not built | Rename Skills → Access; one permission matrix with the effective column and a "why is this off?" answer; the Data card; a crew preset as an explicit copy, never a fourth gate. Options gets theme tokens, accent, density, motion, font scale, defaults (moved from Models), About. Telegram moves to Connectors. Tests: same agent has the same tools before and after; theme values clamp; the database URL is never returned. |
 | P3 — Office scene and HUD | partial (DOM shell + drawn figures) | Render the atlas, then draw the floor on canvas: camera, zoom/pan/fit, selection, keyboard, mini-map; panels for agent/studio/department/crew/desk/station; 40 agents at 60 fps; reduced-motion path; the atlas-missing fallback. The office is still a view: real numbers only, no simulation. |
 | 0.42.0 — Map builder | **built and installed 2026-12-14** | `platform/office-map.mjs`, `platform/office-assets.mjs`, the map routes in `server.mjs`, the `build` mode in `ui.html`, four tests, the 0.42.0 build/install and `docs/screenshots/map-builder.png`. |
-| 0.43.0 — Map builder update | **built and installed 2026-12-14** | Larger canvas; 8–96 sizes with a large-map warning; 1–8 named, editable, flat-capable layers; 33 categories in seven groups; the measured 30°/30° grid and flat anchoring; the Building Kit floor and wall `cellFit`; replace-on-placement; the station plan in `docs/office-stations-plan.md`; 88 tests and three browser passes. |
+| 0.43.0 — Map builder update | **built and installed 2026-12-14** | Larger canvas; 8–96 sizes with a large-map warning; 1–8 named, editable, flat-capable layers; 33 categories in seven groups; the measured 30°/30° grid and flat anchoring; the Building Kit HD floors and wall `cellFit`; 90° floor rotation; replace-on-placement; the station plan in `docs/office-stations-plan.md`; 88 tests and three browser passes. |
 | P4 — Characters, movement, stations | partial (record, creator and drawn figures) | Walk/idle/type/wait animations on the floor; station trips; the bench lounge; status mapping. A valid character round-trips through the backup; an invalid sprite is a 400; `prefers-reduced-motion` keeps the stage still. |
 | P5 — Discord and webhooks | not built | Outgoing webhook with a wizard, HMAC signature, retries, delivery log and Test; then the Discord bot spike. Never an inbound port. Target release is 0.40.0 per `plan.md` §11.3. |
 | P6 — Docs, screenshots, install | per release | Tour stops, the three local notes, `README.md`, `autohydra-vm/README.md`, re-shot screenshots, five version locations, build, silent install, payload check. |
