@@ -59,6 +59,20 @@ const PACKS = [
 export const LAYER_NAMES = ['ground', 'build', 'prop', 'character', 'overhead'];
 
 /**
+ * Building Kit's floor previews come from a camera that is roughly 20° away
+ * from the 30°/30° camera almost every other floor uses, so its tiles looked
+ * rotated against the cell. This affine maps that pack's 64×64 floor frame onto
+ * the shared cell (the same corners `mbCellDiamond` draws). It applies to the
+ * pack's `floors` category only; its walls and props keep the normal anchor.
+ */
+// In Canvas `transform(a, b, c, d, e, f)` order: x' = ax + cy + e, y' = bx + dy + f.
+// The source corners are the *outside* of the slab, side faces included, so the
+// whole tile sits inside the cell instead of its top face alone.
+const BUILDING_KIT_CELL_FIT = [
+  1.04694892, -0.34562603, 0.97995517, 0.78350335, -31.84747966, 18.20686452,
+];
+
+/**
  * The palette categories, in palette order. `group` is the small heading the
  * category dropdown uses; `id` is stable and stored only in the generated
  * manifest, never in a map (a map stores a piece id, not a category).
@@ -435,17 +449,19 @@ async function buildManifest() {
       seen.add(pieceId);
       const box = pngVisibleBox(await readFile(join(dir, 'Previews', file)), `${id}/${file}`);
       if (box.w !== 64 || box.h !== 64) throw new Error(`${id}/${file}: ${box.w}x${box.h}, expected 64x64`);
+      const category = categoryFor(id, base);
       pieces.push({
         id: pieceId,
         pack: id,
         name: base,
         label: labelFor(base),
         layer: layerFor(base),
-        category: categoryFor(id, base),
+        category,
         src: `packs/${id}/Previews/${file}`,
         w: box.w,
         h: box.h,
         anchor: box.anchor,
+        ...(id === 'building-kit' && category === 'floors' ? { cellFit: BUILDING_KIT_CELL_FIT } : {}),
       });
     }
   }

@@ -32,7 +32,8 @@ What built it:
 - Every piece has a category more granular than its depth layer. The palette filters by group, by
   category, by pack and by search.
 - The map is drawn on the art's own **30° yaw / 30° pitch** projection. The grid, the selection
-  outline and the floor pieces share one parallelogram. Flat pieces sit on the cell centre; every
+  outline and almost every floor piece share one parallelogram; Building Kit's five floors carry a
+  `cellFit` because that pack's preview camera differs. Flat pieces sit on the cell centre; every
   other piece stands with its visible bottom-centre on the same point.
 - Placing a piece on a cell that already holds a piece on the same layer **replaces** it. One cell
   keeps one piece per layer, on placement, a nudge, a layer change and a drag. The server refuses a
@@ -115,8 +116,8 @@ old file; the next save writes version 2.
 
 ## The isometric grid
 
-All 17 Kenney kits use a camera at **30° yaw and 30° pitch**. A cell is a parallelogram, not a 2:1
-diamond. The measured basis of one cell is:
+Almost every Kenney preview uses a camera at **30° yaw and 30° pitch**. A cell is a parallelogram,
+not a 2:1 diamond. The measured basis of one cell is:
 
 ```
 A = (40.57437, 11.71281)    // +u
@@ -133,14 +134,20 @@ originY = 144
 screen  = origin + u*A + v*B
 ```
 
-The inverse uses the 2×2 determinant of A and B. A `64×64` preview is never rotated: its own
-parallelogram comes from the camera. A floor piece draws with the **centre of its 64×64 frame** on
-the cell centre. A wall, prop or character draws with its **visible bottom-centre** on the same
-cell centre. The grid draws two families of lattice lines along A and B, and the hover and selection
-outlines trace the four cell corners.
+The inverse uses the 2×2 determinant of A and B. A floor piece draws with the **centre of its 64×64
+frame** on the cell centre. A wall, prop or character draws with its **visible bottom-centre** on the
+same cell centre. The grid draws two families of lattice lines along A and B, and the hover and
+selection outlines trace the four cell corners.
 
-Do not substitute a single `tileW:tileH` ratio. The two basis vectors are unequal; a diamond cannot
-hold this art.
+**Building Kit is the exception.** Its five `floors` previews use a camera about 20° away from this
+one, so their tiles look rotated against the cell even when the grid is right. The manifest carries a
+`cellFit` affine for those five pieces; the builder applies it only on a flat layer, mapping the whole
+visible slab (side faces included) inside the cell. Every other piece, and the grid itself, keeps the
+A/B basis above. Do not "fix" the grid to an individual sprite: the rest of the art uses A/B.
+
+Most `64×64` previews are never rotated: their own parallelogram comes from the camera. Do not
+substitute a single `tileW:tileH` ratio. The two basis vectors are unequal; a diamond cannot hold this
+art.
 
 ## Layers
 
@@ -248,7 +255,7 @@ gradient and a few shapes. The same function serves the builder and the later HU
 
 ## Tests and checks
 
-- `node --test autohydra-vm/platform/test.mjs` → **80/80 pass** at 0.43.0.
+- `node --test autohydra-vm/platform/test.mjs` → **88/88 pass** on the merged 0.43.0 tree.
 - The map tests cover the single-entry cache, the API, a corrupt file, the boot prune, sizes 8/64/96
   and the refused 7/97, cells outside a custom size, custom layers, migration from numeric layers,
   duplicate ids and names, 0 and 9 layers, flat-layer scale, a refused duplicate cell/layer save and
@@ -265,7 +272,8 @@ gradient and a few shapes. The same function serves the builder and the later HU
   whole map fits.
 - A 900×800 pass has no horizontal overflow and keeps the canvas 480 px tall.
 - The floor grid is checked against the measured basis and a close-up image; a 5×5 floor patch has
-  no seams or overlaps.
+  no seams or overlaps. A later pass adds `building-kit/floor` and a 3×3 patch: the cellFit tile sits
+  inside the selection outline and its seams follow the grid lines.
 
 ## Release steps
 

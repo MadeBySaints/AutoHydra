@@ -7335,8 +7335,9 @@ const MB_MIN_SIZE = 8;
 const MB_MAX_SIZE = 96;
 const MB_CELL = 64;
 const MB_MIN_ZOOM = 0.08;
-// The Kenney previews use a 30° yaw / 30° pitch camera, not a 2:1 diamond:
-// one cell is this parallelogram. The grid must use the same basis as the art.
+// Most Kenney previews use a 30° yaw / 30° pitch camera, not a 2:1 diamond:
+// one cell is this parallelogram. Building Kit's floors are the exception; the
+// manifest gives those a `cellFit` so their whole slab still lands in this cell.
 const MB_TILE_A = { x: 40.57437, y: 11.71281 };
 const MB_TILE_B = { x: -23.42562, y: 20.28718 };
 
@@ -8095,15 +8096,21 @@ function mbDrawGrid(ctx, size) {
 
 function mbCellDiamond(ctx, size, u, v, color, width = 1, dash = []) {
   const point = cellToScreen(size, u, v);
+  // The four corners of a cell centred on `point`, from the same basis the
+  // art and the grid use. No fixed 32/16 offsets: a basis change moves all.
+  const corners = [
+    { x: point.x - (MB_TILE_A.x + MB_TILE_B.x) / 2, y: point.y - (MB_TILE_A.y + MB_TILE_B.y) / 2 },
+    { x: point.x + (MB_TILE_A.x - MB_TILE_B.x) / 2, y: point.y + (MB_TILE_A.y - MB_TILE_B.y) / 2 },
+    { x: point.x + (MB_TILE_A.x + MB_TILE_B.x) / 2, y: point.y + (MB_TILE_A.y + MB_TILE_B.y) / 2 },
+    { x: point.x + (MB_TILE_B.x - MB_TILE_A.x) / 2, y: point.y + (MB_TILE_B.y - MB_TILE_A.y) / 2 },
+  ];
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.setLineDash(dash);
   ctx.beginPath();
-  ctx.moveTo(point.x - (MB_TILE_A.x + MB_TILE_B.x) / 2, point.y - 16);
-  ctx.lineTo(point.x + 32, point.y + (MB_TILE_A.y - MB_TILE_B.y) / 2);
-  ctx.lineTo(point.x + (MB_TILE_A.x + MB_TILE_B.x) / 2, point.y + 16);
-  ctx.lineTo(point.x - 32, point.y + (MB_TILE_B.y - MB_TILE_A.y) / 2);
+  ctx.moveTo(corners[0].x, corners[0].y);
+  for (const corner of corners.slice(1)) ctx.lineTo(corner.x, corner.y);
   ctx.closePath();
   ctx.stroke();
   ctx.restore();
@@ -8125,15 +8132,29 @@ function mbDrawOne(ctx, piece, item, screen, alpha = 1) {
   const image = mbImage(piece.src);
   if (!image.complete || !image.naturalWidth) return;
   const flat = mbLayerFlat(mbItemLayer(item));
-  const box = pieceDrawBox(piece, screen, item.scale, item.flip, flat);
+  const scale = Number(item.scale) || 1;
   ctx.save();
   ctx.globalAlpha = alpha;
-  if (item.flip) {
-    ctx.translate(box.x + box.w, box.y);
-    ctx.scale(-1, 1);
-    ctx.drawImage(image, 0, 0, box.w, box.h);
+  if (flat && Array.isArray(piece.cellFit) && piece.cellFit.length === 6) {
+    // A floor from a pack whose camera differs from the shared cell. The six
+    // numbers map its 64×64 frame onto the cell, so rotate, flip and scale all
+    // stay in the same place as the grid.
+    const [a, b, c, d, e, f] = piece.cellFit;
+    ctx.translate(screen.x, screen.y);
+    ctx.scale(scale, scale);
+    ctx.translate(-MB_CELL / 2, -MB_CELL / 2);
+    if (item.flip) ctx.transform(-a, -b, c, d, MB_CELL * a + e, MB_CELL * b + f);
+    else ctx.transform(a, b, c, d, e, f);
+    ctx.drawImage(image, 0, 0, MB_CELL, MB_CELL);
   } else {
-    ctx.drawImage(image, box.x, box.y, box.w, box.h);
+    const box = pieceDrawBox(piece, screen, scale, item.flip, flat);
+    if (item.flip) {
+      ctx.translate(box.x + box.w, box.y);
+      ctx.scale(-1, 1);
+      ctx.drawImage(image, 0, 0, box.w, box.h);
+    } else {
+      ctx.drawImage(image, box.x, box.y, box.w, box.h);
+    }
   }
   ctx.restore();
 }
