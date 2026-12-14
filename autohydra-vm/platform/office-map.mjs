@@ -140,6 +140,14 @@ function normalizeItem(raw, index, knownAsset, seen, size, layerById) {
   }
   const flip = raw.flip === true;
 
+  let rot = 0;
+  if (raw.rot !== undefined) {
+    rot = raw.rot;
+    if (!Number.isInteger(rot) || rot < 0 || rot > 3) {
+      fail(`\`rot\` must be a whole number from 0 to 3 (item ${index + 1}).`);
+    }
+  }
+
   let scale = 1;
   if (raw.scale !== undefined) {
     scale = raw.scale;
@@ -153,7 +161,7 @@ function normalizeItem(raw, index, knownAsset, seen, size, layerById) {
     fail(`A piece on the flat layer "${layer.name}" must stay at scale 1 (item ${index + 1}).`);
   }
 
-  return { id, asset, u, v, layer: layer.id, flip, scale };
+  return { id, asset, u, v, layer: layer.id, flip, rot, scale };
 }
 
 /**

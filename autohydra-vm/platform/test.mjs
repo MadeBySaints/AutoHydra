@@ -6721,6 +6721,7 @@ const mapItems = () => MAP_TEST_LAYERS.map((layer, index) => ({
   v: 6 + index,
   layer,
   flip: index % 2 === 0,
+  rot: index % 4,
   scale: index === 0 ? 1 : 1.25,
 }));
 
@@ -6820,6 +6821,7 @@ test('platform: one office map per office, validated, served with its assets', a
     ['size', { backdrop: 'space', size: MAP_MIN_SIZE - 1, items: [] }, 'size'],
     ['u', { backdrop: 'space', items: [{ ...mapItems()[0], u: 32 }] }, 'u'],
     ['scale', { backdrop: 'space', items: [{ ...mapItems()[0], scale: 0.1 }] }, 'scale'],
+    ['rot', { backdrop: 'space', items: [{ ...mapItems()[0], rot: 4 }] }, 'rot'],
     ['id', { backdrop: 'space', items: [{ ...mapItems()[0], id: 'bad' }] }, 'id'],
     ['backdrop', { backdrop: 9, items: [] }, 'backdrop'],
     ['ground scale', { backdrop: 'space', items: [{ ...mapItems()[0], layer: 0, scale: 2 }] }, 'ground'],

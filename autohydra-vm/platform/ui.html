@@ -7336,10 +7336,18 @@ const MB_MAX_SIZE = 96;
 const MB_CELL = 64;
 const MB_MIN_ZOOM = 0.08;
 // Most Kenney previews use a 30° yaw / 30° pitch camera, not a 2:1 diamond:
-// one cell is this parallelogram. Building Kit's floors and plain wall are the
-// exception; the manifest gives those a `cellFit` into this cell.
+// one cell is this parallelogram. Building Kit's floors are HD `cellFrame`
+// renders; its plain wall still uses a `cellFit` into this cell.
 const MB_TILE_A = { x: 40.57437, y: 11.71281 };
 const MB_TILE_B = { x: -23.42562, y: 20.28718 };
+// A 90° turn in cell space, not a 90° screen turn: T→R→B→L. The HD floor
+// renders already sit in this frame, so this rotates their footprint in place.
+const MB_CELL_ROTATION = [
+  [1, 0, 0, 1, 0, 0],
+  [0, 0.5, -2, 0, 96, 16],
+  [-1, 0, 0, -1, 64, 64],
+  [0, -0.5, 2, 0, -32, 48],
+];
 
 const mb = {
   officeId: '', doc: null, exists: false, token: 0, loading: false, error: '',
@@ -7828,8 +7836,10 @@ function mbRenderItem() {
   if (!panel) return;
   const item = (mb.doc?.items || []).find((row) => row.id === mb.sel);
   const layer = item ? mbLayer(mbItemLayer(item)) : null;
+  const piece = item ? mbPiece(item.asset) : null;
+  const canRotate = piece?.cellFrame === true;
   const names = mbLayers().map((row) => `${row.name}:${row.flat ? 1 : 0}`).join(',');
-  const itemKey = item ? [item.id, item.u, item.v, mbItemLayer(item), item.flip, item.scale, names].join('|') : '';
+  const itemKey = item ? [item.id, item.u, item.v, mbItemLayer(item), item.flip, item.rot, item.scale, canRotate, names].join('|') : '';
   if (panel.dataset.key === itemKey) return;
   panel.dataset.key = itemKey;
   if (!item) {
@@ -7837,12 +7847,13 @@ function mbRenderItem() {
     panel.innerHTML = '';
     return;
   }
-  const piece = mbPiece(item.asset);
   const label = piece?.label || item.asset;
   const scale = layer?.flat ? '<span class="tiny muted">flat · 1×</span>'
     : `<select data-mb-item="scale" aria-label="Scale">${MB_SCALES.map((value) => `<option value="${value}" ${Number(item.scale) === value ? 'selected' : ''}>${value}×</option>`).join('')}</select>`;
+  const rot = ((Number(item.rot) || 0) % 4 + 4) % 4;
   panel.innerHTML = `<span class="mb-item-name" title="${esc(item.asset)}">${esc(label)}</span>
     <button class="ghost" data-mb-item="flip" title="F (mirror left to right)">${item.flip ? 'flipped' : 'flip'}</button>
+    ${canRotate ? `<button class="ghost" data-mb-item="rotate" title="R (rotate 90°)">${rot ? `${rot * 90}°` : 'rotate'}</button>` : ''}
     ${scale}
     <select data-mb-item="layer" aria-label="Layer">${mbLayers().map((row) => `<option value="${esc(row.id)}" ${mbItemLayer(item) === row.id ? 'selected' : ''}>${esc(row.name)}</option>`).join('')}</select>
     <span class="tiny muted">${item.u},${item.v}</span>
@@ -8135,7 +8146,18 @@ function mbDrawOne(ctx, piece, item, screen, alpha = 1) {
   const scale = Number(item.scale) || 1;
   ctx.save();
   ctx.globalAlpha = alpha;
-  if (Array.isArray(piece.cellFit) && piece.cellFit.length === 6) {
+  if (piece.cellFrame === true) {
+    // A 256×256 render already made at the shared 30/30 camera. Draw it in the
+    // 64-unit cell frame; a 90° turn keeps it on the same cell, and the high-res
+    // source stays sharp at the builder's zoom.
+    ctx.translate(screen.x, screen.y);
+    ctx.scale(scale, scale);
+    ctx.translate(-MB_CELL / 2, -MB_CELL / 2);
+    const rot = ((Number(item.rot) || 0) % 4 + 4) % 4;
+    if (rot) ctx.transform(...MB_CELL_ROTATION[rot]);
+    if (item.flip) ctx.transform(-1, 0, 0, 1, MB_CELL, 0);
+    ctx.drawImage(image, 0, 0, MB_CELL, MB_CELL);
+  } else if (Array.isArray(piece.cellFit) && piece.cellFit.length === 6) {
     // A piece from a pack whose camera differs from the shared cell. The six
     // numbers map its 64×64 frame into cell space: floors at their 2×2, 1×2 or
     // 1×1 footprint, the plain wall onto its back-left edge. A flip may select a
@@ -8221,7 +8243,7 @@ function mbPaint() {
       const layer = mbActiveLayer();
       const point = cellToScreen(size, mb.hover.u, mb.hover.v);
       const replace = layer ? mbItemAt(mb.hover.u, mb.hover.v, layer.id) : null;
-      mbDrawOne(ctx, piece, { scale: 1, flip: false, layer: layer?.id || '' }, point, 0.55);
+      mbDrawOne(ctx, piece, { scale: 1, flip: false, rot: 0, layer: layer?.id || '' }, point, 0.55);
       mbCellDiamond(ctx, size, mb.hover.u, mb.hover.v, replace ? 'rgba(255,194,120,.95)' : 'rgba(143,233,255,.85)', 1.5);
       if (replace) {
         ctx.save();
@@ -8343,11 +8365,12 @@ function mbPlaceAt(u, v) {
     // One cell holds one piece per layer: place replaces, it does not stack.
     existing.asset = mb.held.id;
     existing.flip = false;
+    existing.rot = 0;
     existing.scale = 1;
     mb.sel = existing.id;
     item = existing;
   } else {
-    item = { id: mbNewId(), asset: mb.held.id, u, v, layer: layer.id, flip: false, scale: 1 };
+    item = { id: mbNewId(), asset: mb.held.id, u, v, layer: layer.id, flip: false, rot: 0, scale: 1 };
     mb.doc.items.push(item);
     mb.sel = item.id;
   }
@@ -8603,7 +8626,10 @@ $('mb-layer-add').addEventListener('click', mbAddLayer);
 $('mb-item').addEventListener('click', (event) => {
   const action = event.target.closest('[data-mb-item]')?.dataset.mbItem;
   if (action === 'flip') mbUpdateSelected({ flip: !(mb.doc?.items || []).find((row) => row.id === mb.sel)?.flip });
-  else if (action === 'delete') mbDeleteSelected();
+  else if (action === 'rotate') {
+    const item = (mb.doc?.items || []).find((row) => row.id === mb.sel);
+    if (item) mbUpdateSelected({ rot: (((Number(item.rot) || 0) + 1) % 4) });
+  } else if (action === 'delete') mbDeleteSelected();
 });
 $('mb-item').addEventListener('change', (event) => {
   const field = event.target.closest('[data-mb-item]')?.dataset.mbItem;
@@ -8764,6 +8790,14 @@ document.addEventListener('keydown', (event) => {
     if (!mb.sel) return;
     event.preventDefault();
     mbUpdateSelected({ flip: !(mb.doc?.items || []).find((row) => row.id === mb.sel)?.flip });
+    return;
+  }
+  if (event.key.toLowerCase() === 'r') {
+    if (!mb.sel) return;
+    const item = (mb.doc?.items || []).find((row) => row.id === mb.sel);
+    if (!item || mbPiece(item.asset)?.cellFrame !== true) return;
+    event.preventDefault();
+    mbUpdateSelected({ rot: (((Number(item.rot) || 0) + 1) % 4) });
     return;
   }
   if (event.key === '[' || event.key === ']') {

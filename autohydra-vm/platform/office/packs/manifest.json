@@ -13372,22 +13372,14 @@
       "label": "Floor corner diagonal",
       "layer": 0,
       "category": "floors",
-      "src": "packs/building-kit/Previews/floor-corner-diagonal.png",
+      "src": "packs/building-kit/Previews-hd/floor-corner-diagonal.png",
       "w": 64,
       "h": 64,
       "anchor": {
         "x": 32,
         "y": 49
       },
-      "cellFit": [
-        1.03615561,
-        -0.34206289,
-        0.96985252,
-        0.775426,
-        -31.18925599,
-        18.34906222
-      ],
-      "cellClip": true
+      "cellFrame": true
     },
     {
       "id": "building-kit/floor-corner-round",
@@ -13396,21 +13388,14 @@
       "label": "Floor corner round",
       "layer": 0,
       "category": "floors",
-      "src": "packs/building-kit/Previews/floor-corner-round.png",
+      "src": "packs/building-kit/Previews-hd/floor-corner-round.png",
       "w": 64,
       "h": 64,
       "anchor": {
         "x": 32,
         "y": 49
       },
-      "cellFit": [
-        1.03615561,
-        -0.34206289,
-        0.96985252,
-        0.775426,
-        -31.18925599,
-        18.34906222
-      ]
+      "cellFrame": true
     },
     {
       "id": "building-kit/floor-half",
@@ -13419,21 +13404,14 @@
       "label": "Floor half",
       "layer": 0,
       "category": "floors",
-      "src": "packs/building-kit/Previews/floor-half.png",
+      "src": "packs/building-kit/Previews-hd/floor-half.png",
       "w": 64,
       "h": 64,
       "anchor": {
         "x": 32,
         "y": 47
       },
-      "cellFit": [
-        0.97354544,
-        -0.22377497,
-        0.79818247,
-        0.69316099,
-        -23.80942918,
-        17.21434049
-      ]
+      "cellFrame": true
     },
     {
       "id": "building-kit/floor-quarter",
@@ -13442,21 +13420,14 @@
       "label": "Floor quarter",
       "layer": 0,
       "category": "floors",
-      "src": "packs/building-kit/Previews/floor-quarter.png",
+      "src": "packs/building-kit/Previews-hd/floor-quarter.png",
       "w": 64,
       "h": 64,
       "anchor": {
         "x": 32,
         "y": 50
       },
-      "cellFit": [
-        0.55203553,
-        -0.1754852,
-        0.45002391,
-        0.39196264,
-        6.29153291,
-        20.10916415
-      ]
+      "cellFrame": true
     },
     {
       "id": "building-kit/floor",
@@ -13465,21 +13436,14 @@
       "label": "Floor",
       "layer": 0,
       "category": "floors",
-      "src": "packs/building-kit/Previews/floor.png",
+      "src": "packs/building-kit/Previews-hd/floor.png",
       "w": 64,
       "h": 64,
       "anchor": {
         "x": 32,
         "y": 49
       },
-      "cellFit": [
-        1.03615561,
-        -0.34206289,
-        0.96985252,
-        0.775426,
-        -31.18925599,
-        18.34906222
-      ]
+      "cellFrame": true
     },
     {
       "id": "building-kit/gutter-vertical-bottom",
