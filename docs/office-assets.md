@@ -74,12 +74,14 @@ It reads every `Previews/*.png`, verifies the PNG and its 64×64 size, computes 
 guesses a starting layer **and a category** from the pack and name, and writes a deterministic
 file: `version`, `license`, `cell`, `layers`, `counts`, `categories`, `packs` and `pieces`. Each
 piece is `{ id, pack, name, label, layer, category, src, w, h, anchor }`, plus optional `cellFit`,
-`cellPivot` and `cellClip`; `id` is `<pack>/<name>`, `src` is the path under `office/`, and `anchor`
+`cellPivot`, `cellFitFlip`, `cellPivotFlip` and `cellClip`; `id` is `<pack>/<name>`, `src` is the path under `office/`, and `anchor`
 is the content's horizontal centre and bottom row. `cellFit` is a six-number Canvas affine for the
 five Building Kit floors and its plain wall, whose preview camera differs from the shared 30°/30°
-cell. Floors map onto the whole cell; the wall maps its base onto the cell's back-left edge.
-`cellPivot` is the point an item scale keeps fixed (the wall's edge midpoint; otherwise the cell
-centre), and `cellClip` trims the diagonal corner's 3D cut sliver to the cell.
+cell. The full floor and both corners map onto the cell; the 1×2 half maps to a middle half of the
+cell, and the 1×1 quarter maps to its back-middle quadrant. The wall maps its base onto the cell's
+back-left edge. `cellPivot` is the point an item scale keeps fixed (the wall's edge midpoint;
+otherwise the cell centre); `cellFitFlip`/`cellPivotFlip` give the wall its second, back-right edge;
+and `cellClip` trims the diagonal corner's 3D cut sliver to the cell.
 
 The classifier gives **33 categories** in seven groups (structure, interior, nature, people,
 transit, play, theme). No piece is uncategorised, there is no `misc` bucket, and an unknown future

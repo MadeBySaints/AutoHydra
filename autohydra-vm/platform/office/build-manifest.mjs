@@ -61,15 +61,19 @@ export const LAYER_NAMES = ['ground', 'build', 'prop', 'character', 'overhead'];
 /**
  * Building Kit's previews come from a camera that is roughly 20° away from the
  * 30°/30° camera almost every other pack uses, and each preview frames its model
- * differently. These affines map the five floor pieces onto the shared cell (the
- * same corners `mbCellDiamond` draws), and the plain wall onto the cell's
- * back-left edge with its sides vertical. Canvas `transform(a, b, c, d, e, f)`
+ * differently. These affines map the five floor pieces into the shared cell at
+ * their true 2×2, 1×2 or 1×1 footprint (the same corners `mbCellDiamond`
+ * draws), and the plain wall onto the cell's back-left edge with its sides
+ * vertical. Canvas `transform(a, b, c, d, e, f)`
  * order: x' = ax + cy + e, y' = bx + dy + f.
  */
 const BUILDING_KIT_CELL_FITS = {
   floor: [1.03615561, -0.34206289, 0.96985252, 0.775426, -31.18925599, 18.34906222],
-  'floor-half': [1.44951327, -0.06618232, 1.91722956, 0.99769236, -74.05239932, 2.65743389],
-  'floor-quarter': [1.05990812, -0.33693157, 0.86404585, 0.75256831, -28.60455015, 18.90744288],
+  // The GLBs are 1×2 and 1×1 against the 2×2 floor. Their previews are framed
+  // to fit each model, so these maps shrink them back to one half or quadrant
+  // of the cell instead of stretching them across the whole cell.
+  'floor-half': [0.97354544, -0.22377497, 0.79818247, 0.69316099, -23.80942918, 17.21434049],
+  'floor-quarter': [0.55203553, -0.1754852, 0.45002391, 0.39196264, 6.29153291, 20.10916415],
   'floor-corner-diagonal': [1.03615561, -0.34206289, 0.96985252, 0.775426, -31.18925599, 18.34906222],
   'floor-corner-round': [1.03615561, -0.34206289, 0.96985252, 0.775426, -31.18925599, 18.34906222],
   wall: [0.88919257, -0.37739317, -0.03066181, 1.04749632, -15.33090631, -9.96465617],
@@ -78,6 +82,18 @@ const BUILDING_KIT_CELL_FITS = {
 /** Fitted pieces that scale around their base instead of the cell centre. */
 const BUILDING_KIT_CELL_PIVOTS = {
   wall: [11.7128125, 26.1435925],
+};
+
+/**
+ * The wall's `flip` is a second orientation, not a mirror of the sprite: put the
+ * base on the back-right edge, with the same height, and scale around that
+ * edge's midpoint. A source-space mirror would tilt the base across the cell.
+ */
+const BUILDING_KIT_FLIP_FITS = {
+  wall: {
+    fit: [1.54012681, 0.83726651, -0.05310782, 1.0056115, -3.12828559, -51.19425022],
+    pivot: [43.71281433, 21.85640717],
+  },
 };
 
 /**
@@ -473,6 +489,12 @@ async function buildManifest() {
           ? {
             cellFit: BUILDING_KIT_CELL_FITS[base],
             ...(BUILDING_KIT_CELL_PIVOTS[base] ? { cellPivot: BUILDING_KIT_CELL_PIVOTS[base] } : {}),
+            ...(BUILDING_KIT_FLIP_FITS[base]
+              ? {
+                cellFitFlip: BUILDING_KIT_FLIP_FITS[base].fit,
+                cellPivotFlip: BUILDING_KIT_FLIP_FITS[base].pivot,
+              }
+              : {}),
             ...(base === 'floor-corner-diagonal' ? { cellClip: true } : {}),
           }
           : {}),
