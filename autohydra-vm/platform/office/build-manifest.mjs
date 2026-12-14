@@ -25,9 +25,9 @@
  * margin, so a fixed bottom-centre would float a floor above a wall. The builder
  * draws at (cellX - anchor.x * scale, cellY - anchor.y * scale).
  *
- * Building Kit's five floors also have a 256×256 `Previews-hd/` render made at
- * the shared 30/30 camera. When present it becomes `src`, and `cellFrame` tells
- * the builder to draw it in the 64-unit cell instead of using an affine.
+ * Building Kit's five floors and its plain wall also have a 256×256 `Previews-hd/`
+ * render. When present it becomes `src`; the floors add `cellFrame` and draw in
+ * the 64-unit cell instead of using an affine, while the wall keeps its affine.
  */
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -68,9 +68,9 @@ export const LAYER_NAMES = ['ground', 'build', 'prop', 'character', 'overhead'];
  * have a 256×256 re-render in `Previews-hd/`, made from the same GLB with the
  * shared 30/30 orthographic camera and the cell frame around the model. Those
  * draw at native cell coordinates (`cellFrame`) and need no affine. The plain
- * wall still uses its 64×64 preview, so its affine lands its base on the cell's
- * back-left edge with its sides vertical. Canvas `transform(a, b, c, d, e, f)`
- * order: x' = ax + cy + e, y' = bx + dy + f.
+ * wall's HD render sits in its original preview frame, so its affine lands the
+ * base on the cell's back-left edge with its sides vertical. Canvas
+ * `transform(a, b, c, d, e, f)` order: x' = ax + cy + e, y' = bx + dy + f.
  */
 const BUILDING_KIT_HD_FLOORS = new Set([
   'floor',
@@ -478,7 +478,9 @@ async function buildManifest() {
       const box = pngVisibleBox(await readFile(join(dir, 'Previews', file)), `${id}/${file}`);
       if (box.w !== 64 || box.h !== 64) throw new Error(`${id}/${file}: ${box.w}x${box.h}, expected 64x64`);
       const category = categoryFor(id, base);
-      const hdFile = id === 'building-kit' && BUILDING_KIT_HD_FLOORS.has(base) ? join(dir, 'Previews-hd', file) : null;
+      const hdFile = id === 'building-kit' && (BUILDING_KIT_HD_FLOORS.has(base) || base === 'wall')
+        ? join(dir, 'Previews-hd', file)
+        : null;
       let src = `packs/${id}/Previews/${file}`;
       if (hdFile) {
         const hd = pngVisibleBox(await readFile(hdFile), `${id}/Previews-hd/${file}`);
@@ -496,7 +498,7 @@ async function buildManifest() {
         w: box.w,
         h: box.h,
         anchor: box.anchor,
-        ...(hdFile ? { cellFrame: true } : {}),
+        ...(hdFile && BUILDING_KIT_HD_FLOORS.has(base) ? { cellFrame: true } : {}),
         ...(id === 'building-kit' && BUILDING_KIT_CELL_FITS[base]
           ? {
             cellFit: BUILDING_KIT_CELL_FITS[base],

@@ -77,16 +77,16 @@ piece is `{ id, pack, name, label, layer, category, src, w, h, anchor }`, plus o
 `cellFit`, `cellPivot`, `cellFitFlip` and `cellPivotFlip`; `id` is `<pack>/<name>`, `src` is the path
 under `office/`, and `anchor` is the content's horizontal centre and bottom row.
 
-Building Kit's five floor pieces also have a 256×256 `Previews-hd/*.png`. The build script checks
-that size and uses it as `src`, with `cellFrame: true`: the render was made from the GLB at the
-shared 30°/30° camera, so the builder draws it in the 64-unit cell frame with no affine. That keeps
-the 2×2 floor, 1×2 half, 1×1 quarter and both corners crisp at 4× zoom and at their true footprint.
-The source 64×64 previews stay unchanged. A `cellFrame` floor takes a 90° rotation (`rot` 0–3); the
-corner, half and quarter footprints turn with it.
+Building Kit's five floor pieces and its plain wall also have a 256×256 `Previews-hd/*.png`. The
+build script checks that size and uses it as `src`. The floors add `cellFrame: true`: their render
+was made from the GLB at the shared 30°/30° camera, so the builder draws it in the 64-unit cell
+frame with no affine. That keeps the 2×2 floor, 1×2 half, 1×1 quarter and both corners crisp at
+4× zoom and at their true footprint. The source 64×64 previews stay unchanged. A `cellFrame` floor
+takes a 90° rotation (`rot` 0–3); the corner, half and quarter footprints turn with it.
 
-The plain wall still uses its 64×64 preview. `cellFit` is a six-number Canvas affine that maps its
-base onto the cell's back-left edge; `cellPivot` is the edge midpoint that item scale keeps fixed,
-and `cellFitFlip`/`cellPivotFlip` give the wall its second, back-right edge.
+The plain wall uses the same 256×256 render but keeps `cellFit`, because its base must move onto the
+cell's back-left edge. `cellFit` is a six-number Canvas affine; `cellPivot` is the edge midpoint that
+item scale keeps fixed, and `cellFitFlip`/`cellPivotFlip` give the wall its second, back-right edge.
 
 The classifier gives **33 categories** in seven groups (structure, interior, nature, people,
 transit, play, theme). No piece is uncategorised, there is no `misc` bucket, and an unknown future

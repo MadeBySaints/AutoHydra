@@ -145,12 +145,13 @@ selection outlines trace the four cell corners.
 64×64 floors looked rotated against the cell, and scaling them up made the baked shadow blurry. The
 five floors now use a 256×256 render from the pack's GLBs at the shared 30/30 camera, in
 `Previews-hd/`; `cellFrame` draws it in the 64-unit cell without an affine. The full floor and both
-corners fill the cell; the 1×2 half occupies its middle half and the 1×1 quarter its back-middle
-quadrant, matching the model bounds. The corner renders are clipped to the cell so the cut face
+corners sit inside the cell with a small margin; the 1×2 half occupies its middle half and the 1×1
+quarter its back-middle quadrant, matching the model bounds. The corner renders are clipped to the cell so the cut face
 cannot spill outside. Each floor takes a `rot` of 0–3 (90° steps) in cell space, so one render covers
 all four corner and half orientations; the R key or the item panel turns it.
 
-The plain wall still uses its 64×64 preview. `cellFit` maps its base onto the cell's back-left edge,
+The plain wall uses a 256×256 render in the same frame, with `cellFit` to map its base onto the
+cell's back-left edge,
 `cellPivot` keeps that base fixed when the wall is scaled, and `cellFitFlip`/`cellPivotFlip` put the
 flipped wall on the back-right edge. This is a 2D approximation: other Building Kit vertical pieces
 are still off-camera and need their own fits or a re-render. Every other piece, and the grid itself,
@@ -284,7 +285,7 @@ gradient and a few shapes. The same function serves the builder and the later HU
   whole map fits.
 - A 900×800 pass has no horizontal overflow and keeps the canvas 480 px tall.
 - The floor grid is checked against the measured basis and a close-up image; a 5×5 floor patch has
-  no seams or overlaps. A later pass adds `building-kit/floor` and a 3×3 patch: the cellFit tile sits
+  no seams or overlaps. A later pass adds `building-kit/floor` and a 3×3 patch: the HD tile sits
   inside the selection outline and its seams follow the grid lines. The half, quarter and both corner
   floors were then checked one by one, plus the plain wall, a pipe and a column. The HD floors were
   checked at 4× zoom for sharpness; the half sits as a middle strip and the quarter as a back-middle
