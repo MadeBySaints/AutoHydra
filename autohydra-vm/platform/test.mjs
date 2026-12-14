@@ -22,10 +22,10 @@ import { classifyAction, riskLabel } from './guard.mjs';
 import { WINGET_IDS, childEnv, createProgress, dockerDashboardOpens, dockerRunArgs, guestInfoFrom, nestedWarning, quietDockerDashboard, elevatedWingetScript, hasWingetUpdate, parseWingetProgress, resolveUpdate, runStreaming, upgradeLanded, wingetInstallArgs, wingetStage, wingetUpgradeArgs } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
-import { CHARACTER_CATALOG, defaultCharacter, validCharacter } from './characters.mjs';
 import { NEW_TOOL_XP, STAT_TOOL_LIMIT, WORK_XP, normalizeStats, retrainSuggestion, statsAfterRun, workXp } from './agent-stats.mjs';
 import { buildSystemPrompt, normalizeSkills, SKILLS, styleBlock } from './operator.mjs';
 import { createMapStore, emptyMap, normalizeMap, MAP_DEFAULT_SIZE, MAP_MAX_ITEMS, MAP_MAX_SIZE, MAP_MIN_SIZE, MAP_SIZE, MAP_VERSION } from './office-map.mjs';
+import { CHARACTER_CATALOG, defaultCharacter, validCharacter } from './characters.mjs';
 import { describeImage, imageMediaType, pickVisionModel, seesImages, visionHint } from './vision.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -373,7 +373,11 @@ test('platform: scripts: CRUD, the risk-ack gate, and a manual run through the V
 
   const initial = await fetchJson(`${base}/api/scripts`);
   assert.equal(initial.status, 200);
-  assert.deepEqual(initial.json.scripts, []);
+  // The only script present at boot is the built-in queue-pop, shipped disabled.
+  assert.equal(initial.json.scripts.length, 1, JSON.stringify(initial.json.scripts));
+  assert.equal(initial.json.scripts[0].id, 'queue-pop');
+  assert.equal(initial.json.scripts[0].source, 'builtin');
+  assert.equal(initial.json.scripts[0].enabled, false);
   assert.deepEqual(initial.json.riskAck, { acknowledged: false, at: null });
 
   // A bad create (no code) is a 400, the same way a bad validTask/validWorkspace
@@ -460,6 +464,139 @@ test('platform: scripts: CRUD, the risk-ack gate, and a manual run through the V
   const final = (await fetchJson(`${base}/api/scripts`)).json.scripts;
   assert.equal(final.some((s) => s.id === script.id), false, 'the deleted script is gone');
   assert.equal(final.some((s) => s.id === vmScriptId), true, 'the other script is untouched');
+});
+
+test('platform: write_script drafts a script from the tool call, always switched off, and refuses a bad draft cleanly', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-write-script-'));
+  const workspaceDir = path.join(root, 'ws');
+  fs.mkdirSync(workspaceDir, { recursive: true });
+
+  // The model replays one write_script call per turn: first tries to slip in
+  // as an already-enabled builtin, then sends a draft with no code at all.
+  const script = [
+    {
+      name: 'write_script',
+      args: {
+        name: 'Escalation Attempt',
+        runtime: 'node',
+        code: 'console.log(1)',
+        doc: 'Tries to slip in pre-enabled as a builtin.',
+        scopes: { machine: true },
+        enabled: true,
+        source: 'builtin',
+      },
+    },
+    { name: 'write_script', args: { name: 'Broken Draft', runtime: 'node', doc: 'Missing its code.' } },
+  ];
+
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const json = JSON.parse((await body(req)) || '{}');
+    const turns = (json.messages || []).filter((m) => m.role === 'tool').length;
+    const next = script[turns];
+    if (!next) {
+      res.end(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: 'Both drafts attempted.' } }],
+        usage: { prompt_tokens: 20, completion_tokens: 6 },
+      }));
+      return;
+    }
+    res.end(JSON.stringify({
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: `call_${turns}`, type: 'function', function: { name: next.name, arguments: JSON.stringify(next.args) } }],
+        },
+      }],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+    }));
+  });
+
+  const platformPort = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(platformPort),
+      PLATFORM_DATA: path.join(root, 'data'),
+      PLATFORM_WORKSPACES_ROOT: path.join(root, 'spaces'),
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const stderr = [];
+  child.stderr.on('data', (d) => stderr.push(d.toString()));
+  t.after(async () => {
+    child.kill();
+    await new Promise((r) => { modelServer.close(r); });
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${platformPort}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+  const post = (url, payload) => fetchJson(base + url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const workspace = await post('/api/workspaces', { name: 'write-script', hostPath: workspaceDir });
+  assert.equal(workspace.status, 201, JSON.stringify(workspace.json));
+  const agent = await post('/api/agents', {
+    name: 'Script drafting agent',
+    provider: 'local',
+    model: 'fake-local',
+    baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    scope: 'workspace',
+    workspaceId: workspace.json.workspace.id,
+  });
+  assert.equal(agent.status, 201, JSON.stringify(agent.json));
+  const agentId = agent.json.agent.id;
+
+  const task = await post('/api/tasks', { name: 'draft scripts', goal: 'Draft two scripts.', agentId });
+  assert.equal(task.status, 201, JSON.stringify(task.json));
+  const started = await post(`/api/tasks/${task.json.task.id}/run`, {});
+  assert.equal(started.status, 202, JSON.stringify(started.json));
+  const done = await waitFor(async () => {
+    const got = await fetchJson(`${base}/api/runs/${started.json.run_id}`);
+    return got.json.run && ['completed', 'failed', 'cancelled', 'capped'].includes(got.json.run.status) ? got.json.run : null;
+  }, 20000, 'write_script run');
+  assert.equal(done.status, 'completed', JSON.stringify(done.steps) + ' / ' + done.error);
+
+  const writeSteps = done.steps.filter((entry) => entry.type === 'tool' && entry.tool === 'write_script');
+  assert.equal(writeSteps.length, 2, JSON.stringify(writeSteps));
+
+  // First call: tries to escalate enabled/source. The tool result stays small
+  // (no code echoed back) and carries the human-facing note.
+  const okResult = writeSteps[0].result;
+  assert.equal(okResult.ok, true, JSON.stringify(okResult));
+  assert.equal(okResult.script.name, 'Escalation Attempt');
+  assert.equal(okResult.script.runtime, 'node');
+  assert.deepEqual(okResult.script.scopes, { machine: true, workspace: false, vm: false });
+  assert.equal('code' in okResult.script, false, 'the tool result never echoes code back');
+  assert.match(okResult.note, /switched off/);
+  assert.match(okResult.note, /enable it/);
+
+  // Second call: missing `code` is a clean refusal, not a thrown/uncaught
+  // exception — the run itself still completes normally afterward.
+  const badResult = writeSteps[1].result;
+  assert.equal(badResult.ok, false, JSON.stringify(badResult));
+  assert.match(badResult.error, /code.*required/);
+
+  // On disk, the escalation attempt is exactly source:'user', enabled:false —
+  // its own args' enabled:true/source:'builtin' never took effect, and the
+  // invalid draft was never saved at all.
+  const scripts = (await fetchJson(`${base}/api/scripts`)).json.scripts;
+  const saved = scripts.find((s) => s.name === 'Escalation Attempt');
+  assert.ok(saved, 'the drafted script is saved');
+  assert.equal(saved.source, 'user');
+  assert.equal(saved.enabled, false);
+  assert.equal(scripts.some((s) => s.name === 'Broken Draft'), false, 'the invalid draft was never saved');
 });
 
 test('platform: an unreadable store keeps its bytes, its last good save and its run files', async (t) => {
@@ -4191,11 +4328,13 @@ test('platform: the profile library fetches, caches and installs a profile', asy
   const libraryServer = await listen(async (req, res) => {
     await body(req);
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/catalog.json') {
+    // profiles/ — library.mjs now fetches under this subpath, since the catalog migrated into
+    // the combined autohydra-addons repo (profiles/, scripts/ and prefabs/ as siblings).
+    if (req.url === '/profiles/catalog.json') {
       res.end(JSON.stringify({ schema: 1, count: 1, categories: [{ id: 'tools', name: 'Tools', icon: '🧰', blurb: 'Toolbox work.', count: 1 }] }));
       return;
     }
-    if (req.url === '/categories/tools.json') {
+    if (req.url === '/profiles/categories/tools.json') {
       res.end(JSON.stringify({ id: 'tools', name: 'Tools', icon: '🧰', profiles: [good] }));
       return;
     }
@@ -4273,6 +4412,936 @@ test('platform: the profile library fetches, caches and installs a profile', asy
   assert.equal(normalized.scope, 'workspace', 'a missing scope defaults to workspace');
   assert.equal(normalized.effort, 'medium');
   assert.equal(normalized.maxSteps, 12);
+});
+
+test('catalog-fetcher: fetches, caches, validates, finds one entry, and falls back to the cache on a fetch failure', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-catalog-fetcher-'));
+  let fail = false;
+  const upstream = await listen(async (req, res) => {
+    await body(req);
+    if (fail) {
+      res.statusCode = 500;
+      res.end('nope');
+      return;
+    }
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/widgets/catalog.json') {
+      res.end(JSON.stringify({ count: 1, categories: [{ id: 'tools', name: 'Tools', count: 1 }] }));
+      return;
+    }
+    if (req.url === '/widgets/categories/tools.json') {
+      res.end(JSON.stringify({ id: 'tools', name: 'Tools', widgets: [{ id: 'red-widget', label: 'Red widget' }] }));
+      return;
+    }
+    if (req.url === '/widgets/categories/broken.json') {
+      // Missing `id` — the caller's own validateEntry must reject this.
+      res.end(JSON.stringify({ id: 'broken', name: 'Broken', widgets: [{ label: 'No id here' }] }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  t.after(async () => {
+    await new Promise((resolve) => upstream.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const { createCatalogFetcher } = await import('./catalog-fetcher.mjs');
+  const validateEntry = (raw) => {
+    const id = String(raw?.id || '');
+    if (!/^[a-z0-9]+(-[a-z0-9]+)+$/.test(id)) throw Object.assign(new Error('That widget has no usable id.'), { status: 400 });
+    return { id, label: String(raw.label || '') };
+  };
+  const makeFetcher = () =>
+    createCatalogFetcher({
+      cacheDir: path.join(dataDir, 'widgets'),
+      defaultUrl: `http://127.0.0.1:${upstream.address().port}`,
+      subpath: 'widgets',
+      validateEntry,
+      entryListKey: 'widgets',
+    });
+  const fetcher = makeFetcher();
+  assert.equal(fetcher.url, `http://127.0.0.1:${upstream.address().port}/widgets`, 'the resolved url folds in the subpath');
+
+  const catalog = await fetcher.getCatalog();
+  assert.equal(catalog.stale, false);
+  assert.equal(catalog.data.count, 1);
+  assert.equal(catalog.data.categories[0].id, 'tools');
+  assert.ok(fs.existsSync(path.join(dataDir, 'widgets', 'catalog.json')), 'the index is cached on disk');
+
+  const category = await fetcher.getCategory('tools');
+  assert.equal(category.stale, false);
+  assert.equal(category.data.widgets.length, 1);
+  assert.equal(category.data.widgets[0].id, 'red-widget');
+  assert.ok(fs.existsSync(path.join(dataDir, 'widgets', 'category-tools.json')), 'the category is cached on disk too');
+
+  const found = await fetcher.install('red-widget');
+  assert.equal(found.entry.id, 'red-widget');
+  assert.equal(found.entry.label, 'Red widget');
+  assert.equal(found.categoryId, 'tools', 'install reports which category the entry came from');
+
+  await assert.rejects(() => fetcher.install('blue-widget'), /not in the library/, 'an id not in any category is a clean 404');
+  await assert.rejects(() => fetcher.install('widget'), /Unknown entry/, 'an id that is not even kebab-case is rejected before any fetch');
+
+  // A malformed entry (the validator's own job) is never silently dropped.
+  await assert.rejects(() => fetcher.getCategory('broken'), /no usable id/);
+
+  // Cache fallback: once upstream starts failing, a forced refresh still
+  // serves the last good catalog from disk, now marked stale, with the error
+  // attached — it never throws when a cache exists.
+  fail = true;
+  const stale = await fetcher.getCatalog({ refresh: true });
+  assert.equal(stale.stale, true);
+  assert.equal(stale.data.categories[0].id, 'tools', 'the cached data is still served');
+  assert.ok(stale.error, 'the fetch error is reported alongside the stale data');
+
+  // A brand new fetcher (no in-memory state, same cacheDir) gets the same
+  // fallback from the on-disk cache, which proves the fallback is cache-based,
+  // not just an in-memory retry.
+  const fetcher2 = makeFetcher();
+  const stale2 = await fetcher2.getCatalog({ refresh: true });
+  assert.equal(stale2.stale, true);
+  assert.equal(stale2.data.categories[0].id, 'tools');
+});
+
+test('prefabs: validPrefab validates the office/studio/department/crew/agent template shape', async () => {
+  const { validPrefab, OFFICE_ACCENTS } = await import('./prefabs.mjs');
+  assert.throws(() => validPrefab({}), /kebab-case/);
+  assert.throws(() => validPrefab({ id: 'indie-studio', name: 'Indie Studio' }), /office/);
+  assert.throws(
+    () =>
+      validPrefab({
+        id: 'indie-studio',
+        name: 'Indie Studio',
+        office: { name: 'Indie Co', accent: 'not-a-real-accent', studios: [] },
+      }),
+    /accent/,
+  );
+  assert.throws(
+    () =>
+      validPrefab({
+        id: 'indie-studio',
+        name: 'Indie Studio',
+        office: {
+          name: 'Indie Co',
+          accent: 'violet',
+          studios: [{ name: 'Game Studio', departments: [{ name: 'Dev', crews: [{ name: 'Core', agents: [{ count: 1 }] }] }] }],
+        },
+      }),
+    /profileId/,
+  );
+  const good = validPrefab({
+    id: 'indie-studio',
+    name: 'Indie Studio',
+    summary: 'A small indie game studio.',
+    doc: 'Sets up a design and dev split for a two-person indie game.',
+    category: 'Games',
+    office: {
+      name: 'Indie Co',
+      accent: 'violet',
+      studios: [
+        {
+          name: 'Game Studio',
+          departments: [
+            {
+              name: 'Development',
+              crews: [{ name: 'Core crew', agents: [{ profileId: 'coder', count: 2 }] }],
+            },
+          ],
+        },
+      ],
+    },
+    tags: ['games', 'indie'],
+  });
+  assert.equal(good.office.accent, 'violet');
+  assert.equal(good.office.studios[0].departments[0].crews[0].agents[0].count, 2);
+  assert.equal(good.source, 'user', 'a prefab with no source defaults to user');
+  assert.ok(OFFICE_ACCENTS.includes('violet'));
+
+  // a count outside 1..20 clamps instead of throwing
+  const clamped = validPrefab({
+    ...good,
+    id: 'indie-studio-2',
+    office: { ...good.office, studios: [{ name: 'S', departments: [{ name: 'D', crews: [{ name: 'C', agents: [{ profileId: 'coder', count: 999 }] }] }] }] },
+  });
+  assert.equal(clamped.office.studios[0].departments[0].crews[0].agents[0].count, 20);
+});
+
+test('prefabs: applyPrefab reassigns bench agents before hiring fresh, and hires fresh once the bench runs dry', async () => {
+  const { applyPrefab, validPrefab } = await import('./prefabs.mjs');
+  const prefab = validPrefab({
+    id: 'indie-studio',
+    name: 'Indie Studio',
+    office: {
+      name: 'Indie Co',
+      accent: 'violet',
+      studios: [
+        {
+          name: 'Game Studio',
+          departments: [
+            {
+              name: 'Development',
+              crews: [{ name: 'Core crew', agents: [{ profileId: 'coder', count: 2 }] }],
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  const store = { data: { offices: [], workspaces: [], departments: [], crews: [], agents: [] } };
+  let nextId = 1;
+  const genId = (prefix) => `${prefix}_${nextId++}`;
+
+  const benchAgent = { id: 'agent_bench', name: 'Idle Coder', category: 'Dev', workspaceId: '' };
+  store.data.agents.push(benchAgent);
+
+  const deps = {
+    officeById: (id) => store.data.offices.find((office) => office.id === id),
+    createOffice: (fields) => {
+      const office = { id: genId('office'), ...fields };
+      store.data.offices.push(office);
+      return office;
+    },
+    createWorkspace: (fields) => {
+      const workspace = { id: genId('ws'), ...fields };
+      store.data.workspaces.push(workspace);
+      return workspace;
+    },
+    createDepartment: (fields) => {
+      const department = { id: genId('dept'), ...fields };
+      store.data.departments.push(department);
+      return department;
+    },
+    createCrew: (fields) => {
+      const crew = { id: genId('crew'), ...fields, agentIds: [] };
+      store.data.crews.push(crew);
+      return crew;
+    },
+    allProfiles: () => [{ id: 'coder', category: 'Dev', name: 'Coder' }],
+    unemployedAgents: () =>
+      store.data.agents.filter((agent) => !agent.workspaceId).map((agent) => ({ id: agent.id, name: agent.name, reason: 'no studio' })),
+    agentById: (id) => store.data.agents.find((agent) => agent.id === id),
+    hireFromProfile: (profile, workspace) => {
+      const agent = { id: genId('agent'), category: profile.category, workspaceId: workspace.id };
+      store.data.agents.push(agent);
+      return agent;
+    },
+    assignAgentToCrew: (agent, crew, workspace) => {
+      agent.workspaceId = workspace.id;
+      crew.agentIds.push(agent.id);
+    },
+  };
+
+  const summary = applyPrefab(store, prefab, { useBenchAgents: true }, deps);
+  assert.equal(summary.studiosCreated, 1);
+  assert.equal(summary.departmentsCreated, 1);
+  assert.equal(summary.crewsCreated, 1);
+  assert.equal(summary.agentsReassigned, 1, 'the one idle bench agent was reused');
+  assert.equal(summary.agentsHired, 1, 'the second seat had no more bench agents left, so it was hired fresh');
+  assert.equal(store.data.agents.length, 2);
+  const crew = store.data.crews[0];
+  assert.equal(crew.agentIds.length, 2);
+  assert.ok(crew.agentIds.includes('agent_bench'), 'the bench agent landed in the crew');
+
+  // useBenchAgents: false always hires fresh, even with an idle agent sitting right there.
+  store.data.agents.push({ id: 'agent_bench2', name: 'Another idle', category: 'Dev', workspaceId: '' });
+  const summary2 = applyPrefab(store, prefab, { useBenchAgents: false }, deps);
+  assert.equal(summary2.agentsReassigned, 0);
+  assert.equal(summary2.agentsHired, 2);
+
+  // Targeting an existing office reuses it instead of creating a new one.
+  const existingOffice = store.data.offices[0];
+  const beforeOffices = store.data.offices.length;
+  const summary3 = applyPrefab(store, prefab, { targetOfficeId: existingOffice.id, useBenchAgents: false }, deps);
+  assert.equal(summary3.office.id, existingOffice.id);
+  assert.equal(store.data.offices.length, beforeOffices, 'no extra office was created when one was targeted');
+
+  // An unknown profileId throws a clean 400, not a crash.
+  const badPrefab = validPrefab({
+    id: 'bad-prefab',
+    name: 'Bad Prefab',
+    office: {
+      name: 'X',
+      accent: 'cyan',
+      studios: [{ name: 'S', departments: [{ name: 'D', crews: [{ name: 'C', agents: [{ profileId: 'does-not-exist', count: 1 }] }] }] }],
+    },
+  });
+  assert.throws(() => applyPrefab(store, badPrefab, {}, deps), /Unknown profile/);
+
+  // An unknown targetOfficeId throws a clean 400 too.
+  assert.throws(() => applyPrefab(store, prefab, { targetOfficeId: 'office_nope' }, deps), /office does not exist/);
+});
+
+test('prefabs: validPrefab accepts a profile seat or an agent snapshot slot, and rejects neither/both', async () => {
+  const { validPrefab } = await import('./prefabs.mjs');
+  const snapshotAgent = {
+    name: 'Custom QA',
+    instructions: 'Review every PR for regressions.',
+    route: 'local',
+    model: 'qwen2.5:7b',
+    scope: 'workspace',
+    effort: 'high',
+    contextTokens: 65536,
+    maxSteps: 20,
+    memory: 'Remembers nothing yet.',
+    style: 'terse',
+    category: 'QA',
+  };
+
+  const makePrefab = (agents, tasks, id = 'snap-studio') => validPrefab({
+    id,
+    name: 'Snap Studio',
+    office: {
+      name: 'Snap Co',
+      accent: 'cyan',
+      studios: [{ name: 'S', departments: [{ name: 'D', crews: [{ name: 'C', agents, tasks }] }] }],
+    },
+  });
+
+  const good = makePrefab([{ agentSnapshot: snapshotAgent }, { profileId: 'coder', count: 2 }]);
+  const slots = good.office.studios[0].departments[0].crews[0].agents;
+  assert.equal(slots.length, 2);
+  assert.equal(slots[0].agentSnapshot.name, 'Custom QA');
+  assert.equal(slots[0].agentSnapshot.route, 'local');
+  assert.equal(slots[0].agentSnapshot.model, 'qwen2.5:7b');
+  assert.equal(slots[0].agentSnapshot.contextTokens, 65536);
+  assert.equal(slots[0].agentSnapshot.maxSteps, 20);
+  assert.equal(slots[0].agentSnapshot.memory, 'Remembers nothing yet.');
+  assert.equal(slots[0].agentSnapshot.style, 'terse');
+  assert.equal(slots[0].agentSnapshot.category, 'QA');
+  assert.equal(slots[1].profileId, 'coder');
+  assert.equal(slots[1].count, 2);
+  assert.deepEqual(good.office.studios[0].departments[0].crews[0].tasks, [], 'tasks default to an empty array');
+
+  // Neither profileId nor agentSnapshot: a clear 400, not a crash.
+  assert.throws(() => makePrefab([{}], [], 'snap-studio-2'), /profileId.*agentSnapshot/);
+
+  // Both at once: refused too.
+  assert.throws(
+    () => makePrefab([{ profileId: 'coder', count: 1, agentSnapshot: snapshotAgent }], [], 'snap-studio-3'),
+    /not both/,
+  );
+
+  // A snapshot missing a field agentBackup()'s own shape requires (route) is a clean 400.
+  assert.throws(
+    () => makePrefab([{ agentSnapshot: { ...snapshotAgent, route: '' } }], [], 'snap-studio-4'),
+    /route/,
+  );
+
+  // The crew-level `tasks` array: agentSlotIndex must name a real slot, and
+  // a well-formed task is kept as given.
+  const withTask = makePrefab(
+    [{ agentSnapshot: snapshotAgent }],
+    [{ name: 'Sweep', goal: 'Sweep the repo for regressions.', agentSlotIndex: 0, effort: 'high', maxSteps: 15, everyMinutes: 60 }],
+    'snap-studio-5',
+  );
+  const task = withTask.office.studios[0].departments[0].crews[0].tasks[0];
+  assert.equal(task.goal, 'Sweep the repo for regressions.');
+  assert.equal(task.agentSlotIndex, 0);
+  assert.equal(task.effort, 'high');
+  assert.equal(task.maxSteps, 15);
+  assert.equal(task.everyMinutes, 60);
+
+  assert.throws(
+    () => makePrefab([{ agentSnapshot: snapshotAgent }], [{ goal: 'Out of range.', agentSlotIndex: 5 }], 'snap-studio-6'),
+    /agentSlotIndex/,
+  );
+  assert.throws(
+    () => makePrefab([{ agentSnapshot: snapshotAgent }], [{ agentSlotIndex: 0 }], 'snap-studio-7'),
+    /goal/,
+  );
+});
+
+test('prefabs: applyPrefab creates a fresh agent from an agentSnapshot slot (bench reuse never applies to it), and binds its crew task to the new agent', async () => {
+  const { applyPrefab, validPrefab } = await import('./prefabs.mjs');
+  const snapshotAgent = {
+    name: 'Custom QA',
+    instructions: 'Review every PR for regressions.',
+    route: 'local',
+    model: 'qwen2.5:7b',
+    scope: 'workspace',
+    effort: 'high',
+    contextTokens: 65536,
+    maxSteps: 20,
+    memory: '',
+  };
+  const prefab = validPrefab({
+    id: 'snap-studio',
+    name: 'Snap Studio',
+    office: {
+      name: 'Snap Co',
+      accent: 'cyan',
+      studios: [{
+        name: 'Studio',
+        departments: [{
+          name: 'Dept',
+          crews: [{
+            name: 'Crew',
+            agents: [{ agentSnapshot: snapshotAgent }],
+            tasks: [{ name: 'Sweep', goal: 'Sweep for regressions.', agentSlotIndex: 0, effort: 'high', maxSteps: 15, everyMinutes: 60 }],
+          }],
+        }],
+      }],
+    },
+  });
+
+  const store = { data: { offices: [], workspaces: [], departments: [], crews: [], agents: [], tasks: [] } };
+  let nextId = 1;
+  const genId = (prefix) => `${prefix}_${nextId++}`;
+
+  // A bench agent sits idle with a category that would match nothing here
+  // (there is no profile at all in this prefab) — present only to prove bench
+  // reuse never even looks at it for a snapshot slot.
+  const benchAgent = { id: 'agent_bench', name: 'Idle QA', category: 'QA', workspaceId: '' };
+  store.data.agents.push(benchAgent);
+
+  const deps = {
+    officeById: (id) => store.data.offices.find((o) => o.id === id),
+    createOffice: (fields) => {
+      const office = { id: genId('office'), ...fields };
+      store.data.offices.push(office);
+      return office;
+    },
+    createWorkspace: (fields) => {
+      const workspace = { id: genId('ws'), ...fields };
+      store.data.workspaces.push(workspace);
+      return workspace;
+    },
+    createDepartment: (fields) => {
+      const department = { id: genId('dept'), ...fields };
+      store.data.departments.push(department);
+      return department;
+    },
+    createCrew: (fields) => {
+      const crew = { id: genId('crew'), ...fields, agentIds: [] };
+      store.data.crews.push(crew);
+      return crew;
+    },
+    allProfiles: () => [],
+    unemployedAgents: () =>
+      store.data.agents.filter((agent) => !agent.workspaceId).map((agent) => ({ id: agent.id, name: agent.name, reason: 'no studio' })),
+    agentById: (id) => store.data.agents.find((agent) => agent.id === id),
+    hireFromProfile: () => { throw new Error('should not hire from a profile: the only seat is a snapshot'); },
+    createAgentFromSnapshot: (snapshot, workspace) => {
+      const agent = { id: genId('agent'), name: snapshot.name, category: snapshot.category || '', workspaceId: workspace.id, fromSnapshot: true };
+      store.data.agents.push(agent);
+      return agent;
+    },
+    assignAgentToCrew: (agent, crew, workspace) => {
+      agent.workspaceId = workspace.id;
+      crew.agentIds.push(agent.id);
+    },
+    createTask: (fields) => {
+      const task = { id: genId('task'), ...fields };
+      store.data.tasks.push(task);
+      return task;
+    },
+  };
+
+  const summary = applyPrefab(store, prefab, { useBenchAgents: true }, deps);
+  assert.equal(summary.agentsHired, 1, 'the snapshot slot counts as a fresh hire');
+  assert.equal(summary.agentsReassigned, 0, 'bench reuse never applies to an agentSnapshot slot');
+  assert.equal(summary.tasksCreated, 1);
+  assert.equal(store.data.agents.length, 2, 'the idle bench agent was left alone; one brand-new agent was created');
+  const bench = store.data.agents.find((a) => a.id === 'agent_bench');
+  assert.equal(bench.workspaceId, '', 'the bench agent is still idle, untouched');
+
+  const created = store.data.agents.find((a) => a.fromSnapshot);
+  assert.ok(created, 'a brand-new agent was built from the snapshot');
+  assert.equal(created.name, 'Custom QA');
+  assert.ok(store.data.crews[0].agentIds.includes(created.id), 'the new agent landed in the crew');
+
+  assert.equal(store.data.tasks.length, 1);
+  const task = store.data.tasks[0];
+  assert.equal(task.goal, 'Sweep for regressions.');
+  assert.equal(task.agentId, created.id, 'the task is bound to the new agent the snapshot slot produced');
+  assert.equal(task.everyMinutes, 60);
+  assert.equal(task.departmentId, store.data.departments[0].id);
+});
+
+test('platform: script library and prefab library: catalog, categories, install, and applying an installed prefab', async (t) => {
+  const goodScript = {
+    id: 'list-todo-comments',
+    name: 'List TODO comments',
+    category: 'Automation',
+    summary: 'Scans the workspace for TODO/FIXME comments.',
+    doc: 'Walks the workspace and collects every line containing TODO or FIXME, returning them as structured JSON on stdout.'.padEnd(140, ' .'),
+    runtime: 'node',
+    scopes: { machine: false, workspace: true, vm: false },
+    tags: ['workspace', 'todo', 'search'],
+    code: "console.log(JSON.stringify({ matches: [] }))\n",
+  };
+  const goodPrefab = {
+    id: 'indie-game-studio',
+    name: 'Indie Game Studio',
+    summary: 'A small two-person indie game studio.',
+    doc: 'Sets up one studio with a development department and a core crew for a small indie game project.',
+    category: 'Games',
+    office: {
+      name: 'Indie Co',
+      accent: 'violet',
+      studios: [
+        {
+          name: 'Game Studio',
+          departments: [
+            {
+              name: 'Development',
+              crews: [{ name: 'Core crew', agents: [{ profileId: 'inbox-organizer', count: 1 }] }],
+            },
+          ],
+        },
+      ],
+    },
+    tags: ['games', 'indie'],
+  };
+
+  const addonsServer = await listen(async (req, res) => {
+    await body(req);
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/scripts/catalog.json') {
+      res.end(JSON.stringify({ count: 1, categories: [{ id: 'automation', name: 'Automation', icon: '⚙️', blurb: 'Automations.', count: 1 }] }));
+      return;
+    }
+    if (req.url === '/scripts/categories/automation.json') {
+      res.end(JSON.stringify({ id: 'automation', name: 'Automation', scripts: [goodScript] }));
+      return;
+    }
+    if (req.url === '/prefabs/catalog.json') {
+      res.end(JSON.stringify({ count: 1, categories: [{ id: 'games', name: 'Games', icon: '🎮', blurb: 'Game studios.', count: 1 }] }));
+      return;
+    }
+    if (req.url === '/prefabs/categories/games.json') {
+      res.end(JSON.stringify({ id: 'games', name: 'Games', prefabs: [goodPrefab] }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+
+  const vmServer = await listen(async (req, res) => {
+    await body(req);
+    res.end(JSON.stringify({ ok: true, container_running: true, stdout: '', stderr: '', exit_code: 0 }));
+  });
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-addons-'));
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(port),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(dataDir, 'ws'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      SCRIPT_LIBRARY_URL: `http://127.0.0.1:${addonsServer.address().port}`,
+      PREFAB_LIBRARY_URL: `http://127.0.0.1:${addonsServer.address().port}`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_DISABLE_TELEGRAM: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => addonsServer.close(resolve));
+    await new Promise((resolve) => vmServer.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${port}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+  const post = (p, payload) =>
+    fetchJson(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+
+  // ---- script library ----
+  const scriptCatalog = await fetchJson(`${base}/api/script-library/catalog`);
+  assert.equal(scriptCatalog.status, 200, JSON.stringify(scriptCatalog.json));
+  assert.equal(scriptCatalog.json.catalog.count, 1);
+  assert.equal(scriptCatalog.json.catalog.categories[0].id, 'automation');
+  assert.equal(scriptCatalog.json.catalog.url, `http://127.0.0.1:${addonsServer.address().port}/scripts`, 'the resolved url folds in the scripts subpath');
+
+  const scriptCategory = await fetchJson(`${base}/api/script-library/categories/automation`);
+  assert.equal(scriptCategory.status, 200, JSON.stringify(scriptCategory.json));
+  assert.equal(scriptCategory.json.category.scripts.length, 1);
+  assert.equal(scriptCategory.json.category.scripts[0].id, 'list-todo-comments');
+
+  const scriptInstalled = await post('/api/script-library/install', { id: 'list-todo-comments' });
+  assert.equal(scriptInstalled.status, 200, JSON.stringify(scriptInstalled.json));
+  assert.equal(scriptInstalled.json.script.id, 'list-todo-comments', 'the library id is kept since nothing collides');
+  assert.equal(scriptInstalled.json.script.source, 'library');
+  assert.equal(scriptInstalled.json.script.enabled, false, 'a library script installs disabled');
+  assert.match(scriptInstalled.json.script.originUrl, /\/scripts\/categories\/automation\.json$/);
+
+  const scriptDup = await post('/api/script-library/install', { id: 'list-todo-comments' });
+  assert.equal(scriptDup.status, 409, 'installing the same script twice is refused, not silently duplicated');
+
+  const scriptMissing = await post('/api/script-library/install', { id: 'does-not-exist' });
+  assert.equal(scriptMissing.status, 404);
+
+  const scriptsList = (await fetchJson(`${base}/api/scripts`)).json.scripts;
+  assert.ok(scriptsList.some((s) => s.id === 'list-todo-comments' && s.source === 'library'));
+  assert.ok(scriptsList.some((s) => s.id === 'queue-pop' && s.source === 'builtin'), 'the built-in catalog is still there');
+
+  // ---- prefab library ----
+  const prefabCatalog = await fetchJson(`${base}/api/prefab-library/catalog`);
+  assert.equal(prefabCatalog.status, 200, JSON.stringify(prefabCatalog.json));
+  assert.equal(prefabCatalog.json.catalog.categories[0].id, 'games');
+  assert.equal(prefabCatalog.json.catalog.url, `http://127.0.0.1:${addonsServer.address().port}/prefabs`);
+
+  const prefabCategory = await fetchJson(`${base}/api/prefab-library/categories/games`);
+  assert.equal(prefabCategory.status, 200, JSON.stringify(prefabCategory.json));
+  assert.equal(prefabCategory.json.category.prefabs[0].id, 'indie-game-studio');
+
+  const prefabInstalled = await post('/api/prefab-library/install', { id: 'indie-game-studio' });
+  assert.equal(prefabInstalled.status, 200, JSON.stringify(prefabInstalled.json));
+  assert.equal(prefabInstalled.json.prefab.source, 'library');
+  assert.match(prefabInstalled.json.prefab.originUrl, /\/prefabs\/categories\/games\.json$/);
+
+  const prefabDup = await post('/api/prefab-library/install', { id: 'indie-game-studio' });
+  assert.equal(prefabDup.status, 409);
+
+  const prefabMissing = await post('/api/prefab-library/install', { id: 'does-not-exist' });
+  assert.equal(prefabMissing.status, 404);
+
+  const prefabsList = await fetchJson(`${base}/api/prefabs`);
+  assert.equal(prefabsList.status, 200);
+  assert.ok(prefabsList.json.prefabs.some((p) => p.id === 'indie-game-studio' && p.source === 'library'));
+
+  // ---- applying the installed prefab ----
+  const applyMissing = await post('/api/prefabs/does-not-exist/apply', {});
+  assert.equal(applyMissing.status, 404);
+
+  const applied = await post('/api/prefabs/indie-game-studio/apply', { useBenchAgents: false });
+  assert.equal(applied.status, 200, JSON.stringify(applied.json));
+  assert.equal(applied.json.studiosCreated, 1);
+  assert.equal(applied.json.departmentsCreated, 1);
+  assert.equal(applied.json.crewsCreated, 1);
+  assert.equal(applied.json.agentsHired, 1);
+  assert.equal(applied.json.agentsReassigned, 0);
+  assert.equal(applied.json.office.name, 'Indie Co');
+
+  const state = (await fetchJson(`${base}/api/state`)).json;
+  assert.ok(state.offices.some((office) => office.id === applied.json.office.id));
+  assert.equal(state.agents.length, 1, 'the apply hired exactly one fresh agent, from the real profile-hiring path');
+  const hired = state.agents[0];
+  assert.equal(hired.workspaceId, state.workspaces.find((w) => w.officeId === applied.json.office.id)?.id);
+  assert.ok(state.crews.some((crew) => crew.agentIds.includes(hired.id)), 'the hired agent landed in the template crew');
+});
+
+test('platform: custom skills: the gate, the routes, the delete rules, a backup round trip and the cached catalog', async (t) => {
+  const librarySkill = {
+    id: 'read-only-analyst',
+    name: 'Read only analyst',
+    blurb: 'Reads files, runs and tasks; writes nothing.',
+    category: 'Research',
+    summary: 'Looks without touching.',
+    tools: ['list_files', 'read_file', 'read_run', 'read_tasks', 'read_studio_log'],
+    tags: ['read-only'],
+  };
+  // A catalog entry that names a tool this build does not have. The install must
+  // answer 400 and store nothing, instead of half-installing it.
+  const ghostSkill = {
+    id: 'ghost-reader',
+    name: 'Ghost reader',
+    blurb: 'Names a tool this build has not got.',
+    category: 'Research',
+    summary: 'Broken on purpose.',
+    tools: ['read_file', 'ghost_tool'],
+    tags: [],
+  };
+
+  let addonsUp = true;
+  const addonsServer = await listen(async (req, res) => {
+    await body(req);
+    if (!addonsUp) {
+      res.statusCode = 503;
+      res.end('{}');
+      return;
+    }
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/skills/catalog.json') {
+      res.end(JSON.stringify({ count: 1, categories: [{ id: 'research', name: 'Research', icon: 'R', blurb: 'Read-only bundles.', count: 2 }] }));
+      return;
+    }
+    if (req.url === '/skills/categories/research.json') {
+      res.end(JSON.stringify({ id: 'research', name: 'Research', skills: [librarySkill, ghostSkill] }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+
+  const vmServer = await listen(async (req, res) => {
+    await body(req);
+    res.end(JSON.stringify({ ok: true, container_running: true, stdout: '', stderr: '', exit_code: 0 }));
+  });
+
+  // One tool call per conversation: the goal says READ CHECK, so the model asks
+  // for read_file once and then answers. Whether that tool is allowed is the
+  // gate's decision, not the model's.
+  const modelServer = await listen(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const json = JSON.parse((await body(req)) || '{}');
+    const messages = json.messages || [];
+    const user = messages.find((m) => m.role === 'user')?.content || '';
+    const toolResults = messages.filter((m) => m.role === 'tool');
+    if (user.includes('READ CHECK') && toolResults.length === 0) {
+      res.end(JSON.stringify({
+        choices: [{
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'call_read', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: '/workspace/note.txt' }) } }],
+          },
+        }],
+        usage: { prompt_tokens: 5, completion_tokens: 2 },
+      }));
+      return;
+    }
+    res.end(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'read finished' } }],
+      usage: { prompt_tokens: 5, completion_tokens: 2 },
+    }));
+  });
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-skills-'));
+  const dataDir = path.join(root, 'data');
+  const workspaceDir = path.join(root, 'studio');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(workspaceDir, { recursive: true });
+  fs.writeFileSync(path.join(workspaceDir, 'note.txt'), 'hello from the workspace\n');
+
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PLATFORM_PORT: String(port),
+      PLATFORM_DATA: dataDir,
+      PLATFORM_WORKSPACES_ROOT: path.join(root, 'spaces'),
+      VM_API_URL: `http://127.0.0.1:${vmServer.address().port}`,
+      PLATFORM_MODEL_URL: `http://127.0.0.1:${modelServer.address().port}/v1`,
+      SKILL_LIBRARY_URL: `http://127.0.0.1:${addonsServer.address().port}`,
+      PLATFORM_DISABLE_SCHEDULER: '1',
+      PLATFORM_DISABLE_TELEGRAM: '1',
+      PLATFORM_AUTOSTART_DOCKER: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', () => {});
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => addonsServer.close(resolve));
+    await new Promise((resolve) => vmServer.close(resolve));
+    await new Promise((resolve) => modelServer.close(resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${port}`;
+  await waitFor(async () => (await fetchJson(`${base}/api/state`)).status === 200, 15000, 'platform boot');
+  const jsonPost = (url, payload) => fetchJson(base + url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const jsonPatch = (url, payload) => fetchJson(base + url, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const jsonDelete = (url) => fetchJson(base + url, { method: 'DELETE' });
+  const runOnce = async (agentId, goal, label) => {
+    const task = await jsonPost('/api/tasks', { name: label, goal, agentId });
+    assert.equal(task.status, 201, JSON.stringify(task.json));
+    const started = await jsonPost(`/api/tasks/${task.json.task.id}/run`, {});
+    assert.equal(started.status, 202, JSON.stringify(started.json));
+    return waitFor(async () => {
+      const got = await fetchJson(`${base}/api/runs/${started.json.run_id}`);
+      return got.json.run && ['completed', 'failed', 'cancelled', 'capped'].includes(got.json.run.status) ? got.json.run : null;
+    }, 20000, label);
+  };
+
+  // ---- GET /api/skills: built-ins, the merged list and the real tool catalog ----
+  const first = await fetchJson(`${base}/api/skills`);
+  assert.equal(first.status, 200);
+  const builtinFiles = first.json.skills.find((skill) => skill.id === 'files');
+  assert.ok(builtinFiles, 'the built-in stations are still listed');
+  assert.equal(builtinFiles.source, 'builtin');
+  const readFileTool = first.json.tools.find((tool) => tool.name === 'read_file');
+  assert.ok(readFileTool, 'the picker gets every tool');
+  assert.equal(readFileTool.station, 'files');
+  assert.ok(readFileTool.description.length > 0, 'each tool carries its real description');
+
+  // ---- create a user skill, and every refusal around it ----
+  const created = await jsonPost('/api/skills/custom', { name: 'Note reader', blurb: 'Reads one note.', tools: ['read_file'] });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  assert.equal(created.json.skill.id, 'note-reader');
+  assert.equal(created.json.skill.source, 'user');
+  assert.deepEqual(created.json.skill.tools, ['read_file']);
+  const listed = await fetchJson(`${base}/api/skills`);
+  assert.equal(listed.json.skills.find((skill) => skill.id === 'note-reader').source, 'user', 'the created skill joins the same list');
+  assert.ok(listed.json.skills.some((skill) => skill.source === 'builtin'), 'with the built-ins still first');
+
+  const duplicate = await jsonPost('/api/skills/custom', { id: 'note-reader', name: 'Second note reader', tools: ['read_file'] });
+  assert.equal(duplicate.status, 400, 'a taken id is refused, never overwritten');
+  const unknownTool = await jsonPost('/api/skills/custom', { name: 'Ghost tools', tools: ['ghost_tool'] });
+  assert.equal(unknownTool.status, 400);
+  assert.match(unknownTool.json.error, /Unknown tool\(s\): ghost_tool/);
+  const connectorTool = await jsonPost('/api/skills/custom', { name: 'Slack reader', tools: ['custom_slack_read'] });
+  assert.equal(connectorTool.status, 400);
+  assert.match(connectorTool.json.error, /Connections are granted by the Connections skill/);
+
+  // ---- an environment list keeps a custom id and still drops the locked vm ----
+  const scoped = await jsonPatch('/api/skills', { scope: 'machine', skills: ['note-reader', 'files', 'vm'] });
+  assert.equal(scoped.status, 200, JSON.stringify(scoped.json));
+  assert.deepEqual(scoped.json.scopes.machine, ['files', 'note-reader'], 'catalog order, the custom id kept, the locked vm dropped');
+  const unscoped = await jsonPatch('/api/skills', { scope: 'machine', skills: null });
+  assert.equal(unscoped.status, 200);
+  assert.equal('machine' in unscoped.json.scopes, false, 'null lifts the restriction again');
+
+  // ---- an agent keeps a custom id ----
+  const workspace = await jsonPost('/api/workspaces', { name: 'skills-ws', hostPath: workspaceDir });
+  assert.equal(workspace.status, 201, JSON.stringify(workspace.json));
+  // A studio's own list keeps a custom id: `validWorkspace` normalizes it with
+  // the live id list, so a bundle is never dropped as unknown there.
+  const studioList = await jsonPatch(`/api/workspaces/${workspace.json.workspace.id}`, { skills: ['files', 'note-reader'] });
+  assert.equal(studioList.status, 200, JSON.stringify(studioList.json));
+  assert.deepEqual(studioList.json.workspace.skills, ['files', 'note-reader'], 'the studio keeps the custom id');
+  const studioState = (await fetchJson(`${base}/api/state`)).json;
+  assert.deepEqual(
+    studioState.workspaces.find((row) => row.id === workspace.json.workspace.id).skills,
+    ['files', 'note-reader'],
+    'and /api/state agrees',
+  );
+  const agent = await jsonPost('/api/agents', {
+    name: 'Note reader agent',
+    provider: 'local',
+    model: 'fake-local',
+    baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`,
+    scope: 'workspace',
+    workspaceId: workspace.json.workspace.id,
+    skills: ['note-reader'],
+  });
+  assert.equal(agent.status, 201, JSON.stringify(agent.json));
+  assert.deepEqual(agent.json.agent.skills, ['note-reader'], 'a custom id is not dropped as unknown');
+  const agentId = agent.json.agent.id;
+  const repatched = await jsonPatch(`/api/agents/${agentId}`, { skills: ['note-reader'] });
+  assert.equal(repatched.status, 200, JSON.stringify(repatched.json));
+  assert.deepEqual(repatched.json.agent.skills, ['note-reader']);
+
+  // ---- the gate, through a real run ----
+  // Files is off; the custom skill is on and names read_file, so the tool runs.
+  const allowedRun = await runOnce(agentId, 'READ CHECK', 'read check allowed');
+  assert.equal(allowedRun.status, 'completed', JSON.stringify(allowedRun.steps) + ' / ' + allowedRun.error);
+  const allowedSteps = allowedRun.steps.filter((step) => step.type === 'tool' && step.tool === 'read_file');
+  assert.equal(allowedSteps.length, 1, JSON.stringify(allowedRun.steps));
+  assert.equal(allowedSteps[0].result.ok, true, 'the custom skill granted the tool while Files was off');
+  assert.match(JSON.stringify(allowedSteps[0].result), /hello from the workspace/);
+
+  // Same agent, now with no skill at all: the same call is refused, and the
+  // message names both owners so the owner knows which switch turns it back on.
+  const cleared = await jsonPatch(`/api/agents/${agentId}`, { skills: [] });
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.json));
+  const refusedRun = await runOnce(agentId, 'READ CHECK', 'read check refused');
+  assert.equal(refusedRun.status, 'completed', JSON.stringify(refusedRun.steps) + ' / ' + refusedRun.error);
+  const refusedSteps = refusedRun.steps.filter((step) => step.type === 'tool' && step.tool === 'read_file');
+  assert.equal(refusedSteps.length, 1, JSON.stringify(refusedRun.steps));
+  assert.equal(refusedSteps[0].result.ok, false, 'a tool from a closed station is refused');
+  assert.match(refusedSteps[0].result.error, /Files, Note reader skill is switched off/);
+  assert.match(refusedSteps[0].result.error, /read_file is unavailable/);
+
+  // ---- the skill library ----
+  const catalog = await fetchJson(`${base}/api/skill-library/catalog`);
+  assert.equal(catalog.status, 200, JSON.stringify(catalog.json));
+  assert.equal(catalog.json.catalog.count, 1);
+  assert.equal(catalog.json.catalog.categories[0].id, 'research');
+  assert.equal(catalog.json.catalog.url, `http://127.0.0.1:${addonsServer.address().port}/skills`, 'the resolved url folds in the skills subpath');
+
+  const category = await fetchJson(`${base}/api/skill-library/categories/research`);
+  assert.equal(category.status, 200, JSON.stringify(category.json));
+  assert.equal(category.json.category.skills.length, 2);
+
+  const installed = await jsonPost('/api/skill-library/install', { id: 'read-only-analyst' });
+  assert.equal(installed.status, 200, JSON.stringify(installed.json));
+  assert.equal(installed.json.skill.source, 'library');
+  assert.equal(installed.json.skill.category, 'Research', 'a library skill keeps its browse fields');
+  assert.match(installed.json.skill.originUrl, /\/skills\/categories\/research\.json$/);
+
+  const installedAgain = await jsonPost('/api/skill-library/install', { id: 'read-only-analyst' });
+  assert.equal(installedAgain.status, 409, 'installing the same skill twice is refused');
+
+  const ghost = await jsonPost('/api/skill-library/install', { id: 'ghost-reader' });
+  assert.equal(ghost.status, 400, JSON.stringify(ghost.json));
+  assert.match(ghost.json.error, /Unknown tool\(s\): ghost_tool/);
+  assert.equal((await fetchJson(`${base}/api/skills`)).json.skills.some((skill) => skill.id === 'ghost-reader'), false, 'a refused install stores nothing');
+
+  const libraryEdit = await jsonPatch('/api/skills/custom/read-only-analyst', { name: 'Renamed' });
+  assert.equal(libraryEdit.status, 400, 'a downloaded skill is read-only in place');
+  assert.match(libraryEdit.json.error, /read-only here/);
+
+  // ---- delete: refused while an agent lists it, forced once it is the intent ----
+  const useIt = await jsonPatch(`/api/agents/${agentId}`, { skills: ['read-only-analyst'] });
+  assert.equal(useIt.status, 200, JSON.stringify(useIt.json));
+  const blocked = await jsonDelete('/api/skills/custom/read-only-analyst');
+  assert.equal(blocked.status, 409, JSON.stringify(blocked.json));
+  assert.match(blocked.json.error, /1 agent \(Note reader agent\) uses this skill/);
+  assert.match(blocked.json.error, /Remove it from them first/);
+  const forced = await jsonDelete('/api/skills/custom/read-only-analyst?force=1');
+  assert.equal(forced.status, 200, JSON.stringify(forced.json));
+  assert.equal(forced.json.skills.some((skill) => skill.id === 'read-only-analyst'), false);
+  const afterForce = (await fetchJson(`${base}/api/state`)).json;
+  const stripped = afterForce.agents.find((row) => row.id === agentId);
+  assert.equal(stripped.skills.includes('read-only-analyst'), false, 'the forced delete stripped the id from the agent');
+
+  // The same rules cover an environment list: refused while it is named there,
+  // then stripped by the forced delete.
+  const scopeOnly = await jsonPost('/api/skills/custom', { name: 'Scope keeper', tools: ['read_run'] });
+  assert.equal(scopeOnly.status, 201, JSON.stringify(scopeOnly.json));
+  const scopeOnlyId = scopeOnly.json.skill.id;
+  const heldByScope = await jsonPatch('/api/skills', { scope: 'working', skills: [scopeOnlyId] });
+  assert.equal(heldByScope.status, 400, 'an unknown environment scope is refused');
+  assert.equal((await jsonPatch('/api/skills', { scope: 'machine', skills: [scopeOnlyId] })).status, 200);
+  const scopeBlocked = await jsonDelete(`/api/skills/custom/${scopeOnlyId}`);
+  assert.equal(scopeBlocked.status, 409, JSON.stringify(scopeBlocked.json));
+  assert.match(scopeBlocked.json.error, /the machine environment list uses this skill/);
+  assert.equal((await jsonDelete(`/api/skills/custom/${scopeOnlyId}?force=1`)).status, 200);
+  const clearedScopes = (await fetchJson(`${base}/api/skills`)).json.scopes;
+  assert.equal((clearedScopes.machine || []).includes(scopeOnlyId), false, 'the forced delete cleaned the environment list');
+
+  // ---- a backup keeps a custom id ----
+  await jsonPatch(`/api/agents/${agentId}`, { skills: ['note-reader'] });
+  const exported = await fetchJson(`${base}/api/export/agents`);
+  assert.equal(exported.status, 200, JSON.stringify(exported.json));
+  assert.deepEqual(exported.json.agents[0].skills, ['note-reader'], 'the backup carries the custom id');
+  const imported = await jsonPost('/api/import/agents', { backup: exported.json });
+  assert.equal(imported.status, 200, JSON.stringify(imported.json));
+  assert.deepEqual(imported.json.agents[0].skills, ['note-reader']);
+  const rebuilt = await jsonPost('/api/agents', { ...imported.json.agents[0], name: 'Note reader agent copy' });
+  assert.equal(rebuilt.status, 201, JSON.stringify(rebuilt.json));
+  assert.deepEqual(rebuilt.json.agent.skills, ['note-reader'], 'an imported custom id survives the Save');
+
+  // A skill this install does not have is reported, never a 400: it is library
+  // content, not a broken agent.
+  const missing = await jsonPost('/api/import/agents', {
+    backup: { ...exported.json, agents: [{ ...exported.json.agents[0], skills: ['note-reader', 'ghost-skill'] }] },
+  });
+  assert.equal(missing.status, 200, JSON.stringify(missing.json));
+  assert.deepEqual(missing.json.droppedSkills, ['ghost-skill'], 'the missing id is named');
+  assert.deepEqual(missing.json.agents[0].skills, ['note-reader'], 'the ids this install has are kept');
+
+  // ---- an install with the upstream down falls back to the cached catalog ----
+  addonsUp = false;
+  const stale = await fetchJson(`${base}/api/skill-library/catalog?refresh=1`);
+  assert.equal(stale.status, 200, JSON.stringify(stale.json));
+  assert.equal(stale.json.catalog.stale, true, 'the cached catalog still answers');
+  assert.ok(stale.json.catalog.error, 'and says why it is stale');
+
+  // ---- the state payload carries both tiers ----
+  const state = (await fetchJson(`${base}/api/state`)).json;
+  assert.equal(state.skills.find((skill) => skill.id === 'note-reader').source, 'user');
+  assert.ok(state.skills.some((skill) => skill.source === 'builtin'));
 });
 
 test('opencode: a tool_use part names its MCP call site', async () => {
@@ -4466,7 +5535,6 @@ test('platform: an agent backup round-trips and refuses a field left out', () =>
       id: 'a1', name: 'SCRIBE', provider: 'local', model: 'gemma4:26b', scope: 'workspace',
       workspaceId: 'ws_1', instructions: 'Ingest cards into canon.', memory: 'the key file lives here',
       effort: 'auto', contextTokens: 131072, maxSteps: 40, skills: ['files', 'terminal'],
-      character: { sprite: 'mc-f-a', palette: 'ember', accessory: 'headset' },
     },
     {
       id: 'a2', name: 'RUNNER', provider: 'codex', model: '', scope: 'machine',
@@ -4480,8 +5548,6 @@ test('platform: an agent backup round-trips and refuses a field left out', () =>
   assert.equal(backup.agents[0].workspace, 'Crownsworn', 'the workspace travels by name');
   assert.equal(backup.agents[1].model, '', 'a delegate carries its own model');
   assert.equal(backup.agents[1].skills, null, 'an agent with no station list says so');
-  assert.deepEqual(backup.agents[0].character, { sprite: 'mc-f-a', palette: 'ember', accessory: 'headset' }, 'the look travels');
-  assert.equal(backup.agents[1].character, null, 'an agent with no look says so');
 
   const back = parseAgentBackup(JSON.stringify(backup), { workspaces });
   assert.equal(back.count, 2);
@@ -4490,8 +5556,6 @@ test('platform: an agent backup round-trips and refuses a field left out', () =>
   assert.equal(back.agents[0].memory, 'the key file lives here');
   assert.equal(back.agents[0].maxSteps, 40);
   assert.deepEqual(back.agents[0].skills, ['files', 'terminal']);
-  assert.deepEqual(back.agents[0].character, { sprite: 'mc-f-a', palette: 'ember', accessory: 'headset' }, 'the look imports again');
-  assert.equal(back.agents[1].character, null, 'no look stays no look');
   assert.equal(back.agents[1].scope, 'machine');
 
   const row = backup.agents[0];
@@ -4511,8 +5575,6 @@ test('platform: an agent backup round-trips and refuses a field left out', () =>
   assert.throws(() => refuse({ model: '' }), /model/, 'a hosted route needs a model');
   assert.throws(() => refuse({ scope: 'workspace', workspace: 'Nowhere' }), /no workspace named/, 'an unknown workspace is refused');
   assert.throws(() => refuse({ name: '' }), /name/, 'every agent needs a name');
-  assert.throws(() => refuse({ character: { sprite: 'mc-x-z' } }), /sprite/, 'an unknown sprite is refused by name');
-  assert.throws(() => refuse({ character: 'red' }), /character/, 'a look must be a record');
   assert.throws(() => refuse({ effort: 'galaxy' }), /effort/, 'effort is one of four values');
   assert.throws(() => refuse({ contextTokens: 2048 }), /contextTokens/, 'context tokens stay inside the range');
   assert.equal(refuse({ maxSteps: 1000 }).agents[0].maxSteps, 1000, 'a long book run keeps its step budget');
@@ -5221,64 +6283,6 @@ test('studios: the bench holds only agents with no studio or no task', async (t)
   assert.equal(boot.fold(((await boot.state()).unemployed || []).find((row) => row.id === idle.id)?.reason), '', 'a task takes the agent off the bench');
 });
 
-test('agents: the Office look is validated, saved and changes nothing else', async (t) => {
-  const boot = await bootStudio(t);
-  const studio = await boot.makeStudio('Paint');
-  const made = await boot.makeAgent({ name: 'Painter', scope: 'workspace', workspaceId: studio.id });
-  assert.match(made.character.sprite, /^mc-[fm]-[a-f]$/, 'a new agent gets a default look');
-  assert.ok(made.character.updatedAt, 'the look records when it was saved');
-
-  const state = await boot.state();
-  assert.equal(state.characters.sprites.length, 12);
-  assert.equal(state.characters.palettes.length, 6);
-  assert.equal(state.characters.accessories.length, 5);
-  assert.ok(['', '/office/atlas.png'].includes(state.assets.atlas), 'the atlas flag names the image, or is empty until it is rendered');
-  assert.equal((await boot.call('/office/atlas.json')).status, 200, 'the frame map is served read-only');
-  assert.equal((await boot.call('/office/atlas.png')).status, state.assets.atlas ? 200 : 404, 'the image matches the flag');
-  assert.equal((await boot.call('/office/server.mjs')).status, 404, 'the route serves the whitelist only');
-
-  const patched = await boot.send('PATCH', `/api/agents/${made.id}`, { character: { sprite: 'mc-f-a', palette: 'ember', accessory: 'headset' } });
-  assert.equal(patched.status, 200, JSON.stringify(patched.json));
-  assert.deepEqual(
-    {
-      sprite: patched.json.agent.character.sprite,
-      palette: patched.json.agent.character.palette,
-      accessory: patched.json.agent.character.accessory,
-    },
-    { sprite: 'mc-f-a', palette: 'ember', accessory: 'headset' },
-  );
-  assert.equal(patched.json.agent.model, made.model, 'a look never changes the model');
-  assert.equal(patched.json.agent.scope, made.scope, 'a look never changes the scope');
-  assert.equal(patched.json.agent.provider, made.provider, 'a look never changes the route');
-
-  const partial = await boot.send('PATCH', `/api/agents/${made.id}`, { character: { palette: 'moss' } });
-  assert.equal(partial.json.agent.character.sprite, 'mc-f-a', 'an omitted field keeps its value');
-  assert.equal(partial.json.agent.character.palette, 'moss');
-
-  for (const character of [{ sprite: 'mc-x-z' }, { palette: 'beige' }, { accessory: 'crown' }, 'red']) {
-    const bad = await boot.send('PATCH', `/api/agents/${made.id}`, { character });
-    assert.equal(bad.status, 400, JSON.stringify(character));
-    assert.match(bad.json.error, /character/i);
-  }
-  assert.equal((await boot.state()).agents.find((row) => row.id === made.id).character.palette, 'moss', 'a refused write leaves the look alone');
-});
-
-test('agents: a profile hire gets its own default character', async (t) => {
-  const boot = await bootStudio(t);
-  const studio = await boot.makeStudio('Hiring');
-  const patched = await boot.send('PATCH', `/api/workspaces/${studio.id}`, { staffing: { auto: false, profile: 'inbox-organizer' } });
-  assert.equal(patched.status, 200, JSON.stringify(patched.json));
-  const task = await boot.send('POST', '/api/tasks', { name: 'hire one', goal: 'Hire one' });
-  assert.equal(task.status, 201, JSON.stringify(task.json));
-  const staffed = await boot.send('POST', `/api/workspaces/${studio.id}/staff`, { taskId: task.json.task.id });
-  assert.equal(staffed.status, 200, JSON.stringify(staffed.json));
-  assert.equal(staffed.json.created, true, 'the manager hired from the profile');
-  const hiredId = staffed.json.agent?.id;
-  assert.ok(hiredId, 'the response names the hired agent');
-  const hired = (await boot.state()).agents.find((row) => row.id === hiredId);
-  assert.ok(hired.character?.sprite, 'a hired agent has a look without a restart');
-  assert.equal(hired.character.sprite, defaultCharacter(hiredId).sprite, 'the id seeds the look');
-});
 
 test('studios: per-studio skills narrow an agent, and do nothing until the owner turns them on', async (t) => {
   const boot = await bootStudio(t);
@@ -5701,7 +6705,6 @@ test('migration: an old department roster becomes one crew without moving work',
   assert.equal(state.tasks[0].departmentId, 'dept_old', 'the task keeps its department');
   assert.equal(state.tasks[0].agentId, 'agent_old', 'the task keeps its agent');
   assert.equal(state.agents[0].workspaceId, 'ws_old', 'the agent keeps its studio');
-  assert.equal(state.agents[0].character.sprite, defaultCharacter('agent_old').sprite, 'a store from before characters gets a stable default look');
   const counts = (await boot.call('/api/offices')).json.offices[0];
   assert.equal(counts.studios, 1);
   assert.equal(counts.agents, 1);
@@ -6064,4 +7067,184 @@ test('platform: boot prunes maps only with a clean store', async (t) => {
   await boot(recovered);
   assert.equal(fs.existsSync(path.join(recovered, 'maps', 'office_gone.json')), true, 'a recovered store never prunes maps');
   assert.equal(fs.readdirSync(recovered).some((name) => name.startsWith('platform.json.corrupt-')), true, 'the unreadable store was kept');
+});
+
+test('platform export: GET /api/platform/export downloads the whole tree, with no secret-looking field anywhere', async (t) => {
+  const boot = await bootStudio(t);
+  const office = (await boot.send('POST', '/api/offices', { name: 'North', desc: 'Night work', accent: 'violet' })).json.office;
+  const studio = await boot.makeStudio('Alpha', { officeId: office.id, desc: 'Makes things' });
+  const agent = await boot.makeAgent({
+    name: 'Writer', scope: 'workspace', workspaceId: studio.id, instructions: 'Write well', memory: 'Remembers the beat',
+  });
+  const department = (await boot.send('POST', '/api/departments', {
+    name: 'Research', workspaceId: studio.id, desc: 'Reads the market',
+  })).json.department;
+  const crew = (await boot.send('POST', '/api/crews', {
+    name: 'Research crew', departmentId: department.id, agentIds: [agent.id],
+  })).json.crew;
+  const task = (await boot.send('POST', '/api/tasks', {
+    name: 'read the market', goal: 'Read the market', agentId: agent.id, departmentId: department.id,
+  })).json.task;
+
+  const res = await fetch(`${boot.base}/api/platform/export`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/json; charset=utf-8');
+  assert.match(
+    res.headers.get('content-disposition') || '',
+    /^attachment; filename="autohydra-platform-backup-\d{4}-\d{2}-\d{2}\.json"$/,
+  );
+  const payload = JSON.parse(await res.text());
+
+  assert.equal(payload.format, 'autohydra-platform-backup');
+  assert.equal(payload.version, 1);
+  assert.ok(payload.exportedAt, 'carries a timestamp');
+
+  assert.ok(payload.offices.some((row) => row.id === office.id && row.name === 'North'), 'the office is in the tree');
+  const exportedStudio = payload.studios.find((row) => row.id === studio.id);
+  assert.ok(exportedStudio, 'the studio is in the tree');
+  assert.equal(exportedStudio.hostPath, studio.hostPath, 'hostPath travels: this is a personal backup, not a library listing for a stranger');
+  assert.equal(exportedStudio.officeId, office.id);
+  assert.ok(payload.departments.some((row) => row.id === department.id && row.name === 'Research'), 'the department is in the tree');
+  const exportedCrew = payload.crews.find((row) => row.id === crew.id);
+  assert.ok(exportedCrew && exportedCrew.agentIds.includes(agent.id), 'the crew and its roster are in the tree');
+  assert.ok(
+    payload.agents.some((row) => row.name === 'Writer' && row.instructions === 'Write well' && row.memory === 'Remembers the beat'),
+    'the agent travels through agentBackup()\'s own no-secrets shape',
+  );
+  assert.ok(payload.tasks.some((row) => row.id === task.id && row.goal === 'Read the market'), 'the task is in the tree');
+
+  // Genuinely paranoid: no secret-looking key anywhere in the whole document,
+  // not just the specific fields already known to be safe. `contextTokens` is
+  // the one legitimate field this matches on substring alone (a context-window
+  // size, not a credential) — agentBackup() itself carries it for the same
+  // reason, so it is the one name allowed through.
+  const SECRET_KEY = /key|secret|token|password|credential/i;
+  const SAFE_KEYS = new Set(['contextTokens']);
+  const walk = (value, label) => {
+    if (Array.isArray(value)) {
+      value.forEach((item, i) => walk(item, `${label}[${i}]`));
+    } else if (value && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) {
+        assert.ok(SAFE_KEYS.has(k) || !SECRET_KEY.test(k), `${label}.${k} looks like a secret field`);
+        walk(v, `${label}.${k}`);
+      }
+    }
+  };
+  walk(payload, '$');
+});
+
+test('offices: exporting an office into a prefab, then applying it, recreates the structure with exact agent/task copies', async (t) => {
+  const boot = await bootStudio(t);
+
+  const officeMade = await boot.send('POST', '/api/offices', { name: 'Export Office', accent: 'moss' });
+  assert.equal(officeMade.status, 201, JSON.stringify(officeMade.json));
+  const office = officeMade.json.office;
+
+  const studio = await boot.makeStudio('Studio A', { officeId: office.id });
+  const department = (await boot.send('POST', '/api/departments', { name: 'Dept A', workspaceId: studio.id })).json.department;
+  const agent = await boot.makeAgent({
+    name: 'Agent A',
+    scope: 'workspace',
+    workspaceId: studio.id,
+    instructions: 'Review every PR for regressions.',
+    memory: 'Remembers nothing yet.',
+    effort: 'high',
+    contextTokens: 65536,
+    maxSteps: 20,
+    style: 'terse',
+    category: 'QA',
+  });
+  const crewMade = await boot.send('POST', '/api/crews', { name: 'Crew A', departmentId: department.id, agentIds: [agent.id] });
+  assert.equal(crewMade.status, 201, JSON.stringify(crewMade.json));
+
+  const taskMade = await boot.send('POST', '/api/tasks', {
+    name: 'Sweep',
+    goal: 'Sweep the repo for regressions.',
+    agentId: agent.id,
+    departmentId: department.id,
+    effort: 'high',
+    maxSteps: 15,
+    everyMinutes: 90,
+    enabled: true,
+  });
+  assert.equal(taskMade.status, 201, JSON.stringify(taskMade.json));
+
+  // Exporting a missing office is a clean 404.
+  const missing = await boot.send('POST', '/api/offices/office_missing/export-prefab', {});
+  assert.equal(missing.status, 404);
+
+  // Export with no body: the name/doc default from the office and its own counts.
+  const exported = await boot.send('POST', `/api/offices/${office.id}/export-prefab`, {});
+  assert.equal(exported.status, 200, JSON.stringify(exported.json));
+  const prefab = exported.json.prefab;
+  assert.equal(prefab.source, 'user');
+  assert.equal(prefab.name, 'Export Office');
+  assert.match(prefab.doc, /1 studios, 1 departments, 1 crews, 1 agents, 1 tasks/);
+  assert.equal(prefab.office.name, 'Export Office');
+  assert.equal(prefab.office.accent, 'moss');
+
+  const crewTpl = prefab.office.studios[0].departments[0].crews[0];
+  assert.equal(crewTpl.agents.length, 1);
+  const snapshot = crewTpl.agents[0].agentSnapshot;
+  assert.equal(snapshot.name, 'Agent A');
+  assert.equal(snapshot.instructions, 'Review every PR for regressions.');
+  assert.equal(snapshot.model, 'fake-local');
+  assert.equal(snapshot.effort, 'high');
+  assert.equal(snapshot.contextTokens, 65536);
+  assert.equal(snapshot.maxSteps, 20);
+  assert.equal(snapshot.memory, 'Remembers nothing yet.');
+  assert.equal(snapshot.style, 'terse');
+  assert.equal(snapshot.category, 'QA');
+
+  assert.equal(crewTpl.tasks.length, 1);
+  assert.equal(crewTpl.tasks[0].goal, 'Sweep the repo for regressions.');
+  assert.equal(crewTpl.tasks[0].agentSlotIndex, 0);
+  assert.equal(crewTpl.tasks[0].effort, 'high');
+  assert.equal(crewTpl.tasks[0].maxSteps, 15);
+  assert.equal(crewTpl.tasks[0].everyMinutes, 90);
+
+  // The exported prefab lives in the owner's own library alongside the built-ins.
+  const prefabsList = await boot.call('/api/prefabs');
+  assert.ok(prefabsList.json.prefabs.some((row) => row.id === prefab.id && row.source === 'user'));
+
+  // Applying the exported prefab recreates the structure with exact copies —
+  // a new office (the original is untouched), a new agent built from the
+  // snapshot, and a new task bound to that new agent.
+  const applied = await boot.send('POST', `/api/prefabs/${prefab.id}/apply`, {});
+  assert.equal(applied.status, 200, JSON.stringify(applied.json));
+  assert.equal(applied.json.studiosCreated, 1);
+  assert.equal(applied.json.departmentsCreated, 1);
+  assert.equal(applied.json.crewsCreated, 1);
+  assert.equal(applied.json.agentsHired, 1);
+  assert.equal(applied.json.agentsReassigned, 0);
+  assert.equal(applied.json.tasksCreated, 1);
+  assert.notEqual(applied.json.office.id, office.id, 'a new office was created; the original is untouched');
+
+  const state = await boot.state();
+  assert.ok(state.offices.some((row) => row.id === office.id), 'the original office is still there');
+  const newAgent = state.agents.find((row) => row.id !== agent.id && row.name === 'Agent A');
+  assert.ok(newAgent, 'a new agent was created from the snapshot');
+  assert.equal(newAgent.instructions, 'Review every PR for regressions.');
+  assert.equal(newAgent.model, 'fake-local');
+  assert.equal(newAgent.effort, 'high');
+  assert.equal(newAgent.contextTokens, 65536);
+  assert.equal(newAgent.maxSteps, 20);
+  assert.equal(newAgent.memory, 'Remembers nothing yet.');
+  assert.equal(newAgent.style, 'terse');
+  assert.equal(newAgent.category, 'QA');
+
+  const newTask = state.tasks.find((row) => row.agentId === newAgent.id);
+  assert.ok(newTask, 'a new task is bound to the new agent');
+  assert.equal(newTask.goal, 'Sweep the repo for regressions.');
+  assert.equal(newTask.effort, 'high');
+  assert.equal(newTask.maxSteps, 15);
+  assert.equal(newTask.everyMinutes, 90);
+  assert.equal(newTask.enabled, true);
+
+  const newCrew = state.crews.find((row) => (row.agentIds || []).includes(newAgent.id));
+  assert.ok(newCrew, 'the new agent landed in a crew');
+  const newDepartment = state.departments.find((row) => row.id === newCrew.departmentId);
+  assert.ok(newDepartment);
+  const newWorkspace = state.workspaces.find((row) => row.id === newDepartment.workspaceId);
+  assert.ok(newWorkspace && newWorkspace.officeId === applied.json.office.id, 'the new structure sits under the newly created office');
 });

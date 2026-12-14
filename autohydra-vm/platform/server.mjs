@@ -45,7 +45,18 @@ import {
   providerStatus,
   disconnectProvider,
 } from './providers.mjs';
-import { runAgent, chatToolTurn, Cancelled, SKILLS, grantedSkills, hasSkill, normalizeSkills, skillForTool, REPLY_STYLES } from './operator.mjs';
+import {
+  runAgent,
+  chatToolTurn,
+  Cancelled,
+  SKILLS,
+  grantedSkills,
+  hasSkill,
+  normalizeSkills,
+  skillForTool,
+  skillOwners,
+  REPLY_STYLES,
+} from './operator.mjs';
 import { runCodex } from './codex.mjs';
 import { runOpencode } from './opencode.mjs';
 import * as WS from './workspaces.mjs';
@@ -58,6 +69,20 @@ import { createTelegramManager } from './telegram.mjs';
 import { AGENT_PROFILES } from './profiles.mjs';
 import * as LOG from './studio-log.mjs';
 import { createLibrary } from './library.mjs';
+import { createScriptLibrary } from './script-library.mjs';
+import { createSkillLibrary } from './skill-library.mjs';
+import {
+  assertCustomSkillEditable,
+  createCustomSkill,
+  customSkillById,
+  listSkills,
+  pruneCustomSkills,
+  skillIds,
+  toolCatalog,
+  validCustomSkill,
+} from './custom-skills.mjs';
+import { createPrefabLibrary } from './prefab-library.mjs';
+import { applyPrefab, listPrefabs, prefabById, validPrefab, slugifyPrefabId } from './prefabs.mjs';
 import { createDockerManager, createToolsManager } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
@@ -67,10 +92,10 @@ import { ASSET_ROUTE_PREFIX, assetSrcFromUrl, createAssetCatalogue } from './off
 import {
   MANUAL_RUN_SCOPE_ORDER,
   assertBuiltinPatchAllowed,
+  createScriptRecord,
   listScripts,
   runScript,
   scriptById,
-  slugifyScriptId,
   validScript,
 } from './scripts.mjs';
 
@@ -120,6 +145,13 @@ fs.mkdirSync(runsDir, { recursive: true });
 const vault = createVault(DATA, process.env.PLATFORM_VAULT_KEY || '');
 // Downloadable profiles come from their own repository, cached under DATA/library.
 const library = createLibrary(DATA);
+// Downloadable scripts and prefabs share one repository (autohydra-addons),
+// each under its own subfolder; see script-library.mjs/prefab-library.mjs.
+const scriptLibrary = createScriptLibrary(DATA);
+const prefabLibrary = createPrefabLibrary(DATA);
+// Downloadable skills: the fourth catalog in the same repository, and the
+// storage for the owner's own hand-made ones (custom-skills.mjs).
+const skillLibrary = createSkillLibrary(DATA);
 
 const now = () => new Date().toISOString();
 const newId = (prefix) => `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
@@ -220,12 +252,19 @@ for (const agent of store.data.agents) {
   agent.learning = normalizeLearning(agent.learning);
   // Lifetime counters: the run list is capped at 50, so the totals live here.
   agent.stats = normalizeStats(agent.stats);
-  // The Office look is cosmetic and always present. A store from before
-  // characters gets a stable default derived from the agent id.
-  agent.character = normalizeCharacter(agent.character, agent.id);
 }
 // The ratings are also written where the owner can read them.
 writePreferences();
+// A custom skill (`source: 'library'` or `'user'`); the built-in stations live
+// in operator.mjs's SKILLS and are never stored here. A tool this build no
+// longer has is dropped from the record and remembered as `droppedTools`, so a
+// store never fails to open because of a skill and never grants a stale tool.
+// This runs before any `normalizeSkills()` below, so a studio's own list keeps
+// a custom id instead of dropping it as unknown at boot.
+store.data.customSkills = Array.isArray(store.data.customSkills)
+  ? store.data.customSkills.filter((skill) => skill && typeof skill === 'object' && skill.id)
+  : [];
+pruneCustomSkills(store);
 store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
 // A workspace is a studio when the owner works in it: `desc` says what it makes,
@@ -233,7 +272,7 @@ store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.worksp
 // `staffing` is its hiring manager.
 for (const workspace of store.data.workspaces) {
   workspace.desc = String(workspace.desc || '').slice(0, 200);
-  workspace.skills = Array.isArray(workspace.skills) ? normalizeSkills(workspace.skills) : null;
+  workspace.skills = Array.isArray(workspace.skills) ? normalizeSkills(workspace.skills, skillIds(store)) : null;
   const staffing = workspace.staffing && typeof workspace.staffing === 'object' ? workspace.staffing : {};
   workspace.staffing = { auto: Boolean(staffing.auto), profile: String(staffing.profile || '') };
 }
@@ -374,6 +413,13 @@ store.data.installedProfiles = Array.isArray(store.data.installedProfiles)
 // write, so a filter is enough to drop whatever a crashed write left behind.
 store.data.scripts = Array.isArray(store.data.scripts)
   ? store.data.scripts.filter((script) => script && typeof script === 'object' && script.id)
+  : [];
+// A prefab's own record (source: 'library', or in future 'user'); built-ins
+// live in builtin-prefabs.mjs and are never stored here. `prefabs.mjs`
+// validates every write, so a filter is enough to drop whatever a crashed
+// write left behind.
+store.data.prefabs = Array.isArray(store.data.prefabs)
+  ? store.data.prefabs.filter((prefab) => prefab && typeof prefab === 'object' && prefab.id)
   : [];
 // Unset until the owner acknowledges the one-time scripts risk warning; a
 // builtin's enabled state is a per-id override here, never a mutation of the
@@ -1049,7 +1095,7 @@ function validWorkspace(body, existing = null) {
   // means "no narrowing", never "every station off".
   const desc = String(body.desc ?? existing?.desc ?? '').trim().slice(0, 200);
   const rawSkills = body.skills !== undefined ? body.skills : existing?.skills;
-  const skills = rawSkills === null || rawSkills === undefined ? null : normalizeSkills(rawSkills);
+  const skills = rawSkills === null || rawSkills === undefined ? null : normalizeSkills(rawSkills, skillIds(store));
   const rawStaffing = body.staffing !== undefined ? body.staffing : existing?.staffing;
   const staffing = rawStaffing && typeof rawStaffing === 'object' ? rawStaffing : {};
   // Every studio belongs to one office. The office is a view filter, not an owner.
@@ -1130,6 +1176,38 @@ function validCrew(body, existing = null) {
   };
 }
 
+/**
+ * The construct-id-and-push step behind `POST /api/offices`, `/api/workspaces`,
+ * `/api/departments` and `/api/crews` — factored out so a prefab's `applyPrefab`
+ * (./prefabs.mjs) can build the same real records without re-implementing
+ * `validOffice`/`validWorkspace`/`validDepartment`/`validCrew` or their rules.
+ * None of these call `store.save()`; the caller saves once after it is done.
+ */
+function createOfficeRecord(fields) {
+  const office = { id: newId('office'), ...validOffice(fields), createdAt: now() };
+  store.data.offices.push(office);
+  return office;
+}
+
+function createWorkspaceRecord(fields) {
+  const workspace = { id: newId('ws'), ...validWorkspace(fields), createdAt: now() };
+  store.data.workspaces.push(workspace);
+  return workspace;
+}
+
+function createDepartmentRecord(fields) {
+  const department = { id: newId('dept'), ...validDepartment(fields), createdAt: now() };
+  store.data.departments.push(department);
+  return department;
+}
+
+function createCrewRecord(fields) {
+  const crew = { id: newId('crew'), ...validCrew(fields), createdAt: now() };
+  store.data.crews.push(crew);
+  unseatFromOtherCrews(crew.id, crew.agentIds);
+  return crew;
+}
+
 /** Remove an agent from every other crew, then seat it in this department. */
 function seatInDepartment(agent, department) {
   if (!agent || !department) return;
@@ -1162,6 +1240,20 @@ function removeAgentFromCrews(agentId) {
     crew.agentIds = crew.agentIds.filter((id) => id !== agentId);
     if (crew.leadAgentId === agentId) crew.leadAgentId = '';
   }
+}
+
+/**
+ * Reassign an agent (existing or just hired) into a specific crew — unlike
+ * `seatInDepartment`, which always picks (or makes) a department's *first*
+ * crew, this seats it in the exact crew a prefab's template named. Used only
+ * by `applyPrefab` (./prefabs.mjs), as its `assignAgentToCrew` dep.
+ */
+function seatAgentInCrew(agent, crew, workspace) {
+  removeAgentFromCrews(agent.id);
+  agent.workspaceId = workspace.id;
+  agent.scope = 'workspace';
+  agent.updatedAt = now();
+  crew.agentIds.push(agent.id);
 }
 
 /** A moved agent keeps a task group only when that group is in its new studio. */
@@ -1226,7 +1318,7 @@ function validAgent(body, existing = {}) {
     throw Object.assign(new Error('That workspace does not exist.'), { status: 400 });
   }
 
-  const skills = normalizeSkills(body.skills ?? existing.skills);
+  const skills = normalizeSkills(body.skills ?? existing.skills, skillIds(store));
   // The owner's own grouping label for the Agents tab: free text, short, optional.
   const category = String(body.category ?? existing.category ?? '').trim().slice(0, 40);
   const instructions = String(body.instructions ?? existing.instructions ?? '').slice(0, 12000);
@@ -1535,7 +1627,14 @@ function resolveConfig(task) {
     memory: agent?.memory || '',
     session: sessionText(agent),
     learning: preferencesText(agent),
-    skills: grantedSkills(normalizeSkills(agent?.skills), narrowedSkills(scope, workspace?.id || agent?.workspaceId || '')),
+    // The owner's downloaded and hand-made skills travel with the run, in the
+    // grant and in the gate, so a custom id narrows and grants like a station.
+    customSkills: Array.isArray(store.data.customSkills) ? store.data.customSkills : [],
+    skills: grantedSkills(
+      normalizeSkills(agent?.skills, skillIds(store)),
+      narrowedSkills(scope, workspace?.id || agent?.workspaceId || ''),
+      skillIds(store),
+    ),
     dailyTokens: Number(agent?.dailyTokens) || 0,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     style: REPLY_STYLES.includes(agent?.style) ? agent.style : 'normal',
@@ -1570,6 +1669,78 @@ function narrowedSkills(scope, workspaceId) {
   if (!allowed) return studio;
   if (!studio) return allowed;
   return allowed.filter((id) => studio.includes(id));
+}
+
+/**
+ * Everything that lists one custom skill: the agents whose own list names it,
+ * the environment scopes, and the studios. Used to refuse a delete that would
+ * silently strip a working agent, and to name the owner in the message.
+ */
+function customSkillUsage(id) {
+  const saved = (store.data.settings && store.data.settings.skills) || {};
+  return {
+    agents: store.data.agents.filter((agent) => Array.isArray(agent.skills) && agent.skills.includes(id)),
+    scopes: ['machine', 'workspace', 'vm'].filter((scope) => Array.isArray(saved[scope]) && saved[scope].includes(id)),
+    studios: store.data.workspaces.filter((workspace) => Array.isArray(workspace.skills) && workspace.skills.includes(id)),
+  };
+}
+
+function describeCustomSkillUsage(usage) {
+  const names = (rows, nameOf) => rows.slice(0, 3).map(nameOf).join(', ') + (rows.length > 3 ? ', and more' : '');
+  const parts = [];
+  if (usage.agents.length) {
+    parts.push(`${usage.agents.length} agent${usage.agents.length === 1 ? '' : 's'} (${names(usage.agents, (agent) => agent.name)})`);
+  }
+  if (usage.scopes.length) parts.push(`the ${usage.scopes.join(' and ')} environment list`);
+  if (usage.studios.length) {
+    parts.push(`${usage.studios.length} studio${usage.studios.length === 1 ? '' : 's'} (${names(usage.studios, (studio) => studio.name)})`);
+  }
+  return parts.join(', ');
+}
+
+/** True while one of these agents has a run going or waiting in the queue. */
+function agentsBusy(agentIds) {
+  const busy = new Set(agentIds);
+  for (const handle of activeRuns.values()) {
+    if (handle && handle.run && busy.has(handle.run.agentId)) return true;
+  }
+  return queue.some((runId) => busy.has((store.data.runs.find((row) => row.id === runId) || {}).agentId));
+}
+
+/**
+ * Delete one custom skill. A skill an agent, an environment or a studio still
+ * lists is refused (409) and the message names them: removing it silently would
+ * take tools away from an agent mid-work. `force` strips the id from every list
+ * instead, and is still refused while an affected agent has a run going.
+ */
+function removeCustomSkill(id, { force = false } = {}) {
+  const existing = customSkillById(store, id);
+  if (!existing) return { status: 404, error: 'That skill does not exist.' };
+  const usage = customSkillUsage(existing.id);
+  const used = usage.agents.length || usage.scopes.length || usage.studios.length;
+  if (used && !force) {
+    const verb = usage.agents.length + usage.scopes.length + usage.studios.length === 1 ? 'uses' : 'use';
+    return {
+      status: 409,
+      error: `${describeCustomSkillUsage(usage)} ${verb} this skill. Remove it from them first, or delete it everywhere.`,
+    };
+  }
+  if (used && agentsBusy(usage.agents.map((agent) => agent.id))) {
+    return { status: 409, error: 'An agent that uses this skill is working now. Wait for its run to end.' };
+  }
+  for (const agent of usage.agents) {
+    agent.skills = agent.skills.filter((skillId) => skillId !== existing.id);
+    agent.updatedAt = now();
+  }
+  for (const scope of usage.scopes) {
+    store.data.settings.skills[scope] = store.data.settings.skills[scope].filter((skillId) => skillId !== existing.id);
+  }
+  for (const studio of usage.studios) {
+    studio.skills = studio.skills.filter((skillId) => skillId !== existing.id);
+  }
+  store.data.customSkills = store.data.customSkills.filter((skill) => skill.id !== existing.id);
+  store.save();
+  return { status: 200 };
 }
 
 /**
@@ -1621,7 +1792,50 @@ function agentFromProfile(profile, workspace) {
     session: { entries: [], runs: 0, updatedAt: '' },
     stats: normalizeStats(null),
     learning: normalizeLearning(null),
-    character: { ...normalizeCharacter(null, id), updatedAt: now() },
+    createdAt: now(),
+  };
+  store.data.agents.push(agent);
+  return agent;
+}
+
+/**
+ * A new agent built from a prefab's `agentSnapshot` slot — always a
+ * brand-new agent (unlike a profile seat, there is no "find an existing idle
+ * copy of this custom agent" concept for bench reuse to apply to), seated in
+ * the studio its crew belongs to. Reuses `parseAgentBackup`'s own field
+ * validation/normalization (`prefabs.mjs`'s `validAgentSnapshot` already ran
+ * it once, at save time; running it again here costs nothing and keeps this
+ * function honest about what shape it actually needs) rather than
+ * re-deriving it by hand. The snapshot's own `scope`/`workspace` are
+ * overridden for this one call only — the agent it builds always lands in
+ * `workspace`, for real, via the `assignAgentToCrew` call right after.
+ */
+function agentFromSnapshot(snapshot, workspace) {
+  const { agents } = parseAgentBackup(
+    { agents: [{ ...snapshot, scope: 'workspace', workspace: workspace.name }] },
+    { workspaces: [{ id: workspace.id, name: workspace.name }] },
+  );
+  const fields = agents[0];
+  const agent = {
+    id: newId('agent'),
+    name: fields.name,
+    category: fields.category,
+    provider: fields.provider,
+    model: fields.model,
+    baseUrl: fields.baseUrl,
+    scope: 'workspace',
+    workspaceId: workspace.id,
+    instructions: fields.instructions,
+    memory: fields.memory,
+    contextTokens: fields.contextTokens,
+    maxSteps: fields.maxSteps,
+    effort: fields.effort,
+    style: fields.style,
+    dailyTokens: 0,
+    skills: fields.skills,
+    session: { entries: [], runs: 0, updatedAt: '' },
+    stats: normalizeStats(null),
+    learning: normalizeLearning(null),
     createdAt: now(),
   };
   store.data.agents.push(agent);
@@ -1989,12 +2203,20 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
     const handler = handlers.get(name);
     // Skills are the agent's stations: a tool from a closed one is refused even
     // if the model calls it, so switching a skill off really removes the power.
-    const station = skillForTool(name) || (handler ? 'connectors' : '');
-    if (station && !hasSkill(cfg.skills, station)) {
-      const label = (SKILLS.find((skill) => skill.id === station) || {}).name || station;
+    // A tool is on when ANY skill that offers it is on, so a custom skill that
+    // names the same tool keeps it available while its built-in station is off.
+    const owners = skillOwners(name, cfg.customSkills);
+    // A connector tool has no built-in station: its owner is Connections.
+    if (!owners.length && handler) owners.push('connectors');
+    if (owners.length && !owners.some((id) => hasSkill(cfg.skills, id))) {
+      // Name every owner, so the message says which switch turns it back on.
+      const label = owners
+        .map((id) => ((SKILLS.find((skill) => skill.id === id)
+          || (cfg.customSkills || []).find((skill) => skill.id === id) || {}).name) || id)
+        .join(', ');
       return {
         ok: false,
-        error: `This agent's ${label} skill is switched off, so ${name} is unavailable. Ask the user to enable it under Skills.`,
+        error: `This agent's ${label} skill is switched off, so ${name} is unavailable. Ask the user to enable one of them under Skills.`,
       };
     }
     if (handler) {
@@ -2527,6 +2749,20 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           });
         }
 
+        case 'write_script': {
+          // The { source: 'user', enabled: false } override forces both no
+          // matter what args send for either — an agent can draft a script,
+          // never switch one on. A bad draft (missing code, unknown runtime,
+          // ...) throws, same as validScript always has; the switch's own
+          // catch below turns that into a clean { ok: false, error } refusal.
+          const script = createScriptRecord(store, args, { source: 'user', enabled: false });
+          return {
+            ok: true,
+            script: { id: script.id, name: script.name, runtime: script.runtime, scopes: script.scopes, doc: script.doc },
+            note: `Drafted and saved, but switched off — review it in Acquire → Scripts and enable it when you're ready.`,
+          };
+        }
+
         default:
           return { ok: false, error: `Unknown tool: ${name}` };
       }
@@ -2915,6 +3151,7 @@ function launchRun(run, task, cfg) {
           session: cfg.session,
           learning: cfg.learning,
           skills: cfg.skills,
+          customSkills: cfg.customSkills,
           effort: cfg.effort,
           style: cfg.style,
           contextTokens: cfg.contextTokens,
@@ -3148,6 +3385,98 @@ function readJson(req, maxBytes = 1024 * 1024) {
   });
 }
 
+/**
+ * The whole org-chart tree, across every office, as one JSON file: a personal
+ * backup of this install, not a catalog entry meant for someone else's library.
+ *
+ * Every office, studio, department, crew, agent and task travels, in full.
+ * Nothing else does: no secret lives in any of those six kinds of record (every
+ * API key and connector credential lives in secrets.json or the vault, and
+ * this route never reads either), and Scripts' own code/registry, the
+ * model/route settings and the installed profile/prefab catalogs are each a
+ * separate system that stays out of this file on purpose. This is the tree,
+ * not the whole install.
+ *
+ * Agents travel through `agentBackup()`'s own shape, unchanged — the one
+ * format this app already guarantees holds no key — rather than a second,
+ * slightly different per-agent shape invented just for this file.
+ *
+ * A studio's `hostPath`, and its read-only directories' `hostPath`, are real
+ * paths on this machine. The single office exported to the library drops
+ * `hostPath` on purpose, because that export is meant to be installed by a
+ * stranger on a different machine, where the path means nothing. This file is
+ * the opposite: a backup of one's own platform, meant to be read back only on
+ * the same machine (or one set up the same way by the same owner) — so the
+ * path travels, because without it a restored studio has no folder to work in.
+ */
+function platformExport() {
+  return {
+    format: 'autohydra-platform-backup',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    offices: store.data.offices.map((office) => ({
+      id: office.id,
+      name: office.name,
+      desc: office.desc || '',
+      accent: office.accent,
+      createdAt: office.createdAt || '',
+      updatedAt: office.updatedAt || '',
+    })),
+    studios: store.data.workspaces.map((workspace) => ({
+      id: workspace.id,
+      name: workspace.name,
+      desc: workspace.desc || '',
+      officeId: workspace.officeId,
+      order: workspace.order || 0,
+      // See the function doc: kept here on purpose, unlike the office/library export.
+      hostPath: workspace.hostPath,
+      readOnlyDirs: (Array.isArray(workspace.readOnlyDirs) ? workspace.readOnlyDirs : [])
+        .map((dir) => ({ name: dir.name, slug: dir.slug, hostPath: dir.hostPath })),
+      skills: workspace.skills || null,
+      staffing: { auto: Boolean(workspace.staffing?.auto), profile: workspace.staffing?.profile || '' },
+      createdAt: workspace.createdAt || '',
+      updatedAt: workspace.updatedAt || '',
+    })),
+    departments: store.data.departments.map((dept) => ({
+      id: dept.id,
+      name: dept.name,
+      desc: dept.desc || '',
+      workspaceId: dept.workspaceId,
+      createdAt: dept.createdAt || '',
+    })),
+    crews: store.data.crews.map((crew) => ({
+      id: crew.id,
+      name: crew.name,
+      desc: crew.desc || '',
+      departmentId: crew.departmentId,
+      agentIds: [...(crew.agentIds || [])],
+      leadAgentId: crew.leadAgentId || '',
+      order: crew.order || 0,
+      createdAt: crew.createdAt || '',
+    })),
+    agents: agentBackup(store.data.agents, store.data.workspaces).agents,
+    tasks: store.data.tasks.map((task) => ({
+      id: task.id,
+      name: task.name,
+      goal: task.goal,
+      agentId: task.agentId || '',
+      provider: task.provider,
+      model: task.model || '',
+      baseUrl: task.baseUrl || '',
+      everyMinutes: task.everyMinutes || 0,
+      enabled: Boolean(task.enabled),
+      maxSteps: task.maxSteps,
+      effort: task.effort,
+      nextTaskId: task.nextTaskId || '',
+      departmentId: task.departmentId || '',
+      staffedBy: task.staffedBy || '',
+      oneshot: Boolean(task.oneshot),
+      createdAt: task.createdAt || '',
+      lastRunAt: task.lastRunAt || null,
+    })),
+  };
+}
+
 /** The studio a task belongs to: its agent's studio, or its department's studio. */
 function taskStudioId(task) {
   if (!task) return '';
@@ -3207,6 +3536,20 @@ function validTask(body, existing = {}) {
   }
 
   return { name, goal, agentId, provider, model, baseUrl, everyMinutes, enabled, maxSteps, effort, nextTaskId, departmentId };
+}
+
+/**
+ * The construct-id-and-push step behind `POST /api/tasks`, factored out so a
+ * prefab's `applyPrefab` (./prefabs.mjs) can create the same real task cards
+ * without re-implementing `validTask` or its rules — mirrors
+ * `createOfficeRecord`/`createWorkspaceRecord`/`createDepartmentRecord`/
+ * `createCrewRecord` above. Does not call `store.save()`; the caller saves
+ * once after it is done.
+ */
+function createTaskRecord(fields) {
+  const task = { id: newId('task'), ...validTask(fields), createdAt: now(), lastRunAt: null };
+  store.data.tasks.unshift(task);
+  return task;
 }
 
 function providerPayload(status) {
@@ -3313,7 +3656,6 @@ function officeAssets() {
     map: has('atlas.json') ? '/office/atlas.json' : '',
   };
 }
-
 /** The built-in catalog plus everything downloaded from the library. */
 function allProfiles() {
   return [
@@ -3321,6 +3663,24 @@ function allProfiles() {
     ...store.data.installedProfiles.map((profile) => ({ ...profile, installed: true })),
   ];
 }
+
+// The small set of server.mjs primitives applyPrefab (./prefabs.mjs) calls
+// into instead of duplicating — see that function's own doc comment for what
+// each of these does.
+const prefabDeps = {
+  officeById,
+  createOffice: createOfficeRecord,
+  createWorkspace: createWorkspaceRecord,
+  createDepartment: createDepartmentRecord,
+  createCrew: createCrewRecord,
+  allProfiles,
+  unemployedAgents,
+  agentById,
+  hireFromProfile: agentFromProfile,
+  createAgentFromSnapshot: agentFromSnapshot,
+  assignAgentToCrew: seatAgentInCrew,
+  createTask: createTaskRecord,
+};
 
 /* --------------------------------- routes -------------------------------- */
 
@@ -3391,8 +3751,10 @@ async function handle(req, res) {
         : null,
       vm: vmHealth,
       telegram: telegram.status(),
+      characters: CHARACTER_CATALOG,
+      assets: officeAssets(),
       profiles: allProfiles(),
-      skills: SKILLS,
+      skills: listSkills(store),
       skillScopes: (store.data.settings && store.data.settings.skills) || {},
       agents: store.data.agents.map((agent) => ({
         ...agent,
@@ -3401,8 +3763,6 @@ async function handle(req, res) {
         spendTokensToday: agentTokensToday(agent.id),
       })),
       offices: store.data.offices,
-      characters: CHARACTER_CATALOG,
-      assets: officeAssets(),
       crews: store.data.crews,
       workspaces: store.data.workspaces,
       tasks: store.data.tasks,
@@ -4029,6 +4389,84 @@ async function handle(req, res) {
     }
   }
 
+  // Export this whole office — every studio, department and crew in it, the
+  // real agents seated on each crew's roster, and the tasks assigned to
+  // them — into a new prefab in the owner's own library (`source: 'user'`).
+  // Applying that prefab later recreates this exact structure with exact
+  // copies of those agents (`agentSnapshot` slots — see prefabs.mjs), not
+  // generic hires from a profile. Nothing here is removed or changed; this
+  // only ever adds one new prefab.
+  const officeExportMatch = pathname.match(/^\/api\/offices\/([^/]+)\/export-prefab$/);
+  if (req.method === 'POST' && officeExportMatch) {
+    const office = officeById(officeExportMatch[1]);
+    if (!office) return sendJson(res, 404, { ok: false, error: 'Office not found.' });
+    const body = await readJson(req);
+    try {
+      const studios = store.data.workspaces.filter((workspace) => workspace.officeId === office.id);
+      let departmentCount = 0;
+      let crewCount = 0;
+      let agentCount = 0;
+      let taskCount = 0;
+
+      const studioTemplates = studios.map((workspace) => {
+        const departments = store.data.departments.filter((dept) => dept.workspaceId === workspace.id);
+        const departmentTemplates = departments.map((department) => {
+          departmentCount += 1;
+          const crewTemplates = crewsOfDepartment(department.id).map((crew) => {
+            crewCount += 1;
+            // Each member becomes its own `agentSnapshot` slot; `slotIndexByAgentId`
+            // remembers which slot a given agent landed in, so a task assigned to
+            // that same agent can point its `agentSlotIndex` back at it.
+            const agentSlots = [];
+            const slotIndexByAgentId = new Map();
+            for (const agentId of crew.agentIds) {
+              const agent = agentById(agentId);
+              if (!agent) continue;
+              agentCount += 1;
+              slotIndexByAgentId.set(agentId, agentSlots.length);
+              agentSlots.push({ agentSnapshot: agentBackup([agent], store.data.workspaces).agents[0] });
+            }
+            const taskTemplates = store.data.tasks
+              .filter((task) => task.agentId && slotIndexByAgentId.has(task.agentId))
+              .map((task) => {
+                taskCount += 1;
+                return {
+                  name: task.name,
+                  goal: task.goal,
+                  agentSlotIndex: slotIndexByAgentId.get(task.agentId),
+                  effort: task.effort,
+                  maxSteps: task.maxSteps,
+                  everyMinutes: task.everyMinutes,
+                };
+              });
+            return { name: crew.name, agents: agentSlots, tasks: taskTemplates };
+          });
+          return { name: department.name, crews: crewTemplates };
+        });
+        return { name: workspace.name, departments: departmentTemplates };
+      });
+
+      const name = String(body.name || '').trim() || office.name;
+      const doc = String(body.doc || '').trim()
+        || `Exported from your own office: ${studios.length} studios, ${departmentCount} departments, ${crewCount} crews, ${agentCount} agents, ${taskCount} tasks.`;
+      const id = slugifyPrefabId(name, listPrefabs(store).map((entry) => entry.id));
+
+      const normalized = validPrefab({
+        id,
+        name,
+        doc,
+        source: 'user',
+        office: { name: office.name, accent: office.accent, studios: studioTemplates },
+      });
+      const prefab = { ...normalized, createdAt: now(), updatedAt: now() };
+      store.data.prefabs.push(prefab);
+      store.save();
+      return sendJson(res, 200, { ok: true, prefab });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
   /* --------------------------------- crews -------------------------------- */
 
   if (req.method === 'GET' && pathname === '/api/crews') {
@@ -4480,13 +4918,40 @@ async function handle(req, res) {
   if (req.method === 'POST' && pathname === '/api/import/agents') {
     const body = await readJson(req);
     try {
-      sendJson(res, 200, {
-        ok: true,
-        ...parseAgentBackup(body.backup ?? body, { workspaces: store.data.workspaces }),
-      });
+      const parsed = parseAgentBackup(body.backup ?? body, { workspaces: store.data.workspaces });
+      // A skill id this install does not have is library content, not a broken
+      // agent: keep every id it does have, report the rest as `droppedSkills`,
+      // and never 400 the whole backup over one missing bundle.
+      const known = new Set(skillIds(store));
+      const droppedSkills = [];
+      for (const agent of parsed.agents) {
+        if (!Array.isArray(agent.skills)) continue;
+        for (const id of agent.skills) {
+          if (!known.has(id) && !droppedSkills.includes(id)) droppedSkills.push(id);
+        }
+        agent.skills = agent.skills.filter((id) => known.has(id));
+      }
+      sendJson(res, 200, { ok: true, ...parsed, droppedSkills });
     } catch (error) {
       sendJson(res, error.status || 400, { ok: false, error: error.message });
     }
+    return;
+  }
+
+  /* --------------------------- platform export --------------------------- */
+
+  // The whole org-chart tree — every office, studio, department, crew, agent
+  // and task — as one downloadable JSON file. See platformExport()'s own doc
+  // for exactly what travels and why. Export only: there is no matching
+  // import/restore route, so nothing here is ever read back by this app.
+  if (req.method === 'GET' && pathname === '/api/platform/export') {
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-disposition': `attachment; filename="autohydra-platform-backup-${stamp}.json"`,
+      'cache-control': 'no-store',
+    });
+    res.end(JSON.stringify(platformExport(), null, 2));
     return;
   }
 
@@ -4497,7 +4962,11 @@ async function handle(req, res) {
   if (req.method === 'GET' && pathname === '/api/skills') {
     sendJson(res, 200, {
       ok: true,
-      skills: SKILLS,
+      // Built-in first, then the owner's own and downloaded ones.
+      skills: listSkills(store),
+      // Every static tool with its real description, so the picker never keeps
+      // a second copy that can drift from what a run can actually call.
+      tools: toolCatalog(),
       scopes: store.data.settings.skills || {},
       database: databaseStatus(),
     });
@@ -4534,7 +5003,7 @@ async function handle(req, res) {
       // `null` lifts the scope's restriction entirely.
       delete skills[scope];
     } else {
-      skills[scope] = normalizeSkills(body.skills)
+      skills[scope] = normalizeSkills(body.skills, skillIds(store))
         .filter((id) => !(SKILLS.find((skill) => skill.id === id) || {}).locked);
     }
     store.data.settings.skills = skills;
@@ -4542,6 +5011,52 @@ async function handle(req, res) {
     statusCache = { at: 0, value: null };
     sendJson(res, 200, { ok: true, scopes: store.data.settings.skills });
     return;
+  }
+
+  /* ----------------------------- custom skills ----------------------------- */
+
+  // A bundle the owner assembles by ticking tools this build already has. No
+  // file, no code, and no risk acknowledgement: see custom-skills.mjs's header
+  // for why that gate belongs to scripts alone.
+  if (req.method === 'POST' && pathname === '/api/skills/custom') {
+    const body = await readJson(req);
+    try {
+      // Whatever the body says for `source` is ignored: this route only ever
+      // creates the owner's own skill.
+      const skill = createCustomSkill(store, body, { source: 'user' });
+      sendJson(res, 201, { ok: true, skill, skills: listSkills(store) });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const customSkillMatch = pathname.match(/^\/api\/skills\/custom\/([^/]+)$/);
+  if (customSkillMatch) {
+    const id = decodeURIComponent(customSkillMatch[1]);
+    if (req.method === 'PATCH') {
+      const existing = customSkillById(store, id);
+      if (!existing) return sendJson(res, 404, { ok: false, error: 'That skill does not exist.' });
+      const body = await readJson(req);
+      try {
+        // A downloaded skill is read-only here; reinstall it to update it.
+        assertCustomSkillEditable(existing);
+        const fields = validCustomSkill(body, { existing, ids: skillIds(store) });
+        const updated = { ...fields, createdAt: existing.createdAt, updatedAt: now() };
+        const index = store.data.customSkills.findIndex((skill) => skill.id === existing.id);
+        store.data.customSkills[index] = updated;
+        store.save();
+        sendJson(res, 200, { ok: true, skill: updated, skills: listSkills(store) });
+      } catch (error) {
+        sendJson(res, error.status || 400, { ok: false, error: error.message });
+      }
+      return;
+    }
+    if (req.method === 'DELETE') {
+      const result = removeCustomSkill(id, { force: url.searchParams.get('force') === '1' });
+      if (result.status !== 200) return sendJson(res, result.status, { ok: false, error: result.error });
+      return sendJson(res, 200, { ok: true, skills: listSkills(store) });
+    }
   }
 
   if (req.method === 'GET' && pathname === '/api/profiles') {
@@ -4631,14 +5146,10 @@ async function handle(req, res) {
 
   if (req.method === 'POST' && pathname === '/api/scripts') {
     const body = await readJson(req);
-    const usedIds = listScripts(store).map((script) => script.id);
-    const id = slugifyScriptId(body.name, usedIds);
-    // Whatever the body sends for these three is ignored: a script is always
-    // created as the owner's own, and always off until they enable it.
-    const fields = validScript({ ...body, id, source: 'user', enabled: false });
-    const script = { ...fields, createdAt: now(), updatedAt: now() };
-    store.data.scripts.push(script);
-    store.save();
+    // Whatever the body sends for id/source/enabled is ignored: a script is
+    // always created as the owner's own, under a freshly slugified id, and
+    // always off until they enable it.
+    const script = createScriptRecord(store, body, { source: 'user', enabled: false });
     sendJson(res, 201, { ok: true, script });
     return;
   }
@@ -4721,6 +5232,219 @@ async function handle(req, res) {
     return;
   }
 
+  /* ------------------------------ script library ---------------------------- */
+
+  // The catalog index. Served from the on-disk cache; ?refresh=1 asks GitHub again.
+  if (req.method === 'GET' && pathname === '/api/script-library/catalog') {
+    const refresh = url.searchParams.get('refresh') === '1';
+    try {
+      const found = await scriptLibrary.catalog({ refresh });
+      sendJson(res, 200, {
+        ok: true,
+        catalog: {
+          url: scriptLibrary.url,
+          fetchedAt: found.fetchedAt,
+          stale: found.stale === true,
+          error: found.error || null,
+          ...found.data,
+        },
+      });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // One category file, with every script in it.
+  const scriptLibraryCategoryMatch = pathname.match(/^\/api\/script-library\/categories\/([^/]+)$/);
+  if (req.method === 'GET' && scriptLibraryCategoryMatch) {
+    try {
+      const found = await scriptLibrary.category(scriptLibraryCategoryMatch[1], { refresh: url.searchParams.get('refresh') === '1' });
+      sendJson(res, 200, { ok: true, category: { ...found.data, stale: found.stale === true, error: found.error || null } });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // Download: fetch the script from the library and create a disabled, source: 'library'
+  // script record with it — the exact same "create a script" step POST /api/scripts
+  // uses for a hand-written one. The owner still has to switch it on.
+  if (req.method === 'POST' && pathname === '/api/script-library/install') {
+    const body = await readJson(req);
+    try {
+      const { entry, categoryId } = await scriptLibrary.find(body.id);
+      if (scriptById(store, entry.id)) {
+        return sendJson(res, 409, { ok: false, error: 'That script is already installed.' });
+      }
+      const script = createScriptRecord(store, entry, {
+        id: entry.id,
+        source: 'library',
+        enabled: false,
+        originUrl: `${scriptLibrary.url}/categories/${categoryId}.json`,
+      });
+      sendJson(res, 200, { ok: true, script, scripts: listScripts(store) });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  /* ------------------------------ skill library ----------------------------- */
+
+  // The catalog index. Served from the on-disk cache; ?refresh=1 asks GitHub again.
+  if (req.method === 'GET' && pathname === '/api/skill-library/catalog') {
+    const refresh = url.searchParams.get('refresh') === '1';
+    try {
+      const found = await skillLibrary.catalog({ refresh });
+      sendJson(res, 200, {
+        ok: true,
+        catalog: {
+          url: skillLibrary.url,
+          fetchedAt: found.fetchedAt,
+          stale: found.stale === true,
+          error: found.error || null,
+          ...found.data,
+        },
+      });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // One category file, with every skill in it.
+  const skillLibraryCategoryMatch = pathname.match(/^\/api\/skill-library\/categories\/([^/]+)$/);
+  if (req.method === 'GET' && skillLibraryCategoryMatch) {
+    try {
+      const found = await skillLibrary.category(skillLibraryCategoryMatch[1], { refresh: url.searchParams.get('refresh') === '1' });
+      sendJson(res, 200, { ok: true, category: { ...found.data, stale: found.stale === true, error: found.error || null } });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // Download: fetch the entry, check every tool it names against this build's
+  // live registry, then store it as `source: 'library'`. Installing grants
+  // nothing: the owner still switches it on for an agent.
+  if (req.method === 'POST' && pathname === '/api/skill-library/install') {
+    const body = await readJson(req);
+    try {
+      const { entry, categoryId } = await skillLibrary.find(body.id);
+      if (customSkillById(store, entry.id) || SKILLS.some((skill) => skill.id === entry.id)) {
+        return sendJson(res, 409, { ok: false, error: 'That skill is already installed.' });
+      }
+      const skill = createCustomSkill(store, entry, {
+        id: entry.id,
+        source: 'library',
+        originUrl: `${skillLibrary.url}/categories/${categoryId}.json`,
+      });
+      sendJson(res, 200, { ok: true, skill, skills: listSkills(store) });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // Uninstall: the same delete as /api/skills/custom/:id, for symmetry with the
+  // profile library's own remove route.
+  const skillLibraryRemove = pathname.match(/^\/api\/skill-library\/install\/([^/]+)$/);
+  if (req.method === 'DELETE' && skillLibraryRemove) {
+    const result = removeCustomSkill(decodeURIComponent(skillLibraryRemove[1]), {
+      force: url.searchParams.get('force') === '1',
+    });
+    if (result.status !== 200) return sendJson(res, result.status, { ok: false, error: result.error });
+    return sendJson(res, 200, { ok: true, skills: listSkills(store) });
+  }
+
+  /* --------------------------------- prefabs -------------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/prefabs') {
+    sendJson(res, 200, { ok: true, prefabs: listPrefabs(store) });
+    return;
+  }
+
+  const prefabApplyMatch = pathname.match(/^\/api\/prefabs\/([^/]+)\/apply$/);
+  if (req.method === 'POST' && prefabApplyMatch) {
+    const prefab = prefabById(store, decodeURIComponent(prefabApplyMatch[1]));
+    if (!prefab) return sendJson(res, 404, { ok: false, error: 'That prefab does not exist.' });
+    const body = await readJson(req);
+    try {
+      const summary = applyPrefab(
+        store,
+        prefab,
+        { targetOfficeId: String(body.targetOfficeId || ''), useBenchAgents: Boolean(body.useBenchAgents) },
+        prefabDeps,
+      );
+      store.save();
+      sendJson(res, 200, { ok: true, ...summary });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  /* ------------------------------ prefab library ----------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/prefab-library/catalog') {
+    const refresh = url.searchParams.get('refresh') === '1';
+    try {
+      const found = await prefabLibrary.catalog({ refresh });
+      sendJson(res, 200, {
+        ok: true,
+        catalog: {
+          url: prefabLibrary.url,
+          fetchedAt: found.fetchedAt,
+          stale: found.stale === true,
+          error: found.error || null,
+          ...found.data,
+        },
+      });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const prefabLibraryCategoryMatch = pathname.match(/^\/api\/prefab-library\/categories\/([^/]+)$/);
+  if (req.method === 'GET' && prefabLibraryCategoryMatch) {
+    try {
+      const found = await prefabLibrary.category(prefabLibraryCategoryMatch[1], { refresh: url.searchParams.get('refresh') === '1' });
+      sendJson(res, 200, { ok: true, category: { ...found.data, stale: found.stale === true, error: found.error || null } });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  // Download: fetch the prefab from the library and add it to the owner's
+  // own catalog (store.data.prefabs, source: 'library'). Nothing is built
+  // until POST /api/prefabs/:id/apply is called on it.
+  if (req.method === 'POST' && pathname === '/api/prefab-library/install') {
+    const body = await readJson(req);
+    try {
+      const { entry, categoryId } = await prefabLibrary.find(body.id);
+      if (prefabById(store, entry.id)) {
+        return sendJson(res, 409, { ok: false, error: 'That prefab is already installed.' });
+      }
+      const prefab = {
+        ...validPrefab({
+          ...entry,
+          source: 'library',
+          originUrl: `${prefabLibrary.url}/categories/${categoryId}.json`,
+        }),
+        createdAt: now(),
+      };
+      store.data.prefabs.push(prefab);
+      store.save();
+      sendJson(res, 200, { ok: true, prefab, prefabs: listPrefabs(store) });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
   if (req.method === 'GET' && pathname === '/api/agents') {
     sendJson(res, 200, { ok: true, agents: store.data.agents });
     return;
@@ -4733,7 +5457,6 @@ async function handle(req, res) {
     const agent = {
       id,
       ...fields,
-      character: { ...validCharacter(body.character || {}, null, id), updatedAt: now() },
       createdAt: now(),
     };
     store.data.agents.push(agent);
@@ -4751,11 +5474,6 @@ async function handle(req, res) {
       const body = await readJson(req);
       const beforeWorkspace = agent.workspaceId || '';
       Object.assign(agent, validAgent(body, agent), { updatedAt: now() });
-      // A look is its own record: PATCH may send it alone, and an unknown id is
-      // a 400 instead of a silent fallback.
-      if (body.character !== undefined) {
-        agent.character = { ...validCharacter(body.character, agent.character, agent.id), updatedAt: now() };
-      }
       // A crew and a task group belong to one studio. A moved agent leaves the
       // crew and keeps only the task groups in its new studio.
       if ((agent.workspaceId || '') !== beforeWorkspace) {
