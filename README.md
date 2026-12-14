@@ -149,9 +149,13 @@ Every job has a tab of its own, so no page turns into a long scroll.
   then one card per agent, grouped under a category you give it (your own word: *Canon*, *Draft*,
   *Research* …). A card holds the model, scope, level and reply style, with chat, skills, stats, edit
   and delete. Agents with no category sit last, under **uncategorised**.
-- **Profiles**, **Skills**, **Models**, **Options**, **Connectors**: the profile catalog, the tool
-  stations and their environments, one card per model route with the model browser under it, the
-  defaults, and the outside apps.
+- **Acquire**: where you get prebuilt stuff for AutoHydra — four sub-tabs under one roof: **Office
+  prefabs** (a whole office→studio→department→crew→agents structure, built in one step), **Agent
+  profiles** (the profile catalog), **Skills** (the tool stations and their environments) and
+  **Scripts** (small, documented, scope-gated programs an agent or you can run on demand). These used
+  to be separate top-level tabs; they're sub-tabs of Acquire now, unchanged otherwise.
+- **Models**, **Options**, **Connectors**: one card per model route with the model browser under it,
+  the defaults, and the outside apps.
 
 ![The Office build mode: a 24×24 desert shop with named layers, category filters and a selected crew member](docs/screenshots/map-builder.png)
 
@@ -161,7 +165,10 @@ Every job has a tab of its own, so no page turns into a long scroll.
 
 ![The Machine tab: the live Linux desktop](docs/screenshots/machine.png)
 
-![The Skills tab: one card per station, dimmed when off, with the environments on each foot](docs/screenshots/skills.png)
+![The Skills sub-tab under Acquire: the downloadable library and your own bundles, under the per-agent and per-environment grids](docs/screenshots/skills.png)
+
+*(The Profiles and Library screenshots in this README predate the Acquire tab and still show the
+old standalone nav — the cards themselves are unchanged, only their tab moved. Due for a reshoot.)*
 
 ### Create an agent
 
@@ -235,6 +242,14 @@ so switching a station off really removes the power. A new agent starts with eve
 agent made before a station existed keeps its saved list, so switch the new stations on for it. An
 agent with none can still think and answer. The **skills** button on an agent card jumps straight to it.
 
+The tab also has a library, and a place to build your own. **Built-in** lists the stations above.
+**Skill library** downloads bundles from the same addons catalog as profiles, scripts and prefabs — a
+bundle such as *Read-only analyst* names only the reading tools, so an agent can look at the work and
+change nothing. **Your own** skills are built the same way: press **New skill**, tick the tools you
+want, and each one shows the station that offers it. A skill only ever names tools the app already
+has; it ships no code. A downloaded skill is read-only once installed (reinstall to update it), and
+deleting one an agent still uses asks first.
+
 Two stations carry a setting of their own. **Vision** needs no setup: the image is read by the
 agent's own model when its name says it can see (Claude always; a compatible gateway is not
 assumed to), otherwise by the first vision model in Ollama (`llava`, `qwen2.5vl`, `moondream`),
@@ -270,10 +285,57 @@ catalog is cached, so the library still opens from the last fetch when GitHub is
 
 ![The profile library: ten categories of downloadable agents](docs/screenshots/library.png)
 
-The catalog is its own repository,
-[MadeBySaints/AutoHydra-Profiles](https://github.com/MadeBySaints/AutoHydra-Profiles): one JSON file
-per category, validated by its own script, so adding an agent is a pull request rather than an
-AutoHydra release.
+The catalog lives in the `profiles/` subfolder of
+[MadeBySaints/autohydra-addons](https://github.com/MadeBySaints/autohydra-addons), alongside the
+Scripts and Office prefab catalogs below: one JSON file per category, validated by its own script,
+so adding an agent is a pull request rather than an AutoHydra release. (It moved here from its own
+former repository, `AutoHydra-Profiles`, kept only for history.)
+
+### Office prefabs
+
+A prefab builds out a ready-made slice of an office in one step — its studios, departments and crews
+— into a new office or an existing one. Applying one only adds what it defines; it never deletes or
+rearranges anything already there. Three ship built-in: **Solo Indie Game Studio** (a lean two-agent
+crew for a single indie game project), **Content Production Pipeline** (a research-to-publish
+pipeline for written and video content) and **Security Research & Ops** (a small security-research
+setup for hunting leaked credentials and risky configs, with automation to go with it). Each agent
+slot in a prefab names a real profile from the Profiles catalog; applying it either hires that
+profile fresh or, with **fill crews from the bench first** checked, reassigns an existing idle agent
+instead of minting a new one.
+
+![The Office prefabs sub-tab: three built-in prefabs, each with its tags and an Apply button](docs/screenshots/acquire-prefabs-demo.png)
+
+### Scripts: small, documented, scope-gated automations
+
+A script is a program — a few lines of Node, bash or a Windows batch file — that an agent can call as
+a tool, or you can run yourself with **Run now**, never anything that runs on its own. Each one
+declares which of three environments it is allowed to touch: **machine** (your host, full access),
+**workspace** (sandboxed to one folder) or **vm** (the desktop VM only); a script with only workspace
+checked can never be invoked at machine scope, whatever asks. **Queue Pop** ships built-in,
+workspace-scoped: it pops a small, fixed batch of lines off a plain-text list into a separate queue
+file each call, so an agent working through a large list never has to read the whole thing into its
+own context just to find the next item — call it again for the next batch, until it reports the list
+is drained.
+
+Turning a script on is the one thing this tab gates: the first time you ever flip a script's switch,
+or download one from the Library, a one-time warning explains that enabling a script gives it real
+access whenever it's called, with no further prompt each time — AutoHydra reviews what ships
+built-in, but can't vouch for anything downloaded or written by hand. After that, clicking **Run now**
+or switching a script on *is* the approval, by design; a script that declares machine scope carries a
+clearly marked "⚠ full host access" badge on its card and its Run button instead of a confirmation
+step, so the risk stays visible without a popup in the way every time. Adding your own script is a
+plain file picker (`.js`, `.mjs`, `.sh`, `.cmd`, `.bat`) — no in-app code editor; to change one, pick
+the file again.
+
+![The Scripts sub-tab: the built-in Queue Pop script, its scope badges and off switch](docs/screenshots/acquire-scripts-demo.png)
+
+![The one-time risk warning, shown before a script can ever be switched on or downloaded](docs/screenshots/scripts-risk-warning-demo.png)
+
+The Scripts, Office prefab and agent-profile libraries are all downloadable catalogs from
+[MadeBySaints/autohydra-addons](https://github.com/MadeBySaints/autohydra-addons) — one subfolder
+each (`scripts/`, `prefabs/`, `profiles/`) — fetched and cached the same way; a 404 there just means
+the repository or a given subfolder isn't live yet, and the tab says so and keeps working from the
+built-ins.
 
 ### Choose a model
 

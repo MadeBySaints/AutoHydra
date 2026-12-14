@@ -46,6 +46,7 @@ const CODE_MAX = 20000;
 
 const text = (value) => String(value ?? '').trim();
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
+const now = () => new Date().toISOString();
 
 function normalizeScopes(value) {
   const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -110,6 +111,30 @@ export function slugifyScriptId(name, usedIds = []) {
   let n = 2;
   while (used.has(id)) id = `${base}-${n++}`;
   return id;
+}
+
+/**
+ * Build and append one new script record, then save — the one "create a
+ * script" step shared by `POST /api/scripts` (the owner writes `code` by
+ * hand) and the script library's install route (`code` comes from a
+ * downloaded catalog entry instead). `overrides` wins over anything in
+ * `fields` (see `validScript`'s merge order) — callers use it to pin the
+ * three things a script's creator never gets to choose for themselves:
+ * `source`, `enabled: false`, and (for a library install) `originUrl`.
+ *
+ * `overrides.id` is kept as-is only when it is already unique; otherwise (no
+ * id given, or it collides with an existing script) a fresh one is slugified
+ * from `fields.name` — the same fallback `POST /api/scripts` already relied
+ * on before this helper existed.
+ */
+export function createScriptRecord(store, fields = {}, overrides = {}) {
+  const usedIds = listScripts(store).map((script) => script.id);
+  const id = overrides.id && !usedIds.includes(overrides.id) ? overrides.id : slugifyScriptId(fields.name, usedIds);
+  const normalized = validScript({ ...fields, ...overrides, id });
+  const script = { ...normalized, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  store.data.scripts.push(script);
+  store.save();
+  return script;
 }
 
 function builtinOverrides(store) {
