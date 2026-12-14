@@ -32,9 +32,10 @@ What built it:
 - Every piece has a category more granular than its depth layer. The palette filters by group, by
   category, by pack and by search.
 - The map is drawn on the art's own **30° yaw / 30° pitch** projection. The grid, the selection
-  outline and almost every floor piece share one parallelogram; Building Kit's five floors carry a
-  `cellFit` because that pack's preview camera differs. Flat pieces sit on the cell centre; every
-  other piece stands with its visible bottom-centre on the same point.
+  outline and almost every floor piece share one parallelogram; Building Kit's five floors and its
+  plain wall carry a `cellFit` because that pack's preview camera differs. Flat pieces sit on the
+  cell centre; every other piece stands with its visible bottom-centre on the same point, except the
+  fitted wall, whose base sits on the cell's back-left edge.
 - Placing a piece on a cell that already holds a piece on the same layer **replaces** it. One cell
   keeps one piece per layer, on placement, a nudge, a layer change and a drag. The server refuses a
   duplicate on save; an old file that has one is read with the top-most piece kept.
@@ -139,11 +140,15 @@ frame** on the cell centre. A wall, prop or character draws with its **visible b
 same cell centre. The grid draws two families of lattice lines along A and B, and the hover and
 selection outlines trace the four cell corners.
 
-**Building Kit is the exception.** Its five `floors` previews use a camera about 20° away from this
-one, so their tiles look rotated against the cell even when the grid is right. The manifest carries a
-`cellFit` affine for those five pieces; the builder applies it only on a flat layer, mapping the whole
-visible slab (side faces included) inside the cell. Every other piece, and the grid itself, keeps the
-A/B basis above. Do not "fix" the grid to an individual sprite: the rest of the art uses A/B.
+**Building Kit is the exception.** Its previews use a camera about 20° away from this one, so its
+tiles look rotated against the cell even when the grid is right, and each floor preview frames the
+slab differently. The manifest carries a **per-piece** `cellFit` for the five floors and the plain
+wall. The floors map their visible slab into the cell; the diagonal corner also sets `cellClip` to
+trim its 3D cut sliver. The wall maps its base onto the cell's back-left edge, and `cellPivot` keeps
+that base fixed when the wall is scaled. This is a 2D approximation: other Building Kit vertical
+pieces are still off-camera and would need a re-render from the pack's GLBs. Every other piece, and
+the grid itself, keeps the A/B basis above. Do not "fix" the grid to an individual sprite: the rest
+of the art uses A/B.
 
 Most `64×64` previews are never rotated: their own parallelogram comes from the camera. Do not
 substitute a single `tileW:tileH` ratio. The two basis vectors are unequal; a diamond cannot hold this
@@ -273,7 +278,9 @@ gradient and a few shapes. The same function serves the builder and the later HU
 - A 900×800 pass has no horizontal overflow and keeps the canvas 480 px tall.
 - The floor grid is checked against the measured basis and a close-up image; a 5×5 floor patch has
   no seams or overlaps. A later pass adds `building-kit/floor` and a 3×3 patch: the cellFit tile sits
-  inside the selection outline and its seams follow the grid lines.
+  inside the selection outline and its seams follow the grid lines. The half, quarter and both corner
+  floors were then checked one by one, plus the plain wall, a pipe and a column. Each fitted piece's
+  main edges follow the cell; the wall's base follows the back-left edge at 1× and 1.5× scale.
 
 ## Release steps
 
