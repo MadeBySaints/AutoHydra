@@ -44,11 +44,12 @@ public bind, a tunnel, CORS `*`, or a second open port.
   (`ws_ccac21aec569`): 16 agents, 15 task cards, five departments, eight crews. Treat it as user
   data. Do not write to it from a second server while the installed app is open — the app holds the
   store in memory and its next save would drop your records. Use a temp `PLATFORM_DATA` for tests.
-- The app was built, installed and verified at **0.43.0** on 2026-12-14, before the `origin/main`
+- The app was rebuilt, installed and verified at **0.43.0** on 2026-12-14, after the `origin/main`
   merge and the Building Kit floor fit. The installed `resources/platform` has the map modules, 17
-  packs and the manifest, but it is now older than `main`; rebuild and install after the next release
-  decision. The map builder's server modules are `platform/office-map.mjs` and
-  `platform/office-assets.mjs`; the UI is the third Office mode in `ui.html`.
+  packs and the manifest, and its `ui.html` and manifest hashes match `main`. The owner's real map
+  was checked read-only in the running app. The map builder's server modules are
+  `platform/office-map.mjs` and `platform/office-assets.mjs`; the UI is the third Office mode in
+  `ui.html`.
 
 | What | Where |
 | --- | --- |
@@ -101,8 +102,8 @@ stale (R1).
 The working tree has 0.43.0 (the map builder update), 0.42.0 (the map builder), the 0.41.0 run
 controls, the 0.39.0 Office groundwork, main's Acquire/skills/scripts/prefabs work and the 17 asset
 packs. The Office work was committed on `feature/map-builder`, `origin/main` was merged at `8c7bf2a`,
-and `main` now holds both. The full suite passes **88/88**. The installed app predates that merge; see
-§2. Nothing is pushed.
+the cell-fit fix is `5174e73`, and `main` now holds both. The full suite passes **88/88**, and the app
+built from that tree is installed and verified. Nothing is pushed.
 
 Modified: `README.md`, `autohydra-vm/README.md`, `plan.md`, both `package.json`s and lock files,
 `autohydra-vm/mcp/server.mjs`, `platform/cli.mjs`, `platform/server.mjs`, `platform/ui.html`,
