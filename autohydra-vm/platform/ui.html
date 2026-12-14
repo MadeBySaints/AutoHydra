@@ -8137,10 +8137,13 @@ function mbDrawOne(ctx, piece, item, screen, alpha = 1) {
   ctx.globalAlpha = alpha;
   if (Array.isArray(piece.cellFit) && piece.cellFit.length === 6) {
     // A piece from a pack whose camera differs from the shared cell. The six
-    // numbers map its 64×64 frame into cell space: floors onto the cell, the
-    // plain wall onto its back-left edge. A flip or item scale happens after.
-    const [a, b, c, d, e, f] = piece.cellFit;
-    const pivot = Array.isArray(piece.cellPivot) ? piece.cellPivot : [MB_CELL / 2, MB_CELL / 2];
+    // numbers map its 64×64 frame into cell space: floors at their 2×2, 1×2 or
+    // 1×1 footprint, the plain wall onto its back-left edge. A flip may select a
+    // second fit, so a wall lands on the opposite edge instead of tilting.
+    const flippedFit = item.flip && Array.isArray(piece.cellFitFlip) ? piece.cellFitFlip : null;
+    const [a, b, c, d, e, f] = flippedFit || piece.cellFit;
+    const pivot = (item.flip && Array.isArray(piece.cellPivotFlip) ? piece.cellPivotFlip : null)
+      || (Array.isArray(piece.cellPivot) ? piece.cellPivot : [MB_CELL / 2, MB_CELL / 2]);
     ctx.translate(screen.x, screen.y);
     ctx.translate(pivot[0], pivot[1]);
     ctx.scale(scale, scale);
@@ -8159,7 +8162,7 @@ function mbDrawOne(ctx, piece, item, screen, alpha = 1) {
       ctx.closePath();
       ctx.clip();
     }
-    if (item.flip) ctx.transform(-a, -b, c, d, MB_CELL * a + e, MB_CELL * b + f);
+    if (item.flip && !flippedFit) ctx.transform(-a, -b, c, d, MB_CELL * a + e, MB_CELL * b + f);
     else ctx.transform(a, b, c, d, e, f);
     ctx.drawImage(image, 0, 0, MB_CELL, MB_CELL);
   } else {
