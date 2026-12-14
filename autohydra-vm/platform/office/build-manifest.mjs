@@ -9,7 +9,7 @@
  *
  * Every pack here is CC0 1.0 from Kenney. `layer` is a starting guess from the
  * piece name, never a permission: the owner can move any piece to another layer
- * in the builder. 0 ground, 1 build, 2 prop, 3 character, 4 overhead.
+ * in the builder. 0 ground, 1 walls, 2 props, 3 character, 4 overhead.
  *
  * `category` is a finer, palette-facing sort: floors, walls, furniture, nature,
  * people and so on. It is derived only from the pack and the piece name, in a
@@ -31,6 +31,10 @@
  * in the 64-unit cell instead of using an affine; its plain wall keeps a
  * `cellFit`, and every other piece keeps its original preview frame, anchor and
  * size.
+ *
+ * Every piece also names the Kenney GLB it is built from (`model`) and the pack's
+ * one shared `textures` image. The 3D builder loads those files; the PNGs are
+ * untouched and stay the palette thumbnails and the 2D fallback.
  */
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -63,7 +67,7 @@ const PACKS = [
   ['city-kit-roads', 'City Kit Roads'],
 ];
 
-export const LAYER_NAMES = ['ground', 'build', 'prop', 'character', 'overhead'];
+export const LAYER_NAMES = ['ground', 'walls', 'props', 'character', 'overhead'];
 
 /**
  * Building Kit's 64×64 previews come from a camera that is roughly 20° away
@@ -168,6 +172,15 @@ export function layerFor(name) {
   const key = String(name || '').toLowerCase();
   for (const [pattern, layer] of RULES) if (pattern.test(key)) return layer;
   return 2;
+}
+
+/** A piece's structural role controls which map layers can contain it. */
+function layerForPiece(name, category) {
+  if (category === 'floors' || category === 'roads') return 0;
+  if (category === 'people' || category === 'creatures') return 3;
+  if (['walls', 'doors-windows', 'roofs', 'stairs', 'fences', 'columns', 'blocks', 'bridges', 'rooms'].includes(category)) return 1;
+  // Flags, hanging pieces and effects keep the overhead role from name rules.
+  return layerFor(name) === 4 ? 4 : 2;
 }
 
 /**
@@ -464,6 +477,18 @@ function pngVisibleBox(buffer, file) {
   };
 }
 
+/** One map cell in each pack's model units. Most packs build a cell from 1. */
+const PACK_CELL_UNITS = {
+  'building-kit': 2,
+  // Brick Kit GLBs use 0.08 model units for a nominal 1× footprint.
+  // Scaling by this width keeps the authored height instead of flattening it.
+  'brick-kit': 0.08,
+  'survival-kit': 0.5,
+  'graveyard-kit': 0.8,
+};
+
+const cellUnitsFor = (pack) => PACK_CELL_UNITS[pack] || 1;
+
 async function buildManifest() {
   const packs = [];
   const pieces = [];
@@ -474,6 +499,12 @@ async function buildManifest() {
     if (!/CC0|Creative Commons Zero/i.test(license)) throw new Error(`${id}: License.txt does not declare CC0`);
     const files = (await readdir(join(dir, 'Previews'))).filter((file) => file.toLowerCase().endsWith('.png')).sort();
     if (!files.length) throw new Error(`${id}: no previews`);
+    const texture = `packs/${id}/Models/GLB format/Textures/colormap.png`;
+    try {
+      await readFile(join(dir, 'Models', 'GLB format', 'Textures', 'colormap.png'));
+    } catch {
+      throw new Error(`${id}: missing GLB texture at Models/GLB format/Textures/colormap.png`);
+    }
     packs.push({
       id,
       name,
@@ -482,6 +513,7 @@ async function buildManifest() {
       license: 'CC0 1.0',
       source: `https://kenney.nl/assets/${id}`,
       banner: `packs/${id}/Preview.png`,
+      textures: [texture],
     });
     for (const file of files) {
       const base = file.slice(0, -4);
@@ -496,15 +528,23 @@ async function buildManifest() {
       if (!hd) throw new Error(`${pieceId}: missing 256px render at Previews-hd/${file}`);
       const hdBox = pngVisibleBox(hd, `${id}/Previews-hd/${file}`);
       if (hdBox.w !== 256 || hdBox.h !== 256) throw new Error(`${id}/Previews-hd/${file}: ${hdBox.w}x${hdBox.h}, expected 256x256`);
+      const model = `packs/${id}/Models/GLB format/${base}.glb`;
+      try {
+        await readFile(join(dir, 'Models', 'GLB format', `${base}.glb`));
+      } catch {
+        throw new Error(`${pieceId}: missing GLB model at Models/GLB format/${base}.glb`);
+      }
       const src = `packs/${id}/Previews-hd/${file}`;
       pieces.push({
         id: pieceId,
         pack: id,
         name: base,
         label: labelFor(base),
-        layer: layerFor(base),
+        layer: layerForPiece(base, category),
         category,
         src,
+        model,
+        cellUnits: cellUnitsFor(id),
         w: box.w,
         h: box.h,
         anchor: box.anchor,

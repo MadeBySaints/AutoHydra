@@ -1,0 +1,288 @@
+/**
+ * The map builder's 3D view.
+ *
+ * The map data still stores a piece id and a cell. This module turns each item
+ * into its real GLB model, places it on the same 30°/30° grid as the 2D click
+ * layer, and draws the result on the canvas behind that layer. The 2D canvas
+ * stays transparent and draws only the cell highlight and the replace label.
+ *
+ * The camera is driven by the 2D builder's pan and zoom, so the click layer and
+ * the 3D view can never disagree about which cell is under the pointer.
+ */
+import * as THREE from 'three';
+import { GLTFLoader } from './loaders/GLTFLoader.js';
+// Vendored from the matching three r180 examples; do not inline a partial copy.
+import { clone as cloneSkeleton } from './utils/SkeletonUtils.js';
+
+const canvas = document.getElementById('mb-canvas-3d');
+if (canvas) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.setClearColor(0x000000, 0);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 500);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.0));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+  sun.position.set(6, 12, 8);
+  scene.add(sun);
+  const fill = new THREE.DirectionalLight(0x99bbff, 0.35);
+  fill.position.set(-8, 6, -4);
+  scene.add(fill);
+
+  const group = new THREE.Group();
+  scene.add(group);
+  const loader = new GLTFLoader();
+  const models = new Map();
+  const pending = new Set();
+  let grid = null;
+  let gridSize = 0;
+  let ghost = null;
+  let ghostKey = '';
+  let lastSignature = '';
+  let catalogueRef = null;
+  let pieceById = new Map();
+  let refreshFrame = 0;
+
+  const scheduleRefresh = () => {
+    if (refreshFrame) return;
+    refreshFrame = requestAnimationFrame(() => {
+      refreshFrame = 0;
+      lastSignature = '';
+      ghostKey = '';
+      window.dispatchEvent(new Event('mb3d-update'));
+    });
+  };
+
+  const layerId = (item, layers) => {
+    if (typeof item?.layer === 'string' && layers.some((layer) => layer.id === item.layer)) return item.layer;
+    if (Number.isInteger(item?.layer) && layers[item.layer]) return layers[item.layer].id;
+    return layers[0]?.id || 'ground';
+  };
+
+  const ensureModel = (piece) => {
+    if (!piece?.model || models.has(piece.id) || pending.has(piece.id)) return;
+    pending.add(piece.id);
+    loader.load(encodeURI(`/office/${piece.model}`), (gltf) => {
+      const root = gltf.scene;
+      const box = new THREE.Box3().setFromObject(root);
+      models.set(piece.id, { root, box });
+      pending.delete(piece.id);
+      // A loaded model changes what the next sync can place. Coalesce a burst of
+      // loads into one repaint instead of rebuilding the scene for each model.
+      scheduleRefresh();
+    }, undefined, (error) => {
+      pending.delete(piece.id);
+      console.warn('3D model failed:', piece.model, error);
+    });
+  };
+
+  const place = (piece, item, opacity = 1) => {
+    const model = models.get(piece.id);
+    if (!model) return null;
+    const scale = (1 / (Number(piece.cellUnits) || 1)) * (Number(item.scale) || 1);
+    // The grid is the support plane, so every piece rests on it by its bottom.
+    // Floors can have real thickness in the GLB: top-aligning them put that
+    // thickness below the grid and made the grid appear to run along their top.
+    const y = -model.box.min.y * scale + (Number(item.height) || 0);
+    const pivot = new THREE.Group();
+    pivot.position.set(item.u, y, item.v);
+    pivot.rotation.y = (Number(item.rot) || 0) * Math.PI / 2;
+    // A skinned model needs its own skeleton. Object3D.clone shares the source
+    // bones, which leaves a character invisible; SkeletonUtils rewires them.
+    const obj = cloneSkeleton(model.root);
+    const flip = item.flip ? -1 : 1;
+    // The model origin is the cell centre. Do not re-centre on the bounding box:
+    // a road-side or wall-mounted freezer keeps the offset the kit authored.
+    obj.scale.set(scale * flip, scale, scale);
+    if (opacity < 1) {
+      const faded = (material) => {
+        const copy = material.clone();
+        // A translucent silhouette is clearer than the atlas at low opacity, and
+        // it avoids the atlas alpha that an opaque piece ignores.
+        copy.map = null;
+        copy.color = new THREE.Color('#9fe8ff');
+        copy.transparent = true;
+        copy.opacity = opacity;
+        copy.depthWrite = false;
+        copy.needsUpdate = true;
+        return copy;
+      };
+      obj.traverse((node) => {
+        if (!node.isMesh) return;
+        // Keep a single material single: a one-item array does not draw on a
+        // geometry without groups, which made every ghost invisible.
+        node.material = Array.isArray(node.material)
+          ? node.material.map(faded)
+          : faded(node.material);
+      });
+    }
+    pivot.add(obj);
+    return pivot;
+  };
+
+  const pieceFor = (state, id) => {
+    if (state.catalogue !== catalogueRef) {
+      catalogueRef = state.catalogue;
+      pieceById = new Map((state.catalogue?.pieces || []).map((piece) => [piece.id, piece]));
+    }
+    return pieceById.get(id) || null;
+  };
+
+  // Model bases are resolved from measured GLB bounds in layer order. A snapped
+  // item rests on the highest item in a lower layer at the same map cell.
+  const resolvedBases = (state) => {
+    const layers = state.layers || [];
+    const order = new Map(layers.map((layer, index) => [layer.id, index]));
+    const items = [...(state.items || [])].sort((a, b) =>
+      (order.get(layerId(a, layers)) ?? 0) - (order.get(layerId(b, layers)) ?? 0));
+    const bases = new Map();
+    const tops = new Map();
+    for (const item of items) {
+      const cell = `${item.u}:${item.v}`;
+      let base = Number(item.height) || 0;
+      if (item.snap !== false) base += tops.get(cell) || 0;
+      bases.set(item.id, base);
+      const piece = pieceFor(state, item.asset);
+      const model = piece && models.get(piece.id);
+      if (!model) continue;
+      const scale = (1 / (Number(piece.cellUnits) || 1)) * (Number(item.scale) || 1);
+      tops.set(cell, Math.max(tops.get(cell) || 0, base + (model.box.max.y - model.box.min.y) * scale));
+    }
+    return bases;
+  };
+
+  const sync = (state) => {
+    // `version` changes only when the map changes. Hover and pan repaint often
+    // and must not reserialize a large item list; the 2D builder bumps version
+    // on every place, move, rotate, scale, layer and size change. `mapKey`
+    // separates two maps that both start at version 0.
+    const signature = `${state.mapKey || ''}|${state.version}|${state.size}|${(state.hidden || []).join(',')}|${(state.layers || []).map((layer) => `${layer.id}:${layer.flat ? 1 : 0}`).join(',')}`;
+    if (signature === lastSignature) return;
+    lastSignature = signature;
+    group.clear();
+    const visible = (state.items || []).filter((item) => !state.hidden.includes(layerId(item, state.layers)));
+    for (const item of state.items || []) {
+      const piece = pieceFor(state, item.asset);
+      if (!piece) continue;
+      ensureModel(piece);
+    }
+    const bases = resolvedBases(state);
+    for (const item of visible) {
+      const piece = pieceFor(state, item.asset);
+      if (!piece) continue;
+      const pivot = place(piece, item);
+      if (pivot) {
+        pivot.position.y += (bases.get(item.id) || 0) - (Number(item.height) || 0);
+        group.add(pivot);
+      }
+    }
+  };
+
+  const disposeGhost = () => {
+    if (!ghost) return;
+    ghost.traverse((node) => {
+      if (!node.isMesh) return;
+      const materials = Array.isArray(node.material) ? node.material : [node.material];
+      for (const material of materials) material.dispose();
+    });
+    scene.remove(ghost);
+    ghost = null;
+  };
+
+  const updateGhost = (state) => {
+    const key = state.held && state.hover ? `${state.held.id}:${state.heldLayer}:${state.version}:${state.hover.u}:${state.hover.v}` : '';
+    if (key === ghostKey) return;
+    ghostKey = key;
+    disposeGhost();
+    if (!state.held || !state.hover) return;
+    ensureModel(state.held);
+    let height = 0;
+    const layers = state.layers || [];
+    const heldLayer = layers.findIndex((layer) => layer.id === state.heldLayer);
+    const bases = resolvedBases(state);
+    for (const item of state.items || []) {
+      const layer = layers.findIndex((row) => row.id === layerId(item, layers));
+      if (item.u !== state.hover.u || item.v !== state.hover.v || layer >= heldLayer) continue;
+      const piece = pieceFor(state, item.asset);
+      const model = piece && models.get(piece.id);
+      if (!model) continue;
+      const scale = (1 / (Number(piece.cellUnits) || 1)) * (Number(item.scale) || 1);
+      height = Math.max(height, (bases.get(item.id) || 0) + (model.box.max.y - model.box.min.y) * scale);
+    }
+    const pivot = place(state.held, { u: state.hover.u, v: state.hover.v, scale: 1, flip: false, rot: 0, height, snap: false }, 0.45);
+    if (pivot) {
+      ghost = pivot;
+      scene.add(ghost);
+    }
+  };
+
+  const removeGrid = () => {
+    if (!grid) return;
+    scene.remove(grid);
+    grid.geometry.dispose();
+    grid.material.dispose();
+    grid = null;
+    gridSize = 0;
+  };
+
+  const updateGrid = (state) => {
+    removeGrid();
+    grid = new THREE.GridHelper(state.size, state.size, 0x2a3446, 0x1a2230);
+    grid.position.set(state.size / 2 - 0.5, -0.002, state.size / 2 - 0.5);
+    scene.add(grid);
+    gridSize = state.size;
+  };
+
+  const updateCamera = (state) => {
+    const scale = Number(state.scale) || 46.85;
+    const halfW = state.width / (2 * scale * state.zoom);
+    const halfH = state.height / (2 * scale * state.zoom);
+    camera.left = -halfW;
+    camera.right = halfW;
+    camera.top = halfH;
+    camera.bottom = -halfH;
+    camera.near = 0.1;
+    camera.far = 500;
+    const target = new THREE.Vector3(state.target.u, 0, state.target.v);
+    const direction = new THREE.Vector3(
+      Math.sin(Math.PI / 6) * Math.cos(Math.PI / 6),
+      Math.sin(Math.PI / 6),
+      Math.cos(Math.PI / 6) * Math.cos(Math.PI / 6),
+    ).normalize();
+    camera.position.copy(target).addScaledVector(direction, 100);
+    camera.lookAt(target);
+    camera.updateProjectionMatrix();
+  };
+
+  const render = (state) => {
+    if (!state || !state.width || !state.height) return;
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(state.width, state.height, false);
+    updateCamera(state);
+    if (state.grid === false) removeGrid();
+    else if (state.size !== gridSize) updateGrid(state);
+    sync(state);
+    updateGhost(state);
+    renderer.render(scene, camera);
+  };
+
+  // `stats` is a small read-only probe for the browser check: it proves that a
+  // placed item became a model in the scene, not just an entry in the map file.
+  window.mb3d = {
+    ready: true,
+    render,
+    pieceHeight: (asset, itemScale = 1) => {
+      const piece = pieceById.get(asset);
+      const model = piece && models.get(piece.id);
+      if (!model) return 0;
+      const scale = (1 / (Number(piece.cellUnits) || 1)) * (Number(itemScale) || 1);
+      return Math.max(0, (model.box.max.y - model.box.min.y) * scale);
+    },
+    stats: () => ({ models: models.size, placed: group.children.length, ghost: Boolean(ghost) }),
+  };
+  window.dispatchEvent(new Event('mb3d-ready'));
+}

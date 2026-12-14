@@ -8,25 +8,26 @@
  * loaded map at a time, so a read for another office drops the first before it
  * reads bytes. There is no all-maps getter and no map list.
  *
- * Shape 2 (0.43.0) adds `size` 8-96 and an ordered `layers` list of
- * {id, name, flat}. An item's `layer` is the layer id. A 0.42 file has fixed
- * 32 cells and numeric layers 0-4; `normalizeMap()` migrates both.
+ * Shape 4 adds structural layer roles, item height offsets and top snapping. The five core
+ * roles are permanent; additional layers can share a role. A 0.42 file has
+ * fixed 32 cells and numeric layers 0-4; `normalizeMap()` migrates both.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
 /** The default layer names, kept for the catalogue and older callers. */
-export const MAP_LAYERS = ['ground', 'build', 'prop', 'character', 'overhead'];
+export const MAP_LAYERS = ['ground', 'walls', 'props', 'character', 'overhead'];
 export const MAP_BACKDROPS = ['space', 'desert', 'forest', 'meadow', 'snow', 'city-night', 'dungeon', 'void'];
 export const MAP_DEFAULT_SIZE = 32;
 /** Compatibility alias: 0.42 code imported `MAP_SIZE` as the only size. */
 export const MAP_SIZE = MAP_DEFAULT_SIZE;
 export const MAP_MIN_SIZE = 8;
 export const MAP_MAX_SIZE = 96;
-export const MAP_MAX_LAYERS = 8;
+// The map has five permanent layers plus up to eight custom layers.
+export const MAP_MAX_LAYERS = MAP_LAYERS.length + 8;
 // A full 96x96 ground layer is 9,216 tiles; leave 2,000 for props on top.
 export const MAP_MAX_ITEMS = MAP_MAX_SIZE * MAP_MAX_SIZE + 2000;
-export const MAP_VERSION = 2;
+export const MAP_VERSION = 4;
 
 const ID_RE = /^[a-f0-9]{8}$/;
 const LAYER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
@@ -35,9 +36,9 @@ const isObject = (value) => !!value && typeof value === 'object' && !Array.isArr
 const fail = (message) => { throw Object.assign(new Error(message), { status: 400 }); };
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 
-/** The five 0.42 layers, bottom to top. Only the first is flat. */
+/** Permanent structural layers, bottom to top. */
 function defaultLayers() {
-  return MAP_LAYERS.map((name) => ({ id: name, name, flat: name === 'ground' }));
+  return MAP_LAYERS.map((name) => ({ id: name, name, role: name, locked: true, flat: name === 'ground' }));
 }
 
 function validSize(value) {
@@ -69,7 +70,7 @@ function validCell(value, field, index, size) {
 
 /**
  * Ordered bottom to top. A missing list is the 0.42 default five; a supplied
- * list must be 1-8 entries with a unique id and a unique name.
+ * list must be 1-13 entries with a unique id and a unique name.
  */
 function normalizeLayers(raw) {
   if (raw === undefined) return defaultLayers();
@@ -77,34 +78,54 @@ function normalizeLayers(raw) {
   if (raw.length < 1 || raw.length > MAP_MAX_LAYERS) {
     fail(`\`layers\` must have 1 to ${MAP_MAX_LAYERS} entries.`);
   }
+  const aliases = new Map([['build', 'walls'], ['prop', 'props']]);
   const ids = new Set();
-  const names = new Set();
-  return raw.map((layer, index) => {
+  const supplied = new Map();
+  const custom = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const layer = raw[index];
     if (!isObject(layer)) fail(`Layer ${index + 1} must be an object.`);
-    const id = typeof layer.id === 'string' ? layer.id.trim() : '';
+    const inputId = typeof layer.id === 'string' ? layer.id.trim() : '';
+    const id = aliases.get(inputId) || inputId;
     if (!LAYER_ID_RE.test(id)) {
       fail(`Layer ${index + 1} \`id\` must be 1 to 24 lowercase letters, numbers, \`_\` or \`-\`.`);
     }
     if (ids.has(id)) fail(`Every layer needs a unique \`id\`: ${id}.`);
     ids.add(id);
+    if (MAP_LAYERS.includes(id)) {
+      supplied.set(id, layer);
+      continue;
+    }
     const name = typeof layer.name === 'string' ? layer.name.trim() : '';
     if (!name || name.length > 32 || /[\u0000-\u001f\u007f]/.test(name)) {
       fail(`Layer ${index + 1} needs a \`name\` of 1 to 32 printable characters.`);
     }
-    const nameKey = name.toLowerCase();
-    if (names.has(nameKey)) fail(`Every layer needs a unique \`name\`: ${name}.`);
-    names.add(nameKey);
     if (layer.flat !== undefined && typeof layer.flat !== 'boolean') {
       fail(`Layer ${index + 1} \`flat\` must be true or false.`);
     }
-    return { id, name, flat: layer.flat === true };
-  });
+    const role = MAP_LAYERS.includes(layer.role) ? layer.role : 'props';
+    custom.push({ id, name, role, locked: false, flat: layer.flat === true });
+  }
+  const names = new Set(MAP_LAYERS.map((name) => name.toLowerCase()));
+  for (const layer of custom) {
+    const key = layer.name.toLowerCase();
+    if (names.has(key)) fail(`Every layer needs a unique \`name\`: ${layer.name}.`);
+    names.add(key);
+  }
+  if (custom.length + MAP_LAYERS.length > MAP_MAX_LAYERS) {
+    fail(`The five core layers allow up to ${MAP_MAX_LAYERS - MAP_LAYERS.length} additional layers.`);
+  }
+  return [
+    ...defaultLayers().map((layer) => ({ ...layer, ...(supplied.has(layer.id) ? { flat: layer.flat } : {}) })),
+    ...custom,
+  ];
 }
 
 /** Resolve the item's layer id; a 0.42 number 0-4 maps to the default id. */
 function resolveLayer(raw, index, layerById) {
   if (typeof raw === 'string') {
-    const id = raw.trim();
+    const value = raw.trim();
+    const id = value === 'build' ? 'walls' : value === 'prop' ? 'props' : value;
     if (layerById.has(id)) return layerById.get(id);
     fail(`\`layer\` must name a layer in this map: ${id || '(empty)'} (item ${index + 1}).`);
   }
@@ -117,7 +138,7 @@ function resolveLayer(raw, index, layerById) {
 }
 
 /** Copy only the known fields, so a stashed extra never reaches the file. */
-function normalizeItem(raw, index, knownAsset, seen, size, layerById) {
+function normalizeItem(raw, index, knownAsset, seen, size, layerById, options) {
   if (!isObject(raw)) fail(`Item ${index + 1} must be an object.`);
 
   const id = typeof raw.id === 'string' ? raw.id.trim() : '';
@@ -133,12 +154,24 @@ function normalizeItem(raw, index, knownAsset, seen, size, layerById) {
 
   const u = validCell(raw.u, 'u', index, size);
   const v = validCell(raw.v, 'v', index, size);
-  const layer = resolveLayer(raw.layer, index, layerById);
+  let layer = resolveLayer(raw.layer, index, layerById);
+  const layerForAsset = options.layerForAsset;
+  const rawRole = typeof layerForAsset === 'function' ? layerForAsset(asset) : null;
+  const role = Number.isInteger(rawRole) ? MAP_LAYERS[rawRole] : (MAP_LAYERS.includes(rawRole) ? rawRole : null);
+  if (role && layer.role !== role) {
+    if (options.dedupe === true) layer = layerById.get(role);
+    else fail(`Asset \`${asset}\` belongs on the \`${role}\` layer (item ${index + 1}).`);
+  }
 
   if (raw.flip !== undefined && typeof raw.flip !== 'boolean') {
     fail(`\`flip\` must be true or false (item ${index + 1}).`);
   }
   const flip = raw.flip === true;
+
+  if (raw.snap !== undefined && typeof raw.snap !== 'boolean') {
+    fail(`\`snap\` must be true or false (item ${index + 1}).`);
+  }
+  const snap = raw.snap !== false;
 
   let rot = 0;
   if (raw.rot !== undefined) {
@@ -156,12 +189,17 @@ function normalizeItem(raw, index, knownAsset, seen, size, layerById) {
       fail(`\`scale\` must be 0.5 to 2 in steps of 0.25 (item ${index + 1}).`);
     }
   }
+  let height = raw.height === undefined ? 0 : raw.height;
+  if (typeof height !== 'number' || !Number.isFinite(height) || height < -64 || height > 128
+    || Math.abs(height * 10000 - Math.round(height * 10000)) > 1e-7) {
+    fail(`\`height\` must be from -64 to 128 in steps of 0.0001 (item ${index + 1}).`);
+  }
   // A flat layer is a floor: a scaled rhombus no longer fills its cell.
   if (layer.flat && scale !== 1) {
     fail(`A piece on the flat layer "${layer.name}" must stay at scale 1 (item ${index + 1}).`);
   }
 
-  return { id, asset, u, v, layer: layer.id, flip, rot, scale };
+  return { id, asset, u, v, layer: layer.id, flip, rot, scale, height: Math.round(height * 10000) / 10000, snap };
 }
 
 /**
@@ -186,7 +224,7 @@ export function normalizeMap(body, officeId, knownAsset, options = {}) {
   const known = typeof knownAsset === 'function' ? knownAsset : () => false;
   const layerById = new Map(layers.map((layer) => [layer.id, layer]));
   const seen = new Set();
-  const items = body.items.map((item, index) => normalizeItem(item, index, known, seen, size, layerById));
+  const items = body.items.map((item, index) => normalizeItem(item, index, known, seen, size, layerById, options));
 
   const byCell = new Map();
   for (const item of items) {
@@ -233,7 +271,7 @@ function keepCorrupt(file) {
   }
 }
 
-export function createMapStore({ dir, knownAsset, officeExists, log = () => {} }) {
+export function createMapStore({ dir, knownAsset, layerForAsset, officeExists, log = () => {} }) {
   const root = path.resolve(dir);
   fs.mkdirSync(root, { recursive: true });
   // The whole point: one office's map, never a map of maps.
@@ -264,7 +302,7 @@ export function createMapStore({ dir, knownAsset, officeExists, log = () => {} }
     let map;
     try {
       parsed = JSON.parse(raw);
-      map = normalizeMap(parsed, officeId, knownAsset, { dedupe: true });
+      map = normalizeMap(parsed, officeId, knownAsset, { dedupe: true, layerForAsset });
     } catch (error) {
       const kept = keepCorrupt(file);
       throw Object.assign(
@@ -280,7 +318,7 @@ export function createMapStore({ dir, knownAsset, officeExists, log = () => {} }
 
   const save = (officeId, body) => {
     assertOffice(officeId);
-    const map = normalizeMap(body, officeId, knownAsset);
+    const map = normalizeMap(body, officeId, knownAsset, { layerForAsset });
     const file = pathFor(officeId);
     const tmp = `${file}.tmp`;
     try {

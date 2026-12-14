@@ -142,13 +142,18 @@ receives the whole file; every other tool keeps its output in the log.
 
 The dashboard's landing tab has three modes: **HUD**, **build** and **Setup**. Build edits one map
 per office: pick a backdrop and a size (16–64, or a custom 8–96), then place pieces from the 17
-Kenney packs on 1–8 named layers. The five defaults are ground, build, prop, character and
-overhead; the owner can rename, add, reorder and delete layers. The palette filters 33 categories
-and five top groups, and a piece placed on an occupied cell of the same layer replaces the old
-one. Maps are files in `platform/data/maps/<officeId>.json`; only the open office's map is in
+Kenney packs on five permanent role layers (ground, walls, props, character and overhead) and up to
+eight extra named layers. Assets can only use layers with their role, while extra named layers can
+share a role.
+Use **draw** to paint a selected tile along a click-and-drag path. Pieces placed over occupied lower
+layers snap to the highest support's GLB top by default; the height control adjusts the offset, and
+**remove top snapping** puts a piece back at grid height. `R` rotates every placed model. The palette filters 33 categories and five top groups, and a
+piece placed on an occupied cell of the same layer replaces the old one. Maps are files in
+`platform/data/maps/<officeId>.json`; only the open office's map is in
 memory. A map is never a field in `platform.json` or `/api/state`. `GET /api/office/assets`
 returns the 1,646-piece catalogue with its categories, `GET|PUT|DELETE /api/offices/:id/map` reads,
-saves and clears one map, and `GET /office/packs/<path>` serves a sprite only when
+saves and clears one map, and `GET /office/packs/<path>` serves a manifest-named PNG, GLB or
+texture only when
 `platform/office/packs/manifest.json` names that exact path. See `docs/map-builder-plan.md`; the
 workstation design is `docs/office-stations-plan.md`.
 

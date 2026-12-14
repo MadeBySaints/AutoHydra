@@ -14,8 +14,8 @@ Bash on Windows, branch `main`). The Office/HUD and map work is committed, and `
 merged at `8c7bf2a` on 2026-12-14. The repository is private:
 `github.com/MadeBySaints/AutoHydra`.
 
-Your job is to continue the build from the current state (app **0.43.0**) without breaking the
-rules below. Read the project's own map and rulebook before you change anything.
+Your job is to continue the build from the current state (app **0.44.1** installed) without breaking
+the rules below. Read the project's own map and rulebook before you change anything.
 
 ### 1. What the product is
 
@@ -41,16 +41,27 @@ public bind, a tunnel, CORS `*`, or a second open port.
 ### 2. Where it runs and the key locations
 
 - The live store has the owner's **Crownsworn** office (`office_b9238b546c9e`) and studio
-  (`ws_ccac21aec569`): 16 agents, 15 task cards, five departments, eight crews. Treat it as user
-  data. Do not write to it from a second server while the installed app is open — the app holds the
-  store in memory and its next save would drop your records. Use a temp `PLATFORM_DATA` for tests.
-- The app was rebuilt, installed and verified at **0.43.0** on 2026-12-14, after the `origin/main`
-  merge and the HD Building Kit floor and wall renders. The installed `resources/platform`
-  has the map modules, 17
-  packs and the manifest, and its `ui.html` and manifest hashes match `main`. The owner's real map
-  was checked read-only in the running app. The map builder's server modules are
-  `platform/office-map.mjs` and `platform/office-assets.mjs`; the UI is the third Office mode in
-  `ui.html`.
+  (`ws_ccac21aec569`): 16 agents, 15 task cards, five departments, eight crews. A second office,
+  **API Key Finders** (`office_341c16489a86`), has 1 agent, 1 task card and one department; the whole
+  store is 17 agents and 16 task cards. Treat it as user data. Do not write to it from a second server
+  while the installed app is open — the app holds the store in memory and its next save would drop
+  your records. Use a temp `PLATFORM_DATA` for tests.
+- The installed app is **0.44.5**, built and installed on 2026-12-14; its installed payload matches
+the 0.44.5 source. It is open now; the live map (16 pieces) was read, never saved.
+0.44.3 puts every GLB bottom at the grid plane; 0.44.4 adds role layers and per-piece height. 0.44.1 clones
+every placed model with `SkeletonUtils.clone`,
+so the mini-characters render. The map draws each placed piece from its Kenney GLB
+in a Three.js view; the committed PNGs are unchanged and remain the palette thumbnails and the 2D
+fallback. The map builder's server modules are `platform/office-map.mjs` and
+`platform/office-assets.mjs`; the 3D files are in `platform/office/vendor/`; the UI is the third
+Office mode in `ui.html`.
+
+0.44.4 adds permanent structural role layers, asset-to-layer restrictions and per-piece height.
+0.44.5 adds drag-to-draw plus automatic top snapping from measured GLB bounds; the selected-item
+control removes snapping and returns that piece to grid height. The 0.44.5 installer is built and
+installed. A temporary browser pass painted four boxes in one drag and showed the item defaults to
+top snapping; there were no page errors. Screenshot:
+`docs/screenshots/map-builder-draw-snap.png`.
 
 | What | Where |
 | --- | --- |
@@ -88,10 +99,11 @@ public bind, a tunnel, CORS `*`, or a second open port.
 4. **`plan.md`** — the Office design contract. §1 is the short version, §12 the phases and
    acceptance criteria, §11.3 the version sequence.
 5. **`docs/office-assets.md`** — the art packs, licences, atlas contract and the render step.
-6. **`docs/map-builder-plan.md`** — the map builder build record through 0.43.0: size, named
-   layers, 33 categories, the measured 30°/30° grid with 256-pixel `cellFrame` Building Kit floors
-   (90° rotation) and the 256-pixel plain wall through `cellFit`, replacement
-   and the checks. The workstation design is `docs/office-stations-plan.md`.
+6. **`docs/map-builder-plan.md`** — the map builder build record through 0.44.1: size, named
+   layers, 33 categories, the measured 30°/30° grid, the GLB view (all models bottom at `y=0`, props
+   bottom, `rot`/`flip` carried in), replacement, and the unchanged PNGs as the 2D fallback
+   (Building Kit floors keep `cellFrame` and 90° `rot`, its wall `cellFit`). The workstation design
+   is `docs/office-stations-plan.md`.
 7. **`README.md`** and **`autohydra-vm/README.md`** — the user-facing guide and the platform's own
    API notes. A change that a user can see or call updates them.
 
@@ -99,32 +111,42 @@ public bind, a tunnel, CORS `*`, or a second open port.
 force-added, never referenced from `README.md`. Update them at the end of every run that makes them
 stale (R1).
 
-### 4. Current state — 0.43.0 on `main`
+### 4. Current state — 0.44.5 installed
 
-The working tree has 0.43.0 (the map builder update), 0.42.0 (the map builder), the 0.41.0 run
-controls, the 0.39.0 Office groundwork, main's Acquire/skills/scripts/prefabs work and the 17 asset
-packs. The Office work was committed on `feature/map-builder`, `origin/main` was merged at `8c7bf2a`,
-the cell-fit fix is `5174e73`, and `main` now holds both. The full suite passes **88/88**, and the app
-built from that tree is installed and verified. Nothing is pushed.
+The working tree has 0.44.6 (drag-to-draw, automatic top snapping, and an eight-custom-layer cap), 0.44.4 (role layers and height control), 0.44.3 (all model bottoms align to the grid), 0.44.1 (skinned-character clone),
+0.44.0 (3D map placement), 0.43.0 (sizes,
+named layers and categories),
+0.42.0 (the map builder), the 0.41.0 run controls, the 0.39.0 Office groundwork, main's
+Acquire/skills/scripts/prefabs work and the 17 asset packs. The Office work was committed on
+`feature/map-builder`, `origin/main` was merged at `8c7bf2a`, the cell-fit fix is `5174e73`, and
+`main` now holds both. The 0.44.x changes are committed and pushed to `main`; every local branch tip is contained in `main`. The 0.44.3 full suite passed **88/88**;
+four focused map tests pass on 0.44.5. The new version is installed and open. The current task asks
+for a push; no push has happened yet.
 
-Modified: `README.md`, `autohydra-vm/README.md`, `plan.md`, both `package.json`s and lock files,
-`autohydra-vm/mcp/server.mjs`, `platform/cli.mjs`, `platform/server.mjs`, `platform/ui.html`,
-`platform/agent-backup.mjs`, `platform/test.mjs`.
-
-New and untracked: `autohydra-vm/platform/characters.mjs`, `autohydra-vm/platform/office-map.mjs`,
-`autohydra-vm/platform/office-assets.mjs`, `autohydra-vm/platform/office/` (`atlas.json`,
-`README.md`, `build-manifest.mjs` and the 17 `packs/`), `docs/office-assets.md`,
-`docs/map-builder-plan.md`, `docs/office-stations-plan.md`, `docs/screenshots/map-builder.png`, and
-this file, `docs/handoff.md`.
-
-Also untracked: `docs/screenshots/departments-card-demo.png` and
-`docs/screenshots/tasks-departments-demo.png`. They are older demo shots. Leave them alone.
+The working tree contains the uncommitted 0.44.x map-builder changes; `office/vendor/`,
+`docs/screenshots/map-builder-height-stack.png` and `docs/screenshots/map-builder-draw-snap.png` are
+untracked. The user has asked to merge and push.
 
 Verified at handoff:
 
-- `node --test autohydra-vm/platform/test.mjs` → **88/88 pass** on the merged tree.
-- Installed 0.43.0 payload hashes for `ui.html`, `server.mjs`, `office-map.mjs` and
-  `office-assets.mjs` matched the repo; `resources/platform/office/packs/manifest.json` is present.
+- The complete test suite previously passed **88/88** on 0.44.3. The focused map tests
+  (`office map store`, route validation, size and layer migration) pass **4/4** on 0.44.5.
+- Installed 0.44.5 payload files `office/vendor/map3d.js`, `office-map.mjs`, `ui.html`, the asset
+  manifest, `server.mjs` and `test.mjs` are byte-identical to source; `AutoHydra.exe` reports
+  0.44.5. A read-only builder check showed the five locked role layers, a prop on its matching role,
+  draw enabled for a chosen brush, and the height/snap controls, with 0 page errors. The live map
+  was read and
+  not edited.
+- A temporary browser scene stacked a floor, wall, bench, robot and banner on one cell by snapping
+  each base to the preceding support's measured GLB top; all five model heights were nonzero and the
+  page had no errors. Screenshot: `docs/screenshots/map-builder-height-stack.png`.
+- A temporary builder pass painted four boxes with one drag. The first sits on a same-cell ground
+  tile by default, every new piece has `snap: true`, and the selected-item button reads “remove top
+  snapping.” The browser had 0 page errors. Screenshot: `docs/screenshots/map-builder-draw-snap.png`.
+- A headless Edge pass on the 0.44.1 source built a 101-piece room on a temp store: 64 floors, 22
+  walls (two windows and a door), 10 props and 5 characters. The mini-characters render after the
+  clone fix, with 0 page errors; the packaged payload showed the same room, and the live 47-piece
+  map was read in the installed 0.44.1 app.
 - The live store migrated normally; the map folder is `%APPDATA%\AutoHydra\data\maps\`.
 - A 1280×720 Edge pass on a temp store covered: group and category filters, all 33 categories, all
   layers on one cell, replacement and undo, layer rename/add/reorder/flat/delete, sizes 48, 40 and
@@ -163,14 +185,19 @@ whitelist; anything else, or a missing file, is a 404). `GET /api/state` reports
 `assets: {atlas, map}`; `atlas` is `''` until the image exists and `map` is the atlas frame-map URL.
 The folder ships through `extraResources`.
 
-**The map builder (0.42.0 → 0.43.0).** `#office-build` is a third Office mode. `office-assets.mjs`
+**The map builder (0.42.0 → 0.44.1).** `#office-build` is a third Office mode. `office-assets.mjs`
 reads `office/packs/manifest.json` lazily and is the whitelist for `GET /office/packs/<path>` (a
 listed piece or pack banner only; one-year immutable cache). `office-map.mjs` stores one version 2
 JSON map per office at `data/maps/<officeId>.json` and holds exactly one cache entry. A map is 8–96
 cells with 1–8 named layers, an optional `flat` flag and a cap of 11,216 items. Routes:
 `GET /api/office/assets`, `GET|PUT|DELETE /api/offices/:id/map`. The client keeps one `mb.doc` and
 one token, draws the measured 30°/30° grid on one canvas, paints eight backdrops, filters 33
-categories, edits the layer list and replaces a piece on an occupied cell. It never puts a map in
+categories, edits the layer list and replaces a piece on an occupied cell. Since 0.44.0 the map
+itself is drawn from each piece's GLB in a Three.js orthographic view (`office/vendor/map3d.js` and
+the vendored Three.js files); the 2D canvas is transparent on top and keeps the hover, selection and
+click hit test, and the unchanged PNGs are the fallback. Every model bottom is at `y=0`, and
+`rot`/`flip` carry into the model. Since 0.44.1 every placed model is
+cloned with `SkeletonUtils.clone`; a skinned character needs its own bones. It never puts a map in
 `platform.json` or in `/api/state`; see `docs/map-builder-plan.md`. Workstations are a plan only:
 `docs/office-stations-plan.md`.
 
@@ -204,15 +231,24 @@ Take the next item from the plan and the board's **To Do** list; do not invent s
 | P2 — Access and Options | not built | Rename Skills → Access; one permission matrix with the effective column and a "why is this off?" answer; the Data card; a crew preset as an explicit copy, never a fourth gate. Options gets theme tokens, accent, density, motion, font scale, defaults (moved from Models), About. Telegram moves to Connectors. Tests: same agent has the same tools before and after; theme values clamp; the database URL is never returned. |
 | P3 — Office scene and HUD | partial (DOM shell + drawn figures) | Render the atlas, then draw the floor on canvas: camera, zoom/pan/fit, selection, keyboard, mini-map; panels for agent/studio/department/crew/desk/station; 40 agents at 60 fps; reduced-motion path; the atlas-missing fallback. The office is still a view: real numbers only, no simulation. |
 | 0.42.0 — Map builder | **built and installed 2026-12-14** | `platform/office-map.mjs`, `platform/office-assets.mjs`, the map routes in `server.mjs`, the `build` mode in `ui.html`, four tests, the 0.42.0 build/install and `docs/screenshots/map-builder.png`. |
+| 0.44.3 — Align model bottoms | **built and installed 2026-12-14** | Removed the floor/road top-bound exception: every measured GLB bottom now rests on the grid. A temporary packaged-app map visually checked the floor slab, Brick Kit 1×1, box, robot and wall; the live map was not changed. The Building Kit floor bounds Y=0..0.1 now rise above the grid; the Brick Kit 1×1 bounds are 0.0795 wide × 0.114 tall and retain that authored height at 0.08 units per cell. 88 tests pass. |
+| 0.44.4 — Structural roles and height control | **built and installed 2026-12-14** | Five locked core layers and asset role restrictions; measured GLB height control. The installed payload hashes match source; the live map was only read. |
+| 0.44.5 — Draw mode and automatic top snapping | **built and installed 2026-12-14** | Drag-to-draw paints a continuous cell path with one undo step. Placed models snap to the highest lower-layer GLB top by default; “remove top snapping” returns the selected piece to grid height. Four focused map tests pass; a temporary browser check painted four boxes in one drag with 0 page errors. The installed builder also loads with the new controls. |
+| 0.44.1 — Skinned characters | **built and installed 2026-12-14** | Every placed model is cloned with `SkeletonUtils.clone`, because `Object3D.clone` shared the source bones and left the mini-characters invisible. The vendored `utils/SkeletonUtils.js` is the sixth `/office/vendor/*` file. A temp-store room (101 pieces, 5 characters) shows the mini-characters; 88 tests pass. Installed and read back on 2026-12-14. |
+| 0.44.0 — Place the 3D models | **built and installed 2026-12-14** | The map draws each placed piece from its Kenney GLB in a Three.js orthographic view at the same 30°/30° basis as the 2D click layer. `office/vendor/` holds `three.module.js`, `three.core.js`, `GLTFLoader.js`, `BufferGeometryUtils.js` and `map3d.js`; `/office/vendor/*` serves only those five names plus `utils/SkeletonUtils.js` since 0.44.1. Every piece now has `model` and `cellUnits`, and every pack has `textures`; GLBs are served as `model/gltf-binary`. Every GLB puts its bottom at `y=0`; floors and roads are no longer top-aligned; `rot` and `flip` carry into 3D. The 2D canvas is transparent and still owns the hover, selection and click hit test; if the 3D module or WebGL is missing, it paints the unchanged PNG fallback. **No preview PNG was changed**: the rejected all-floor cell-frame renders were restored. 88 tests pass; a browser check placed `building-kit/wall` and loaded its GLB. |
 | 0.43.0 — Map builder update | **built and installed 2026-12-14** | Larger canvas; 8–96 sizes with a large-map warning; 1–8 named, editable, flat-capable layers; 33 categories in seven groups; the measured 30°/30° grid and flat anchoring; **all 1,646 HD renders** with the real texture atlas and a soft shadow; per-pack camera yaw (Building Kit −150°, Fantasy Town −60°, Brick Kit −45°, Prototype −30°, others +30°); 90° Building Kit floor rotation; floors centred on every layer with a seam-closing bleed (1.10 default, 1.24 for raised space panels); right-click delete; replace-on-placement; the Watch placeholder; the station plan in `docs/office-stations-plan.md`; 88 tests and browser passes. |
 | Watch shell and Agent Life idea | **built and installed 2026-12-14** | Header **Watch** tab with an honest not-built placeholder; `docs/agent-life-plan.md` with six phases and safety limits; BoardHydra idea card `0cfece2f7fbd697e3c42fe0f` (`bh-3c42fe0f`). No scene, conversation, life store or XP path is built. |
 | P4 — Characters, movement, stations | partial (record, creator and drawn figures) | Walk/idle/type/wait animations on the floor; station trips; the bench lounge; status mapping. A valid character round-trips through the backup; an invalid sprite is a 400; `prefers-reduced-motion` keeps the stage still. |
 | P5 — Discord and webhooks | not built | Outgoing webhook with a wizard, HMAC signature, retries, delivery log and Test; then the Discord bot spike. Never an inbound port. Target release is 0.40.0 per `plan.md` §11.3. |
 | P6 — Docs, screenshots, install | per release | Tour stops, the three local notes, `README.md`, `autohydra-vm/README.md`, re-shot screenshots, five version locations, build, silent install, payload check. |
 
-0.43.0 finished the map builder pass. The next work is the HUD canvas scene and the Kenney atlas
-render (the map loads per office the same way), then the four station phases, then Discord and
-outgoing webhooks (`plan.md` §11.3). Ask the owner before you renumber the plan.
+0.44.0 finished the map builder's object placement: the GLB is the placed object, not a preview
+image. 0.44.1 fixes the invisible skinned characters. The next work is the HUD canvas scene and the
+Kenney atlas render (the map loads per office the same way), then the four station phases, then
+Discord and outgoing webhooks (`plan.md` §11.3). One builder gap is still open: the item panel
+rotates only `cellFrame` floors, so a wall, desk or character cannot be turned from the UI. `rot`
+works in the 3D view; the room test set the back wall's angle in the page. Add that control next.
+Ask the owner before you renumber the plan.
 
 ### 7. Rules you must not break
 
@@ -333,7 +369,11 @@ say so: a card is a report, not a gate.
 
 **Cards now.** The eight 0.43.0 cards are **Done**: larger window `bh-f77e211b`, categories
 `bh-f4e33f35`, size `bh-6af91e83`, layers `bh-5298d248`, stations plan `bh-c5ed050c`, isometric
-`bh-79e18389`, placement `bh-50c028ad` and the 0.43.0 release card `bh-97cc95c1`. The station plan
+`bh-79e18389`, placement `bh-50c028ad` and the 0.43.0 release card `bh-97cc95c1`. The 0.44.0 card
+is **Done** too: `29cbd83af46cdeffedf34b57` (tag `bh-edf34b57`). The 0.44.1 card
+`12aac231420127dffbb8f406` (tag `bh-dffbb8f4`) is **Done**: built, installed and checked on
+2026-12-14, all checklist items complete. The rotate gap
+is **To Do**: `4bdd559829db3820470a273b` (tag `bh-470a273b`). The station plan
 card is complete; the four station phase cards stay in **To Do**. The two older **Idea** cards hold the
 HUD placement and a higher-resolution GLB render. The inbound listener is still
 `1bc2f7a07565b55d0d1a1789` (tag `bh-0d1a1789`) in **To Do**. Read the board for current ids; do
@@ -341,13 +381,13 @@ not trust this file for them.
 
 ### 11. Your first actions
 
-1. Read the files in §3. Run `git status` and `git log --oneline -5`; confirm the 0.43.0 tree on
-   `feature/map-builder` and the 17 asset packs are intact.
-2. Run `node --test autohydra-vm/platform/test.mjs`. Expect 80/80. Also run
+1. Read the files in §3. Run `git status` and `git log --oneline -5`; confirm the 0.44.1 tree on
+   `main` and the 17 asset packs are intact.
+2. Run `node --test autohydra-vm/platform/test.mjs`. Expect 88/88. Also run
    `node autohydra-vm/platform/office/build-manifest.mjs --check`. Expect 17 packs, 1,646 pieces,
    33 categories.
-3. Open the board and read **To Do**; the 0.43.0 cards are done, and the station phases plus the
-   two follow-ups are backlog.
+3. Open the board and read **To Do**; the 0.43.0, 0.44.0 and 0.44.1 cards are done, and the rotate
+   gap, the station phases and the two follow-ups are backlog.
 4. If the owner asks to commit: stage code and docs only (never the three local notes, never the two
    demo PNGs), use the finished cards' `bh-` tags, and do not push. Commit `docs/handoff.md`
    separately.
