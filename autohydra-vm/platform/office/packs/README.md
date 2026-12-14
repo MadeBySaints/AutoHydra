@@ -2,17 +2,18 @@
 
 17 CC0 1.0 kits from Kenney, for the Office map builder. **1,646** isometric 64×64 sprites.
 
-Every kit is 3D. Each model has one isometric render in `<pack>/Previews/`; those renders are the
-2.5D map pieces. The GLB source is kept for later renders. Every floor piece has a 256×256
-`Previews-hd/` render at the shared 30°/30° camera; Building Kit's five floors use `cellFrame`, and
-the other floors keep their original preview frame and anchor. The flat air-hockey prop also has a
-256×256 render. The original `Previews/` files stay untouched. Building Kit's plain wall also has a 256×256 source with a `cellFit` affine that stands
-it on the cell's back-left edge. A `cellFrame` floor takes a 90° `rot` step.
+Every kit is 3D. Each model has one isometric render in `<pack>/Previews/` and one 256×256
+`Previews-hd/` render made from the same GLB. The 256px files are the map pieces; the original
+64×64 previews stay untouched as the reference frame and anchor. The camera is +30° yaw for most
+packs, but Building Kit is −150°, Fantasy Town is −60°, Brick Kit is −45° and Prototype Kit is −30°;
+these per-pack angles keep the details and the visible faces the same as the original previews.
+Building Kit's five floors use `cellFrame`, and its plain wall uses a `cellFit`; every other piece
+keeps its original preview frame. A `cellFrame` floor takes a 90° `rot` step.
 
 ```
 <pack>/
   Previews/<name>.png        one 64x64 sprite per model
-  Previews-hd/<name>.png     every floor, plus the Building Kit wall: 256x256
+  Previews-hd/<name>.png     every model: 256x256
   Preview.png                pack banner
   Models/GLB format/         modern 3D source (+ its Textures/)
   Models/Textures/           material textures

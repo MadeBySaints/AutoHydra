@@ -7450,12 +7450,28 @@ function cellFromScreen(size, x, y) {
  * Every other piece stands with its visible bottom-centre on the cell centre,
  * so walls, props and characters share the same point as the floor.
  */
-function pieceDrawBox(piece, screen, scale = 1, flip = false, flat = false) {
-  const width = MB_CELL * scale;
+function pieceDrawBox(piece, screen, scale = 1, flip = false, flat = false, bleed = 1) {
+  const width = MB_CELL * scale * bleed;
   if (flat) return { x: screen.x - width / 2, y: screen.y - width / 2, w: width, h: width };
   const ax = flip ? MB_CELL - Number(piece.anchor?.x || 32) : Number(piece.anchor?.x || 32);
   const ay = Number(piece.anchor?.y || 63);
-  return { x: screen.x - ax * scale, y: screen.y - ay * scale, w: width, h: width };
+  return { x: screen.x - ax * scale, y: screen.y - ay * scale, w: MB_CELL * scale, h: MB_CELL * scale };
+}
+
+/**
+ * Floors are cell surfaces, not standing props. Draw floor art in the cell frame
+ * on every layer, and give it a few percent of bleed so neighbouring tiles meet
+ * without a dark line. Building Kit's native cell-frame floors need a little
+ * more than their stored bleed; other packs' floors are fitted to the cell here.
+ */
+function mbFloorBleed(piece) {
+  if (piece.category !== 'floors') return 1;
+  const base = Number(piece.cellBleed) || 1;
+  if (piece.cellFrame === true) return base * 1.06;
+  // Space-station panels carry a deep modelled bevel around a smaller top face.
+  // They need extra overlap so their bases meet while the raised tops stay clear.
+  if (String(piece.id).startsWith('space-station-kit/floor-panel')) return 1.24;
+  return 1.10;
 }
 
 function mbPiece(id) {
@@ -8176,10 +8192,23 @@ function mbDrawOne(ctx, piece, item, screen, alpha = 1) {
     ctx.scale(scale, scale);
     ctx.translate(-MB_CELL / 2, -MB_CELL / 2);
     const rot = ((Number(item.rot) || 0) % 4 + 4) % 4;
-    const bleed = Number(piece.cellBleed) || 1;
+    const bleed = mbFloorBleed(piece);
     const drawSize = MB_CELL * bleed;
     const edge = -(drawSize - MB_CELL) / 2;
     if (rot) ctx.transform(...MB_CELL_ROTATION[rot]);
+    if (item.flip) ctx.transform(-1, 0, 0, 1, MB_CELL, 0);
+    ctx.drawImage(image, edge, edge, drawSize, drawSize);
+  } else if (piece.category === 'floors' && !Array.isArray(piece.cellFit)) {
+    // A floor from another pack: its preview is fitted to a 64-unit cell, but its
+    // sprite anchor includes the preview's shadow and margin. Centre it like a
+    // ground tile even on the prop or build layer, so it cannot sink below the
+    // cell. The small bleed overlaps the transparent margin at each edge.
+    const bleed = mbFloorBleed(piece);
+    const drawSize = MB_CELL * bleed;
+    const edge = -(drawSize - MB_CELL) / 2;
+    ctx.translate(screen.x, screen.y);
+    ctx.scale(scale, scale);
+    ctx.translate(-MB_CELL / 2, -MB_CELL / 2);
     if (item.flip) ctx.transform(-1, 0, 0, 1, MB_CELL, 0);
     ctx.drawImage(image, edge, edge, drawSize, drawSize);
   } else if (Array.isArray(piece.cellFit) && piece.cellFit.length === 6) {
@@ -8340,8 +8369,9 @@ function mbHitTest(px, py) {
     const { item, screen } = rows[index];
     const piece = mbPiece(item.asset);
     if (!piece) continue;
-    const flat = mbLayerFlat(mbItemLayer(item));
-    const box = pieceDrawBox(piece, screen, item.scale, item.flip, flat);
+    const floorPiece = piece.category === 'floors' && !Array.isArray(piece.cellFit);
+    const flat = mbLayerFlat(mbItemLayer(item)) || floorPiece;
+    const box = pieceDrawBox(piece, screen, item.scale, item.flip, flat, floorPiece ? mbFloorBleed(piece) : 1);
     if (wx >= box.x && wx <= box.x + box.w && wy >= box.y && wy <= box.y + box.h) return item;
   }
   return null;

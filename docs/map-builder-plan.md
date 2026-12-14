@@ -141,24 +141,27 @@ frame** on the cell centre. A wall, prop or character draws with its **visible b
 same cell centre. The grid draws two families of lattice lines along A and B, and the hover and
 selection outlines trace the four cell corners.
 
-**Floors use a high-resolution source.** All 55 floor pieces now have a 256×256 render from their
-GLBs at the shared 30/30 camera, in `Previews-hd/`; the flat air-hockey table in the same report is
-included. For 50 of them the render is fitted to the
-original preview frame, so the existing anchor and footprint do not change; the 64×64 original stays
-untouched. Building Kit's five floors are the exception: its preview camera is about 20° away, so
-`cellFrame` draws those renders in the 64-unit cell without an affine. The full floor and both
-corners sit inside the cell with a small margin; the 1×2 half occupies its middle half and the 1×1
-quarter its back-middle quadrant, matching the model bounds. The corner renders are clipped to the
-cell so the cut face cannot spill outside. A small `cellBleed` closes the visible seam between full
-floors and corners. Each floor takes a `rot` of 0–3 (90° steps) in cell space, so one render covers
-all four corner and half orientations; the R key or the item panel turns it.
+**Every piece uses a high-resolution source.** All 1,646 pieces now have a 256×256 render from their
+GLBs in `Previews-hd/`. Each render is fitted to its original preview frame, so the existing anchor
+and footprint do not change; the 64×64 originals stay untouched. The camera yaw is +30° for most
+packs, but Building Kit is −150°, Fantasy Town −60°, Brick Kit −45° and Prototype −30°, so the
+visible faces match the original previews.
+
+Building Kit's five floors are the one exception to the preview frame: `cellFrame` draws those
+renders in the 64-unit cell without an affine. The full floor and both corners sit inside the cell
+with a small margin; the 1×2 half occupies its middle half and the 1×1 quarter its back-middle
+quadrant, matching the model bounds. The corner renders are clipped to the cell so the cut face
+cannot spill outside. An effective `cellBleed` of 1.12 closes the visible seam between full floors
+and corners; other floors get a 1.10 floor-frame bleed, and the raised space-station panels get
+1.24 so their bases meet. A floor is centred on the cell on every layer, which stops a prop-layer
+floor from sinking, and the hit test uses the same box. Each Building Kit floor takes a `rot` of
+0–3 (90° steps); the R key or the item panel turns it.
 
 The plain wall uses a 256×256 render in the same frame, with `cellFit` to map its base onto the
 cell's back-left edge; `cellPivot` keeps that base fixed when the wall is scaled, and
-`cellFitFlip`/`cellPivotFlip` put the flipped wall on the back-right edge. This is a 2D
-approximation: other Building Kit vertical pieces are still off-camera and need their own fits or a
-re-render. Every other piece, and the grid itself, keeps the A/B basis above. Do not "fix" the grid
-to an individual sprite: the rest of the art uses A/B.
+`cellFitFlip`/`cellPivotFlip` put the flipped wall on the back-right edge. Every other piece, and
+the grid itself, keeps the A/B basis above. Do not "fix" the grid to an individual sprite: the rest
+of the art uses A/B.
 
 Most `64×64` previews are never rotated: their own parallelogram comes from the camera. Do not
 substitute a single `tileW:tileH` ratio. The two basis vectors are unequal; a diamond cannot hold this

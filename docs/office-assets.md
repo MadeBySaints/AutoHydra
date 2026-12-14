@@ -77,23 +77,31 @@ piece is `{ id, pack, name, label, layer, category, src, w, h, anchor }`, plus o
 `cellFit`, `cellPivot`, `cellFitFlip` and `cellPivotFlip`; `id` is `<pack>/<name>`, `src` is the path
 under `office/`, and `anchor` is the content's horizontal centre and bottom row.
 
-Every one of the 55 floor pieces has a 256×256 `Previews-hd/*.png`, and Building Kit's plain wall
-and the flat `mini-arcade/air-hockey` table have one too. The build script checks that size and uses
-it as `src`. For the 50 non-Building floors
-the render is fitted to the original 64×64 preview frame, so `w`, `h` and `anchor` do not change and
-the normal draw path stays sharp at every zoom. The source 64×64 previews stay unchanged.
+Every one of the **1,646** pieces has a 256×256 `Previews-hd/*.png`. The build script checks that
+size and uses it as `src`; a missing render fails the build, so the palette can never silently fall
+back to a blurry 64px image. The source 64×64 previews stay unchanged as the reference frame and
+anchor.
 
-Building Kit's five floors add `cellFrame: true`: their render was made from the GLB at the shared
-30°/30° camera, so the builder draws it in the 64-unit cell frame with no affine. That keeps the 2×2
-floor, 1×2 half, 1×1 quarter and both corners crisp and at their true footprint. `cellBleed` (1.04
-on the corners, 1.06 on the full floor) closes the visible seam between adjacent full floors and
-corners. A `cellFrame` floor takes a 90° rotation (`rot` 0–3); the corner, half and quarter
-footprints turn with it.
+The renders were made with a one-off Three.js pass from each GLB: a 512px orthographic render with
+the real texture atlas, fitted to the original preview's visible box at 4×, with a soft contact
+shadow. The camera yaw is per pack: **+30°** for most, **−150°** for Building Kit's standing pieces,
+**−60°** for Fantasy Town, **−45°** for Brick Kit and **−30°** for Prototype Kit. The pitch stays
+30°. These angles keep the same faces and details visible as the original previews. Because each
+render is fitted to the original visible box, `w`, `h` and `anchor` do not change and the normal
+draw path stays sharp at every zoom.
 
-The floor renders were made with a one-off Three.js pass from each GLB at the shared 30/30
-orthographic camera, then fitted to the original preview's visible box at 4× so the manifest's
-`w`, `h` and `anchor` stay valid. The 64×64 originals remain the reference; the committed 256px PNGs
-are the source the builder loads.
+Building Kit's five floors add `cellFrame: true`: their render was made at the shared 30°/30°
+camera in the 64-unit cell frame, so the builder draws it with no affine. That keeps the 2×2 floor,
+1×2 half, 1×1 quarter and both corners crisp and at their true footprint. `cellBleed` (1.04 on the
+corners, 1.06 on the full floor) closes the visible seam between adjacent full floors and corners;
+the builder applies an extra 1.06 at draw time. A `cellFrame` floor takes a 90° rotation (`rot`
+0–3); the corner, half and quarter footprints turn with it.
+
+Every other floor is centred on its cell frame on **every layer**, not only the flat ground layer.
+That stops a floor dropped on the prop or build layer from sinking below its cell. A floor-only
+bleed closes the transparent margin: 1.10 for most packs, 1.24 for the raised space-station panels,
+and the effective 1.12 for Building Kit's native floor frames. The hit test uses the same centred
+box, so clicking the visible tile selects the tile.
 
 The plain wall uses a 256×256 render but keeps `cellFit`, because its base must move onto the
 cell's back-left edge. `cellFit` is a six-number Canvas affine; `cellPivot` is the edge midpoint that
