@@ -14,7 +14,7 @@ Bash on Windows, branch `main`). The Office/HUD and map work is committed, and `
 merged at `8c7bf2a` on 2026-12-14. The repository is private:
 `github.com/MadeBySaints/AutoHydra`.
 
-Your job is to continue the build from the current state (app **0.44.1** installed) without breaking
+Your job is to continue the build from the current state (app **0.44.9** installed) without breaking
 the rules below. Read the project's own map and rulebook before you change anything.
 
 ### 1. What the product is
@@ -46,22 +46,30 @@ public bind, a tunnel, CORS `*`, or a second open port.
   store is 17 agents and 16 task cards. Treat it as user data. Do not write to it from a second server
   while the installed app is open — the app holds the store in memory and its next save would drop
   your records. Use a temp `PLATFORM_DATA` for tests.
-- The installed app is **0.44.5**, built and installed on 2026-12-14; its installed payload matches
-the 0.44.5 source. It is open now; the live map (16 pieces) was read, never saved.
-0.44.3 puts every GLB bottom at the grid plane; 0.44.4 adds role layers and per-piece height. 0.44.1 clones
-every placed model with `SkeletonUtils.clone`,
-so the mini-characters render. The map draws each placed piece from its Kenney GLB
-in a Three.js view; the committed PNGs are unchanged and remain the palette thumbnails and the 2D
-fallback. The map builder's server modules are `platform/office-map.mjs` and
-`platform/office-assets.mjs`; the 3D files are in `platform/office/vendor/`; the UI is the third
-Office mode in `ui.html`.
-
-0.44.4 adds permanent structural role layers, asset-to-layer restrictions and per-piece height.
+- The installed app is **0.44.9**, built and installed on 2026-12-14; its installed `ui.html`,
+  `office/vendor/map3d.js` and `office-map.mjs` hashes match source. It is open on port 8791. The
+  installed renderer was opened read-only on API Key Finders; its 32×32 map showed 0 pieces and
+  was not changed. The Three.js view uses Kenney GLBs; preview PNGs remain palette thumbnails and
+  the 2D fallback. The map modules are `platform/office-map.mjs`, `platform/office-assets.mjs`,
+  `platform/office/vendor/` and the `ui.html` build mode.
+0.44.4 adds permanent structural role layers and per-piece height. 0.44.7 keeps floors on ground
+and lets every other asset use any layer.
 0.44.5 adds drag-to-draw plus automatic top snapping from measured GLB bounds; the selected-item
-control removes snapping and returns that piece to grid height. The 0.44.5 installer is built and
+control removes snapping and returns that piece to grid height. The 0.44.7 installer is built and
 installed. A temporary browser pass painted four boxes in one drag and showed the item defaults to
 top snapping; there were no page errors. Screenshot:
 `docs/screenshots/map-builder-draw-snap.png`.
+
+0.44.7 removes role restrictions from map placement: floors remain on ground, and every other
+asset can be placed or moved to any layer. API tests cover flexible placement and the floor rule;
+the installed builder was opened read-only, with a chair selected while `overhead` remained active.
+The live map still had 46 pieces, its status remained saved, and the browser console was empty.
+
+0.44.8 lets the user rotate the held piece with a brush-panel button or `R` before placing it. The
+rotation is included in the ghost preview, single-click placement, and draw strokes. 0.44.9 adds an
+eraser brush plus six editable starter map stamps using the requested asset kits. The 0.44.9
+installer is built and installed. Its installed payload matches source; the renderer was visually
+checked on the empty API Key Finders map without changing the map.
 
 | What | Where |
 | --- | --- |
@@ -111,32 +119,26 @@ top snapping; there were no page errors. Screenshot:
 force-added, never referenced from `README.md`. Update them at the end of every run that makes them
 stale (R1).
 
-### 4. Current state — 0.44.5 installed
+### 4. Current state — 0.44.10 test build
 
-The working tree has 0.44.6 (drag-to-draw, automatic top snapping, and an eight-custom-layer cap), 0.44.4 (role layers and height control), 0.44.3 (all model bottoms align to the grid), 0.44.1 (skinned-character clone),
-0.44.0 (3D map placement), 0.43.0 (sizes,
-named layers and categories),
-0.42.0 (the map builder), the 0.41.0 run controls, the 0.39.0 Office groundwork, main's
-Acquire/skills/scripts/prefabs work and the 17 asset packs. The Office work was committed on
-`feature/map-builder`, `origin/main` was merged at `8c7bf2a`, the cell-fit fix is `5174e73`, and
-`main` now holds both. The 0.44.x changes are committed and pushed to `main`; every local branch tip is contained in `main`. The 0.44.3 full suite passed **88/88**;
-four focused map tests pass on 0.44.5. The new version is installed and open. The current task asks
-for a push; no push has happened yet.
+0.44.10 includes the accumulated 0.44.7–0.44.9 builder work plus the Modular Space Kit scale pass:
+only its 40 pieces appear for new placements, each GLB uses 4 model units per cell, and the sole
+starter stamp is a 3×3 corridor assembly. All 17 packs and 1,646 manifest entries remain available
+for existing maps. The focused asset/API test passes; the manifest check reports 17 packs and 1,646
+pieces; the installer is built and payload hashes match source. An isolated browser view checked the
+corridors and 3×3/5×5 room models with no page errors. The 0.44.10 install and launch are pending.
 
-The working tree contains the uncommitted 0.44.x map-builder changes; `office/vendor/`,
-`docs/screenshots/map-builder-height-stack.png` and `docs/screenshots/map-builder-draw-snap.png` are
-untracked. The user has asked to merge and push.
+The temporary browser placements used a separate data store and were not saved to either user map.
 
 Verified at handoff:
 
 - The complete test suite previously passed **88/88** on 0.44.3. The focused map tests
-  (`office map store`, route validation, size and layer migration) pass **4/4** on 0.44.5.
-- Installed 0.44.5 payload files `office/vendor/map3d.js`, `office-map.mjs`, `ui.html`, the asset
-  manifest, `server.mjs` and `test.mjs` are byte-identical to source; `AutoHydra.exe` reports
-  0.44.5. A read-only builder check showed the five locked role layers, a prop on its matching role,
-  draw enabled for a chosen brush, and the height/snap controls, with 0 page errors. The live map
-  was read and
-  not edited.
+  (`office map store`, route validation and layer migration) pass **3/3** on 0.44.7.
+- Installed 0.44.9 `ui.html`, `office/vendor/map3d.js` and `office-map.mjs` match source; package
+  metadata and executable report 0.44.9. The installed renderer showed the prefab disclosure and
+  eraser control on the empty API Key Finders map; no map placement or erase was performed. The
+  focused source-function harness verified prefab placement and single-step undo/redo, eraser click
+  and drag with single-step undo/redo, and rotated brush placement with undo/redo.
 - A temporary browser scene stacked a floor, wall, bench, robot and banner on one cell by snapping
   each base to the preceding support's measured GLB top; all five model heights were nonzero and the
   page had no errors. Screenshot: `docs/screenshots/map-builder-height-stack.png`.
@@ -232,8 +234,12 @@ Take the next item from the plan and the board's **To Do** list; do not invent s
 | P3 — Office scene and HUD | partial (DOM shell + drawn figures) | Render the atlas, then draw the floor on canvas: camera, zoom/pan/fit, selection, keyboard, mini-map; panels for agent/studio/department/crew/desk/station; 40 agents at 60 fps; reduced-motion path; the atlas-missing fallback. The office is still a view: real numbers only, no simulation. |
 | 0.42.0 — Map builder | **built and installed 2026-12-14** | `platform/office-map.mjs`, `platform/office-assets.mjs`, the map routes in `server.mjs`, the `build` mode in `ui.html`, four tests, the 0.42.0 build/install and `docs/screenshots/map-builder.png`. |
 | 0.44.3 — Align model bottoms | **built and installed 2026-12-14** | Removed the floor/road top-bound exception: every measured GLB bottom now rests on the grid. A temporary packaged-app map visually checked the floor slab, Brick Kit 1×1, box, robot and wall; the live map was not changed. The Building Kit floor bounds Y=0..0.1 now rise above the grid; the Brick Kit 1×1 bounds are 0.0795 wide × 0.114 tall and retain that authored height at 0.08 units per cell. 88 tests pass. |
-| 0.44.4 — Structural roles and height control | **built and installed 2026-12-14** | Five locked core layers and asset role restrictions; measured GLB height control. The installed payload hashes match source; the live map was only read. |
+| 0.44.4 — Structural roles and height control | **built and installed 2026-12-14** | Five locked core layers and the initial asset role restrictions; measured GLB height control. The installed payload hashes match source; the live map was only read. |
 | 0.44.5 — Draw mode and automatic top snapping | **built and installed 2026-12-14** | Drag-to-draw paints a continuous cell path with one undo step. Placed models snap to the highest lower-layer GLB top by default; “remove top snapping” returns the selected piece to grid height. Four focused map tests pass; a temporary browser check painted four boxes in one drag with 0 page errors. The installed builder also loads with the new controls. |
+| 0.44.7 — Flexible layer placement | **built and installed 2026-12-14** | Floors stay on ground. All other pieces can be placed and moved to any layer; API checks pass and installed UI read-only selection showed a chair held while overhead remained active. |
+| 0.44.8 — Rotate the held brush | **built and installed 2026-12-14** | Rotate the next piece with the brush-panel button or `R`. The 3D ghost, single placements and draw strokes use that rotation. |
+| 0.44.10 — Modular Space Kit scale pass | **test build in progress** | Restricts new palette placements to 40 Modular Space Kit assets, scales the GLBs at 4 model units per map cell, and uses one 3×3 corridor prefab. The complete manifest remains available for old maps. |
+| 0.44.9 — Eraser and kit prefabs | **built and installed 2026-12-14** | Eraser removes the top visible piece by click or drag (E). Six starter map stamps use the requested kits. One undo step restores/removes each eraser stroke or stamp; pieces remain individually editable. |
 | 0.44.1 — Skinned characters | **built and installed 2026-12-14** | Every placed model is cloned with `SkeletonUtils.clone`, because `Object3D.clone` shared the source bones and left the mini-characters invisible. The vendored `utils/SkeletonUtils.js` is the sixth `/office/vendor/*` file. A temp-store room (101 pieces, 5 characters) shows the mini-characters; 88 tests pass. Installed and read back on 2026-12-14. |
 | 0.44.0 — Place the 3D models | **built and installed 2026-12-14** | The map draws each placed piece from its Kenney GLB in a Three.js orthographic view at the same 30°/30° basis as the 2D click layer. `office/vendor/` holds `three.module.js`, `three.core.js`, `GLTFLoader.js`, `BufferGeometryUtils.js` and `map3d.js`; `/office/vendor/*` serves only those five names plus `utils/SkeletonUtils.js` since 0.44.1. Every piece now has `model` and `cellUnits`, and every pack has `textures`; GLBs are served as `model/gltf-binary`. Every GLB puts its bottom at `y=0`; floors and roads are no longer top-aligned; `rot` and `flip` carry into 3D. The 2D canvas is transparent and still owns the hover, selection and click hit test; if the 3D module or WebGL is missing, it paints the unchanged PNG fallback. **No preview PNG was changed**: the rejected all-floor cell-frame renders were restored. 88 tests pass; a browser check placed `building-kit/wall` and loaded its GLB. |
 | 0.43.0 — Map builder update | **built and installed 2026-12-14** | Larger canvas; 8–96 sizes with a large-map warning; 1–8 named, editable, flat-capable layers; 33 categories in seven groups; the measured 30°/30° grid and flat anchoring; **all 1,646 HD renders** with the real texture atlas and a soft shadow; per-pack camera yaw (Building Kit −150°, Fantasy Town −60°, Brick Kit −45°, Prototype −30°, others +30°); 90° Building Kit floor rotation; floors centred on every layer with a seam-closing bleed (1.10 default, 1.24 for raised space panels); right-click delete; replace-on-placement; the Watch placeholder; the station plan in `docs/office-stations-plan.md`; 88 tests and browser passes. |
@@ -372,16 +378,31 @@ say so: a card is a report, not a gate.
 `bh-79e18389`, placement `bh-50c028ad` and the 0.43.0 release card `bh-97cc95c1`. The 0.44.0 card
 is **Done** too: `29cbd83af46cdeffedf34b57` (tag `bh-edf34b57`). The 0.44.1 card
 `12aac231420127dffbb8f406` (tag `bh-dffbb8f4`) is **Done**: built, installed and checked on
-2026-12-14, all checklist items complete. The rotate gap
-is **To Do**: `4bdd559829db3820470a273b` (tag `bh-470a273b`). The station plan
+2026-12-14, all checklist items complete. Held-brush rotation is implemented in 0.44.9; this run did not check its BoardHydra card state. The station plan
 card is complete; the four station phase cards stay in **To Do**. The two older **Idea** cards hold the
 HUD placement and a higher-resolution GLB render. The inbound listener is still
 `1bc2f7a07565b55d0d1a1789` (tag `bh-0d1a1789`) in **To Do**. Read the board for current ids; do
 not trust this file for them.
 
+### 10.1 Held brush rotation (0.44.8)
+
+The 0.44.8 rotation change is included in 0.44.9. The held brush rotate button and `R` set the
+rotation used by the 2D fallback and Three.js ghost, single placement and draw strokes. Focused
+source checks verified the rotated placement and undo/redo behavior.
+
+
+### 10.2 Eraser and starter map prefabs (0.44.9)
+
+The 0.44.9 installer is built and installed. The installed `ui.html`, `office/vendor/map3d.js` and
+`office-map.mjs` match source; `AutoHydra.exe` reports 0.44.9. A visual check of the installed
+renderer showed the empty 32×32 API Key Finders map, prefab panel and eraser control. The saved map
+was not changed. The eraser removes the top visible piece by click or drag (`E` toggles it); the
+previous six prefab stamps were replaced in the working tree by one 3×3 Modular Space Kit corridor
+layout. The asset-fit review is authorized: only Modular Space Kit is exposed for new palette
+placements for now. Preserve all pack assets and manifest records so existing maps continue to render.
 ### 11. Your first actions
 
-1. Read the files in §3. Run `git status` and `git log --oneline -5`; confirm the 0.44.1 tree on
+1. Read the files in §3. Run `git status` and `git log --oneline -5`; confirm the 0.44.9 tree on
    `main` and the 17 asset packs are intact.
 2. Run `node --test autohydra-vm/platform/test.mjs`. Expect 88/88. Also run
    `node autohydra-vm/platform/office/build-manifest.mjs --check`. Expect 17 packs, 1,646 pieces,

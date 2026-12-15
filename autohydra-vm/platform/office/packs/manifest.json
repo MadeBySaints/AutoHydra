@@ -2866,7 +2866,7 @@
       "category": "machinery",
       "src": "packs/modular-space-kit/Previews-hd/cables.png",
       "model": "packs/modular-space-kit/Models/GLB format/cables.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -2883,7 +2883,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/corridor-corner.png",
       "model": "packs/modular-space-kit/Models/GLB format/corridor-corner.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -2900,7 +2900,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/corridor-end.png",
       "model": "packs/modular-space-kit/Models/GLB format/corridor-end.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -2917,7 +2917,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/corridor-intersection.png",
       "model": "packs/modular-space-kit/Models/GLB format/corridor-intersection.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -2934,7 +2934,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/corridor-junction.png",
       "model": "packs/modular-space-kit/Models/GLB format/corridor-junction.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -2951,7 +2951,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/corridor-transition.png",
       "model": "packs/modular-space-kit/Models/GLB format/corridor-transition.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -2968,7 +2968,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/corridor-wide-corner.png",
       "model": "packs/modular-space-kit/Models/GLB format/corridor-wide-corner.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -2985,7 +2985,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/corridor-wide-end.png",
       "model": "packs/modular-space-kit/Models/GLB format/corridor-wide-end.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3002,7 +3002,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/corridor-wide-intersection.png",
       "model": "packs/modular-space-kit/Models/GLB format/corridor-wide-intersection.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3019,7 +3019,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/corridor-wide-junction.png",
       "model": "packs/modular-space-kit/Models/GLB format/corridor-wide-junction.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3036,7 +3036,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/corridor-wide.png",
       "model": "packs/modular-space-kit/Models/GLB format/corridor-wide.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3053,7 +3053,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/corridor.png",
       "model": "packs/modular-space-kit/Models/GLB format/corridor.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3070,7 +3070,7 @@
       "category": "doors-windows",
       "src": "packs/modular-space-kit/Previews-hd/gate-door-window.png",
       "model": "packs/modular-space-kit/Models/GLB format/gate-door-window.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3087,7 +3087,7 @@
       "category": "doors-windows",
       "src": "packs/modular-space-kit/Previews-hd/gate-door.png",
       "model": "packs/modular-space-kit/Models/GLB format/gate-door.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3104,7 +3104,7 @@
       "category": "doors-windows",
       "src": "packs/modular-space-kit/Previews-hd/gate-lasers.png",
       "model": "packs/modular-space-kit/Models/GLB format/gate-lasers.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3121,7 +3121,7 @@
       "category": "doors-windows",
       "src": "packs/modular-space-kit/Previews-hd/gate.png",
       "model": "packs/modular-space-kit/Models/GLB format/gate.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3138,7 +3138,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/room-corner.png",
       "model": "packs/modular-space-kit/Models/GLB format/room-corner.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3155,7 +3155,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/room-large-variation.png",
       "model": "packs/modular-space-kit/Models/GLB format/room-large-variation.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3172,7 +3172,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/room-large.png",
       "model": "packs/modular-space-kit/Models/GLB format/room-large.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3189,7 +3189,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/room-small-variation.png",
       "model": "packs/modular-space-kit/Models/GLB format/room-small-variation.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3206,7 +3206,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/room-small.png",
       "model": "packs/modular-space-kit/Models/GLB format/room-small.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3223,7 +3223,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/room-wide-variation.png",
       "model": "packs/modular-space-kit/Models/GLB format/room-wide-variation.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3240,7 +3240,7 @@
       "category": "rooms",
       "src": "packs/modular-space-kit/Previews-hd/room-wide.png",
       "model": "packs/modular-space-kit/Models/GLB format/room-wide.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3257,7 +3257,7 @@
       "category": "stairs",
       "src": "packs/modular-space-kit/Previews-hd/stairs-wide.png",
       "model": "packs/modular-space-kit/Models/GLB format/stairs-wide.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3274,7 +3274,7 @@
       "category": "stairs",
       "src": "packs/modular-space-kit/Previews-hd/stairs.png",
       "model": "packs/modular-space-kit/Models/GLB format/stairs.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3291,7 +3291,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-corner.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-corner.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3308,7 +3308,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-detail.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-detail.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3325,7 +3325,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-floor-big.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-floor-big.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3342,7 +3342,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-floor-detail-a.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-floor-detail-a.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3359,7 +3359,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-floor-detail.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-floor-detail.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3376,7 +3376,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-floor-layer-hole.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-floor-layer-hole.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3393,7 +3393,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-floor-layer-raised.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-floor-layer-raised.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3410,7 +3410,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-floor-layer.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-floor-layer.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3427,7 +3427,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-floor.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-floor.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3444,7 +3444,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-wall-corner.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-wall-corner.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3461,7 +3461,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-wall-detail-a.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-wall-detail-a.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3478,7 +3478,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-wall-half.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-wall-half.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3495,7 +3495,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-wall-stairs.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-wall-stairs.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3512,7 +3512,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-wall-top.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-wall-top.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {
@@ -3529,7 +3529,7 @@
       "category": "space",
       "src": "packs/modular-space-kit/Previews-hd/template-wall.png",
       "model": "packs/modular-space-kit/Models/GLB format/template-wall.glb",
-      "cellUnits": 1,
+      "cellUnits": 4,
       "w": 64,
       "h": 64,
       "anchor": {

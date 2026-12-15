@@ -480,6 +480,8 @@ function pngVisibleBox(buffer, file) {
 /** One map cell in each pack's model units. Most packs build a cell from 1. */
 const PACK_CELL_UNITS = {
   'building-kit': 2,
+  // Modular Space Kit uses 4 model units for one builder grid cell.
+  'modular-space-kit': 4,
   // Brick Kit GLBs use 0.08 model units for a nominal 1× footprint.
   // Scaling by this width keeps the authored height instead of flattening it.
   'brick-kit': 0.08,

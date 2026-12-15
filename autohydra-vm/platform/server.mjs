@@ -3638,7 +3638,9 @@ const assets = createAssetCatalogue();
 const maps = createMapStore({
   dir: MAPS_DIR,
   knownAsset: (id) => Boolean(assets.piece(id)),
-  layerForAsset: (id) => assets.piece(id)?.layer,
+  // Floors are cell surfaces and stay on ground; every other asset is free to
+  // use any layer regardless of the manifest's suggested starting layer.
+  layerForAsset: (id) => assets.piece(id)?.category === 'floors' ? 'ground' : null,
   officeExists: (id) => Boolean(officeById(id)),
   log,
 });

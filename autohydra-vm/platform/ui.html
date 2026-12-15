@@ -553,6 +553,11 @@
   .mb-palette{left:12px;width:280px;padding:9px;display:flex;flex-direction:column;gap:6px;max-height:calc(100% - 24px)}
   .mb-layers{right:12px;width:224px;padding:7px}
   .mb-panel-head{display:flex;align-items:center;gap:6px;font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+  .mb-prefabs{border:1px solid #253b4b;border-radius:7px;padding:5px 7px;background:rgba(20,31,43,.7)}
+  .mb-prefabs summary{cursor:pointer;font-size:10px;color:#d8e6f0;list-style-position:inside}
+  .mb-prefab-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding-top:6px}
+  .mb-prefab-grid button{font-size:9px;padding:4px 5px}
+  .mb-prefab-grid button.primary{color:#dbe6ff}
   .mb-panel-head button{margin-left:auto;letter-spacing:0;text-transform:none}
   .mb-palette input{padding:5px 7px;font-size:11px}
   .mb-filters{display:grid;gap:5px}
@@ -799,7 +804,13 @@
         </div>
         <aside class="mb-palette" id="mb-palette" aria-label="Piece palette">
           <div class="mb-panel-head">pieces <span class="tiny muted" id="mb-piece-note"></span></div>
-          <input id="mb-search" placeholder="search 1,646 pieces" spellcheck="false" autocomplete="off" />
+          <details class="mb-prefabs">
+            <summary>map prefabs <span class="tiny muted">1 modular layout</span></summary>
+            <div class="mb-prefab-grid" id="mb-prefabs">
+              <button class="ghost tiny" data-mb-prefab="modular-space">modular room</button>
+            </div>
+          </details>
+          <input id="mb-search" placeholder="search Modular Space Kit" spellcheck="false" autocomplete="off" />
           <div class="mb-filters">
             <select id="mb-pack" aria-label="Filter by pack"><option value="">all packs</option></select>
             <select class="mb-category" id="mb-category" aria-label="Filter by category"><option value="">all categories</option></select>
@@ -824,6 +835,7 @@
         <button class="ghost" data-mb-act="undo" title="Ctrl+Z">undo</button>
         <button class="ghost" data-mb-act="redo" title="Ctrl+Shift+Z">redo</button>
         <button class="ghost" data-mb-act="draw" aria-pressed="false" title="Choose a piece, then click and drag to paint tiles">draw</button>
+        <button class="ghost" data-mb-act="erase" aria-pressed="false" title="Click or drag over pieces to erase them">eraser</button>
         <button class="ghost" data-mb-act="zoom-out" aria-label="Zoom out">−</button>
         <button class="ghost" data-mb-act="fit" title="Show the whole map">fit</button>
         <button class="ghost" data-mb-act="zoom-in" aria-label="Zoom in">+</button>
@@ -7360,6 +7372,7 @@ const MB_DEFAULT_LAYERS = [
   { id: 'character', name: 'character', role: 'character', locked: true, flat: false },
   { id: 'overhead', name: 'overhead', role: 'overhead', locked: true, flat: false },
 ];
+const MB_ACTIVE_PACK = 'modular-space-kit';
 const MAP_ROLE_NAMES = MB_DEFAULT_LAYERS.map((layer) => layer.role);
 const MB_BACKDROP_NAMES = ['space', 'desert', 'forest', 'meadow', 'snow', 'city-night', 'dungeon', 'void'];
 const MB_SCALES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -7384,7 +7397,7 @@ const MB_CELL_ROTATION = [
 
 const mb = {
   officeId: '', doc: null, exists: false, token: 0, loading: false, error: '',
-  layer: '', hidden: new Set(), held: null, sel: null, hover: null, drawMode: false, drawStroke: null,
+  layer: '', hidden: new Set(), held: null, heldRot: 0, prefabHeld: '', eraseMode: false, eraseStroke: null, sel: null, hover: null, drawMode: false, drawStroke: null,
   zoom: 0.45, panX: 0, panY: 0, fitted: false,
   catalogue: null, catError: '', search: '', pack: '', category: '', group: '', shown: 60,
   layerEdit: false, sizeCustom: false, preview: false, grid: true,
@@ -7424,17 +7437,18 @@ function mbLayerRole(id) {
 }
 
 function mbPieceRole(piece) {
-  if (Number.isInteger(piece?.layer)) return MB_DEFAULT_LAYERS[piece.layer]?.role || 'props';
-  return MAP_ROLE_NAMES.includes(piece?.layer) ? piece.layer : 'props';
+  if (piece?.category === 'floors') return 'ground';
+  return null;
 }
 
 function mbLayersForPiece(piece) {
   const role = mbPieceRole(piece);
-  return mbLayers().filter((layer) => mbLayerRole(layer.id) === role);
+  return role === 'ground' ? mbLayers().filter((layer) => layer.id === 'ground') : mbLayers();
 }
 
 function mbRoleLayer(role, preferred = '') {
   const layers = mbLayers();
+  if (!role) return layers.find((layer) => layer.id === preferred) || layers[0];
   return layers.find((layer) => layer.id === preferred && mbLayerRole(layer.id) === role)
     || layers.find((layer) => layer.id === role)
     || layers.find((layer) => mbLayerRole(layer.id) === role)
@@ -7723,6 +7737,7 @@ function mbCatalogue() {
     mbCataloguePromise = api('/api/office/assets')
       .then((catalogue) => {
         mb.catalogue = catalogue;
+        mb.pack = MB_ACTIVE_PACK;
         mb.catError = '';
         mbFillPaletteOnce();
         return catalogue;
@@ -7737,7 +7752,15 @@ function mbCatalogue() {
 }
 
 function mbCategories() {
-  return Array.isArray(mb.catalogue?.categories) ? mb.catalogue.categories : [];
+  if (!Array.isArray(mb.catalogue?.categories)) return [];
+  const counts = new Map();
+  for (const piece of mb.catalogue.pieces || []) {
+    if (piece.pack !== MB_ACTIVE_PACK) continue;
+    counts.set(piece.category, (counts.get(piece.category) || 0) + 1);
+  }
+  return mb.catalogue.categories
+    .filter((category) => counts.has(category.id))
+    .map((category) => ({ ...category, count: counts.get(category.id) }));
 }
 
 function mbCategory(id) {
@@ -7765,8 +7788,8 @@ function mbGroups() {
 function mbFillPaletteOnce() {
   const packs = $('mb-pack');
   if (packs && mb.catalogue && packs.dataset.filled !== 'yes') {
-    packs.innerHTML = '<option value="">all packs</option>'
-      + mb.catalogue.packs.map((pack) => `<option value="${esc(pack.id)}">${esc(pack.name)} (${pack.count})</option>`).join('');
+    const pack = mb.catalogue.packs.find((row) => row.id === MB_ACTIVE_PACK);
+    packs.innerHTML = pack ? `<option value="${esc(pack.id)}">${esc(pack.name)}</option>` : '';
     packs.dataset.filled = 'yes';
   }
   const category = $('mb-category');
@@ -7784,7 +7807,10 @@ function mbFillPaletteOnce() {
       + mbGroups().map((group) => `<button class="ghost tiny" data-mb-group="${esc(group.id)}" title="${group.count} pieces" aria-pressed="false">${esc(group.label)}</button>`).join('');
     groups.dataset.filled = 'yes';
   }
-  if (category && category.value !== mb.category) category.value = mb.category;
+  if (category) {
+    if (mb.category && !mbCategory(mb.category)) mb.category = '';
+    if (category.value !== mb.category) category.value = mb.category;
+  }
   if (groups) {
     groups.querySelectorAll('[data-mb-group]').forEach((button) => {
       const on = button.dataset.mbGroup === mb.group;
@@ -7792,7 +7818,7 @@ function mbFillPaletteOnce() {
       button.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
-  if (packs && packs.value !== mb.pack) packs.value = mb.pack;
+  if (packs && packs.value !== MB_ACTIVE_PACK) packs.value = MB_ACTIVE_PACK;
   mbRenderPieceNote();
 }
 
@@ -7800,11 +7826,12 @@ function mbRenderPieceNote() {
   const note = $('mb-piece-note');
   if (!note || !mb.catalogue) return;
   const found = mbFilteredPieces().length;
-  note.textContent = found === mb.catalogue.pieces.length ? String(found) : `${found} of ${mb.catalogue.pieces.length}`;
+  const total = mb.catalogue.pieces.filter((piece) => piece.pack === MB_ACTIVE_PACK).length;
+  note.textContent = found === total ? `${total} · Modular Space Kit` : `${found} of ${total} · Modular Space Kit`;
 }
 
 function mbFilteredPieces() {
-  const list = mb.catalogue?.pieces || [];
+  const list = (mb.catalogue?.pieces || []).filter((piece) => piece.pack === MB_ACTIVE_PACK);
   const query = mb.search.trim().toLowerCase();
   const order = new Map(mbCategories().map((category, index) => [category.id, index]));
   return list.filter((piece) => {
@@ -7924,19 +7951,30 @@ function mbRenderItem() {
   const panel = $('mb-item');
   if (!panel) return;
   const item = (mb.doc?.items || []).find((row) => row.id === mb.sel);
+  const held = item ? null : mb.held;
   const layer = item ? mbLayer(mbItemLayer(item)) : null;
-  const piece = item ? mbPiece(item.asset) : null;
+  const piece = item ? mbPiece(item.asset) : held;
   const canRotate = !!piece;
   const names = mbLayers().map((row) => `${row.name}:${row.flat ? 1 : 0}`).join(',');
-  const itemKey = item ? [item.id, item.u, item.v, mbItemLayer(item), item.flip, item.rot, item.scale, item.height, item.snap, canRotate, names].join('|') : '';
+  const itemKey = item
+    ? [item.id, item.u, item.v, mbItemLayer(item), item.flip, item.rot, item.scale, item.height, item.snap, canRotate, names].join('|')
+    : held ? `held|${held.id}|${mb.heldRot}|${mb.layer}` : '';
   if (panel.dataset.key === itemKey) return;
   panel.dataset.key = itemKey;
-  if (!item) {
+  if (!item && !held) {
     panel.hidden = true;
     panel.innerHTML = '';
     return;
   }
-  const label = piece?.label || item.asset;
+  const label = piece?.label || item?.asset || held?.id;
+  if (held) {
+    const rot = ((Number(mb.heldRot) || 0) % 4 + 4) % 4;
+    panel.innerHTML = `<span class="mb-item-name" title="${esc(held.id)}">placing · ${esc(label)}</span>
+      <button class="ghost" data-mb-item="rotate-held" title="R (rotate the next piece 90°)">${rot ? `${rot * 90}°` : 'rotate'}</button>
+      <span class="tiny muted">next piece</span>`;
+    panel.hidden = false;
+    return;
+  }
   const scale = layer?.flat ? '<span class="tiny muted">flat · 1×</span>'
     : `<select data-mb-item="scale" aria-label="Scale">${MB_SCALES.map((value) => `<option value="${value}" ${Number(item.scale) === value ? 'selected' : ''}>${value}×</option>`).join('')}</select>`;
   const rot = ((Number(item.rot) || 0) % 4 + 4) % 4;
@@ -8145,6 +8183,17 @@ function mbRenderChrome() {
     draw.disabled = !mb.held;
     draw.title = mb.held ? 'Click and drag to paint with the selected piece' : 'Choose a piece first';
   }
+  const eraser = document.querySelector('[data-mb-act="erase"]');
+  if (eraser) {
+    eraser.classList.toggle('primary', mb.eraseMode);
+    eraser.setAttribute('aria-pressed', mb.eraseMode ? 'true' : 'false');
+    eraser.disabled = !mb.doc;
+  }
+  document.querySelectorAll('[data-mb-prefab]').forEach((button) => {
+    const selected = button.dataset.mbPrefab === mb.prefabHeld;
+    button.classList.toggle('primary', selected);
+    button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+  });
 }
 
 function mbRenderAll() {
@@ -8375,12 +8424,23 @@ function mbPaint() {
     ctx.save();
     ctx.translate(mb.panX, mb.panY);
     ctx.scale(mb.zoom, mb.zoom);
-    if (mb.held && mb.hover) {
+    if (mb.eraseMode && mb.hover) {
+      mbCellDiamond(ctx, size, mb.hover.u, mb.hover.v, 'rgba(255,111,117,.95)', 2);
+    } else if (mb.prefabHeld && mb.hover) {
+      const prefab = MB_MAP_PREFABS[mb.prefabHeld];
+      for (const [, dx, dy] of prefab?.pieces || []) {
+        const u = mb.hover.u + dx;
+        const v = mb.hover.v + dy;
+        if (u >= 0 && v >= 0 && u < size && v < size) {
+          mbCellDiamond(ctx, size, u, v, 'rgba(143,233,255,.8)', 1.3, [3, 2]);
+        }
+      }
+    } else if (mb.held && mb.hover) {
       const piece = mb.held;
       const layer = mbActiveLayer();
       const point = cellToScreen(size, mb.hover.u, mb.hover.v);
       const replace = layer ? mbItemAt(mb.hover.u, mb.hover.v, layer.id) : null;
-      if (!three) mbDrawOne(ctx, piece, { scale: 1, flip: false, rot: 0, layer: layer?.id || '' }, point, 0.55);
+      if (!three) mbDrawOne(ctx, piece, { scale: 1, flip: false, rot: mb.heldRot, layer: layer?.id || '' }, point, 0.55);
       mbCellDiamond(ctx, size, mb.hover.u, mb.hover.v, replace ? 'rgba(255,194,120,.95)' : 'rgba(143,233,255,.85)', 1.5);
       if (replace) {
         ctx.save();
@@ -8435,6 +8495,7 @@ function mb3dRender(width, height) {
       hidden: [...mb.hidden],
       layers: mbLayers(),
       held: mb.held,
+      heldRot: mb.heldRot,
       heldLayer: mb.layer,
       hover: mb.hover,
       grid: mb.grid,
@@ -8529,10 +8590,14 @@ function mbPlaceAt(u, v, { skipUndo = false } = {}) {
   if (!mb.doc || !mb.held) return;
   const size = mb.doc.size || 32;
   if (u < 0 || v < 0 || u >= size || v >= size) return;
-  const roleLayer = mbRoleLayer(mbPieceRole(mb.held), mb.layer);
-  const layer = roleLayer;
+  const layer = mbPieceRole(mb.held) === 'ground'
+    ? mbRoleLayer('ground', 'ground')
+    : mbRoleLayer(null, mb.layer);
   if (!layer) return;
-  if (mb.layer !== layer.id) { mb.layer = layer.id; toast(`Placed on ${layer.name}.`); }
+  if (mb.layer !== layer.id) {
+    mb.layer = layer.id;
+    if (mbPieceRole(mb.held) === 'ground') toast(`Floors go on ${layer.name}.`);
+  }
   const existing = mbItemAt(u, v, layer.id);
   if (!skipUndo) mbPushUndo();
   let item;
@@ -8540,14 +8605,14 @@ function mbPlaceAt(u, v, { skipUndo = false } = {}) {
     // One cell holds one piece per layer: place replaces, it does not stack.
     existing.asset = mb.held.id;
     existing.flip = false;
-    existing.rot = 0;
+    existing.rot = mb.heldRot;
     existing.scale = 1;
     existing.height = 0;
     existing.snap = true;
     mb.sel = existing.id;
     item = existing;
   } else {
-    item = { id: mbNewId(), asset: mb.held.id, u, v, layer: layer.id, flip: false, rot: 0, scale: 1, height: 0, snap: true };
+    item = { id: mbNewId(), asset: mb.held.id, u, v, layer: layer.id, flip: false, rot: mb.heldRot, scale: 1, height: 0, snap: true };
     mb.doc.items.push(item);
     mb.sel = item.id;
   }
@@ -8555,6 +8620,70 @@ function mbPlaceAt(u, v, { skipUndo = false } = {}) {
   mb.exists = true;
   mbTouch();
   mbRenderAll();
+}
+
+// A 3×3 assembly of the kit's one-cell corridor modules. Keeping each module
+// on its own cell avoids the overlapping 3×3 room shells in the earlier stamp.
+// Entries are [asset id, dx, dy, layer id, quarter turns].
+const MB_MAP_PREFABS = {
+  'modular-space': { label: 'modular room', pieces: [
+    ['modular-space-kit/corridor-corner', 0, 0, 'walls', 0],
+    ['modular-space-kit/corridor', 1, 0, 'walls', 0],
+    ['modular-space-kit/corridor-corner', 2, 0, 'walls', 1],
+    ['modular-space-kit/corridor', 0, 1, 'walls', 1],
+    ['modular-space-kit/corridor-intersection', 1, 1, 'walls', 0],
+    ['modular-space-kit/corridor', 2, 1, 'walls', 1],
+    ['modular-space-kit/corridor-corner', 0, 2, 'walls', 3],
+    ['modular-space-kit/corridor', 1, 2, 'walls', 0],
+    ['modular-space-kit/corridor-corner', 2, 2, 'walls', 2],
+  ] },
+};
+
+function mbPlacePrefabAt(u, v) {
+  if (!mb.doc || !mb.prefabHeld) return;
+  const prefab = MB_MAP_PREFABS[mb.prefabHeld];
+  if (!prefab) return;
+  const valid = prefab.pieces.filter(([asset, dx, dy]) => mbPiece(asset)
+    && u + dx < mb.doc.size && v + dy < mb.doc.size);
+  if (!valid.length) { toast('This prefab does not fit at the map edge.'); return; }
+  mbPushUndo();
+  const made = [];
+  for (const [asset, dx, dy, layer, rot = 0] of valid) {
+    const item = { id: mbNewId(), asset, u: u + dx, v: v + dy, layer,
+      flip: false, rot, scale: 1, height: 0, snap: true };
+    mb.doc.items.push(item);
+    mbSettleCell(item);
+    made.push(item);
+  }
+  mb.sel = made.at(-1)?.id || null;
+  mb.exists = true;
+  mbTouch();
+  mbRenderAll();
+  toast(`Placed ${prefab.label}; you can edit each piece.`);
+}
+
+function mbEraseAt(u, v, stroke = null) {
+  if (!mb.doc) return;
+  const key = `${u}:${v}`;
+  if (stroke?.visited.has(key)) return;
+  stroke?.visited.add(key);
+  const target = mbDrawOrder().filter(({ item }) => item.u === u && item.v === v).at(-1)?.item;
+  if (!target) return;
+  if (!stroke || !stroke.undoPushed) {
+    mbPushUndo();
+    if (stroke) stroke.undoPushed = true;
+  }
+  mb.doc.items = mb.doc.items.filter((item) => item.id !== target.id);
+  if (mb.sel === target.id) mb.sel = null;
+  mb.exists = true;
+  mbTouch();
+}
+
+function mbRotateHeld() {
+  if (!mb.held) return;
+  mb.heldRot = (((Number(mb.heldRot) || 0) + 1) % 4);
+  mbRenderItem();
+  mbPaint();
 }
 
 function mbDrawStrokeTo(cell) {
@@ -8585,8 +8714,8 @@ function mbUpdateSelected(patch) {
   if (!mb.doc || !mb.sel) return;
   const item = mb.doc.items.find((row) => row.id === mb.sel);
   if (!item) return;
-  if (patch.layer && mbLayerRole(patch.layer) !== mbPieceRole(mbPiece(item.asset))) {
-    toast(`This piece belongs on a ${mbPieceRole(mbPiece(item.asset))} layer.`);
+  if (patch.layer && mbPieceRole(mbPiece(item.asset)) === 'ground' && patch.layer !== 'ground') {
+    toast('Floor pieces must stay on the ground layer.');
     return;
   }
   mbPushUndo();
@@ -8684,9 +8813,17 @@ function mbAction(action) {
   if (action === 'grid') { mb.grid = !mb.grid; mbRenderChrome(); mbPaint(); return; }
   if (action === 'draw') {
     if (!mb.held) { toast('Choose a piece in the palette first.'); return; }
+    mb.eraseMode = false;
+    mb.prefabHeld = '';
     mb.drawMode = !mb.drawMode;
     mbRenderChrome();
     mbPaint();
+    return;
+  }
+  if (action === 'erase') {
+    mb.eraseMode = !mb.eraseMode;
+    if (mb.eraseMode) { mb.held = null; mb.prefabHeld = ''; mb.drawMode = false; }
+    mbRenderAll();
     return;
   }
   if (action === 'layer-edit') {
@@ -8769,13 +8906,32 @@ $('mb-pieces').addEventListener('click', (event) => {
   const piece = mbPiece(button.dataset.mbPiece);
   if (!piece) return;
   mb.held = mb.held?.id === piece.id ? null : piece;
+  mb.heldRot = 0;
+  mb.prefabHeld = '';
+  mb.eraseMode = false;
   if (!mb.held) mb.drawMode = false;
-  if (mb.held) mb.layer = mbRoleLayer(mbPieceRole(piece), mb.layer)?.id || mbPieceRole(piece);
+  if (mb.held) mb.layer = mbRoleLayer(mbPieceRole(piece), mb.layer)?.id || 'ground';
   mb.sel = null;
   mbRenderPieces();
   mbRenderItem();
   mbRenderChrome();
   $('mb-canvas').classList.toggle('holding', Boolean(mb.held));
+  mbPaint();
+});
+
+$('mb-prefabs').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-mb-prefab]');
+  if (!button || !mb.doc) return;
+  const id = button.dataset.mbPrefab;
+  mb.prefabHeld = mb.prefabHeld === id ? '' : id;
+  if (mb.prefabHeld) {
+    mb.held = null;
+    mb.eraseMode = false;
+    mb.drawMode = false;
+    toast(`Click the map to place ${MB_MAP_PREFABS[id].label}. The highlighted cells show its footprint.`);
+  }
+  mbRenderItem();
+  mbRenderChrome();
   mbPaint();
 });
 $('mb-backdrops').addEventListener('click', (event) => {
@@ -8831,8 +8987,6 @@ $('mb-layer-rows').addEventListener('change', (event) => {
   if (roleSelect) {
     const layer = mbLayers().find((row) => row.id === roleSelect.dataset.mbLayerRole);
     const role = roleSelect.value;
-    const incompatible = (mb.doc?.items || []).some((item) => mbItemLayer(item) === layer?.id && mbPieceRole(mbPiece(item.asset)) !== role);
-    if (incompatible) { toast('Move or remove incompatible pieces before changing this layer role.'); mbRenderLayers(true); return; }
     mbPushUndo(); layer.role = role; mbTouch(); mbRenderAll();
   }
 });
@@ -8849,6 +9003,7 @@ $('mb-layer-add').addEventListener('click', mbAddLayer);
 $('mb-item').addEventListener('click', (event) => {
   const action = event.target.closest('[data-mb-item]')?.dataset.mbItem;
   if (action === 'flip') mbUpdateSelected({ flip: !(mb.doc?.items || []).find((row) => row.id === mb.sel)?.flip });
+  else if (action === 'rotate-held') mbRotateHeld();
   else if (action === 'rotate') {
     const item = (mb.doc?.items || []).find((row) => row.id === mb.sel);
     if (item) mbUpdateSelected({ rot: (((Number(item.rot) || 0) + 1) % 4) });
@@ -8880,6 +9035,16 @@ $('mb-canvas').addEventListener('pointerdown', (event) => {
     return;
   }
   if (event.button !== 0) return;
+  if (mb.eraseMode) {
+    const cell = mbCellAt(point.x, point.y);
+    if (!cell) return;
+    event.preventDefault();
+    mb.eraseStroke = { pointerId: event.pointerId, visited: new Set(), undoPushed: false };
+    $('mb-canvas').setPointerCapture(event.pointerId);
+    mbEraseAt(cell.u, cell.v, mb.eraseStroke);
+    mbRenderAll();
+    return;
+  }
   if (mb.drawMode && mb.held) {
     const cell = mbCellAt(point.x, point.y);
     if (!cell) return;
@@ -8888,6 +9053,11 @@ $('mb-canvas').addEventListener('pointerdown', (event) => {
     mb.drawStroke = { pointerId: event.pointerId, asset: mb.held.id, last: null, visited: new Set() };
     $('mb-canvas').setPointerCapture(event.pointerId);
     mbDrawStrokeTo(cell);
+    return;
+  }
+  if (mb.prefabHeld) {
+    const cell = mbCellAt(point.x, point.y);
+    if (cell) mbPlacePrefabAt(cell.u, cell.v);
     return;
   }
   if (mb.held) {
@@ -8925,6 +9095,16 @@ $('mb-canvas').addEventListener('pointermove', (event) => {
     mbPaint();
     return;
   }
+  if (mb.eraseStroke && mb.doc) {
+    const cell = mbCellAt(point.x, point.y);
+    if (cell) mbEraseAt(cell.u, cell.v, mb.eraseStroke);
+    mb.hover = cell;
+    mbRenderChrome();
+    mbRenderItem();
+    mbRenderLayers();
+    mbPaint();
+    return;
+  }
   if (mb.drag && mb.doc) {
     const item = mb.doc.items.find((row) => row.id === mb.drag.id);
     const cell = mbCellAt(point.x, point.y);
@@ -8944,7 +9124,7 @@ $('mb-canvas').addEventListener('pointermove', (event) => {
     mbPaint();
     return;
   }
-  if (mb.held) {
+  if (mb.held || mb.prefabHeld || mb.eraseMode) {
     const cell = mbCellAt(point.x, point.y);
     if ((cell?.u ?? null) !== (mb.hover?.u ?? null) || (cell?.v ?? null) !== (mb.hover?.v ?? null)) {
       mb.hover = cell;
@@ -8957,6 +9137,10 @@ function mbEndPointer(event) {
   if (mb.pan && mb.pan.pointerId === event.pointerId) mb.pan = null;
   if (mb.drawStroke && mb.drawStroke.pointerId === event.pointerId) {
     mb.drawStroke = null;
+    mbRenderChrome();
+  }
+  if (mb.eraseStroke && mb.eraseStroke.pointerId === event.pointerId) {
+    mb.eraseStroke = null;
     mbRenderChrome();
   }
   if (mb.drag && mb.drag.pointerId === event.pointerId) {
@@ -9021,6 +9205,8 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     if (mb.preview) { mb.preview = false; mbRenderChrome(); return; }
     mb.held = null;
+    mb.prefabHeld = '';
+    mb.eraseMode = false;
     mb.drawMode = false;
     mb.drawStroke = null;
     mb.sel = null;
@@ -9058,7 +9244,15 @@ document.addEventListener('keydown', (event) => {
     mbUpdateSelected({ flip: !(mb.doc?.items || []).find((row) => row.id === mb.sel)?.flip });
     return;
   }
+  if (event.key.toLowerCase() === 'e') {
+    mb.eraseMode = !mb.eraseMode;
+    if (mb.eraseMode) { mb.held = null; mb.prefabHeld = ''; mb.drawMode = false; }
+    mbRenderChrome();
+    mbPaint();
+    return;
+  }
   if (event.key.toLowerCase() === 'r') {
+    if (mb.held) { event.preventDefault(); mbRotateHeld(); return; }
     if (!mb.sel) return;
     const item = (mb.doc?.items || []).find((row) => row.id === mb.sel);
     if (!item || !mbPiece(item.asset)) return;
