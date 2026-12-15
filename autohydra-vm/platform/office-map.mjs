@@ -157,10 +157,10 @@ function normalizeItem(raw, index, knownAsset, seen, size, layerById, options) {
   let layer = resolveLayer(raw.layer, index, layerById);
   const layerForAsset = options.layerForAsset;
   const rawRole = typeof layerForAsset === 'function' ? layerForAsset(asset) : null;
-  const role = Number.isInteger(rawRole) ? MAP_LAYERS[rawRole] : (MAP_LAYERS.includes(rawRole) ? rawRole : null);
-  if (role && layer.role !== role) {
-    if (options.dedupe === true) layer = layerById.get(role);
-    else fail(`Asset \`${asset}\` belongs on the \`${role}\` layer (item ${index + 1}).`);
+  const floorLayer = Number.isInteger(rawRole) ? MAP_LAYERS[rawRole] : rawRole;
+  if (floorLayer === 'ground' && layer.id !== 'ground') {
+    if (options.dedupe === true) layer = layerById.get('ground');
+    else fail(`Floor asset \`${asset}\` must be on the ground layer (item ${index + 1}).`);
   }
 
   if (raw.flip !== undefined && typeof raw.flip !== 'boolean') {

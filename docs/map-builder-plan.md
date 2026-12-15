@@ -1,13 +1,19 @@
-# Map builder plan (0.42.0 → 0.44.6)
+# Map builder plan (0.42.0 → 0.44.10)
 
-Status: **0.44.6 built; push complete, installation pending**. The installed builder opened with Draw available for a selected brush and the “remove top snapping” control on placed items. 0.44.5 adds drag-to-draw and automatic top snapping by measured GLB height, with a toggle to sit at grid height. 0.44.4's five core layers and height controls were visually verified. 0.42.0 shipped the map builder. 0.43.0 adds custom map sizes, configurable
+Status: **0.44.10 test build**. The held brush has a rotate button and `R` shortcut; its rotation carries through the ghost and placement. 0.44.9 added an eraser brush and six editable starter prefab stamps. This release narrows the placement palette to Modular Space Kit, scales its GLBs to 4 model units per cell, and replaces the overlapping starter stamp with a 3×3 corridor assembly. Other pack records remain available for existing maps. 0.44.7 lets floors use only ground and permits all other pieces on any layer. 0.44.5 adds drag-to-draw and automatic top snapping by measured GLB height, with a toggle to sit at grid height. 0.44.4's five core layers and height controls were visually verified. 0.42.0 shipped the map builder. 0.43.0 adds custom map sizes, configurable
 named layers, 33 granular asset categories, a larger canvas, the measured isometric grid and
 replace-on-placement. 0.44.0 places the Kenney GLB model itself in a Three.js view; the preview
 PNGs are unchanged and remain the palette thumbnails and the 2D fallback. 0.44.1 clones a skinned
 model with `SkeletonUtils.clone`, so the mini-characters render; `Object3D.clone` shared the
 source bones and left them invisible. 0.44.4 adds permanent structural layers, role-based placement
-and per-piece height offsets. 0.44.5 adds a draw brush and measured, default top snapping; 0.44.6 preserves the eight-custom-layer allowance alongside five permanent role layers. The item
-toggle removes snapping and returns the base to the grid.
+and per-piece height offsets. 0.44.5 adds a draw brush and measured, default top snapping; 0.44.6 preserves the eight-custom-layer allowance alongside five permanent role layers. The 0.44.7 placement rule allows all assets on every layer except floors, which remain on ground. The item toggle removes snapping and returns the base to the grid.
+
+**Current asset-fit pass:** new placements are temporarily restricted to the 40 Modular Space Kit
+pieces. Its GLBs use 4 model units per builder cell; the generated manifest records `cellUnits: 4`
+for this pack. The full asset manifest remains available for rendering existing maps. The prefab
+palette contains one 3×3 corridor assembly made from one-cell modules; the other five starter stamps
+were removed because their kits are outside this review. A temporary browser scene showed the
+corridor modules, 3×3 room, and 5×5 room at the expected grid scale, with no page errors.
 
 What built it:
 
@@ -211,15 +217,15 @@ piece ignores would otherwise hide the ghost.
 ## Layers
 
 The five permanent, locked layers are `ground` (flat), `walls`, `props`, `character` and `overhead`.
-Assets are assigned to one of these roles; the palette selects a compatible layer automatically,
-and an item's layer selector only offers layers with its role. Additional named layers can share a
-role, but cannot replace or reorder the core five. The layer order controls drawing; height offsets
+The catalogue's layer is a starting hint only. Floors are the one exception: they always stay on
+`ground`. Every other piece can be placed on any layer, and its layer selector lists all layers.
+Additional named layers can share a role, but cannot replace or reorder the core five. The layer order controls drawing; height offsets
 control physical separation. “Snap to top” places the selected item's base on the highest lower-layer
 piece in its cell using each GLB's measured bounds.
 
 - Draw order is the array order, bottom to top. Inside one layer, items sort by `(u + v)` then `u`.
-- A new piece goes to a layer that matches its asset role. A piece can move only to another layer
-  with that same role.
+- A newly selected non-floor piece stays on the chosen layer. Selecting a floor switches to ground.
+- Any non-floor piece can move to any layer. A floor can only move to ground.
 - Hide/show is a view setting in `localStorage`; it is not in the map file.
 - A layer id is stable. Renaming a layer does not touch its items. Reordering changes only the draw
   order. Deleting a layer asks if it holds pieces and removes them in the same undo step.
@@ -254,7 +260,8 @@ top-level ordered `categories` list and a `category` on every piece:
 - No piece is uncategorised. There is no `misc` category. A future unclassified name fails the
   manifest build with its piece id.
 - The palette has group chips and one grouped category select. Search also matches the category
-  label. The pack filter stays.
+  label. During the current asset-fit pass the pack filter contains only Modular Space Kit; all other
+  pack records remain in the API for existing-map rendering.
 - The palette sorts by category order, then label, so the first 60 pieces of an unfiltered palette
   are one coherent group. It still shows 60 at a time with **more**.
 - `GET /api/office/assets` returns `{ version, license, cell, layers, counts, categories, packs,

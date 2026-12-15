@@ -194,7 +194,7 @@ if (canvas) {
   };
 
   const updateGhost = (state) => {
-    const key = state.held && state.hover ? `${state.held.id}:${state.heldLayer}:${state.version}:${state.hover.u}:${state.hover.v}` : '';
+    const key = state.held && state.hover ? `${state.held.id}:${state.heldLayer}:${state.heldRot}:${state.version}:${state.hover.u}:${state.hover.v}` : '';
     if (key === ghostKey) return;
     ghostKey = key;
     disposeGhost();
@@ -213,7 +213,7 @@ if (canvas) {
       const scale = (1 / (Number(piece.cellUnits) || 1)) * (Number(item.scale) || 1);
       height = Math.max(height, (bases.get(item.id) || 0) + (model.box.max.y - model.box.min.y) * scale);
     }
-    const pivot = place(state.held, { u: state.hover.u, v: state.hover.v, scale: 1, flip: false, rot: 0, height, snap: false }, 0.45);
+    const pivot = place(state.held, { u: state.hover.u, v: state.hover.v, scale: 1, flip: false, rot: Number(state.heldRot) || 0, height, snap: false }, 0.45);
     if (pivot) {
       ghost = pivot;
       scene.add(ghost);
