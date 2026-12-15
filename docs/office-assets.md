@@ -80,10 +80,15 @@ optional `cellFrame`, `cellFit`, `cellPivot`, `cellFitFlip` and `cellPivotFlip`;
 `<pack>/<name>`, `src` is the PNG under `office/`, `model` is the GLB under `office/`, and `anchor`
 is the PNG's horizontal centre and bottom row. Each pack also names its one `textures` file.
 
-`cellUnits` is how many model units the pack uses for one map cell: **2** for Building Kit, **0.08** for Brick Kit, **0.5**
-for Survival Kit, **0.8** for Graveyard Kit, **1** for the rest. The 3D builder divides the model by
+`cellUnits` is how many model units the pack uses for one map cell: **4** for Modular Space Kit,
+**2** for Building Kit, **0.08** for Brick Kit, **0.5** for Survival Kit, **0.8** for Graveyard
+Kit, **1** for the rest. The 3D builder divides the model by
 this number, so one cell is one cell on the grid. A missing GLB or `Textures/colormap.png` fails the
 build, like a missing preview.
+
+The current builder palette is intentionally filtered to Modular Space Kit while its dimensions and
+layout are reviewed. The generated manifest and the full GLB catalogue stay intact so existing maps
+that use other kits continue to render; do not delete those assets as part of the temporary filter.
 
 Every one of the **1,646** pieces has a 256×256 `Previews-hd/*.png`. The build script checks that
 size and uses it as `src`; a missing render fails the build, so the palette can never silently fall

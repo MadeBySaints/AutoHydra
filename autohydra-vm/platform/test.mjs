@@ -6839,6 +6839,22 @@ test('platform: one office map per office, validated, served with its assets', a
   }
   assert.equal((await boot.call(`/api/offices/${officeA}/map`)).json.map.items.length, 5, 'a refused map leaves the saved one');
 
+  const freeLayers = await boot.send('PUT', `/api/offices/${officeA}/map`, {
+    backdrop: 'space',
+    items: [
+      { ...mapItems()[1], id: 'bbbb0001', layer: 'ground', scale: 1 },
+      { ...mapItems()[3], id: 'bbbb0002', layer: 'overhead' },
+      { ...mapItems()[4], id: 'bbbb0003', layer: 'props' },
+    ],
+  });
+  assert.equal(freeLayers.status, 200, JSON.stringify(freeLayers.json));
+  assert.deepEqual(freeLayers.json.map.items.map((item) => item.layer), ['ground', 'overhead', 'props']);
+  const floorOffGround = await boot.send('PUT', `/api/offices/${officeA}/map`, {
+    backdrop: 'space', items: [{ ...mapItems()[0], id: 'bbbb0004', layer: 'props' }],
+  });
+  assert.equal(floorOffGround.status, 400);
+  assert.match(floorOffGround.json.error, /floor.*ground/i);
+
   // A 64-cell map with two named layers goes through the route and comes back.
   const customLayers = [{ id: 'floor', name: 'Floor', flat: true }, { id: 'props', name: 'Props' }];
   const big = await boot.send('PUT', `/api/offices/${officeA}/map`, {
@@ -6883,6 +6899,7 @@ test('platform: one office map per office, validated, served with its assets', a
   assert.equal(catalogue.json.pieces.every((piece) => Number.isFinite(piece.cellUnits) && piece.cellUnits > 0), true, 'every piece names its cell units');
   assert.equal(catalogue.json.packs.every((pack) => Array.isArray(pack.textures) && pack.textures.length === 1 && pack.textures[0].endsWith('Textures/colormap.png')), true, 'every pack names its texture');
   assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'building-kit/wall').cellUnits, 2, 'Building Kit builds a cell from 2 units');
+  assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'modular-space-kit/corridor').cellUnits, 4, 'Modular Space Kit builds a grid cell from 4 model units');
   assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'brick-kit/bevel-hq-brick-1x1').cellUnits, 0.08, 'Brick Kit nominal footprint is scaled from its 0.08-unit GLB width');
   assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'survival-kit/floor-old').cellUnits, 0.5, 'Survival Kit builds a cell from half a unit');
 
@@ -6967,6 +6984,7 @@ test('platform: office map size is bounded and belongs to each map', () => {
 
 test('platform: office map layers are nameable, ordered and migrate from numbers', () => {
   const knownAsset = (id) => [...MAP_TEST_ASSETS, MAP_ASSET].includes(id);
+  const layerForAsset = (id) => id === 'building-kit/floor' ? 'ground' : null;
   const oldShape = { version: 1, officeId: 'office_a', backdrop: 'space', size: 32, items: mapItems() };
   const migrated = normalizeMap(oldShape, 'office_a', knownAsset);
   assert.equal(migrated.version, MAP_VERSION);
@@ -7022,6 +7040,16 @@ test('platform: office map layers are nameable, ordered and migrate from numbers
   assert.throws(() => normalizeMap(body(Array.from({ length: 9 }, (_, index) => ({ id: `l${index}`, name: `L${index}` }))), 'office_a', knownAsset), /layers/, 'nine layers');
   assert.throws(() => normalizeMap(body([{ id: 'floor', name: 'Floor', flat: true }], [{ id: '00000001', asset: MAP_ASSET, u: 0, v: 0, layer: 'floor', scale: 2 }]), 'office_a', knownAsset), /flat/, 'flat layer scale');
   assert.throws(() => normalizeMap(body([{ id: 'Bad Id', name: 'Bad' }]), 'office_a', knownAsset), /id/, 'bad layer id');
+
+  const freelyLayered = normalizeMap({ backdrop: 'space', items: [
+    { id: '00000021', asset: 'mini-characters/character-robot', u: 0, v: 0, layer: 'overhead' },
+    { id: '00000022', asset: 'building-kit/wall', u: 1, v: 0, layer: 'ground' },
+    { id: '00000023', asset: 'castle-kit/flag-banner-long', u: 2, v: 0, layer: 'props' },
+  ] }, 'office_a', knownAsset, { layerForAsset });
+  assert.deepEqual(freelyLayered.items.map((item) => item.layer), ['overhead', 'ground', 'props'], 'non-floor pieces may use any layer');
+  assert.throws(() => normalizeMap({ backdrop: 'space', items: [
+    { id: '00000024', asset: 'building-kit/floor', u: 0, v: 0, layer: 'props' },
+  ] }, 'office_a', knownAsset, { layerForAsset }), /Floor asset.*ground layer/, 'floors stay on ground');
 
   const twice = [
     { id: '00000011', asset: MAP_ASSET, u: 3, v: 3, layer: 'floor' },
