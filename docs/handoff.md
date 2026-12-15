@@ -14,7 +14,7 @@ Bash on Windows, branch `main`). The Office/HUD and map work is committed, and `
 merged at `8c7bf2a` on 2026-12-14. The repository is private:
 `github.com/MadeBySaints/AutoHydra`.
 
-Your job is to continue the build from the current state (app **0.44.9** installed) without breaking
+Your job is to continue the build from the current state (app **0.44.10** installed) without breaking
 the rules below. Read the project's own map and rulebook before you change anything.
 
 ### 1. What the product is
@@ -46,7 +46,7 @@ public bind, a tunnel, CORS `*`, or a second open port.
   store is 17 agents and 16 task cards. Treat it as user data. Do not write to it from a second server
   while the installed app is open — the app holds the store in memory and its next save would drop
   your records. Use a temp `PLATFORM_DATA` for tests.
-- The installed app is **0.44.9**, built and installed on 2026-12-14; its installed `ui.html`,
+- The installed app is **0.44.10**, built and installed on 2026-12-14; its installed `ui.html`,
   `office/vendor/map3d.js` and `office-map.mjs` hashes match source. It is open on port 8791. The
   installed renderer was opened read-only on API Key Finders; its 32×32 map showed 0 pieces and
   was not changed. The Three.js view uses Kenney GLBs; preview PNGs remain palette thumbnails and
@@ -119,14 +119,15 @@ checked on the empty API Key Finders map without changing the map.
 force-added, never referenced from `README.md`. Update them at the end of every run that makes them
 stale (R1).
 
-### 4. Current state — 0.44.10 test build
+### 4. Current state — 0.44.10 installed
 
 0.44.10 includes the accumulated 0.44.7–0.44.9 builder work plus the Modular Space Kit scale pass:
 only its 40 pieces appear for new placements, each GLB uses 4 model units per cell, and the sole
 starter stamp is a 3×3 corridor assembly. All 17 packs and 1,646 manifest entries remain available
 for existing maps. The focused asset/API test passes; the manifest check reports 17 packs and 1,646
-pieces; the installer is built and payload hashes match source. An isolated browser view checked the
-corridors and 3×3/5×5 room models with no page errors. The 0.44.10 install and launch are pending.
+pieces; the installer is built and installed. The executable reports 0.44.10, normalized payload
+hashes match source, and the launched app responds on port 8791. An isolated browser view checked the
+corridors and 3×3/5×5 room models with no page errors.
 
 The temporary browser placements used a separate data store and were not saved to either user map.
 
@@ -134,8 +135,8 @@ Verified at handoff:
 
 - The complete test suite previously passed **88/88** on 0.44.3. The focused map tests
   (`office map store`, route validation and layer migration) pass **3/3** on 0.44.7.
-- Installed 0.44.9 `ui.html`, `office/vendor/map3d.js` and `office-map.mjs` match source; package
-  metadata and executable report 0.44.9. The installed renderer showed the prefab disclosure and
+- Installed 0.44.10 `ui.html`, `office/vendor/map3d.js` and `office-map.mjs` match source after
+  normalizing Windows line endings; package metadata and executable report 0.44.10. The installed renderer showed the prefab disclosure and
   eraser control on the empty API Key Finders map; no map placement or erase was performed. The
   focused source-function harness verified prefab placement and single-step undo/redo, eraser click
   and drag with single-step undo/redo, and rotated brush placement with undo/redo.
@@ -238,7 +239,7 @@ Take the next item from the plan and the board's **To Do** list; do not invent s
 | 0.44.5 — Draw mode and automatic top snapping | **built and installed 2026-12-14** | Drag-to-draw paints a continuous cell path with one undo step. Placed models snap to the highest lower-layer GLB top by default; “remove top snapping” returns the selected piece to grid height. Four focused map tests pass; a temporary browser check painted four boxes in one drag with 0 page errors. The installed builder also loads with the new controls. |
 | 0.44.7 — Flexible layer placement | **built and installed 2026-12-14** | Floors stay on ground. All other pieces can be placed and moved to any layer; API checks pass and installed UI read-only selection showed a chair held while overhead remained active. |
 | 0.44.8 — Rotate the held brush | **built and installed 2026-12-14** | Rotate the next piece with the brush-panel button or `R`. The 3D ghost, single placements and draw strokes use that rotation. |
-| 0.44.10 — Modular Space Kit scale pass | **test build in progress** | Restricts new palette placements to 40 Modular Space Kit assets, scales the GLBs at 4 model units per map cell, and uses one 3×3 corridor prefab. The complete manifest remains available for old maps. |
+| 0.44.10 — Modular Space Kit scale pass | **built, merged and installed 2026-12-14** | Restricts new palette placements to 40 Modular Space Kit assets, scales the GLBs at 4 model units per map cell, and uses one 3×3 corridor prefab. The complete manifest remains available for old maps. PR #60 merged to `main` as `bd5cf88`; the installed app responds on port 8791. |
 | 0.44.9 — Eraser and kit prefabs | **built and installed 2026-12-14** | Eraser removes the top visible piece by click or drag (E). Six starter map stamps use the requested kits. One undo step restores/removes each eraser stroke or stamp; pieces remain individually editable. |
 | 0.44.1 — Skinned characters | **built and installed 2026-12-14** | Every placed model is cloned with `SkeletonUtils.clone`, because `Object3D.clone` shared the source bones and left the mini-characters invisible. The vendored `utils/SkeletonUtils.js` is the sixth `/office/vendor/*` file. A temp-store room (101 pieces, 5 characters) shows the mini-characters; 88 tests pass. Installed and read back on 2026-12-14. |
 | 0.44.0 — Place the 3D models | **built and installed 2026-12-14** | The map draws each placed piece from its Kenney GLB in a Three.js orthographic view at the same 30°/30° basis as the 2D click layer. `office/vendor/` holds `three.module.js`, `three.core.js`, `GLTFLoader.js`, `BufferGeometryUtils.js` and `map3d.js`; `/office/vendor/*` serves only those five names plus `utils/SkeletonUtils.js` since 0.44.1. Every piece now has `model` and `cellUnits`, and every pack has `textures`; GLBs are served as `model/gltf-binary`. Every GLB puts its bottom at `y=0`; floors and roads are no longer top-aligned; `rot` and `flip` carry into 3D. The 2D canvas is transparent and still owns the hover, selection and click hit test; if the 3D module or WebGL is missing, it paints the unchanged PNG fallback. **No preview PNG was changed**: the rejected all-floor cell-frame renders were restored. 88 tests pass; a browser check placed `building-kit/wall` and loaded its GLB. |
