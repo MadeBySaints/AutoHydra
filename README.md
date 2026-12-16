@@ -72,10 +72,15 @@ bash autohydra-vm/start.sh          # desktop VM + control API + dashboard
 bash autohydra-vm/start.sh --no-vm  # dashboard only, no Docker (keeps RAM/VRAM for a local model)
 ```
 
-Then open:
+Then sign your browser in from a second terminal:
 
-- **Platform dashboard** — <http://127.0.0.1:8791>
-- **Desktop viewer** — <http://127.0.0.1:8790> (starts noVNC the first time you open it)
+```bash
+./hydra open
+```
+
+That opens the **platform dashboard** at <http://127.0.0.1:8791>. The local APIs require a token, so
+typing the address into a browser that has not been signed in gets a 401. The same browser can then
+open the **desktop viewer** at <http://127.0.0.1:8790>. The packaged app needs none of this.
 
 The first run builds the image, which takes a few minutes.
 
@@ -467,7 +472,7 @@ there is no webhook and no inbound port.
 ./hydra -p "check the build" --route local --model qwen3:4b --tokens 200000 --yes --json
 ```
 
-`hydra` is a thin client of the running dashboard (port 8791). `--minutes` and `--tokens` form a
+`hydra` is a thin client of the running dashboard (port 8791). It finds its token by itself. `--minutes` and `--tokens` form a
 **Night Shift leash**: a hard stop condition checked between steps.
 
 ---
@@ -485,9 +490,13 @@ there is no webhook and no inbound port.
 
 ## Security and privacy
 
-- **Loopback only, no login.** Every service binds `127.0.0.1`. The local APIs refuse requests from
-  web pages and from non-loopback host names, but they have no authentication: any program on your
-  computer can call them. Do not expose these ports to a network or a tunnel.
+- **Loopback only, token required.** Every service binds `127.0.0.1`, and the local APIs require a
+  random token that changes at each launch. The app handles it for you; `hydra` and MCP clients read
+  their own, narrower tokens from the data folder. The VM viewer is protected by a per-launch VNC
+  password. Do not expose these ports to a network or a tunnel anyway.
+- **What the token does not stop.** A program running as your Windows user can read the data folder
+  or AutoHydra's memory, and a machine-scope agent is such a program once you let it run commands.
+  Do not give a workspace agent a folder that contains AutoHydra's data folder.
 - **Docker is convenience isolation, not a security boundary.** The container shares your kernel,
   and Chromium runs with `--no-sandbox` because the container cannot support the setuid sandbox.
 - **Machine scope is real host access.** Approvals are a guard, not a sandbox — read a command before
@@ -521,7 +530,8 @@ Build the desktop app with `npm run dist` inside `autohydra-vm/desktop` (portabl
 build step.
 
 If you use an MCP client, copy `.agents/mcp.example.json` to `.agents/mcp.json` and point it at your
-clone — the real file stays untracked.
+clone — the real file stays untracked. The MCP server picks up a desktop-tools-only token from
+AutoHydra's data folder by itself.
 
 ## Documentation
 

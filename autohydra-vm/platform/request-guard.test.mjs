@@ -89,7 +89,8 @@ test('request guard: the platform refuses a script created from a web page', asy
       assert.equal(await send(port, 'POST', '/api/settings/scripts-risk-ack', evil, '{}'), 403);
       assert.equal(await send(port, 'POST', '/api/scripts', evil, script), 403);
       assert.equal(await send(port, 'GET', '/api/state', { host: `attacker.example:${port}` }), 403);
-      assert.equal(await send(port, 'GET', '/api/state'), 200);
+      const { ui } = JSON.parse(fs.readFileSync(path.join(env.PLATFORM_DATA, 'local-auth.json'), 'utf8'));
+      assert.equal(await send(port, 'GET', '/api/state', { 'x-autohydra-token': ui }), 200);
     });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -97,12 +98,22 @@ test('request guard: the platform refuses a script created from a web page', asy
 });
 
 test('request guard: the VM control API refuses a shell call from a web page', async () => {
-  const env = { VM_API_PORT: String(await freePort()), VM_CONTAINER: 'autohydra-guard-test-absent' };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-guard-vm-'));
+  const env = {
+    VM_API_PORT: String(await freePort()),
+    VM_CONTAINER: 'autohydra-guard-test-absent',
+    PLATFORM_DATA: dir,
+  };
+  try {
   await withServer(path.join(here, '..', 'server', 'server.mjs'), env, async (port) => {
+    const { ui } = JSON.parse(fs.readFileSync(path.join(dir, 'local-auth.json'), 'utf8'));
     const body = JSON.stringify({ command: 'id' });
     assert.equal(await send(port, 'POST', '/shell', { origin: 'https://evil.example' }, body), 403);
     assert.equal(await send(port, 'GET', '/', { host: `attacker.example:${port}` }), 403);
     // No such container: the request is let through to the route, which says so.
-    assert.equal(await send(port, 'POST', '/shell', {}, body), 503);
+    assert.equal(await send(port, 'POST', '/shell', { 'x-autohydra-token': ui }, body), 503);
   });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 });
