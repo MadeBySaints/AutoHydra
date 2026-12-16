@@ -20,10 +20,12 @@ const WORKSPACES_DIR = app.isPackaged
   : path.join(DEV_ROOT, 'autohydra-vm', 'workspaces');
 const LOG_DIR = app.isPackaged ? path.join(app.getPath('userData'), 'logs') : path.join(here, 'logs');
 const APP_LOG = path.join(LOG_DIR, 'app.log');
-const VM_HEALTH = 'http://127.0.0.1:8790/health';
-const VM_VIEWER = 'http://127.0.0.1:8790/';
-const PLATFORM_URL = 'http://127.0.0.1:8791/';
-const PLATFORM_STATE = 'http://127.0.0.1:8791/api/state';
+const VM_PORT = Number(process.env.VM_API_PORT || 8790);
+const PLATFORM_PORT = Number(process.env.PLATFORM_PORT || 8791);
+const VM_HEALTH = `http://127.0.0.1:${VM_PORT}/health`;
+const VM_VIEWER = `http://127.0.0.1:${VM_PORT}/`;
+const PLATFORM_URL = `http://127.0.0.1:${PLATFORM_PORT}/`;
+const PLATFORM_STATE = `http://127.0.0.1:${PLATFORM_PORT}/api/state`;
 const SECURE_WEB_PREFERENCES = {
   contextIsolation: true,
   nodeIntegration: false,
