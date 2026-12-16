@@ -6814,7 +6814,7 @@ test('platform: one office map per office, validated, served with its assets', a
   const saved = await boot.send('PUT', `/api/offices/${officeA}/map`, { backdrop: 'desert', size: 32, items: mapItems() });
   assert.equal(saved.status, 200, JSON.stringify(saved.json));
   assert.equal(saved.json.map.items.length, 5);
-  assert.equal(saved.json.map.items.every((item) => item.snap === true), true, 'newly saved items default to top snapping');
+  assert.equal(saved.json.map.items.every((item) => !Object.hasOwn(item, 'snap')), true, 'saved items omit the obsolete top-snap flag');
   assert.equal(saved.json.map.size, MAP_DEFAULT_SIZE);
   assert.deepEqual(saved.json.map.layers.slice(0, 5), MAP_CORE_LAYERS.map((name, index) => ({ id: name, name, role: name, locked: index === 0, flat: index === 0 })));
   assert.deepEqual(saved.json.map.items.map((item) => item.layer), MAP_CORE_LAYERS);
@@ -6845,7 +6845,6 @@ test('platform: one office map per office, validated, served with its assets', a
     ['u', { backdrop: 'space', items: [{ ...mapItems()[0], u: 32 }] }, 'u'],
     ['scale', { backdrop: 'space', items: [{ ...mapItems()[0], scale: 0.1 }] }, 'scale'],
     ['rot', { backdrop: 'space', items: [{ ...mapItems()[0], rot: 4 }] }, 'rot'],
-    ['snap', { backdrop: 'space', items: [{ ...mapItems()[0], snap: 'yes' }] }, 'snap'],
     ['id', { backdrop: 'space', items: [{ ...mapItems()[0], id: 'bad' }] }, 'id'],
     ['backdrop', { backdrop: 9, items: [] }, 'backdrop'],
     ['ground scale', { backdrop: 'space', items: [{ ...mapItems()[0], layer: 0, scale: 2 }] }, 'ground'],
@@ -7105,9 +7104,9 @@ test('platform: office map layers are nameable, ordered and migrate from numbers
   assert.equal(migrated.version, MAP_VERSION);
   assert.deepEqual(migrated.layers.slice(0, 5), MAP_CORE_LAYERS.map((name, index) => ({ id: name, name, role: name, locked: index === 0, flat: index === 0 })));
   assert.deepEqual(migrated.items.map((item) => item.layer), MAP_CORE_LAYERS, 'legacy layer aliases normalize to core ids');
-  assert.equal(migrated.items.every((item) => item.snap === true), true, 'legacy items enable top snapping by default');
-  const optOut = normalizeMap({ backdrop: 'space', items: [{ id: 'eeee0001', asset: MAP_ASSET, u: 0, v: 0, layer: 'props', snap: false }] }, 'office_a', knownAsset);
-  assert.equal(optOut.items[0].snap, false, 'the item can opt out and sit at grid height');
+  assert.equal(migrated.items.every((item) => !Object.hasOwn(item, 'snap')), true, 'legacy snap flags are ignored during migration');
+  const legacySnap = normalizeMap({ backdrop: 'space', items: [{ id: 'eeee0001', asset: MAP_ASSET, u: 0, v: 0, layer: 'props', snap: false }] }, 'office_a', knownAsset);
+  assert.equal(Object.hasOwn(legacySnap.items[0], 'snap'), false, 'legacy top-snap flags are omitted from normalized maps');
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-maplayers-'));
   const mapStore = createMapStore({ dir, knownAsset, officeExists: () => true });
