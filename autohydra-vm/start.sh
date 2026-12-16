@@ -55,15 +55,16 @@ if [ "$NO_VM" -eq 0 ]; then
 
   # The control API is a separate process; start it unless it is already up.
   # The live noVNC viewer itself starts on demand when the viewer page opens.
-  if ! curl -fsS -o /dev/null "http://127.0.0.1:8790/health" 2>/dev/null; then
+  # Any HTTP answer means it is up: the API answers 401 without a token.
+  if ! curl -sS -o /dev/null "http://127.0.0.1:8790/health" 2>/dev/null; then
     node "$HERE/server/server.mjs" &
     API_PID=$!
   fi
 
   echo "Waiting for the VM control API ..."
   for _ in $(seq 1 120); do
-    if curl -fsS -o /dev/null "http://127.0.0.1:8790/health" 2>/dev/null; then
-      echo "Desktop: http://127.0.0.1:8790/ (live noVNC starts on first open)"
+    if curl -sS -o /dev/null "http://127.0.0.1:8790/health" 2>/dev/null; then
+      echo "Desktop: http://127.0.0.1:8790/ (after signing in; live noVNC starts on first open)"
       break
     fi
     sleep 0.5
@@ -86,4 +87,5 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "AutoHydra: http://127.0.0.1:8791"
+echo "Sign your browser in from another terminal with:  ./hydra open"
 node "$HERE/platform/server.mjs"

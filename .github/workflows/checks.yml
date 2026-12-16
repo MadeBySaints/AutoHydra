@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # The in-place upgrade check starts from this published release.
+  UPGRADE_FROM: "0.45.0"
+
 concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
@@ -46,3 +50,14 @@ jobs:
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           ./verify-installer.ps1 -Installer "dist/AutoHydra-Setup-$version.exe"
+
+      - name: Upgrade in place from the previous release
+        shell: pwsh
+        working-directory: autohydra-vm/desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $old = Join-Path $env:RUNNER_TEMP "previous"
+          gh release download "v$env:UPGRADE_FROM" --pattern "AutoHydra-Setup-$env:UPGRADE_FROM.exe" --dir $old
+          ./verify-installer.ps1 -Installer "dist/AutoHydra-Setup-$version.exe" -UpgradeFrom "$old/AutoHydra-Setup-$env:UPGRADE_FROM.exe"
