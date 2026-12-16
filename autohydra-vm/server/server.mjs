@@ -10,14 +10,48 @@
  * Binds 127.0.0.1 only: no authentication, so do not publish it.
  */
 import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import nodePath from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { refuseForeign } from '../platform/request-guard.mjs';
+import { cookieToken, headerToken, loadLaunchSecrets, newToken, refuse, sameToken, writeSecretFile } from '../platform/local-auth.mjs';
 
 const NAME = process.env.VM_CONTAINER || 'autohydra-vm';
 const PORT = Number(process.env.VM_API_PORT || 8790);
 const DISPLAY = ':1';
 const NOVNC = process.env.VM_NOVNC_URL || 'http://127.0.0.1:6080';
 const MAX_BODY = 2 * 1024 * 1024;
+const HERE = nodePath.dirname(fileURLToPath(import.meta.url));
+const DATA = process.env.PLATFORM_DATA || nodePath.join(HERE, '..', 'platform', 'data');
+
+const launchSecrets = await loadLaunchSecrets(DATA);
+
+// For MCP clients the owner registers themselves: the desktop tools, nothing else.
+const clientToken = newToken();
+const CLIENT_TOKEN_FILE = nodePath.join(DATA, 'vm-client.token');
+// One per delegated agent run, added and removed by the platform.
+const grants = new Set();
+const TOOL_ROUTES = new Set([
+  'GET /health', 'GET /screenshot.png',
+  'POST /click', 'POST /type', 'POST /key', 'POST /scroll', 'POST /shell', 'POST /open',
+]);
+
+/** 'ui' or 'vm' for the app itself, 'tools' for a narrow token, '' for nobody. */
+function roleOf(req) {
+  const { ui, vm } = launchSecrets.get();
+  const token = headerToken(req);
+  if (sameToken(token, ui) || (!launchSecrets.managed && sameToken(cookieToken(req), ui))) return 'ui';
+  if (sameToken(token, vm)) return 'vm';
+  let narrow = sameToken(token, clientToken);
+  for (const grant of grants) narrow = sameToken(token, grant) || narrow;
+  return narrow ? 'tools' : '';
+}
+
+// x11vnc is reachable through the published noVNC port, so it gets a password
+// that lasts as long as this process. Only the signed-in viewer page learns it.
+const VNC_PASSWORD = crypto.randomBytes(6).toString('base64url');
 
 function log(line) {
   try {
@@ -96,10 +130,20 @@ async function viewerUp() {
 let viewerPromise = null;
 
 async function ensureViewer() {
-  if (await viewerUp()) return { ok: true };
+  // Always through the script: a viewer that is up may still be one with no
+  // password, or with the previous launch's. It is a no-op when current.
   if (!viewerPromise) {
     viewerPromise = (async () => {
-      const started = await docker(['exec', '-d', NAME, '/usr/local/bin/start-viewer.sh'], { timeout: 20000 });
+      // Run the script that ships with this version, not the copy baked into
+      // the image, so containers built by older releases are covered too. The
+      // password travels on stdin.
+      const script = fs.readFileSync(nodePath.join(HERE, '..', 'start-viewer.sh'), 'utf8').replace(/\r/g, '');
+      const port = new URL(NOVNC).port || '6080';
+      const origins = `http://127.0.0.1:${port} http://localhost:${port}`;
+      const started = await docker(
+        ['exec', '-i', '-e', `AUTOHYDRA_VIEWER_ORIGINS=${origins}`, NAME, 'bash', '-c', script],
+        { input: `${VNC_PASSWORD}\n`, timeout: 40000 },
+      );
       if (started.code !== 0) {
         const detail = started.stderr.toString().trim() || `exit ${started.code}`;
         return { ok: false, error: `Could not start the live viewer: ${detail}` };
@@ -148,7 +192,7 @@ function escapeHtml(s) {
 }
 
 function page(viewer) {
-  const src = `${NOVNC}/vnc.html?autoconnect=1&resize=scale&reconnect=1&bell=off`;
+  const src = `${NOVNC}/vnc.html?autoconnect=1&resize=scale&reconnect=1&bell=off#password=${encodeURIComponent(VNC_PASSWORD)}`;
   const viewerBody = viewer.ok
     ? `<iframe src="${escapeHtml(src)}" title="AutoHydra VM desktop" allow="clipboard-read; clipboard-write"></iframe>`
     : `<div class="viewer-error">The live viewer could not start: ${escapeHtml(viewer.error || 'unknown error')}. <a href="/">Retry</a></div>`;
@@ -282,6 +326,12 @@ async function handle(req, res) {
     return;
   }
 
+  if (req.method === 'DELETE' && path === '/grants') {
+    const body = await readJson(req).catch(() => ({}));
+    grants.delete(String(body.token ?? ''));
+    return sendJson(res, 200, { ok: true });
+  }
+
   if (req.method !== 'POST') {
     sendJson(res, 404, { ok: false, error: `No route for ${req.method} ${path}` });
     return;
@@ -292,6 +342,13 @@ async function handle(req, res) {
     body = await readJson(req);
   } catch (e) {
     return sendJson(res, 400, { ok: false, error: e.message });
+  }
+
+  if (path === '/grants') {
+    const token = String(body.token ?? '');
+    if (token.length < 32) return sendJson(res, 400, { ok: false, error: '`token` is required.' });
+    grants.add(token);
+    return sendJson(res, 200, { ok: true });
   }
 
   const notRunning = await requireRunning();
@@ -395,6 +452,11 @@ async function handle(req, res) {
 http
   .createServer((req, res) => {
     if (refuseForeign(req, res)) return;
+    const role = roleOf(req);
+    if (!role) return refuse(res, 401, 'Not authorised.');
+    const route = `${req.method} ${new URL(req.url, 'http://127.0.0.1').pathname}`;
+    if (role === 'tools' && !TOOL_ROUTES.has(route)) return refuse(res, 403, 'This token can only use the desktop tools.');
+    if (role !== 'vm' && route.endsWith(' /grants')) return refuse(res, 403, 'Only the platform can manage grants.');
     handle(req, res).catch((e) => {
       log(`request failed: ${(e && e.stack) || e}`);
       try {
@@ -405,5 +467,10 @@ http
     });
   })
   .listen(PORT, '127.0.0.1', () => {
+    writeSecretFile(CLIENT_TOKEN_FILE, clientToken);
+    // A viewer left running by an older release has no password. Stop it now.
+    void docker(['exec', NAME, 'bash', '-c',
+      "if pgrep -f '^x11vnc -display :1' >/dev/null && ! pgrep -f '^x11vnc -display :1.*-passwdfile' >/dev/null; then pkill -f '^[^ ]*python[^ ]* [^ ]*websockify --web=/usr/share/novnc'; pkill -f '^x11vnc -display :1'; fi",
+    ], { timeout: 15000 });
     log(`control API on http://127.0.0.1:${PORT} (container ${NAME})`);
   });
