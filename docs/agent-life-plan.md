@@ -1,6 +1,7 @@
 # Agent Life plan
 
-Status: **design, not built**, 2026-12-14.
+Status: **first Watch slice in source, not installed**, 2026-12-15. Summon/place and real run-status
+display are started; movement, conversations and life records beyond placement remain future work.
 
 Agent Life is the living layer of an office: summoned agents walk the floor, meet, talk, build small
 routines and show the experience they really earn. It is a **view over real agents**, not a second

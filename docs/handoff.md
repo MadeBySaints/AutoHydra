@@ -10,11 +10,11 @@ version or the next step changes.
 
 You are the coding agent for **AutoHydra**, a Windows-first local agent platform that now ships as
 a desktop application. The working copy is `C:\Users\hunsi\Desktop\Hydra Software\AutoHydra` (Git
-Bash on Windows, branch `main`). The Office/HUD and map work is committed, and `origin/main` was
+Bash on Windows, branch `feature/modular-space-base-audit`). The Office/HUD work is committed, and `origin/main` was
 merged at `8c7bf2a` on 2026-12-14. The repository is private:
 `github.com/MadeBySaints/AutoHydra`.
 
-Your job is to continue the build from the current state (app **0.44.10** installed) without breaking
+Your job is to continue the build from the current state (app **0.44.15** installed) without breaking
 the rules below. Read the project's own map and rulebook before you change anything.
 
 ### 1. What the product is
@@ -46,12 +46,33 @@ public bind, a tunnel, CORS `*`, or a second open port.
   store is 17 agents and 16 task cards. Treat it as user data. Do not write to it from a second server
   while the installed app is open — the app holds the store in memory and its next save would drop
   your records. Use a temp `PLATFORM_DATA` for tests.
-- The installed app is **0.44.10**, built and installed on 2026-12-14; its installed `ui.html`,
-  `office/vendor/map3d.js` and `office-map.mjs` hashes match source. It is open on port 8791. The
-  installed renderer was opened read-only on API Key Finders; its 32×32 map showed 0 pieces and
-  was not changed. The Three.js view uses Kenney GLBs; preview PNGs remain palette thumbnails and
-  the 2D fallback. The map modules are `platform/office-map.mjs`, `platform/office-assets.mjs`,
-  `platform/office/vendor/` and the `ui.html` build mode.
+- The installed app is **0.44.15**, built and installed on 2026-12-15. Its installed `ui.html` and
+  `office/packs/manifest.json` hashes match source. AutoHydra was closed during installation and
+  remains open after the install; port 8791 is listening. The API Key Finders map is 96×96 and has 333 saved pieces at the last check;
+  treat it as user data. Before the 0.44.13 install shutdown, the live API had reported 341 pieces;
+  the current file has 333 and `.prev` has 332. No larger local map copy was found. Do not restore
+  or overwrite it without the owner’s direction. A temporary 16-piece perimeter showed template walls meeting corners and doors sharing
+  their outer wall face. A separate transition check centered its narrow 1×1 connector on the
+  selected grid cell. The test scenes were not saved. The Three.js view uses Kenney GLBs; preview
+  PNGs remain palette thumbnails and the 2D fallback.
+
+The current working tree switches the builder to a square top-down 16×16 grid with six CC0
+Kenney sprite packs (Tiny Factory, Tiny City, Tiny Dungeon, Tiny Farm, Tiny Town and Desert
+Shooter; 1,164 individual PNG sprites). The 3D script is no longer loaded. Old GLB map records stay
+saved but are hidden in the current renderer. The generated manifest has 23 packs and 2,810 total
+pieces (1,646 old GLBs + 1,164 sprites). Desert Shooter now separates 966 world tiles from 198
+interface tiles in distinct palette groups. All 1,164 sprite IDs now have descriptive labels; the
+source IDs and PNGs are unchanged. Version 0.44.15 is installed and open on port 8791; its live map
+has not been changed. The current 0.44.16 source adds selection, copy/paste, browser-profile room
+templates, a 3×3 autotile pattern builder and the first Watch scene slice (summon, assign a sprite,
+place, show real run status). Watch positions and sprite assignments have a separate per-office
+life file; no work data is modified. The platform suite passes 88/88. Browser interaction verified
+palette assignment, a source-plus-neighbor stamp, and one-step undo. A fresh llama.cpp review confirmed two detected
+models and a real response through AutoHydra agent chat. Models and Options were visually inspected
+in a temporary source browser; the Options card navigation and model-list-based detection were fixed.
+The 0.44.16 test build is pending; the installed app is 0.44.15. The llama
+endpoint defaults to LlamaApp `127.0.0.1:9931/v1`, then llama.cpp `127.0.0.1:8080/v1`; it uses no
+API key. Temporary source server uses port 8973 and `%TEMP%/autohydra-llamacpp-review`.
 0.44.4 adds permanent structural role layers and per-piece height. 0.44.7 keeps floors on ground
 and lets every other asset use any layer.
 0.44.5 adds drag-to-draw plus automatic top snapping from measured GLB bounds; the selected-item
@@ -119,9 +140,9 @@ checked on the empty API Key Finders map without changing the map.
 force-added, never referenced from `README.md`. Update them at the end of every run that makes them
 stale (R1).
 
-### 4. Current state — 0.44.10 installed
+### 4. 0.44.10 asset-fit release notes
 
-0.44.10 includes the accumulated 0.44.7–0.44.9 builder work plus the Modular Space Kit scale pass:
+0.44.10 included the accumulated 0.44.7–0.44.9 builder work plus the Modular Space Kit scale pass:
 only its 40 pieces appear for new placements, each GLB uses 4 model units per cell, and the sole
 starter stamp is a 3×3 corridor assembly. All 17 packs and 1,646 manifest entries remain available
 for existing maps. The focused asset/API test passes; the manifest check reports 17 packs and 1,646

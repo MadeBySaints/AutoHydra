@@ -354,6 +354,8 @@ how much context it should use. The context selector saves one number per route,
 that route starts from it; an agent you already made keeps its own number.
 
 - **Local LLM (Ollama)** — free and private. No key at all.
+- **llama.cpp** — local OpenAI-compatible server; AutoHydra detects LlamaApp on port 9931 or the
+  standard llama.cpp server on port 8080 and discovers available model IDs. No key needed.
 - **Claude** / **OpenRouter** — paste your own key.
 - **OpenAI-compatible** — a base URL (and optional key) for FreeLLMAPI, LM Studio, vLLM or anything
   that speaks `/v1`. With no URL saved it finds the FreeLLMAPI desktop app on port 31415 by itself,

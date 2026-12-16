@@ -15,7 +15,7 @@
 import process from 'node:process';
 import readline from 'node:readline';
 
-const VERSION = '0.44.10';
+const VERSION = '0.44.16';
 const TERMINAL = ['completed', 'failed', 'cancelled', 'capped'];
 import { MAX_STEPS } from './limits.mjs';
 
@@ -31,7 +31,7 @@ Options
   -p, --prompt <goal>    what the run should do (required)
       --agent <name|id>  agent to run (default: the only agent, when there is one)
       --model <model>    override the agent's model
-      --route <route>    local | anthropic | openrouter | compatible | codex
+      --route <route>    local | llamacpp | anthropic | openrouter | compatible | codex
       --steps <n>        tool-step budget (1-${MAX_STEPS})
       --minutes <n>      Night Shift leash: stop after n minutes of running
       --tokens <n>       Night Shift leash: stop after n tokens
