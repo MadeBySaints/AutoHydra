@@ -803,7 +803,7 @@
     </h2>
     <div class="body" style="padding-bottom:0">
       <div class="hint" id="office-hud-hint">The floor is live: a green dot is a run in progress, amber waits for you, and a dashed token is on the bench. Each token wears the agent's character; select it for the panel, or press <b>character</b> to change the look. Select a studio, a crew or an agent for its panel. <b>Setup</b> edits the records; the header filters still narrow every tab.</div>
-      <div class="hint" id="office-build-hint" hidden>One map per office. Pick a backdrop and size, choose a piece, then click or turn on draw mode to paint a path. Pieces on occupied cells in lower layers stack automatically; turn off top snapping in the item panel to place one at grid height. Drag a placed piece to move it; right-click to delete. Every other office map waits on disk; only this one is loaded.</div>
+      <div class="hint" id="office-build-hint" hidden>One map per office. Pick a backdrop and size, choose a piece, then click or turn on draw mode to paint a path. Pieces are ordered by layer; placing on an occupied cell in the same layer replaces that piece. Drag a placed piece to move it; right-click to delete. Every other office map waits on disk; only this one is loaded.</div>
       <div class="hint" id="office-setup-hint" hidden>An office is the top level. It holds studios; a studio holds departments; a department holds crews; a crew holds agents. <b>Set as active</b> is a filter: the Tasks, Runs and Agents tabs show that office only, and every studio keeps its schedule. The tree edits the record you select; it never moves work by itself.</div>
     </div>
     <div id="office-hud">
@@ -8324,7 +8324,7 @@ function mbRenderItem() {
   const canRotate = !!piece;
   const names = mbLayers().map((row) => `${row.name}:${row.flat ? 1 : 0}`).join(',');
   const itemKey = item
-    ? [item.id, item.u, item.v, mbItemLayer(item), item.flip, item.rot, item.scale, item.height, item.snap, canRotate, names].join('|')
+    ? [item.id, item.u, item.v, mbItemLayer(item), item.flip, item.rot, item.scale, item.height, canRotate, names].join('|')
     : held ? `held|${held.id}|${mb.heldRot}|${mb.layer}` : '';
   if (panel.dataset.key === itemKey) return;
   panel.dataset.key = itemKey;
@@ -8347,14 +8347,12 @@ function mbRenderItem() {
   const rot = ((Number(item.rot) || 0) % 4 + 4) % 4;
   const compatible = mbLayersForPiece(piece);
   const height = Number(item.height) || 0;
-  const topSnapping = item.snap !== false;
   panel.innerHTML = `<span class="mb-item-name" title="${esc(item.asset)}">${esc(label)}</span>
     <button class="ghost" data-mb-item="flip" title="F (mirror left to right)">${item.flip ? 'flipped' : 'flip'}</button>
     ${canRotate ? `<button class="ghost" data-mb-item="rotate" title="R (rotate 90°)">${rot ? `${rot * 90}°` : 'rotate'}</button>` : ''}
     ${scale}
     <select data-mb-item="layer" aria-label="Layer">${compatible.map((row) => `<option value="${esc(row.id)}" ${mbItemLayer(item) === row.id ? 'selected' : ''}>${esc(row.name)}</option>`).join('')}</select>
     <label class="tiny muted">height <input data-mb-item="height" type="number" min="-64" max="128" step="0.25" value="${height}" aria-label="Height offset in grid units" style="width:66px" /></label>
-    <button class="ghost${topSnapping ? ' primary' : ''}" data-mb-item="snap" aria-pressed="${topSnapping ? 'true' : 'false'}" title="${topSnapping ? 'Place at grid height by removing top snapping' : 'Rest this piece on the highest lower layer in the same cell'}">${topSnapping ? 'remove top snapping' : 'snap to top'}</button>
     <span class="tiny muted">${item.u},${item.v}</span>
     <button class="ghost danger" data-mb-item="delete">delete</button>`;
   panel.hidden = false;
@@ -8899,11 +8897,10 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     existing.rot = mb.heldRot;
     existing.scale = 1;
     existing.height = 0;
-    existing.snap = true;
     mb.sel = existing.id;
     item = existing;
   } else {
-    item = { id: mbNewId(), asset: targetAsset, u, v, layer: layer.id, flip: false, rot: mb.heldRot, scale: 1, height: 0, snap: true };
+    item = { id: mbNewId(), asset: targetAsset, u, v, layer: layer.id, flip: false, rot: mb.heldRot, scale: 1, height: 0 };
     mb.doc.items.push(item);
     mb.sel = item.id;
   }
@@ -8914,7 +8911,7 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
       const asset = pattern.neighbors[String(bit)];
       const nu = u + du; const nv = v + dv;
       if (!asset || !mbPiece(asset) || nu < 0 || nv < 0 || nu >= size || nv >= size || mbItemAt(nu, nv, layer.id)) continue;
-      mb.doc.items.push({ id: mbNewId(), asset, u: nu, v: nv, layer: layer.id, flip: false, rot: 0, scale: 1, height: 0, snap: true });
+      mb.doc.items.push({ id: mbNewId(), asset, u: nu, v: nv, layer: layer.id, flip: false, rot: 0, scale: 1, height: 0 });
     }
   }
   if (mb.autoTilePaint && activeAutoSet?.rules && !activeAutoSet.center) mbRefreshLegacyAutotileAround(u, v, layer.id, activeAutoSet);
@@ -8953,7 +8950,7 @@ function mbPlacePrefabAt(u, v) {
   const made = [];
   for (const [asset, dx, dy, layer, rot = 0] of valid) {
     const item = { id: mbNewId(), asset, u: u + dx, v: v + dy, layer,
-      flip: false, rot, scale: 1, height: 0, snap: true };
+      flip: false, rot, scale: 1, height: 0 };
     mb.doc.items.push(item);
     mbSettleCell(item);
     made.push(item);
@@ -9007,12 +9004,6 @@ function mbDrawStrokeTo(cell) {
     mbPlaceAt(u, v, { skipUndo: true });
   }
   stroke.last = { u: cell.u, v: cell.v };
-}
-
-function mbToggleSelectedSnap() {
-  const item = (mb.doc?.items || []).find((row) => row.id === mb.sel);
-  if (!item) return;
-  mbUpdateSelected({ snap: item.snap === false, height: 0 });
 }
 
 function mbUpdateSelected(patch) {
@@ -9083,7 +9074,7 @@ function mbCopySelected() {
     height: Math.max(...items.map((item) => item.v)) - minV + 1,
     items: items.map((item) => ({ asset: item.asset, du: item.u - minU, dv: item.v - minV,
       layer: mbItemLayer(item), flip: item.flip, rot: item.rot, scale: item.scale,
-      height: item.height, snap: item.snap })),
+      height: item.height })),
   };
   mb.pasteHeld = true;
   mb.selectMode = false;
@@ -9114,7 +9105,7 @@ function mbPasteAt(u, v, clipboard = mb.clipboard) {
     if (prior && mbPiece(prior.asset)?.topDown === true) mb.doc.items = mb.doc.items.filter((row) => row !== prior);
     const item = { id: mbNewId(), asset: source.asset, u: source.u, v: source.v, layer: source.layer,
       flip: source.flip === true, rot: Number(source.rot) || 0, scale: Number(source.scale) || 1,
-      height: Number(source.height) || 0, snap: source.snap !== false };
+      height: Number(source.height) || 0 };
     mb.doc.items.push(item);
     selected.add(item.id);
   }
@@ -9141,7 +9132,7 @@ function mbSaveTemplate() {
     height: Math.max(...items.map((item) => item.v)) - minV + 1,
     items: items.map((item) => ({ asset: item.asset, du: item.u - minU, dv: item.v - minV,
       layer: mbItemLayer(item), flip: item.flip, rot: item.rot, scale: item.scale,
-      height: item.height, snap: item.snap })),
+      height: item.height })),
   };
   mb.templates = [...mb.templates, template].slice(-40);
   try {
@@ -9586,7 +9577,6 @@ $('mb-item').addEventListener('click', (event) => {
     const item = (mb.doc?.items || []).find((row) => row.id === mb.sel);
     if (item) mbUpdateSelected({ rot: (((Number(item.rot) || 0) + 1) % 4) });
   } else if (action === 'delete') mbDeleteSelected();
-  else if (action === 'snap') mbToggleSelectedSnap();
 });
 $('mb-item').addEventListener('change', (event) => {
   const field = event.target.closest('[data-mb-item]')?.dataset.mbItem;
