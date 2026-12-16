@@ -70,7 +70,8 @@ only PNG/GLB/texture paths named by the manifest. `office-assets.mjs` is the whi
   convention, not physical 3D height.
 - One cell holds one item per layer. Placing into an occupied cell/layer replaces that item.
 - The palette holds a selected GLB. `R` rotates that held model before placement; the brush
-  can click or drag, and the eraser removes pieces. Undo/redo and debounced map saves are preserved.
+  supports click placement, freehand strokes, straight lines, filled boxes, and erasing; each
+  drawing gesture is one undo step. Undo/redo and debounced map saves are preserved.
 - Piece rotation and flip occur around the source image center. Selection and pointer mapping use
   the same square-cell basis as the grid.
 - The backdrop and interaction layer are painted by 2D canvases; GLB models and the grid render with
