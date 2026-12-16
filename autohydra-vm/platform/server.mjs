@@ -21,6 +21,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const execFileAsync = promisify(execFile);
+import { refuseForeign } from './request-guard.mjs';
 import { createStore } from './store.mjs';
 import { createProfiler } from './profiler.mjs';
 import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
@@ -6111,6 +6112,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 
 http
   .createServer((req, res) => {
+    if (refuseForeign(req, res)) return;
     handle(req, res).catch((e) => {
       log(`request failed: ${(e && e.stack) || e}`);
       if (!res.headersSent) sendJson(res, e.status || 500, { ok: false, error: e.message || 'Internal error.' });

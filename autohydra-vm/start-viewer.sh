@@ -13,7 +13,12 @@ pkill -f 'websockify --web=/usr/share/novnc' >/dev/null 2>&1 || true
 
 setsid x11vnc -display :1 -forever -shared -nopw -rfbport 5900 -nobell -quiet \
   >/tmp/x11vnc.log 2>&1 </dev/null &
-setsid websockify --web=/usr/share/novnc 6080 127.0.0.1:5900 \
+# x11vnc has no password, so only the noVNC page served here may open the socket.
+# Without the origin check any web page could connect to ws://127.0.0.1:6080.
+setsid websockify --web=/usr/share/novnc \
+  --auth-plugin=websockify.auth_plugins.ExpectOrigin \
+  --auth-source='http://127.0.0.1:6080 http://localhost:6080' \
+  6080 127.0.0.1:5900 \
   >/tmp/novnc.log 2>&1 </dev/null &
 
 for _ in $(seq 1 40); do
