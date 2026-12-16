@@ -23,6 +23,7 @@ export const CONTAINER_PORT = 6080;
 export const WINGET_IDS = {
   docker: 'Docker.DockerDesktop',
   ollama: 'Ollama.Ollama',
+  llamacpp: 'HuggingFace.Llama',
   freellmapi: 'TashfeenAhmed.FreeLLMAPI',
   codex: 'OpenAI.Codex',
   claude: 'Anthropic.Claude',
@@ -1117,6 +1118,8 @@ async function commandVersion(name) {
 
 const TOOL_DEFS = [
   { key: 'ollama', name: 'Ollama', wingetId: WINGET_IDS.ollama, note: 'local models' },
+  // LlamaApp is the Store app that supplies the locally detected llama.cpp endpoint.
+  { key: 'llamacpp', name: 'LlamaApp', wingetId: WINGET_IDS.llamacpp, processName: 'LlamaApp', note: 'llama.cpp desktop server' },
   { key: 'freellmapi', name: 'FreeLLMAPI', wingetId: WINGET_IDS.freellmapi, note: 'router on 127.0.0.1:31415' },
   // Codex ships its own installer, so winget usually has no row for it and the
   // CLI's own `codex update` is the only updater that knows the build.
@@ -1194,6 +1197,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
         running: isOllama ? Boolean(ollamaState?.running)
           : def.key === 'freellmapi' ? running
             : def.key === 'opencode' ? Boolean(opencode?.running)
+            : def.key === 'llamacpp' && process.platform === 'win32' ? await appRunning(def.processName)
               : false,
         // The local address an installed server answers on, shown like FreeLLMAPI's router.
         url: def.key === 'opencode' ? String(opencode?.url || opencodeDefaultUrl()) : '',
@@ -1399,7 +1403,24 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
   /** Start the FreeLLMAPI desktop app and wait for its router to answer. */
   async function launch(key) {
     if (key === 'opencode') return launchOpencode();
-    if (key !== 'freellmapi') throw Object.assign(new Error('Only FreeLLMAPI and OpenCode are launched from here.'), { status: 400 });
+    if (key === 'llamacpp') {
+      const tool = await item(key);
+      if (!tool?.installed) throw Object.assign(new Error('LlamaApp is not installed. Press Set up LlamaApp on the Runtime card to install it with winget.'), { status: 400 });
+      if (await appRunning('LlamaApp')) return { running: true, tools: await status() };
+      if (process.platform !== 'win32') throw Object.assign(new Error('LlamaApp can only be launched from the Windows Runtime card.'), { status: 400 });
+      const appId = 'HuggingFaceInc.LlamaApp_et8rgxdxvrbdj!App';
+      log(`launching LlamaApp (${appId})`);
+      const child = spawn('explorer.exe', [`shell:AppsFolder\\${appId}`], { detached: true, stdio: 'ignore', windowsHide: true, env: childEnv() });
+      child.on('error', (error) => log(`could not open LlamaApp: ${error.message}`));
+      child.unref();
+      const deadline = Date.now() + 40000;
+      while (Date.now() < deadline) {
+        await sleep(1000);
+        if (await appRunning('LlamaApp')) return { running: true, tools: await status() };
+      }
+      throw Object.assign(new Error('LlamaApp did not start within 40 seconds. Open it from Start, then press Launch again.'), { status: 502 });
+    }
+    if (key !== 'freellmapi') throw Object.assign(new Error('Only LlamaApp, FreeLLMAPI and OpenCode are launched from here.'), { status: 400 });
     if (await routerUp()) return { running: true, tools: await status() };
     const exe = findFreeLLMAPI();
     if (!exe) {
@@ -1419,7 +1440,20 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
 
   /** Quit the FreeLLMAPI desktop app and wait for its port to close. */
   async function stop(key) {
-    if (key !== 'freellmapi') throw Object.assign(new Error('Only FreeLLMAPI is stopped from here. Close the OpenCode window itself.'), { status: 400 });
+    if (key === 'llamacpp') {
+      if (process.platform !== 'win32') throw Object.assign(new Error('LlamaApp can only be stopped from the Windows Runtime card.'), { status: 400 });
+      // Stop only LlamaApp and its descendants. The router and model workers are
+      // child processes; other standalone llama.cpp servers must be left alone.
+      const script = "$roots = @(Get-CimInstance Win32_Process -Filter \"Name = 'LlamaApp.exe'\"); foreach ($root in $roots) { & taskkill.exe /PID $root.ProcessId /T /F | Out-Null }";
+      await runCommand('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], 20000);
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline) {
+        if (!(await appRunning('LlamaApp'))) return { running: false, tools: await status() };
+        await sleep(500);
+      }
+      throw Object.assign(new Error('LlamaApp is still running. Close it from its window, then try Stop again.'), { status: 502 });
+    }
+    if (key !== 'freellmapi') throw Object.assign(new Error('Only LlamaApp and FreeLLMAPI are stopped from here. Close the OpenCode window itself.'), { status: 400 });
     if (!(await routerUp())) return { running: false, tools: await status() };
     if (process.platform === 'win32') {
       // Match the app by name only: no other process on this computer is called FreeLLMAPI.

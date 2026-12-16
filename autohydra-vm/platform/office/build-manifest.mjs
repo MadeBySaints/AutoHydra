@@ -7,9 +7,9 @@
  * `node autohydra-vm/platform/office/build-manifest.mjs` after adding or
  * updating a pack, or with `--check` to prove the committed manifest is current.
  *
- * Every pack here is CC0 1.0 from Kenney. `layer` is a starting guess from the
- * piece name, never a permission: the owner can move any piece to another layer
- * in the builder. 0 ground, 1 walls, 2 props, 3 character, 4 overhead.
+ * The 17 model packs and six sprite packs are CC0 1.0 from Kenney. The current
+ * builder exposes the six `topDown` sprite packs; old model records remain for
+ * compatibility. `layer` is a starting guess, never a placement permission.
  *
  * `category` is a finer, palette-facing sort: floors, walls, furniture, nature,
  * people and so on. It is derived only from the pack and the piece name, in a
@@ -20,10 +20,9 @@
  * There is no catch-all category on purpose: a name no rule knows fails the
  * build with its piece id, so the list can never quietly fill with "Other".
  *
- * `anchor` is the point a piece stands on: the horizontal centre of its visible
- * pixels and the bottom row of them. The previews have 0-26 px of transparent
- * margin, so a fixed bottom-centre would float a floor above a wall. The builder
- * draws at (cellX - anchor.x * scale, cellY - anchor.y * scale).
+ * Legacy model previews carry an `anchor` at the visible bottom-centre. Sprite
+ * pieces use their source image centre because they are drawn top-down in a
+ * square grid.
  *
  * Every piece has a 256×256 `Previews-hd/` render of the same model. It becomes
  * `src`; a missing one fails the build so the palette can never quietly fall back
@@ -32,9 +31,8 @@
  * `cellFit`, and every other piece keeps its original preview frame, anchor and
  * size.
  *
- * Every piece also names the Kenney GLB it is built from (`model`) and the pack's
- * one shared `textures` image. The 3D builder loads those files; the PNGs are
- * untouched and stay the palette thumbnails and the 2D fallback.
+ * Only legacy model pieces name a Kenney GLB (`model`) and pack texture. Sprite
+ * entries carry `topDown`/`sprite` markers and keep their original PNG bytes.
  */
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -65,6 +63,16 @@ const PACKS = [
   ['mini-characters', 'Mini Characters'],
   ['mini-skate', 'Mini Skate'],
   ['city-kit-roads', 'City Kit Roads'],
+];
+
+/** The six newly supplied 2D packs; their PNG tiles are the builder assets. */
+const SPRITE_PACKS = [
+  ['tiny-factory', 'Tiny Factory', 'https://kenney.nl/assets/tiny-factory'],
+  ['tiny-city', 'Tiny City', 'https://kenney.nl/assets/tiny-city'],
+  ['tiny-dungeon', 'Tiny Dungeon', 'https://kenney.nl/assets/tiny-dungeon'],
+  ['tiny-farm', 'Tiny Farm', 'https://kenney.nl/assets/tiny-farm'],
+  ['tiny-town', 'Tiny Town', 'https://kenney.nl/assets/tiny-town'],
+  ['desert-shooter', 'Desert Shooter', 'https://kenney.nl/assets/desert-shooter-pack'],
 ];
 
 export const LAYER_NAMES = ['ground', 'walls', 'props', 'character', 'overhead'];
@@ -156,6 +164,8 @@ export const CATEGORIES = [
   { id: 'castle', label: 'Castle', group: 'theme' },
   { id: 'space', label: 'Space', group: 'theme' },
   { id: 'construction', label: 'Construction', group: 'theme' },
+  { id: 'world-tiles', label: 'World tiles', group: 'world' },
+  { id: 'interface-tiles', label: 'Interface tiles', group: 'interface' },
 ];
 
 const CATEGORY_IDS = new Set(CATEGORIES.map((category) => category.id));
@@ -259,6 +269,9 @@ export function categoryFor(pack, name) {
     }
   }
   if (pack === 'modular-space-kit') {
+    if (/^template-floor/.test(key)) return 'floors';
+    if (/^template-(wall|corner)/.test(key)) return 'walls';
+    if (/^template-detail/.test(key)) return 'technology';
     if (/^template/.test(key)) return 'space';
     if (/^corridor|^room/.test(key)) return 'rooms';
     if (/^cables/.test(key)) return 'machinery';
@@ -489,12 +502,64 @@ const PACK_CELL_UNITS = {
   'graveyard-kit': 0.8,
 };
 
+// Grid-cell offsets for Modular Space GLB pivots. Even 2×2 modules need a
+// half-cell shift so their bounds land on four cell edges; stairs and wall
+// details use Kenney's edge-mounted origins, so move those origins to the
+// selected cell's far edge. Template-wall outer faces and the gate fronts use
+// the same forward edge as `template-corner`. Values are [x, z] in map-cell units.
+const MODULAR_SPACE_MODEL_OFFSETS = {
+  gate: [0, 0.325],
+  'gate-door': [0, 0.325],
+  'gate-door-window': [0, 0.325],
+  'gate-lasers': [0, 0.325],
+  corridor: [1, 1],
+  'corridor-corner': [1, 1],
+  'corridor-end': [1, 1],
+  'corridor-intersection': [1, 1],
+  'corridor-junction': [1, 1],
+  // The narrow 4×4 model-unit connector is x=[-6,-2], z=[-2,2]. At
+  // cellUnits=4 its square is one map cell centered by shifting x by +1;
+  // it needs no z shift to sit on the placement cell.
+  'corridor-transition': [1, 0],
+  'corridor-wide': [0.5, 0.5],
+  'corridor-wide-corner': [0.5, 0.5],
+  'corridor-wide-end': [0.5, 0.5],
+  'corridor-wide-intersection': [0.5, 0.5],
+  'corridor-wide-junction': [0.5, 0.5],
+  stairs: [0, 1.025],
+  'stairs-wide': [0, 1.025],
+  'template-floor-big': [0.5, 0.5],
+  'template-wall': [0, 0.5],
+  'template-wall-corner': [0.5, 0.5],
+  'template-wall-detail-a': [0, 0.5],
+  'template-wall-half': [0, 0.5],
+  'template-wall-stairs': [0, 0.5],
+  'template-wall-top': [0, 0.5],
+};
+
+// The standard corridor pieces are authored as 1×1 modules, but in this
+// builder they share the medium module's 2×2 footprint with the wide variants.
+const MODULAR_SPACE_CELL_UNITS = new Set([
+  'corridor',
+  'corridor-corner',
+  'corridor-end',
+  'corridor-intersection',
+  'corridor-junction',
+]);
+
 const cellUnitsFor = (pack) => PACK_CELL_UNITS[pack] || 1;
 
 async function buildManifest() {
   const packs = [];
   const pieces = [];
   const seen = new Set();
+  const spriteLabels = {};
+  const spriteLabelDir = join(PACKS_DIR, 'sprite-labels');
+  for (const file of await readdir(spriteLabelDir).catch(() => [])) {
+    if (!file.endsWith('.json')) continue;
+    const source = await readFile(join(spriteLabelDir, file), 'utf8');
+    Object.assign(spriteLabels, JSON.parse(source.replace(/^\uFEFF/, '')));
+  }
   for (const [id, name] of PACKS) {
     const dir = join(PACKS_DIR, id);
     const license = await readFile(join(dir, 'License.txt'), 'utf8').catch(() => '');
@@ -546,7 +611,12 @@ async function buildManifest() {
         category,
         src,
         model,
-        cellUnits: cellUnitsFor(id),
+        cellUnits: id === 'modular-space-kit' && MODULAR_SPACE_CELL_UNITS.has(base)
+          ? 2
+          : cellUnitsFor(id),
+        ...(id === 'modular-space-kit' && MODULAR_SPACE_MODEL_OFFSETS[base]
+          ? { modelOffset: [...MODULAR_SPACE_MODEL_OFFSETS[base]] }
+          : {}),
         w: box.w,
         h: box.h,
         anchor: box.anchor,
@@ -569,6 +639,59 @@ async function buildManifest() {
       });
     }
   }
+  // Sprite assets are native top-down tiles. Keep them beside the existing
+  // model catalogue so maps still have one exact asset whitelist.
+  for (const [id, name, source] of SPRITE_PACKS) {
+    const dir = join(PACKS_DIR, id);
+    const license = await readFile(join(dir, 'License.txt'), 'utf8').catch(() => '');
+    if (!/CC0|Creative Commons Zero/i.test(license)) throw new Error(`${id}: License.txt does not declare CC0`);
+    const files = await spriteFiles(join(dir, 'Sprites'));
+    if (!files.length) throw new Error(`${id}: no sprite tiles`);
+    packs.push({
+      id,
+      name,
+      version: await readVersion(dir, name),
+      count: files.length,
+      license: 'CC0 1.0',
+      source,
+      banner: `packs/${id}/Preview.png`,
+      topDown: true,
+    });
+    const labelUse = new Map();
+    for (const file of files) {
+      const relativeFile = relative(dir, file).split('\\').join('/');
+      const collection = relativeFile.split('/')[1] || '';
+      const base = relativeFile.slice('Sprites/'.length, -4).replaceAll('/', '-').replaceAll('\\', '-');
+      const nameKey = base.replace(/[_\\]+/g, '-').replace(/[^a-z0-9-]/gi, '-').toLowerCase();
+      const pieceId = `${id}/${nameKey}`;
+      if (seen.has(pieceId)) throw new Error(`duplicate piece id ${pieceId}`);
+      seen.add(pieceId);
+      const sourceLabel = spriteLabels[pieceId] || spriteLabels[id]?.[nameKey] || spriteLabels[id]?.[Number(nameKey.match(/tile-(\d+)$/)?.[1])];
+      if (typeof sourceLabel !== 'string' || !sourceLabel.trim()) throw new Error(`${pieceId}: missing descriptive sprite label`);
+      const labelCount = (labelUse.get(sourceLabel) || 0) + 1;
+      labelUse.set(sourceLabel, labelCount);
+      const displayLabel = labelCount === 1 ? sourceLabel : `${sourceLabel} — Variant ${labelCount}`;
+      const box = pngSize(await readFile(file), `${id}/${relativeFile}`);
+      if (box.w > 32 || box.h > 32) throw new Error(`${pieceId}: ${box.w}x${box.h}, expected a 16px or 24px sprite`);
+      pieces.push({
+        id: pieceId,
+        pack: id,
+        name: nameKey,
+        label: displayLabel,
+        layer: id === 'desert-shooter' && /^(players|enemies)$/i.test(collection) ? 3 : 2,
+        category: id === 'desert-shooter' && /^interface$/i.test(collection) ? 'interface-tiles' : 'world-tiles',
+        src: `packs/${id}/${relativeFile}`,
+        w: box.w,
+        h: box.h,
+        anchor: { x: Math.floor(box.w / 2), y: Math.floor(box.h / 2) },
+        topDown: true,
+        sprite: true,
+      });
+    }
+  }
+  const spriteIds = new Set(pieces.filter((piece) => piece.sprite).map((piece) => piece.id));
+  const extraSpriteLabels = Object.keys(spriteLabels).filter((pieceId) => !spriteIds.has(pieceId));
+  if (extraSpriteLabels.length) throw new Error(`sprite labels have unknown ids: ${extraSpriteLabels.slice(0, 5).join(', ')}`);
   const counts = LAYER_NAMES.map((layer, index) => [layer, pieces.filter((piece) => piece.layer === index).length]);
   const categories = CATEGORIES.map((category) => ({
     ...category,
@@ -582,12 +705,33 @@ async function buildManifest() {
     version: 2,
     license: 'CC0 1.0',
     cell: { width: 64, height: 64 },
+    topDownCell: { width: 16, height: 16 },
     layers: LAYER_NAMES,
     counts: Object.fromEntries(counts),
     categories,
     packs,
     pieces,
   };
+}
+
+async function spriteFiles(root) {
+  const found = [];
+  const walk = async (dir) => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else if (entry.isFile() && entry.name.toLowerCase().endsWith('.png')) found.push(full);
+    }
+  };
+  await walk(root);
+  return found.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+function pngSize(buffer, file) {
+  if (buffer.subarray(1, 4).toString() !== 'PNG' || buffer.toString('latin1', 12, 16) !== 'IHDR') {
+    throw new Error(`${file}: not a PNG with an IHDR`);
+  }
+  return { w: buffer.readUInt32BE(16), h: buffer.readUInt32BE(20) };
 }
 
 async function readVersion(packDir, fallback) {

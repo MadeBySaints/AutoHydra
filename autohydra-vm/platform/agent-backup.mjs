@@ -28,7 +28,7 @@ export const BACKUP_FIELDS = [
 // look (a file from before characters gets the default from its new id).
 export const BACKUP_EXTRAS = ['baseUrl', 'skills', 'style', 'category', 'character'];
 
-const ROUTES = ['local', 'anthropic', 'openrouter', 'compatible', 'codex', 'opencode'];
+const ROUTES = ['local', 'llamacpp', 'anthropic', 'openrouter', 'compatible', 'codex', 'opencode'];
 const DELEGATES = ['codex', 'opencode'];
 const SCOPES = ['machine', 'workspace'];
 const EFFORTS = ['auto', 'low', 'medium', 'high'];

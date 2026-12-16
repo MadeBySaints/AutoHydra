@@ -4,18 +4,38 @@ The Office uses two kinds of art:
 
 1. **Drawn figures** (original app art) for every agent token, bench card, agent card and the
    character creator. They need no file and carry no licence condition.
-2. **Kenney asset packs** (CC0 1.0) for the map builder: 17 kits, 1,646 GLB models and their
-   isometric sprites, kept in `autohydra-vm/platform/office/packs/`.
+2. **Kenney asset packs** (CC0 1.0) for the map builder, kept in
+   `autohydra-vm/platform/office/packs/`: 17 legacy 3D kits and six top-down sprite packs.
+
+The current builder is top-down: one 16×16 sprite tile per square cell. Its active palette contains
+1,164 individual sprites from the six recent downloads: 132 tiles each from Tiny Factory, Tiny City,
+Tiny Dungeon, Tiny Farm and Tiny Town, plus 504 sprites from Desert Shooter (306 world tiles and
+198 interface tiles). The palette separates World tiles and Interface tiles, so UI elements do not
+mix into world-building picks. Their palette labels describe visible materials, objects, glyphs,
+and tile connections. The source PNGs and saved asset IDs are unchanged. The Desert Shooter audio
+files and the packs' sample scenes are not map pieces.
+
+| Active pack | Pieces | Sprite sizes | License |
+| --- | ---: | --- | --- |
+| Tiny Factory | 132 | 16×16 | CC0 1.0 |
+| Tiny City | 132 | 16×16 | CC0 1.0 |
+| Tiny Dungeon | 132 | 16×16 | CC0 1.0 |
+| Tiny Farm | 132 | 16×16 | CC0 1.0 |
+| Tiny Town | 132 | 16×16 | CC0 1.0 |
+| Desert Shooter | 504 | 16×16 and 24×24 | CC0 1.0 |
+
+The old GLB packs and maps are retained for compatibility. The current palette filters them out and
+the top-down canvas hides their old placements without deleting or converting the map records.
 
 The rendered character atlas is still a later art pass. `atlas.json` has `frames: []` and
 `GET /api/state` reports `assets.atlas` as `''`.
 
-## The 17 packs
+## The 17 legacy 3D packs
 
-Downloaded **2026-12-13** from kenney.nl. Every archive is CC0 1.0. All 17 are **3D kits**: each
-model ships as a GLB with the pack's shared colormap texture, plus Kenney's isometric render in
-`Previews/` (64×64) and our 256×256 render in `Previews-hd/`. The 3D map builder places the **GLB**
-itself. The PNGs are the palette thumbnails and the 2D fallback, and are not changed by the builder.
+Downloaded **2026-12-13** from kenney.nl. Every archive is CC0 1.0. These 17 retained **3D kits**
+ship GLBs with shared colormap textures, Kenney's isometric previews and our 256×256 renders. The
+previous map builder placed the GLBs directly. The current top-down builder keeps these files only
+for map-data compatibility; it neither lists nor draws these pieces.
 
 | Pack | Version | Pieces | Used for |
 | --- | --- | --- | --- |
@@ -72,71 +92,33 @@ be checked against this record.
 node autohydra-vm/platform/office/build-manifest.mjs
 ```
 
-It reads every `Previews/*.png`, verifies the PNG and its 64×64 size, computes the visible-pixel box,
-guesses a starting layer **and a category** from the pack and name, and writes a deterministic
-file: `version`, `license`, `cell`, `layers`, `counts`, `categories`, `packs` and `pieces`. Each
-piece is `{ id, pack, name, label, layer, category, src, model, cellUnits, w, h, anchor }`, plus
-optional `cellFrame`, `cellFit`, `cellPivot`, `cellFitFlip` and `cellPivotFlip`; `id` is
-`<pack>/<name>`, `src` is the PNG under `office/`, `model` is the GLB under `office/`, and `anchor`
-is the PNG's horizontal centre and bottom row. Each pack also names its one `textures` file.
+It reads the legacy `Previews/*.png` files and every top-down `Sprites/*.png`, verifies their sizes,
+and writes a deterministic file with `version`, `license`, `cell`, `topDownCell`, `layers`, `counts`,
+`categories`, `packs` and `pieces`. Legacy model pieces carry `{ id, pack, name, label, layer,
+category, src, model, cellUnits, w, h, anchor }` plus optional fit metadata and each pack's
+`textures`. Sprite pieces carry `{ id, pack, name, label, layer, category, src, w, h, anchor,
+topDown, sprite }`; they have no GLB or model scale. `id` is `<pack>/<name>` and `src` is the PNG
+under `office/`. Each file route checks the generated whitelist.
 
-`cellUnits` is how many model units the pack uses for one map cell: **4** for Modular Space Kit,
-**2** for Building Kit, **0.08** for Brick Kit, **0.5** for Survival Kit, **0.8** for Graveyard
-Kit, **1** for the rest. The 3D builder divides the model by
-this number, so one cell is one cell on the grid. A missing GLB or `Textures/colormap.png` fails the
-build, like a missing preview.
+`topDownCell` is **16×16**. The Tiny packs use native 16×16 sprites; Desert Shooter contains both
+16×16 and 24×24 sprites. The current canvas draws those source PNGs at native size with smoothing
+off, centered on each grid cell. Sprite labels are curated by stable asset ID because the archives
+name their files numerically. Duplicate visual descriptions receive a variant suffix. The
+`cellUnits` field remains only on old GLB records. A missing GLB,
+texture or sprite fails the build.
 
-The current builder palette is intentionally filtered to Modular Space Kit while its dimensions and
-layout are reviewed. The generated manifest and the full GLB catalogue stay intact so existing maps
-that use other kits continue to render; do not delete those assets as part of the temporary filter.
+The previous builder used the GLB catalogue. The current builder filters its palette to the six
+top-down sprite packs and does not load the 3D renderer. The generated manifest keeps the legacy
+records and files so existing map data remains valid; do not remove them as part of the view change.
 
-Every one of the **1,646** pieces has a 256×256 `Previews-hd/*.png`. The build script checks that
-size and uses it as `src`; a missing render fails the build, so the palette can never silently fall
-back to a blurry 64px image. The source 64×64 previews stay unchanged as the reference frame and
-anchor.
+The 1,646 model records retain their 256×256 preview renders, GLB paths, texture paths and measured
+fit metadata as compatibility data. The current canvas does not load the model renderer and filters
+out those records. `category` is a palette filter, not a layer restriction; all new sprite entries
+use the `sprites` category. The manifest has 34 categories, including that sprite category.
 
-The renders were made with a one-off Three.js pass from each GLB: a 512px orthographic render with
-the real texture atlas, fitted to the original preview's visible box at 4×, with a soft contact
-shadow. The camera yaw is per pack: **+30°** for most, **−150°** for Building Kit's standing pieces,
-**−60°** for Fantasy Town, **−45°** for Brick Kit and **−30°** for Prototype Kit. The pitch stays
-30°. These angles keep the same faces and details visible as the original previews. Because each
-render is fitted to the original visible box, `w`, `h` and `anchor` do not change and the normal
-draw path stays sharp at every zoom.
-
-Building Kit's five floors add `cellFrame: true`: their render was made at the shared 30°/30°
-camera in the 64-unit cell frame, so the builder draws it with no affine. That keeps the 2×2 floor,
-1×2 half, 1×1 quarter and both corners crisp and at their true footprint. `cellBleed` (1.04 on the
-corners, 1.06 on the full floor) closes the visible seam between adjacent full floors and corners;
-the builder applies an extra 1.06 at draw time. A `cellFrame` floor takes a 90° rotation (`rot`
-0–3); the corner, half and quarter footprints turn with it.
-
-Every other floor is centred on its cell frame on **every layer**, not only the flat ground layer.
-That stops a floor dropped on the prop or build layer from sinking below its cell. A floor-only
-bleed closes the transparent margin: 1.10 for most packs, 1.24 for the raised space-station panels,
-and the effective 1.12 for Building Kit's native floor frames. The hit test uses the same centred
-box, so clicking the visible tile selects the tile.
-
-The plain wall uses a 256×256 render but keeps `cellFit`, because its base must move onto the
-cell's back-left edge. `cellFit` is a six-number Canvas affine; `cellPivot` is the edge midpoint that
-item scale keeps fixed, and `cellFitFlip`/`cellPivotFlip` give the wall its second, back-right edge.
-
-The classifier gives **33 categories** in seven groups (structure, interior, nature, people,
-transit, play, theme). No piece is uncategorised, there is no `misc` bucket, and an unknown future
-name fails the build. The category is a finding aid, never a depth rule; `layer` stays a starting
-guess. The palette filters by group, category, pack and search.
-
-A preview arrow, wall or ground tile has 0–26 px of transparent margin, so the image corner is not a
-usable placement point. A **flat** layer draws with the centre of the 64×64 frame on the cell
-centre (`cellX - 32`, `cellY - 32`). A `cellFrame` piece does the same and draws its 256-pixel source
-into that 64-unit frame; `rot` turns it by 90° in cell space. A piece with `cellFit` draws through
-that affine instead, with the optional `cellPivot` as the scale origin; this is how the plain wall
-stands on its back-left edge. Every other piece draws at `cellX - anchor.x * scale` and
-`cellY - anchor.y * scale`. The later HUD must use the same rule. The grid itself is the 30°/30°
-parallelogram measured in 0.43; see `docs/map-builder-plan.md`.
-
-`--check` proves the committed manifest is current and fails on a stale file, a missing or
-non-64×64 preview, a duplicate id, a missing pack, an unclassified piece, an empty category, or a
-`License.txt` that does not say CC0:
+`--check` proves the manifest is current and fails on a stale file, a missing or wrong-size PNG, a
+duplicate id, a missing pack, an unclassified model piece, an empty category, or a `License.txt`
+that does not say CC0:
 
 ```bash
 node autohydra-vm/platform/office/build-manifest.mjs --check
@@ -158,11 +140,10 @@ the folder ships through the desktop `extraResources` copy of `platform/`. `GET 
 `assets: { atlas, map }`; `atlas` is `''` until the image exists.
 
 `packs/` is served by `GET /office/packs/<path>` since 0.42.0. `platform/office-assets.mjs` reads
-`manifest.json` once and uses it as the whitelist: a piece `src`, a piece `model`, a pack banner or
-a pack texture is served with a one-year immutable cache, and any other path (including traversal, a
-made-up name or another file type) is a 404. A GLB is `model/gltf-binary`, everything else is
-`image/png`. The 3D viewer's fixed files are served by `GET /office/vendor/*` (Three.js, the GLTF
-loader, `SkeletonUtils.js` and `map3d.js`); that route takes only those six names. See
+`manifest.json` once and uses it as the whitelist: a piece `src`, optional model, pack banner or
+pack texture is served with a one-year immutable cache; anything else is a 404. A GLB is
+`model/gltf-binary`, images are `image/png`. The vendor route remains for retained model files but
+the builder does not load it. See
 `docs/map-builder-plan.md`.
 
 ## Drawn figures
@@ -179,9 +160,8 @@ The plan's pipeline is a headless Blender script, `tools/render-office-sprites.m
 each character in each animation and direction to the atlas and writes `atlas.json`. **That script
 is not written yet, and Blender is not installed on this machine.**
 
-Map pieces no longer wait for that pipeline: the builder places each `Models/GLB format/*.glb`
-directly in a Three.js view. The 64×64 and 256×256 PNGs stay the palette thumbnails and the 2D
-fallback. Do not upscale them into the committed assets; draw from the GLB.
+The builder uses the six top-down Kenney sprite packs directly as 2D tiles. The old GLBs remain
+available for map data compatibility and are not rendered in this view.
 
 ## Credits
 
@@ -192,7 +172,7 @@ No non-CC0 asset enters `packs/` without a licence note here and the owner's app
 
 ## Archive hashes
 
-SHA-256 of the 17 downloaded archives, in the order above. Verify a re-download with
+SHA-256 of the retained model archives and the six recent sprite archives. Verify a re-download with
 `sha256sum <file>`.
 
 ```text
@@ -213,4 +193,12 @@ space-station-kit  215e79bd5415cff93665183390f0343ed9acf87780306331013b78520170c
 mini-characters    add348e98ab9e23d9973c4740ef2c5cceb229c742106aca2d56b30a8f1241bb7
 mini-skate         0ded0e7f95cdc2c0513a41986fde49977e7d1f4fa8653b375a5c7e909ef9d74a
 city-kit-roads     374a4552115cbd11b4ec5c930ee31a533562dc78a09af249a655d03f7ea3b959
+
+# Downloaded 2026-12-15
+tiny-factory       eaec4169aa4bf3ea7cec4be2b06147b1a02e54bdbe61d49d4568df7e57b0db2a
+tiny-city          c20fa416e2eddeb4597da59dd15e321a58ce0a1797a9f84d39d2eb7305ffcf47
+tiny-dungeon       c109438ab06f65fd80f9b2686a4cf9c7c11dc64444b47333ec71d602f8bb5fc7
+tiny-farm          a06f75f312c27eff15a2288475612e6f6699411be7259d408323cd15a790decc
+tiny-town          9768692dccff1d706408a5aedd6ca4f6cd1409506cbc84cb2f862919764be977
+desert-shooter     132a1ab621291a7497ec542ee9054d9fae809270a6983409c4f7eae3904cc566
 ```
