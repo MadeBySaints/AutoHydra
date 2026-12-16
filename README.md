@@ -160,8 +160,7 @@ Every job has a tab of its own, so no page turns into a long scroll.
   **Watch** is a placeholder for the future summoned-agent scene; it does no work yet.
   A map is 16–64 cells on each side, or a custom 8–96; large maps show a performance warning. The
   palette filters 33 granular categories, and a piece placed on an occupied cell of the same layer
-  replaces the old one. Only the office you are editing is loaded. The old Dashboard cards now sit
-  in **Options**.
+  replaces the old one. Only the office you are editing is loaded.
 - **Tasks**: the *New task* form on the left, one card per task on the right. A card holds the name,
   the goal, the agent and model, the tool-step budget, the cadence, when it ran last, and **Run**,
   **Edit** and **Delete**. Cards flow into a grid, so a long list stays short on the page.
