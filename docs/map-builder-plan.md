@@ -2,7 +2,7 @@
 
 ## Current source state — top-down sprites (2026-12-16)
 
-AutoHydra 0.44.15 is installed; the 0.44.16 source changes are not built or installed. The builder
+AutoHydra 0.44.16 is installed; its installed payload matches source. The builder
 uses a square top-down grid with one native 16×16 sprite per cell. It loads no Three.js map module
 and uses no isometric projection. A temporary browser scene showed the grid advancing exactly 16
 world pixels per cell, visible Tiny Factory tiles and characters, and no page errors.
@@ -27,7 +27,8 @@ in the browser profile. Watch has a first scene slice: summon existing office ag
 top-down character sprite or their existing character look, place them on the office map, and show
 only real active-run status. Summons and positions are stored in a separate per-office `data/life/`
 file. The platform suite passes 88/88. A temporary browser check verified pattern assignment,
-source and neighbor placement, and one-step undo. The 0.44.16 build and install are pending.
+source and neighbor placement, and one-step undo. The packaged builder was visually and interactively
+checked after installation; its source-plus-neighbor stamp and one-step undo behaved as expected.
 
 Old GLB item records remain unchanged in map files and in the generated catalogue. The sprite view
 filters them out of draw and hit testing; it does not delete or convert them. The Three.js vendor
