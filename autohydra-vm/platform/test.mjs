@@ -29,6 +29,12 @@ import { CHARACTER_CATALOG, defaultCharacter, validCharacter } from './character
 import { describeImage, imageMediaType, pickVisionModel, seesImages, visionHint } from './vision.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+function uiFunction(name, bindings = {}) {
+  const html = fs.readFileSync(path.join(here, 'ui.html'), 'utf8');
+  const match = new RegExp(`^function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(html);
+  assert.ok(match, `ui.html defines ${name}`);
+  return Function(...Object.keys(bindings), `${match[0]}\nreturn ${name};`)(...Object.values(bindings));
+}
 // A spawned platform must never read this machine's own FreeLLMAPI store: a path
 // that does not exist keeps every child keyless unless a test sets its own.
 process.env.FREELLMAPI_DB = path.join(os.tmpdir(), 'autohydra-no-freellmapi', 'freeapi.db');
@@ -6808,7 +6814,7 @@ test('platform: one office map per office, validated, served with its assets', a
   const saved = await boot.send('PUT', `/api/offices/${officeA}/map`, { backdrop: 'desert', size: 32, items: mapItems() });
   assert.equal(saved.status, 200, JSON.stringify(saved.json));
   assert.equal(saved.json.map.items.length, 5);
-  assert.equal(saved.json.map.items.every((item) => item.snap === true), true, 'newly saved items default to top snapping');
+  assert.equal(saved.json.map.items.every((item) => !Object.hasOwn(item, 'snap')), true, 'saved items omit the obsolete top-snap flag');
   assert.equal(saved.json.map.size, MAP_DEFAULT_SIZE);
   assert.deepEqual(saved.json.map.layers.slice(0, 5), MAP_CORE_LAYERS.map((name, index) => ({ id: name, name, role: name, locked: index === 0, flat: index === 0 })));
   assert.deepEqual(saved.json.map.items.map((item) => item.layer), MAP_CORE_LAYERS);
@@ -6839,7 +6845,6 @@ test('platform: one office map per office, validated, served with its assets', a
     ['u', { backdrop: 'space', items: [{ ...mapItems()[0], u: 32 }] }, 'u'],
     ['scale', { backdrop: 'space', items: [{ ...mapItems()[0], scale: 0.1 }] }, 'scale'],
     ['rot', { backdrop: 'space', items: [{ ...mapItems()[0], rot: 4 }] }, 'rot'],
-    ['snap', { backdrop: 'space', items: [{ ...mapItems()[0], snap: 'yes' }] }, 'snap'],
     ['id', { backdrop: 'space', items: [{ ...mapItems()[0], id: 'bad' }] }, 'id'],
     ['backdrop', { backdrop: 9, items: [] }, 'backdrop'],
     ['ground scale', { backdrop: 'space', items: [{ ...mapItems()[0], layer: 0, scale: 2 }] }, 'ground'],
@@ -6974,9 +6979,9 @@ test('platform: one office map per office, validated, served with its assets', a
   assert.doesNotMatch(viewer, /model\.box\.max\.y \* scale/, 'floors are not top-aligned to the grid');
   assert.doesNotMatch(viewer, /model\.root\.clone\(true\)/, 'a raw clone would share the source bones');
   const builderUi = await (await fetch(`${boot.base}/`)).text();
-  assert.match(builderUi, /const MB_CELL = 16;/, 'the builder cell is one native Tiny tile');
-  assert.match(builderUi, /const MB_TILE_A = \{ x: 16, y: 0 \}/, 'the canvas grid is square and top-down');
-  assert.doesNotMatch(builderUi, /src="\/office\/vendor\/map3d\.js"/, 'the map UI no longer loads the isometric GLB renderer');
+  assert.match(builderUi, /const MB_CELL = 64;/, 'the builder cell is one isometric tile');
+  assert.match(builderUi, /const MB_TILE_A = \{ x: 40\.57437, y: 11\.71281 \}/, 'the canvas grid is isometric');
+  assert.match(builderUi, /src="\/office\/vendor\/map3d\.js"/, 'the map UI loads the isometric GLB renderer');
   assert.match(builderUi, /piece\.topDown !== true/, 'the canvas refuses to draw legacy isometric pieces');
   assert.equal((await boot.call('/office/vendor/nope.js')).status, 404);
   assert.equal((await boot.call('/office/packs/building-kit/Models/GLB%20format/nope.glb')).status, 404);
@@ -7043,6 +7048,54 @@ test('platform: office map size is bounded and belongs to each map', () => {
   }
 });
 
+test('platform: shape-autotile tags round-trip and remain optional for older maps', () => {
+  const knownAsset = (id) => [...MAP_TEST_ASSETS, MAP_ASSET].includes(id);
+  const item = (patch = {}) => ({ id: 'abcdef01', asset: MAP_ASSET, u: 1, v: 1, layer: 'walls', ...patch });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-shape-map-'));
+  const mapStore = createMapStore({ dir, knownAsset, officeExists: () => true });
+  try {
+    const legacy = mapStore.save('office_a', { backdrop: 'space', items: [item()] });
+    assert.equal(Object.hasOwn(legacy.map.items[0], 'autotileSetId'), false, 'old map items stay untagged');
+    const saved = mapStore.save('office_a', { backdrop: 'space', items: [item({ autotileSetId: 'wall-set_1' })] });
+    assert.equal(saved.map.items[0].autotileSetId, 'wall-set_1');
+    assert.equal(mapStore.read('office_a').map.items[0].autotileSetId, 'wall-set_1', 'shape identity survives disk round-trip');
+    assert.throws(() => normalizeMap({ backdrop: 'space', items: [item({ autotileSetId: '' })] }, 'office_a', knownAsset), /autotileSetId/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('platform: saved autotile patterns and per-cell alt chances remain compatible', () => {
+  const source = 'tiny-factory/tile-0000';
+  const altOne = 'tiny-factory/tile-0001';
+  const altTwo = 'tiny-factory/tile-0002';
+  const legacy = { id: 'legacy', name: 'Walls', center: source, neighbors: { 2: 'tiny-factory/tile-0003' } };
+  const shaped = { id: 'shaped', name: 'Panels', center: source, neighbors: {}, alts: [{ asset: altOne, chance: 35 }], shapeVariants: { 0: 'tiny-factory/tile-0004' } };
+  const read = uiFunction('mbReadAutotiles', {
+    localStorage: { getItem: (key) => key === 'autohydra.mb.autotiles' ? JSON.stringify([legacy, shaped]) : null },
+  });
+  assert.deepEqual(read(), [legacy, shaped], 'legacy neighbor patterns and shape/alt fields load without conversion');
+
+  const supported = new Set([altOne, altTwo]);
+  let roll = 0;
+  const choose = uiFunction('mbChooseAutotileAsset', {
+    mbPiece: (id) => supported.has(id) ? { topDown: true } : null,
+    Math: { random: () => roll },
+  });
+  const set = { center: source, alts: [
+    { asset: altOne, chance: 35 },
+    { asset: altTwo, chance: 15 },
+  ] };
+  roll = 0.349;
+  assert.equal(choose(set), altOne, 'the first alt owns its configured 35% range');
+  roll = 0.35;
+  assert.equal(choose(set), altTwo, 'the second alt starts at the first alt boundary');
+  roll = 0.5;
+  assert.equal(choose(set), source, 'the remaining 50% stays the source tile');
+  assert.equal(choose({ center: source, alts: [] }), source, 'sets without alts stay unchanged');
+  assert.equal(choose({ ...set, alts: [{ asset: altOne, chance: 110 }] }), source, 'invalid totals safely fall back to the source');
+});
+
 test('platform: office map layers are nameable, ordered and migrate from numbers', () => {
   const knownAsset = (id) => [...MAP_TEST_ASSETS, MAP_ASSET].includes(id);
   const layerForAsset = (id) => id === 'building-kit/floor' ? 'ground' : null;
@@ -7051,9 +7104,9 @@ test('platform: office map layers are nameable, ordered and migrate from numbers
   assert.equal(migrated.version, MAP_VERSION);
   assert.deepEqual(migrated.layers.slice(0, 5), MAP_CORE_LAYERS.map((name, index) => ({ id: name, name, role: name, locked: index === 0, flat: index === 0 })));
   assert.deepEqual(migrated.items.map((item) => item.layer), MAP_CORE_LAYERS, 'legacy layer aliases normalize to core ids');
-  assert.equal(migrated.items.every((item) => item.snap === true), true, 'legacy items enable top snapping by default');
-  const optOut = normalizeMap({ backdrop: 'space', items: [{ id: 'eeee0001', asset: MAP_ASSET, u: 0, v: 0, layer: 'props', snap: false }] }, 'office_a', knownAsset);
-  assert.equal(optOut.items[0].snap, false, 'the item can opt out and sit at grid height');
+  assert.equal(migrated.items.every((item) => !Object.hasOwn(item, 'snap')), true, 'legacy snap flags are ignored during migration');
+  const legacySnap = normalizeMap({ backdrop: 'space', items: [{ id: 'eeee0001', asset: MAP_ASSET, u: 0, v: 0, layer: 'props', snap: false }] }, 'office_a', knownAsset);
+  assert.equal(Object.hasOwn(legacySnap.items[0], 'snap'), false, 'legacy top-snap flags are omitted from normalized maps');
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-maplayers-'));
   const mapStore = createMapStore({ dir, knownAsset, officeExists: () => true });

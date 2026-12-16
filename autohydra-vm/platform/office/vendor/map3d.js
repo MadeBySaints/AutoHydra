@@ -38,6 +38,7 @@ if (canvas) {
   const loader = new GLTFLoader();
   const models = new Map();
   const pending = new Set();
+  const activeMixers = new Set();
   let grid = null;
   let gridSize = 0;
   let ghost = null;
@@ -46,6 +47,50 @@ if (canvas) {
   let catalogueRef = null;
   let pieceById = new Map();
   let refreshFrame = 0;
+  let animationFrame = 0;
+  let lastAnimationTime = 0;
+
+  const animatePlacedModels = (timestamp) => {
+    animationFrame = 0;
+    const delta = lastAnimationTime
+      ? Math.min(Math.max(0, (timestamp - lastAnimationTime) / 1000), 0.1)
+      : 0;
+    lastAnimationTime = timestamp;
+    for (const mixer of activeMixers) mixer.update(delta);
+    if (activeMixers.size) {
+      renderer.render(scene, camera);
+      animationFrame = requestAnimationFrame(animatePlacedModels);
+    } else {
+      lastAnimationTime = 0;
+    }
+  };
+
+  const scheduleAnimations = () => {
+    if (activeMixers.size && !animationFrame) {
+      animationFrame = requestAnimationFrame(animatePlacedModels);
+    } else if (!activeMixers.size && animationFrame) {
+      cancelAnimationFrame(animationFrame);
+      animationFrame = 0;
+      lastAnimationTime = 0;
+    }
+  };
+
+  const clearPlacedModels = () => {
+    for (const mixer of activeMixers) {
+      mixer.stopAllAction();
+      mixer.uncacheRoot(mixer.getRoot());
+    }
+    activeMixers.clear();
+    const skeletons = new Set();
+    group.traverse((node) => {
+      if (node.isSkinnedMesh && node.skeleton) skeletons.add(node.skeleton);
+    });
+    for (const skeleton of skeletons) skeleton.dispose();
+    if (animationFrame) cancelAnimationFrame(animationFrame);
+    animationFrame = 0;
+    lastAnimationTime = 0;
+    group.clear();
+  };
 
   const scheduleRefresh = () => {
     if (refreshFrame) return;
@@ -69,7 +114,7 @@ if (canvas) {
     loader.load(encodeURI(`/office/${piece.model}`), (gltf) => {
       const root = gltf.scene;
       const box = new THREE.Box3().setFromObject(root);
-      models.set(piece.id, { root, box });
+      models.set(piece.id, { root, box, animations: gltf.animations || [] });
       pending.delete(piece.id);
       // A loaded model changes what the next sync can place. Coalesce a burst of
       // loads into one repaint instead of rebuilding the scene for each model.
@@ -129,6 +174,17 @@ if (canvas) {
       });
     }
     pivot.add(obj);
+    const animationName = typeof item.animation === 'string' ? item.animation.trim() : '';
+    if (opacity === 1 && animationName) {
+      const clip = model.animations.find((candidate) => candidate.name === animationName);
+      if (clip) {
+        const mixer = new THREE.AnimationMixer(obj);
+        const action = mixer.clipAction(clip);
+        action.play();
+        activeMixers.add(mixer);
+        scheduleAnimations();
+      }
+    }
     return pivot;
   };
 
@@ -168,10 +224,14 @@ if (canvas) {
     // and must not reserialize a large item list; the 2D builder bumps version
     // on every place, move, rotate, scale, layer and size change. `mapKey`
     // separates two maps that both start at version 0.
-    const signature = `${state.mapKey || ''}|${state.version}|${state.size}|${(state.hidden || []).join(',')}|${(state.layers || []).map((layer) => `${layer.id}:${layer.flat ? 1 : 0}`).join(',')}`;
+    const animationIdentity = JSON.stringify((state.items || []).map((item) => [
+      item.id,
+      typeof item.animation === 'string' ? item.animation : '',
+    ]));
+    const signature = `${state.mapKey || ''}|${state.version}|${state.size}|${(state.hidden || []).join(',')}|${(state.layers || []).map((layer) => `${layer.id}:${layer.flat ? 1 : 0}`).join(',')}|${animationIdentity}`;
     if (signature === lastSignature) return;
     lastSignature = signature;
-    group.clear();
+    clearPlacedModels();
     const visible = (state.items || []).filter((item) => !state.hidden.includes(layerId(item, state.layers)));
     for (const item of state.items || []) {
       const piece = pieceFor(state, item.asset);

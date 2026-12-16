@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveOfficeWorkstation } from './office-workstations.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DIR = path.join(HERE, 'office', 'packs');
@@ -66,16 +67,22 @@ export function createAssetCatalogue(options = {}) {
     return data;
   };
 
+  const exposeWorkstation = (piece) => {
+    const workstation = resolveOfficeWorkstation(piece?.id);
+    return workstation ? { ...piece, workstation } : piece;
+  };
+
   /** The whole list for the palette; the client asks once and keeps it. */
   const list = () => {
     const full = catalogue();
-    return { version: full.version, license: full.license, cell: full.cell, topDownCell: full.topDownCell, layers: full.layers, counts: full.counts, categories: full.categories, packs: full.packs, pieces: full.pieces };
+    return { version: full.version, license: full.license, cell: full.cell, topDownCell: full.topDownCell, layers: full.layers, counts: full.counts, categories: full.categories, packs: full.packs, pieces: full.pieces.map(exposeWorkstation) };
   };
 
   /** One piece by its `pack/name` id, or null. Exact match only. */
   const piece = (id) => {
     catalogue();
-    return byId.get(String(id ?? '')) || null;
+    const found = byId.get(String(id ?? '')) || null;
+    return found ? exposeWorkstation(found) : null;
   };
 
   const pieceCount = () => catalogue().pieces.length;

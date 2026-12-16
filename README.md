@@ -149,19 +149,17 @@ Every job has a tab of its own, so no page turns into a long scroll.
   a department holds crews, and a crew holds agents. The **office** and **studio** switches in the
   header are filters: they narrow Tasks, Runs and Agents without moving a record, so every studio
   keeps its schedule. **Set as active** sets the office filter; the studio switch narrows it further.
-  **Build** is the map builder: one map per office, a backdrop, and pieces on five permanent role
-  layers (ground, walls, props, character and overhead), with up to
-  eight extra named layers. Floors stay on **ground**; every other asset can use any layer. **Draw** paints tiles along a click-and-drag path;
-  rotate the held piece before placement with the rotate button or `R`; placed pieces snap to the highest lower-layer GLB top by default, with a height control and a
-  **remove top snapping** toggle to sink a piece to grid height. `R` rotates every placed piece. Every
-  For the current scale review, the placement palette is limited to Modular Space Kit; other kits
-  remain available to render existing maps. Each placed piece uses its Kenney GLB in the 3D view;
-  the 256-pixel PNGs remain palette thumbnails and the 2D fallback. Right-click deletes a piece.
+  **Build** is the map builder: one map per office, a backdrop, and top-down sprite pieces on five
+  permanent layers (ground, walls, props, character and overhead), with up to eight extra named
+  layers. Floors stay on **ground**; every other asset can use any layer. **Draw** paints tiles along
+  a click-and-drag path; rotate the held piece before placement with the rotate button or `R`. Layers
+  control draw order; placing on an occupied cell in the same layer replaces that piece. `R` rotates
+  every placed piece. The palette contains six top-down sprite packs; legacy GLB map records remain saved for
+  compatibility. Right-click deletes a piece.
   **Watch** is a placeholder for the future summoned-agent scene; it does no work yet.
   A map is 16–64 cells on each side, or a custom 8–96; large maps show a performance warning. The
   palette filters 33 granular categories, and a piece placed on an occupied cell of the same layer
-  replaces the old one. Only the office you are editing is loaded. The old Dashboard cards now sit
-  in **Options**.
+  replaces the old one. Only the office you are editing is loaded.
 - **Tasks**: the *New task* form on the left, one card per task on the right. A card holds the name,
   the goal, the agent and model, the tool-step budget, the cadence, when it ran last, and **Run**,
   **Edit** and **Delete**. Cards flow into a grid, so a long list stays short on the page.

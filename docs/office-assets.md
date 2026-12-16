@@ -7,15 +7,18 @@ The Office uses two kinds of art:
 2. **Kenney asset packs** (CC0 1.0) for the map builder, kept in
    `autohydra-vm/platform/office/packs/`: 17 legacy 3D kits and six top-down sprite packs.
 
-The current builder is top-down: one 16×16 sprite tile per square cell. Its active palette contains
-1,164 individual sprites from the six recent downloads: 132 tiles each from Tiny Factory, Tiny City,
-Tiny Dungeon, Tiny Farm and Tiny Town, plus 504 sprites from Desert Shooter (306 world tiles and
-198 interface tiles). The palette separates World tiles and Interface tiles, so UI elements do not
-mix into world-building picks. Their palette labels describe visible materials, objects, glyphs,
-and tile connections. The source PNGs and saved asset IDs are unchanged. The Desert Shooter audio
-files and the packs' sample scenes are not map pieces.
+The current builder is isometric again. Its palette shows Kenney Mini Shop (`mini-shop`, 30 GLB
+models) and Mini Characters (`mini-characters`, 43 GLB models), the likely intended “tiny store”
+and “tiny people” sets. Mini Shop includes shop floors, shelves, counters and registers. Mini
+Characters includes workers and other figures with animation clips. The renderer uses the original
+GLBs; each pack's isometric PNG previews remain palette thumbnails and fallback images.
 
-| Active pack | Pieces | Sprite sizes | License |
+The six top-down sprite downloads and their saved IDs remain in the catalogue for compatibility,
+but are hidden from the active palette. Other 3D packs also remain on disk and in the catalogue;
+existing map data is not converted or deleted. The Desert Shooter audio files and sample scenes are
+not map pieces.
+
+| Retained sprite pack | Pieces | Sprite sizes | License |
 | --- | ---: | --- | --- |
 | Tiny Factory | 132 | 16×16 | CC0 1.0 |
 | Tiny City | 132 | 16×16 | CC0 1.0 |
@@ -24,8 +27,9 @@ files and the packs' sample scenes are not map pieces.
 | Tiny Town | 132 | 16×16 | CC0 1.0 |
 | Desert Shooter | 504 | 16×16 and 24×24 | CC0 1.0 |
 
-The old GLB packs and maps are retained for compatibility. The current palette filters them out and
-the top-down canvas hides their old placements without deleting or converting the map records.
+The Mini Shop and Mini Characters GLB files are visible in the current palette. Other GLB packs and
+maps are retained for compatibility; the active builder palette filters them out without deleting
+or converting saved map records.
 
 The rendered character atlas is still a later art pass. `atlas.json` has `frames: []` and
 `GET /api/state` reports `assets.atlas` as `''`.
@@ -34,8 +38,8 @@ The rendered character atlas is still a later art pass. `atlas.json` has `frames
 
 Downloaded **2026-12-13** from kenney.nl. Every archive is CC0 1.0. These 17 retained **3D kits**
 ship GLBs with shared colormap textures, Kenney's isometric previews and our 256×256 renders. The
-previous map builder placed the GLBs directly. The current top-down builder keeps these files only
-for map-data compatibility; it neither lists nor draws these pieces.
+current palette lists Mini Shop and Mini Characters; the other GLB packs remain for map-data
+compatibility and are hidden from new placements.
 
 | Pack | Version | Pieces | Used for |
 | --- | --- | --- | --- |
@@ -107,14 +111,14 @@ name their files numerically. Duplicate visual descriptions receive a variant su
 `cellUnits` field remains only on old GLB records. A missing GLB,
 texture or sprite fails the build.
 
-The previous builder used the GLB catalogue. The current builder filters its palette to the six
-top-down sprite packs and does not load the 3D renderer. The generated manifest keeps the legacy
-records and files so existing map data remains valid; do not remove them as part of the view change.
+The current builder filters its palette to Mini Shop and Mini Characters and renders their GLBs in
+the isometric view. The generated manifest keeps other model records and all six top-down sprite
+packs so existing map data remains valid; do not remove them as part of the view change.
 
 The 1,646 model records retain their 256×256 preview renders, GLB paths, texture paths and measured
-fit metadata as compatibility data. The current canvas does not load the model renderer and filters
-out those records. `category` is a palette filter, not a layer restriction; all new sprite entries
-use the `sprites` category. The manifest has 34 categories, including that sprite category.
+fit metadata. The current palette filters out all but Mini Shop and Mini Characters. `category` is a
+palette filter, not a layer restriction; all sprite entries remain available in the catalogue for
+saved-data compatibility. The manifest has 34 categories, including `sprites`.
 
 `--check` proves the manifest is current and fails on a stale file, a missing or wrong-size PNG, a
 duplicate id, a missing pack, an unclassified model piece, an empty category, or a `License.txt`
@@ -160,8 +164,9 @@ The plan's pipeline is a headless Blender script, `tools/render-office-sprites.m
 each character in each animation and direction to the atlas and writes `atlas.json`. **That script
 is not written yet, and Blender is not installed on this machine.**
 
-The builder uses the six top-down Kenney sprite packs directly as 2D tiles. The old GLBs remain
-available for map data compatibility and are not rendered in this view.
+The builder currently renders Mini Shop and Mini Characters GLBs in isometric view. The six
+top-down Kenney sprite packs and other GLBs remain available for map-data compatibility and are not
+shown in the active palette.
 
 ## Credits
 
