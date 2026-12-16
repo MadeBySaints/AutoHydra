@@ -14,7 +14,7 @@ Bash on Windows, branch `feature/modular-space-base-audit`). The Office/HUD work
 merged at `8c7bf2a` on 2026-12-14. The repository is private:
 `github.com/MadeBySaints/AutoHydra`.
 
-Your job is to continue the build from the current state (app **0.44.14** installed) without breaking
+Your job is to continue the build from the current state (app **0.44.15** installed) without breaking
 the rules below. Read the project's own map and rulebook before you change anything.
 
 ### 1. What the product is
@@ -46,9 +46,9 @@ public bind, a tunnel, CORS `*`, or a second open port.
   store is 17 agents and 16 task cards. Treat it as user data. Do not write to it from a second server
   while the installed app is open — the app holds the store in memory and its next save would drop
   your records. Use a temp `PLATFORM_DATA` for tests.
-- The installed app is **0.44.14**, built and installed on 2026-12-15. Its installed `ui.html` and
+- The installed app is **0.44.15**, built and installed on 2026-12-15. Its installed `ui.html` and
   `office/packs/manifest.json` hashes match source. AutoHydra was closed during installation and
-  remains closed after the install; port 8791 is free. The API Key Finders map is 96×96 and has 333 saved pieces at the last check;
+  remains open after the install; port 8791 is listening. The API Key Finders map is 96×96 and has 333 saved pieces at the last check;
   treat it as user data. Before the 0.44.13 install shutdown, the live API had reported 341 pieces;
   the current file has 333 and `.prev` has 332. No larger local map copy was found. Do not restore
   or overwrite it without the owner’s direction. A temporary 16-piece perimeter showed template walls meeting corners and doors sharing
@@ -61,11 +61,13 @@ Kenney sprite packs (Tiny Factory, Tiny City, Tiny Dungeon, Tiny Farm, Tiny Town
 Shooter; 1,164 individual PNG sprites). The 3D script is no longer loaded. Old GLB map records stay
 saved but are hidden in the current renderer. The generated manifest has 23 packs and 2,810 total
 pieces (1,646 old GLBs + 1,164 sprites). Desert Shooter now separates 966 world tiles from 198
-interface tiles in distinct palette groups. Version 0.44.14 is installed, but not open. The current
-unbuilt 0.44.16 source adds selection, copy/paste, browser-profile room templates, a 3×3 autotile
-pattern builder and the first Watch scene slice (summon, assign a sprite, place, show real run
-status). Watch positions and sprite assignments have a separate per-office life file; no work data
-is modified. UI/server/module syntax checks pass. A fresh llama.cpp review confirmed two detected
+interface tiles in distinct palette groups. All 1,164 sprite IDs now have descriptive labels; the
+source IDs and PNGs are unchanged. Version 0.44.15 is installed and open on port 8791; its live map
+has not been changed. The current 0.44.16 source adds selection, copy/paste, browser-profile room
+templates, a 3×3 autotile pattern builder and the first Watch scene slice (summon, assign a sprite,
+place, show real run status). Watch positions and sprite assignments have a separate per-office
+life file; no work data is modified. The platform suite passes 88/88. Browser interaction verified
+palette assignment, a source-plus-neighbor stamp, and one-step undo. A fresh llama.cpp review confirmed two detected
 models and a real response through AutoHydra agent chat. Models and Options were visually inspected
 in a temporary source browser; the Options card navigation and model-list-based detection were fixed.
 The 0.44.16 test build is pending; the installed app is 0.44.15. The llama

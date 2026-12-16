@@ -901,7 +901,7 @@
   </section>
 </main>
 
-<dialog id="mb-autotile-dialog" class="card" style="width:min(620px,calc(100vw - 24px));max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);padding:16px">
+<dialog id="mb-autotile-dialog" class="card" style="position:fixed;top:72px;right:16px;left:auto;margin:0;width:min(620px,calc(100vw - 24px));max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);padding:16px;z-index:1000">
   <form method="dialog" id="mb-autotile-form">
     <h2 style="margin-top:0">Build an autotile pattern</h2>
     <p class="hint">Choose the source tile in the center, then assign the sprites that should touch it on each side and corner. Select a square below, then click a sprite in the still-active palette.</p>
@@ -9203,7 +9203,13 @@ function mbRenderAutotileEditor() {
     buttons.push(`<button type="button" data-mb-auto-slot="${bit || 'center'}" class="${mb.autoSlot === (bit || 'center') ? 'on' : ''}" aria-pressed="${mb.autoSlot === (bit || 'center')}">${piece ? `<img src="/office/${esc(piece.src)}" alt="" />` : '＋'}<span>${esc(label)}</span></button>`);
   }
   grid.innerHTML = buttons.join('');
-  const slot = mb.autoSlot === 'center' ? 'center source tile' : MB_AUTOTILE_NEIGHBORS.find((row) => row[2] === Number(mb.autoSlot))?.slice(0, 2).join(', ') || 'neighbor';
+  for (const button of grid.querySelectorAll('[data-mb-auto-slot]')) {
+    const slot = button.dataset.mbAutoSlot;
+    const asset = slot === 'center' ? pattern.center : pattern.neighbors[String(slot)];
+    button.title = mbPiece(asset)?.label || (slot === 'center' ? 'Choose center source tile' : 'Choose neighbor tile');
+  }
+  const slotNames = { 1: 'northwest corner', 2: 'north edge', 4: 'northeast corner', 8: 'west edge', 16: 'east edge', 32: 'southwest corner', 64: 'south edge', 128: 'southeast corner' };
+  const slot = mb.autoSlot === 'center' ? 'center source tile' : slotNames[Number(mb.autoSlot)] || 'neighbor';
   $('mb-autotile-slot-hint').textContent = `Assigning ${slot}. Click a sprite in the palette to set this square.`;
   rules.innerHTML = mb.autotileSets.length ? mb.autotileSets.map((row) => `<div class="mb-template-row"><span class="tiny">${esc(row.name)}</span><span class="tiny muted">${esc(mbPiece(row.center)?.label || 'legacy mask set')}</span><button type="button" class="ghost tiny danger" data-mb-auto-delete="${esc(row.id)}" title="Remove this pattern">×</button></div>`).join('') : '<div class="tiny muted">No patterns saved yet.</div>';
 }

@@ -689,6 +689,9 @@ async function buildManifest() {
       });
     }
   }
+  const spriteIds = new Set(pieces.filter((piece) => piece.sprite).map((piece) => piece.id));
+  const extraSpriteLabels = Object.keys(spriteLabels).filter((pieceId) => !spriteIds.has(pieceId));
+  if (extraSpriteLabels.length) throw new Error(`sprite labels have unknown ids: ${extraSpriteLabels.slice(0, 5).join(', ')}`);
   const counts = LAYER_NAMES.map((layer, index) => [layer, pieces.filter((piece) => piece.layer === index).length]);
   const categories = CATEGORIES.map((category) => ({
     ...category,
