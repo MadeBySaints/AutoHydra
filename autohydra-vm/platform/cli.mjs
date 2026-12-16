@@ -12,10 +12,14 @@
  * Exit codes: 0 completed, 1 failed, 2 capped or cancelled, 3 no control plane,
  * 4 bad usage.
  */
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import process from 'node:process';
 import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.44.17';
+const VERSION = '0.45.1';
 const TERMINAL = ['completed', 'failed', 'cancelled', 'capped'];
 import { MAX_STEPS } from './limits.mjs';
 
@@ -26,6 +30,7 @@ const USAGE = `hydra — one AutoHydra run from the terminal
 
 Usage
   hydra -p "<goal>" [options]
+  hydra open             open the dashboard in your browser (running from source)
 
 Options
   -p, --prompt <goal>    what the run should do (required)
@@ -122,15 +127,53 @@ function parseArgs(argv) {
   return args;
 }
 
+function dataDirs() {
+  return [
+    process.env.PLATFORM_DATA,
+    path.join(path.dirname(fileURLToPath(import.meta.url)), 'data'),
+    process.env.APPDATA && path.join(process.env.APPDATA, 'AutoHydra', 'data'),
+  ].filter(Boolean);
+}
+
+/** The per-launch command-line tokens of the AutoHydra copies on this machine. */
+function cliTokens(origin) {
+  let host = '';
+  try {
+    host = new URL(origin).hostname;
+  } catch {
+    return [];
+  }
+  // A token is for this machine's own control plane and is never sent elsewhere.
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(host)) return [];
+  const tokens = [];
+  for (const dir of dataDirs()) {
+    try {
+      const token = fs.readFileSync(path.join(dir, 'cli.token'), 'utf8').trim();
+      if (token) tokens.push(token);
+    } catch {
+      /* not this one */
+    }
+  }
+  return tokens;
+}
+
 async function api(origin, pathname, { method = 'GET', body } = {}) {
   let res;
   try {
-    res = await fetch(`${origin}${pathname}`, {
-      method,
-      headers: body ? { 'content-type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(30000),
-    });
+    const tokens = cliTokens(origin);
+    for (const token of tokens.length ? tokens : ['']) {
+      res = await fetch(`${origin}${pathname}`, {
+        method,
+        headers: {
+          ...(body ? { 'content-type': 'application/json' } : {}),
+          ...(token ? { 'x-autohydra-token': token } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        redirect: 'error',
+        signal: AbortSignal.timeout(30000),
+      });
+      if (res.status !== 401) break;
+    }
   } catch {
     const error = new Error(
       `Cannot reach AutoHydra at ${origin}. Start it with "bash autohydra-vm/start.sh --no-vm" or open the app.`,
@@ -180,7 +223,37 @@ function describeStep(step, index) {
   return `${head} ${step.type === 'thought' ? 'thought' : step.type}  ${text}`.trimEnd();
 }
 
+/** Sign the default browser in to a control plane that was started from source. */
+async function openDashboard() {
+  let ui = '';
+  for (const dir of dataDirs()) {
+    try {
+      ui = JSON.parse(fs.readFileSync(path.join(dir, 'local-auth.json'), 'utf8')).ui;
+      if (ui) break;
+    } catch {
+      /* not this one */
+    }
+  }
+  if (!ui) throw new Error('No AutoHydra started from source was found. Run "bash autohydra-vm/start.sh" first.');
+  const res = await fetch(`${DEFAULT_ORIGIN}/api/auth/code`, {
+    method: 'POST',
+    headers: { 'x-autohydra-token': ui },
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000),
+  }).catch(() => null);
+  const json = res && res.ok ? await res.json() : null;
+  if (!json?.code) throw new Error(`AutoHydra at ${DEFAULT_ORIGIN} did not accept the sign-in. Is it running from source?`);
+  const url = `${DEFAULT_ORIGIN}/auth?code=${json.code}`;
+  const [command, args] = process.platform === 'win32'
+    ? ['rundll32', ['url.dll,FileProtocolHandler', url]]
+    : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  spawn(command, args, { detached: true, stdio: 'ignore' }).unref();
+  process.stdout.write('Opened the dashboard in your browser.\n');
+  return 0;
+}
+
 async function main() {
+  if (process.argv[2] === 'open' && process.argv.length === 3) return openDashboard();
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     process.stdout.write(USAGE);

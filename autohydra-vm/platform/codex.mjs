@@ -47,7 +47,7 @@ function safeResult(value) {
   return { truncated: true, preview: text.slice(0, 4000) };
 }
 
-export async function runCodex({ task, run, record, runDir, vmApiUrl, onSpawn, scope = 'vm', workspacePath = '', instructions = '', effort = 'auto', skills = null }) {
+export async function runCodex({ task, run, record, runDir, vmApiUrl, vmTokenFile = '', onSpawn, scope = 'vm', workspacePath = '', instructions = '', effort = 'auto', skills = null }) {
   const bin = process.env.PLATFORM_CODEX_BIN || 'codex';
   const mcpPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'mcp', 'server.mjs').replace(/\\/g, '/');
   const scratch = path.join(runDir, 'workspace');
@@ -72,6 +72,7 @@ export async function runCodex({ task, run, record, runDir, vmApiUrl, onSpawn, s
     // Our own MCP server, so approve its tools; the host sandbox stays read-only.
     '-c', 'mcp_servers.autohydra_vm.default_tools_approval_mode="approve"',
     '-c', `mcp_servers.autohydra_vm.env.VM_API_URL="${vmApiUrl}"`,
+    '-c', `mcp_servers.autohydra_vm.env.VM_API_TOKEN_FILE="${vmTokenFile.replace(/\\/g, '/')}"`,
     '-c', `mcp_servers.autohydra_vm.env.MCP_FILES_ROOTS="${filesRoots.join(path.delimiter)}"`,
   ];
   if (task.model) args.push('-m', task.model);

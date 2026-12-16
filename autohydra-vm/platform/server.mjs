@@ -21,6 +21,8 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const execFileAsync = promisify(execFile);
+import { refuseForeign } from './request-guard.mjs';
+import { COOKIE_NAME, TOKEN_HEADER, cookieToken, headerToken, loadLaunchSecrets, newToken, refuse, sameToken, writeSecretFile } from './local-auth.mjs';
 import { createStore } from './store.mjs';
 import { createProfiler } from './profiler.mjs';
 import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
@@ -148,7 +150,10 @@ const storeRecovery = store.recovered.length
   : '';
 const runsDir = path.join(DATA, 'runs');
 fs.mkdirSync(runsDir, { recursive: true });
-const vault = createVault(DATA, process.env.PLATFORM_VAULT_KEY || '');
+const launchSecrets = await loadLaunchSecrets(DATA, { rotate: true });
+const vault = createVault(DATA, launchSecrets.vaultKey || process.env.PLATFORM_VAULT_KEY || '');
+// Agent CLIs and MCP servers inherit this environment.
+delete process.env.PLATFORM_VAULT_KEY;
 // Downloadable profiles come from their own repository, cached under DATA/library.
 const library = createLibrary(DATA);
 // Downloadable scripts and prefabs share one repository (autohydra-addons),
@@ -620,7 +625,12 @@ if (storeRecovery) {
 /* ------------------------------- VM client ------------------------------- */
 
 async function vmFetch(pathname, init = {}, timeout = 120000) {
-  const res = await fetch(`${VM_API}${pathname}`, { ...init, signal: AbortSignal.timeout(timeout) });
+  const res = await fetch(`${VM_API}${pathname}`, {
+    ...init,
+    headers: { ...init.headers, [TOKEN_HEADER]: launchSecrets.get().vm },
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeout),
+  });
   const type = res.headers.get('content-type') || '';
   if (type.startsWith('image/')) {
     return { ok: res.ok, buffer: Buffer.from(await res.arrayBuffer()) };
@@ -644,7 +654,34 @@ const vm = {
       body: JSON.stringify(body || {}),
     }),
   screenshot: (width) => vmFetch(`/screenshot.png?width=${Math.round(width || 900)}`, {}, 30000),
+  grant: (method, token) =>
+    vmFetch('/grants', {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    }, 5000),
 };
+
+/**
+ * A delegated agent CLI reaches the desktop through our MCP server, so it gets
+ * a token of its own: VM tools only, valid for this run only. The MCP server
+ * is told where the token is, outside the run's folders, never what it is.
+ */
+const runGrantsDir = path.join(DATA, 'run-grants');
+fs.rmSync(runGrantsDir, { recursive: true, force: true });
+
+async function withVmGrant(runId, work) {
+  const token = newToken();
+  const file = path.join(runGrantsDir, `${runId}.token`);
+  writeSecretFile(file, token);
+  await vm.grant('POST', token).catch((error) => log(`VM grant for ${runId} failed: ${error.message}`));
+  try {
+    return await work(file);
+  } finally {
+    fs.rmSync(file, { force: true });
+    await vm.grant('DELETE', token).catch(() => {});
+  }
+}
 
 /* ---------------------------------- chat --------------------------------- */
 
@@ -3114,7 +3151,8 @@ function launchRun(run, task, cfg) {
         .join('\n');
 
       if (cfg.provider === 'opencode') {
-        const result = await runOpencode({
+        const result = await withVmGrant(run.id, (vmTokenFile) => runOpencode({
+          vmTokenFile,
           task: { ...task, goal: run.goal },
           run,
           record,
@@ -3130,11 +3168,12 @@ function launchRun(run, task, cfg) {
           // when the agent has one.
           skills: cfg.skills,
           workspacePath: cfg.workspace?.hostPath || '',
-        });
+        }));
         run.output = result.output;
         run.usage = result.usage;
       } else if (cfg.provider === 'codex') {
-        const result = await runCodex({
+        const result = await withVmGrant(run.id, (vmTokenFile) => runCodex({
+          vmTokenFile,
           task: { ...task, goal: run.goal },
           run,
           record,
@@ -3149,7 +3188,7 @@ function launchRun(run, task, cfg) {
           instructions: cfg.instructions,
           effort: cfg.effort,
           skills: cfg.skills,
-        });
+        }));
         run.output = result.output;
         run.usage = result.usage;
       } else {
@@ -3812,6 +3851,70 @@ const prefabDeps = {
   assignAgentToCrew: seatAgentInCrew,
   createTask: createTaskRecord,
 };
+
+/* --------------------------- authentication ----------------------------- */
+
+// Per launch, for `hydra` only. Written once the port is ours.
+const cliToken = newToken();
+const CLI_TOKEN_FILE = path.join(DATA, 'cli.token');
+const CLI_ROUTES = [
+  ['GET', /^\/api\/state$/],
+  ['POST', /^\/api\/runs$/],
+  ['GET', /^\/api\/runs\/[^/]+$/],
+  ['POST', /^\/api\/runs\/[^/]+\/(approval|answer)$/],
+  ['GET', /^\/api\/files\/[^/]+\/outbox\/[^/]+$/],
+];
+
+// From source, `hydra open` trades the ui token for a one-time code, and the
+// browser trades the code for an HttpOnly cookie.
+const signInCodes = new Map();
+
+/** True when the request was answered here and must not reach the routes. */
+function authenticate(req, res) {
+  const { pathname, searchParams } = new URL(req.url, 'http://127.0.0.1');
+  const { ui } = launchSecrets.get();
+  const token = headerToken(req);
+  if (sameToken(token, ui) || (!launchSecrets.managed && sameToken(cookieToken(req), ui))) {
+    if (!launchSecrets.managed && req.method === 'POST' && pathname === '/api/auth/code') {
+      const code = newToken();
+      signInCodes.clear();
+      signInCodes.set(code, Date.now() + 60000);
+      sendJson(res, 200, { ok: true, code });
+      return true;
+    }
+    return false;
+  }
+  if (sameToken(token, cliToken)) {
+    if (!CLI_ROUTES.some(([method, route]) => method === req.method && route.test(pathname))) {
+      refuse(res, 403, 'The command-line token cannot use this route.');
+      return true;
+    }
+    if (pathname === '/api/state') {
+      // All the CLI needs from state is who it can hand work to.
+      sendJson(res, 200, { ok: true, agents: store.data.agents.map(({ id, name }) => ({ id, name })) });
+      return true;
+    }
+    return false;
+  }
+  if (!launchSecrets.managed && req.method === 'GET' && pathname === '/auth') {
+    const code = searchParams.get('code') || '';
+    const expires = signInCodes.get(code);
+    signInCodes.delete(code);
+    if (expires && expires > Date.now()) {
+      // A page rather than a redirect, so the Strict cookie is sent on the next load.
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+        'set-cookie': `${COOKIE_NAME}=${ui}; HttpOnly; SameSite=Strict; Path=/`,
+      });
+      res.end('<!doctype html><meta http-equiv="refresh" content="0;url=/"><title>AutoHydra</title>');
+      return true;
+    }
+  }
+  refuse(res, 401, 'Not authorised. Open AutoHydra from the app, or run "hydra open" when running from source.');
+  return true;
+}
 
 /* --------------------------------- routes -------------------------------- */
 
@@ -6240,6 +6343,8 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 
 http
   .createServer((req, res) => {
+    if (refuseForeign(req, res)) return;
+    if (authenticate(req, res)) return;
     handle(req, res).catch((e) => {
       log(`request failed: ${(e && e.stack) || e}`);
       if (!res.headersSent) sendJson(res, e.status || 500, { ok: false, error: e.message || 'Internal error.' });
@@ -6247,6 +6352,7 @@ http
     });
   })
   .listen(PORT, '127.0.0.1', () => {
+    writeSecretFile(CLI_TOKEN_FILE, cliToken);
     log(`control plane on http://127.0.0.1:${PORT} (vm ${VM_API})`);
     log(`data ${DATA}`);
     log(`workspaces ${DEFAULT_WORKSPACES}`);

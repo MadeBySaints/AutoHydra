@@ -52,7 +52,7 @@ function promptFor(task, { instructions = '', skills = null } = {}) {
 }
 
 /** The project config that attaches the VM and file tools for this run. */
-function writeProjectConfig(dir, vmApiUrl, { skills = null, filesRoots = [] } = {}) {
+function writeProjectConfig(dir, vmApiUrl, { vmTokenFile = '', skills = null, filesRoots = [] } = {}) {
   const on = (id) => id === 'vm' || !Array.isArray(skills) || skills.includes(id);
   const mcpPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'mcp', 'server.mjs').replace(/\\/g, '/');
   const config = {
@@ -64,6 +64,7 @@ function writeProjectConfig(dir, vmApiUrl, { skills = null, filesRoots = [] } = 
           command: ['node', mcpPath],
           environment: {
             VM_API_URL: vmApiUrl,
+            VM_API_TOKEN_FILE: vmTokenFile,
             // The only folders the MCP file tools may touch: the run's own
             // scratch folder, plus its workspace when it has one.
             MCP_FILES_ROOTS: filesRoots.filter(Boolean).join(path.delimiter),
@@ -100,11 +101,11 @@ export function toolNameOf(part = {}) {
   return String(part.tool || part.name || state.tool || 'tool');
 }
 
-export async function runOpencode({ task, run, record, runDir, vmApiUrl, onSpawn, instructions = '', skills = null, workspacePath = '' }) {
+export async function runOpencode({ task, run, record, runDir, vmApiUrl, vmTokenFile = '', onSpawn, instructions = '', skills = null, workspacePath = '' }) {
   const bin = process.env.PLATFORM_OPENCODE_BIN || findOpencodeCli() || 'opencode';
   const scratch = path.join(runDir, 'workspace');
   fs.mkdirSync(scratch, { recursive: true });
-  writeProjectConfig(scratch, vmApiUrl, { skills, filesRoots: [scratch, workspacePath] });
+  writeProjectConfig(scratch, vmApiUrl, { vmTokenFile, skills, filesRoots: [scratch, workspacePath] });
 
   const args = ['run', '--standalone', '--format', 'json', '--auto', '--archived'];
   if (task.model) args.push('-m', task.model);

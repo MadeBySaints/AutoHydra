@@ -9,9 +9,10 @@
 import readline from 'node:readline';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const API = (process.env.VM_API_URL || 'http://127.0.0.1:8790').replace(/\/$/, '');
-const SERVER_INFO = { name: 'autohydra-vm', version: '0.44.17' };
+const SERVER_INFO = { name: 'autohydra-vm', version: '0.45.1' };
 const LATEST_PROTOCOL = '2025-06-18';
 const SUPPORTED = new Set(['2024-11-05', '2025-03-26', '2025-06-18']);
 const PROTO_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -175,12 +176,51 @@ const INSTRUCTIONS =
   'vm_type / vm_key. Use vm_shell for files and CLI work. The viewer URL from vm_status opens the same screen in a ' +
   'browser. Everything is local: the container has no model key, no accounts and no access to the host filesystem.';
 
-async function api(path, init) {
-  try {
-    const res = await fetch(`${API}${path}`, {
+// A delegated run is told which token file is its own and uses nothing else.
+// A client you registered yourself uses the VM-only token AutoHydra leaves in
+// its data folder. Read per call: both change between launches.
+function tokenFiles() {
+  if (process.env.VM_API_TOKEN_FILE !== undefined) return [process.env.VM_API_TOKEN_FILE];
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  return [
+    process.env.PLATFORM_DATA,
+    path.join(here, '..', 'platform', 'data'),
+    process.env.APPDATA && path.join(process.env.APPDATA, 'AutoHydra', 'data'),
+  ].filter(Boolean).map((dir) => path.join(dir, 'vm-client.token'));
+}
+
+function readTokens() {
+  const tokens = [];
+  for (const file of tokenFiles()) {
+    try {
+      const token = fs.readFileSync(file, 'utf8').trim();
+      if (token) tokens.push(token);
+    } catch {
+      /* not this one */
+    }
+  }
+  return tokens;
+}
+
+async function authedFetch(url, init) {
+  const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname);
+  const tokens = loopback ? readTokens() : [];
+  let res = null;
+  for (const token of tokens.length ? tokens : ['']) {
+    res = await fetch(url, {
       ...init,
+      headers: { ...init?.headers, ...(token ? { 'x-autohydra-token': token } : {}) },
+      redirect: 'error',
       signal: AbortSignal.timeout(130000),
     });
+    if (res.status !== 401) break;
+  }
+  return res;
+}
+
+async function api(path, init) {
+  try {
+    const res = await authedFetch(`${API}${path}`, init);
     const type = res.headers.get('content-type') || '';
     if (type.startsWith('image/')) {
       const buf = Buffer.from(await res.arrayBuffer());
