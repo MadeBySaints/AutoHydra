@@ -209,14 +209,31 @@
   .watch-feature span{font-size:11px;line-height:1.45;color:var(--muted)}
   @media(max-width:820px){.watch-grid{grid-template-columns:1fr}}
   .watch-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}
+  .watch-zoom-tools{display:inline-flex;align-items:center;gap:5px;margin-left:auto}
+  .watch-zoom-tools #watch-zoom-level{min-width:38px;text-align:center}
   .watch-layout{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:10px;align-items:start}
-  #watch-canvas{display:block;width:100%;height:560px;border:1px solid var(--line);border-radius:9px;background:#07090e;cursor:crosshair;touch-action:none}
+  .watch-stage{position:relative;width:100%;height:560px;overflow:hidden;border:1px solid var(--line);border-radius:9px;background:#07090e}
+  #watch-canvas-bg,#watch-canvas-3d{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+  #watch-canvas-bg{z-index:0}
+  #watch-canvas-3d{z-index:1}
+  #watch-canvas{position:absolute;inset:0;z-index:2;display:block;width:100%;height:100%;background:transparent;cursor:grab;touch-action:none}
+  #watch-canvas.is-placing{cursor:crosshair}
+  #watch-canvas.is-panning{cursor:grabbing}
   .watch-roster{display:grid;gap:6px;max-height:560px;overflow:auto}
   .watch-agent{padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
   .watch-agent-head{display:flex;gap:7px;align-items:center;font-weight:650}
   .watch-agent-dot{width:8px;height:8px;border-radius:50%;background:#64748b;flex:none}
   .watch-agent-dot.running{background:#63dfa2}.watch-agent-dot.waiting{background:#ffbd66}.watch-agent-actions{display:flex;gap:5px;margin-top:7px}
-  @media(max-width:820px){.watch-layout{grid-template-columns:1fr}#watch-canvas{height:420px}.watch-roster{max-height:none}}
+  .watch-life-panel{margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+  .watch-life-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .watch-life-toggle{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:650}
+  .watch-life-toggle input{width:auto;margin:0}
+  .watch-ideas{display:grid;gap:7px;margin-top:9px}
+  .watch-idea{padding:9px;border:1px solid var(--line);border-radius:7px;background:var(--panel)}
+  .watch-idea-head{display:flex;align-items:start;justify-content:space-between;gap:8px}
+  .watch-idea-title{font-size:12px;font-weight:650}
+  .watch-idea-actions{display:flex;gap:5px;margin-top:7px}
+  @media(max-width:820px){.watch-layout{grid-template-columns:1fr}.watch-stage{height:420px}.watch-roster{max-height:none}}
   #view-office{max-width:1560px}
   #view-office .card>h2{flex-wrap:wrap;row-gap:6px}
   #office-create{display:inline-flex;gap:6px;flex-wrap:wrap}
@@ -571,7 +588,10 @@
   .mb-save.saved{color:var(--green)}
   .mb-wrap{position:relative;background:#07090e;overflow:hidden;min-height:0}
   .mb-stage{position:relative;min-height:0}
-  .mb-canvas{display:block;width:100%;height:clamp(430px,calc(100vh - 273px),900px);touch-action:none;cursor:grab;background:#07090e;position:relative;z-index:1}
+  .mb-canvas-bg,.mb-canvas-3d{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+  .mb-canvas-bg{z-index:0;background:#07090e}
+  .mb-canvas-3d{z-index:1;background:transparent}
+  .mb-canvas{display:block;width:100%;height:clamp(430px,calc(100vh - 273px),900px);touch-action:none;cursor:grab;background:transparent;position:relative;z-index:2}
   #office-build-hint{display:none}
   .mb-canvas.holding{cursor:crosshair}
   .mb-size{width:auto;font-size:11px;padding:4px 7px}
@@ -586,6 +606,33 @@
   .mb-prefab-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding-top:6px}
   .mb-template-row{display:flex;gap:3px;min-width:0}.mb-template-row [data-mb-template]{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
   .mb-bitmask{display:grid;grid-template-columns:repeat(3,minmax(82px,1fr));grid-template-rows:repeat(3,76px);gap:5px;justify-content:center;margin:16px auto;max-width:360px}
+  .mb-autotile-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,230px);align-items:start;gap:14px;margin-top:12px}
+  .mb-autotile-alt-panel{min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+  .mb-autotile-alt-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+  .mb-autotile-alt-head h3{margin:0;font-size:12px}
+  .mb-autotile-alt-list{display:grid;gap:6px;margin-top:8px;max-height:260px;overflow:auto}
+  .mb-autotile-alt-row{display:grid;grid-template-columns:minmax(0,1fr) 56px 24px;align-items:center;gap:4px}
+  .mb-autotile-alt-pick{display:flex;min-width:0;align-items:center;gap:5px;padding:3px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);text-align:left;cursor:pointer}
+  .mb-autotile-alt-pick img{width:28px;height:28px;flex:none;object-fit:contain;image-rendering:pixelated}
+  .mb-autotile-alt-pick span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px}
+  .mb-autotile-alt-pick.on{border-color:#8fe9ff;color:#8fe9ff}
+  .mb-autotile-alt-chance{width:56px;min-width:0;padding:4px;font-size:10px}
+  .mb-autotile-alt-total{margin-top:8px;font-size:10px}
+  .mb-autotile-alt-total.invalid{color:var(--danger,#ff7b72)}
+  .mb-shape-wrap{margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+  .mb-shape-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .mb-shape-head h3{margin:0;font-size:12px}
+  .mb-shape-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:9px}
+  .mb-shape-grid[hidden]{display:none}
+  .mb-shape-grid button{display:grid;grid-template-columns:34px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;gap:2px 5px;min-width:0;min-height:52px;padding:4px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--muted);text-align:left;cursor:pointer}
+  .mb-shape-grid button.on{border-color:#8fe9ff;background:#102633;color:#8fe9ff}
+  .mb-shape-grid button:disabled{opacity:.65;cursor:default}
+  .mb-shape-diagram{grid-row:1/3;display:grid;grid-template:repeat(3,8px)/repeat(3,8px);gap:2px;justify-content:center}
+  .mb-shape-diagram i{width:8px;height:8px;border:1px solid #425668;border-radius:2px}
+  .mb-shape-diagram i.on{background:#8fe9ff;border-color:#8fe9ff}
+  .mb-shape-grid button span:not(.mb-shape-diagram){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px}
+  @media(max-width:700px){.mb-shape-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:700px){.mb-autotile-columns{grid-template-columns:1fr}.mb-autotile-alt-list{max-height:180px}}
   .mb-bitmask button{display:flex;min-width:0;flex-direction:column;align-items:center;justify-content:center;gap:3px;overflow:hidden;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--muted);font-size:9px;text-align:center;cursor:pointer}
   .mb-bitmask button img{width:32px;height:32px;object-fit:contain;image-rendering:pixelated}
   .mb-bitmask button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 3px}
@@ -679,9 +726,18 @@
   <section class="card">
     <h2>Watch <span class="spacer"></span><span class="tiny muted" id="watch-office-name"></span></h2>
     <div class="body">
-      <div class="hint">Summon an existing office agent, assign its look in the character editor, and place it on the map. Status and task names come from real runs. Watch cannot start work or change an agent's scope.</div>
-      <div class="watch-toolbar"><select id="watch-agent-pick" aria-label="Choose an office agent"><option value="">choose an agent</option></select><button class="primary" id="watch-summon">summon</button><span class="tiny muted" id="watch-place-hint">Pick an agent to add it to this scene.</span></div>
-      <div class="watch-layout"><canvas id="watch-canvas" aria-label="Watch office scene"></canvas><aside class="watch-roster" id="watch-roster"><div class="empty">Choose an office to begin.</div></aside></div>
+      <div class="hint">Summon an existing office agent, assign its look in the character editor, and place it on the map. Place an agent in front of a register or table to work there during a real running task. Status and task names come from real runs. Watch cannot start work or change an agent's scope.</div>
+      <section class="watch-life-panel" aria-labelledby="watch-life-title">
+        <div class="watch-life-head">
+          <label class="watch-life-toggle" id="watch-life-title"><input type="checkbox" id="watch-life-enabled"> Allow Agent Life brainstorming</label>
+          <div class="inline"><button class="ghost tiny" id="watch-ideas-refresh" type="button">refresh ideas</button><button class="ghost tiny" id="watch-ideas-clear" type="button">clear ideas</button></div>
+        </div>
+        <div class="tiny muted" style="margin-top:5px">When enabled, placed agents can exchange project ideas from their work context. The existing global concurrency limit still applies. Review proposals here; accepting one does not start a run.</div>
+        <div class="tiny muted" id="watch-life-message" aria-live="polite"></div>
+        <div class="watch-ideas" id="watch-ideas-list" aria-live="polite"><div class="tiny muted">Choose an office to see its ideas.</div></div>
+      </section>
+      <div class="watch-toolbar"><select id="watch-agent-pick" aria-label="Choose an office agent"><option value="">choose an agent</option></select><button class="primary" id="watch-summon">summon</button><span class="tiny muted" id="watch-place-hint">Pick an agent and click the map to place.</span><span class="watch-zoom-tools" aria-label="Watch map zoom"><span class="tiny muted">drag to pan · wheel to zoom</span><button class="ghost tiny" id="watch-zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button><span class="tiny muted" id="watch-zoom-level" aria-live="polite">100%</span><button class="ghost tiny" id="watch-zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button><button class="ghost tiny" id="watch-zoom-fit" type="button" title="Fit and recenter map">fit</button></span></div>
+      <div class="watch-layout"><div class="watch-stage" id="watch-stage"><canvas id="watch-canvas-bg" aria-hidden="true"></canvas><canvas id="watch-canvas" aria-label="Watch office scene"></canvas></div><aside class="watch-roster" id="watch-roster"><div class="empty">Choose an office to begin.</div></aside></div>
       <div class="tiny muted" id="watch-message" aria-live="polite"></div>
     </div>
   </section>
@@ -840,6 +896,8 @@
       </div>
       <div class="mb-wrap" id="mb-wrap">
         <div class="mb-stage" id="mb-stage">
+          <canvas class="mb-canvas-bg" id="mb-canvas-bg" aria-hidden="true"></canvas>
+          <canvas class="mb-canvas-3d" id="mb-canvas-3d" aria-hidden="true"></canvas>
           <canvas class="mb-canvas" id="mb-canvas" aria-label="Office map"></canvas>
         </div>
         <aside class="mb-palette" id="mb-palette" aria-label="Piece palette">
@@ -901,14 +959,30 @@
   </section>
 </main>
 
-<dialog id="mb-autotile-dialog" class="card" style="position:fixed;top:72px;right:16px;left:auto;margin:0;width:min(620px,calc(100vw - 24px));max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);padding:16px;z-index:1000">
+<dialog id="mb-autotile-dialog" class="card" style="position:fixed;top:72px;right:16px;left:auto;margin:0;width:min(820px,calc(100vw - 24px));max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);padding:16px;z-index:1000">
   <form method="dialog" id="mb-autotile-form">
     <h2 style="margin-top:0">Build an autotile pattern</h2>
     <p class="hint">Choose the source tile in the center, then assign the sprites that should touch it on each side and corner. Select a square below, then click a sprite in the still-active palette.</p>
     <div class="field"><label for="mb-autotile-active">Active set for painting</label><select id="mb-autotile-active"><option value="">no autotile sets</option></select></div>
     <div class="field"><label for="mb-autotile-name">Tile set</label><input id="mb-autotile-name" maxlength="32" value="Walls" /></div>
-    <div class="mb-bitmask" id="mb-bitmask" aria-label="3 by 3 neighbor bitmask"></div>
-    <div class="hint" id="mb-autotile-slot-hint">Choose a square, then click a sprite in the palette to assign it.</div>
+    <div class="mb-autotile-columns">
+      <div>
+        <div class="mb-bitmask" id="mb-bitmask" aria-label="3 by 3 neighbor bitmask"></div>
+        <div class="hint" id="mb-autotile-slot-hint">Choose a square, then click a sprite in the palette to assign it.</div>
+      </div>
+      <section class="mb-autotile-alt-panel" aria-label="Autotile alternatives">
+        <div class="mb-autotile-alt-head"><h3>Alts</h3><button type="button" class="ghost tiny" data-mb-auto="add-alt">+ add</button></div>
+        <p class="tiny muted" id="mb-autotile-alt-hint">Replace the source tile by chance. Each alt uses this set’s same outer tiles.</p>
+        <div class="mb-autotile-alt-list" id="mb-autotile-alt-list"></div>
+        <div class="mb-autotile-alt-total" id="mb-autotile-alt-total">0% chance used · 100% source</div>
+      </section>
+    </div>
+    <section class="mb-shape-wrap" aria-label="Connected shape variants">
+      <div class="mb-shape-head"><h3>Connected shape variants</h3><button type="button" class="ghost tiny" data-mb-auto="toggle-shapes" id="mb-autotile-shape-toggle">enable</button></div>
+      <p class="tiny muted">Enabling this uses one tile per painted cell instead of stamping the 3×3 neighbors. Use a clean center for fully surrounded cells, then assign edge and corner sprites by N/E/S/W connections. Exact shapes win; missing rules favor variants that keep connected edges seamless. Alts remain on interior cells.</p>
+      <div class="mb-shape-grid" id="mb-shape-mask-grid" aria-label="Four-way shape mask variants"></div>
+      <div class="tiny muted" id="mb-shape-slot-hint">Enable connected variants to assign tiles for each shape.</div>
+    </section>
     <div class="mb-auto-actions"><button type="button" class="primary" data-mb-auto="save-pattern">Save pattern</button><button type="button" class="ghost" data-mb-auto="close">close</button></div>
     <div class="mb-auto-rules" id="mb-autotile-rules"></div>
   </form>
@@ -7553,19 +7627,19 @@ const MB_DEFAULT_LAYERS = [
   { id: 'character', name: 'character', role: 'character', locked: false, flat: false },
   { id: 'overhead', name: 'overhead', role: 'overhead', locked: false, flat: false },
 ];
-const MB_ACTIVE_PACK = 'tiny-factory';
-const MB_TOPDOWN_PACKS = new Set(['tiny-factory', 'tiny-city', 'tiny-dungeon', 'tiny-farm', 'tiny-town', 'desert-shooter']);
+const MB_ACTIVE_PACK = 'mini-shop';
+const MB_ISOMETRIC_PACKS = new Set(['mini-shop', 'mini-characters']);
 const MAP_ROLE_NAMES = MB_DEFAULT_LAYERS.map((layer) => layer.role);
 const MB_BACKDROP_NAMES = ['space', 'desert', 'forest', 'meadow', 'snow', 'city-night', 'dungeon', 'void'];
 const MB_SCALES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const MB_SIZE_PRESETS = [16, 24, 32, 48, 64];
 const MB_MIN_SIZE = 8;
 const MB_MAX_SIZE = 96;
-const MB_CELL = 16;
+const MB_CELL = 64;
 const MB_MIN_ZOOM = 0.08;
-// One native 16 px sprite tile is one square top-down map cell.
-const MB_TILE_A = { x: 16, y: 0 };
-const MB_TILE_B = { x: 0, y: 16 };
+// Kenney's GLB packs use a 30° yaw / 30° pitch isometric projection.
+const MB_TILE_A = { x: 40.57437, y: 11.71281 };
+const MB_TILE_B = { x: -23.42562, y: 20.28718 };
 function mbReadTemplates() {
   try {
     const value = JSON.parse(localStorage.getItem('autohydra.mb.templates') || '[]');
@@ -7656,9 +7730,9 @@ function mapWorld(size = 32) {
   const cells = Number.isInteger(size) && size > 0 ? size : 32;
   return {
     w: cells * MB_CELL + 256,
-    h: cells * MB_CELL + 256,
-    originX: 128 + MB_CELL / 2,
-    originY: 128 + MB_CELL / 2,
+    h: cells * MB_CELL / 2 + 256,
+    originX: 160 + (cells - 1) * -MB_TILE_B.x,
+    originY: 144,
   };
 }
 
@@ -7693,10 +7767,16 @@ function cellFromScreenExact(size, x, y) {
  * so walls, props and characters share the same point as the floor.
  */
 function pieceDrawBox(piece, screen, scale = 1) {
-  if (piece?.topDown !== true) return { x: screen.x, y: screen.y, w: 0, h: 0 };
-  const w = Number(piece.w) || MB_CELL;
-  const h = Number(piece.h) || MB_CELL;
-  return { x: screen.x - w * scale / 2, y: screen.y - h * scale / 2, w: w * scale, h: h * scale };
+  const width = MB_CELL * scale;
+  if (piece?.category === 'floors') return { x: screen.x - width / 2, y: screen.y - width / 2, w: width, h: width };
+  const anchorX = Number(piece?.anchor?.x) || MB_CELL / 2;
+  const anchorY = Number(piece?.anchor?.y) || MB_CELL - 1;
+  return { x: screen.x - anchorX * scale, y: screen.y - anchorY * scale, w: width, h: width };
+}
+
+function mbIsometricPiece(pieceOrId) {
+  const piece = typeof pieceOrId === 'string' ? mbPiece(pieceOrId) : pieceOrId;
+  return Boolean(piece?.model && MB_ISOMETRIC_PACKS.has(piece.pack));
 }
 
 function mbPiece(id) {
@@ -7716,7 +7796,8 @@ function mbImage(src) {
   return image;
 }
 
-const watch = { officeId: '', map: null, life: null, placeId: '', loading: false, error: '', transform: null };
+const watch = { officeId: '', map: null, life: null, placeId: '', loading: false, error: '', transform: null, zoom: 1, panX: 0, panY: 0, panGesture: null, suppressClick: false };
+let watchIdeas = [];
 
 function watchOfficeAgents() {
   const workspaceIds = new Set(studios().filter((row) => row.officeId === watch.officeId).map((row) => row.id));
@@ -7728,11 +7809,15 @@ async function watchOpenOffice(officeId) {
   const id = String(officeId || '');
   if (!id) {
     watch.officeId = ''; watch.map = null; watch.life = null;
+    watch.zoom = 1; watch.panX = 0; watch.panY = 0;
+    watchIdeas = [];
+    watchRenderIdeas();
     $('watch-office-name').textContent = 'No office selected';
     $('watch-roster').innerHTML = '<div class="empty">Create an office and add a sprite map to watch agents here.</div>';
     watchPaint(); return;
   }
   if (id === watch.officeId && watch.life && watch.map) { watchRender(); return; }
+  watch.zoom = 1; watch.panX = 0; watch.panY = 0;
   watch.officeId = id; watch.loading = true; watch.error = '';
   $('watch-message').textContent = 'Loading office scene…';
   try {
@@ -7744,6 +7829,7 @@ async function watchOpenOffice(officeId) {
     if (watch.officeId !== id) return;
     watch.map = map.map;
     watch.life = life.life;
+    watchIdeas = Array.isArray(watch.life.ideas) ? watch.life.ideas : [];
     watch.life.summoned = (watch.life.summoned || []).filter((agentId) => watchOfficeAgents().some((agent) => agent.id === agentId));
     watchRender();
   } catch (error) {
@@ -7754,14 +7840,69 @@ async function watchOpenOffice(officeId) {
 }
 
 async function watchSave() {
-  if (!watch.officeId || !watch.life) return;
+  if (!watch.officeId || !watch.life) return false;
   try {
     const res = await api(`/api/offices/${encodeURIComponent(watch.officeId)}/life`, {
       method: 'PUT', body: JSON.stringify(watch.life),
     });
     watch.life = res.life;
     $('watch-message').textContent = 'Watch positions saved.';
-  } catch (error) { $('watch-message').textContent = `Could not save Watch scene: ${error.message}`; }
+    return true;
+  } catch (error) { $('watch-message').textContent = `Could not save Watch scene: ${error.message}`; return false; }
+}
+
+function watchRenderIdeas() {
+  const list = $('watch-ideas-list');
+  if (!list) return;
+  const pending = watchIdeas.filter((idea) => idea.status === 'pending');
+  const agents = new Map(watchOfficeAgents().map((agent) => [agent.id, agent.name]));
+  $('watch-ideas-clear').disabled = !watchIdeas.length;
+  list.innerHTML = watchIdeas.length ? watchIdeas.map((idea) => {
+    const participants = (idea.participantIds || []).map((id) => agents.get(id) || 'former agent').join(', ');
+    const when = Number.isFinite(Date.parse(idea.createdAt)) ? new Date(idea.createdAt).toLocaleString() : '';
+    const actions = idea.status === 'pending'
+      ? `<div class="watch-idea-actions"><button class="primary tiny" data-watch-idea="accept" data-idea-id="${esc(idea.id)}">accept</button><button class="ghost tiny" data-watch-idea="dismiss" data-idea-id="${esc(idea.id)}">dismiss</button></div>`
+      : `<div class="tiny muted">${esc(idea.status)}</div>`;
+    return `<article class="watch-idea"><div class="watch-idea-head"><div class="watch-idea-title">${esc(idea.title || 'Project idea')}</div><span class="tiny muted">${esc(when)}</span></div><div class="tiny muted">${esc(idea.project || '')}${participants ? ` · ${esc(participants)}` : ''}</div><div class="tiny" style="margin-top:5px">${esc(idea.summary || '')}</div>${actions}</article>`;
+  }).join('') : '<div class="tiny muted">No ideas yet. Pending proposals will appear here.</div>';
+  $('watch-life-message').textContent = pending.length ? `${pending.length} idea${pending.length === 1 ? '' : 's'} waiting for review.` : '';
+}
+
+async function watchRefreshIdeas() {
+  if (!watch.officeId) return;
+  const officeId = watch.officeId;
+  $('watch-life-message').textContent = 'Refreshing ideas…';
+  try {
+    const res = await api(`/api/offices/${encodeURIComponent(officeId)}/life/ideas`);
+    if (watch.officeId !== officeId) return;
+    watchIdeas = Array.isArray(res.ideas) ? res.ideas : [];
+    if (watch.life && res.settings) watch.life.settings = res.settings;
+    watchRender();
+  } catch (error) { $('watch-life-message').textContent = `Could not load ideas: ${error.message}`; }
+}
+
+async function watchResolveIdea(ideaId, action) {
+  if (!watch.officeId) return;
+  try {
+    const res = await api(`/api/offices/${encodeURIComponent(watch.officeId)}/life/ideas/${encodeURIComponent(ideaId)}`, {
+      method: 'PATCH', body: JSON.stringify({ action }),
+    });
+    watchIdeas = Array.isArray(res.life?.ideas) ? res.life.ideas : watchIdeas;
+    if (watch.life && res.life) watch.life = { ...watch.life, ...res.life };
+    $('watch-life-message').textContent = `Idea ${action === 'accept' ? 'accepted' : 'dismissed'}.`;
+    watchRender();
+  } catch (error) { $('watch-life-message').textContent = `Could not ${action} idea: ${error.message}`; }
+}
+
+async function watchClearIdeas() {
+  if (!watch.officeId || !watchIdeas.length) return;
+  try {
+    const res = await api(`/api/offices/${encodeURIComponent(watch.officeId)}/life/ideas`, { method: 'DELETE' });
+    watchIdeas = [];
+    if (watch.life && res.life) watch.life = { ...watch.life, ...res.life };
+    $('watch-life-message').textContent = 'Idea list cleared.';
+    watchRender();
+  } catch (error) { $('watch-life-message').textContent = `Could not clear ideas: ${error.message}`; }
 }
 
 function watchCurrentRun(agentId) {
@@ -7777,7 +7918,39 @@ function watchRunText(agentId) {
 }
 
 function watchCharacterSprites() {
-  return (mb.catalogue?.pieces || []).filter((piece) => piece.topDown === true && /(?:^|\/)(?:characters?|players?|enemies?)(?:\/|-)/i.test(piece.src));
+  return (mb.catalogue?.pieces || []).filter((piece) => piece.pack === 'mini-characters'
+    && piece.model && /^character-/.test(piece.name || ''));
+}
+
+function watchDefaultCharacterAsset(agentId) {
+  const people = watchCharacterSprites();
+  if (!people.length) return '';
+  const workers = people.filter((piece) => /^character-(?:female-|male-|worker$)/.test(piece.name || ''));
+  const choices = workers.length ? workers : people;
+  let hash = 0;
+  for (const char of String(agentId || '')) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return choices[hash % choices.length].id;
+}
+
+function watchWorkstationApproach(item, workstation) {
+  const [frontU, frontV] = workstation?.approachOffset || [];
+  if (!Number.isFinite(frontU) || !Number.isFinite(frontV)) return null;
+  const rot = ((Number(item.rot) || 0) % 4 + 4) % 4;
+  const offsets = [[frontU, frontV], [frontV, -frontU], [-frontU, -frontV], [-frontV, frontU]][rot];
+  return { u: item.u + offsets[0], v: item.v + offsets[1] };
+}
+
+function watchAgentWorkstation(agentId) {
+  const position = watch.life?.positions?.[agentId];
+  if (!position) return null;
+  for (const item of watch.map?.items || []) {
+    const piece = mbPiece(item.asset);
+    const workstation = piece?.workstation;
+    if (!workstation) continue;
+    const approach = watchWorkstationApproach(item, workstation);
+    if (approach && approach.u === position.u && approach.v === position.v) return workstation;
+  }
+  return null;
 }
 
 function watchRender() {
@@ -7792,19 +7965,24 @@ function watchRender() {
     pick.innerHTML = '<option value="">choose an agent</option>' + available.map((agent) => `<option value="${esc(agent.id)}">${esc(agent.name)}</option>`).join('');
     pick.dataset.key = key;
   }
-  $('watch-summon').disabled = !available.length || summoned.size >= 12;
-  $('watch-summon').title = summoned.size >= 12 ? 'Watch supports up to 12 agents.' : '';
+  $('watch-summon').disabled = !available.length || summoned.size >= 64;
+  $('watch-summon').title = summoned.size >= 64 ? 'Watch supports up to 64 agents.' : '';
+  $('watch-life-enabled').checked = watch.life.settings?.ideasEnabled === true;
+  $('watch-life-enabled').disabled = false;
   $('watch-place-hint').textContent = watch.placeId ? `Click the map to place ${agentOf(watch.placeId)?.name || 'agent'}.` : 'Choose a summoned agent and click place to move them.';
+  $('watch-canvas').classList.toggle('is-placing', Boolean(watch.placeId));
   $('watch-message').textContent = watch.error || (watch.map?.items?.length ? '' : 'This office has no built floor yet. Build a room in Office → build; agents can still be placed on the blank grid.');
   $('watch-roster').innerHTML = agents.filter((agent) => summoned.has(agent.id)).map((agent) => {
     const run = watchCurrentRun(agent.id);
+    const workstation = watchAgentWorkstation(agent.id);
     const statusClass = run?.status === 'running' ? 'running' : run ? 'waiting' : '';
     const position = watch.life.positions?.[agent.id];
     const place = position ? `cell ${position.u + 1}, ${position.v + 1}` : 'not placed';
     const assigned = watch.life.sprites?.[agent.id] || '';
     const spriteOptions = watchCharacterSprites().map((piece) => `<option value="${esc(piece.id)}" ${piece.id === assigned ? 'selected' : ''}>${esc(piece.pack)} · ${esc(piece.label)}</option>`).join('');
-    return `<div class="watch-agent"><div class="watch-agent-head"><span class="watch-agent-dot ${statusClass}"></span>${esc(agent.name)}</div><div class="tiny muted">${esc(watchRunText(agent.id))}</div><div class="tiny muted">${place}</div><select data-watch-sprite="${esc(agent.id)}" aria-label="Sprite for ${esc(agent.name)}"><option value="">use character look</option>${spriteOptions}</select><div class="watch-agent-actions"><button class="ghost tiny" data-watch-place="${esc(agent.id)}">place</button><button class="ghost tiny" data-watch-character="${esc(agent.id)}">character look</button><button class="ghost tiny danger" data-watch-remove="${esc(agent.id)}">remove</button></div></div>`;
+    return `<div class="watch-agent"><div class="watch-agent-head"><span class="watch-agent-dot ${statusClass}"></span>${esc(agent.name)}</div><div class="tiny muted">${esc(watchRunText(agent.id))}</div>${workstation ? `<div class="tiny muted">At workstation · ${esc(workstation.role)}</div>` : ''}<div class="tiny muted">${place}</div><select data-watch-sprite="${esc(agent.id)}" aria-label="Sprite for ${esc(agent.name)}"><option value="">Tiny Person (automatic)</option>${spriteOptions}</select><div class="watch-agent-actions"><button class="ghost tiny" data-watch-place="${esc(agent.id)}">place</button><button class="ghost tiny" data-watch-character="${esc(agent.id)}">character look</button><button class="ghost tiny danger" data-watch-remove="${esc(agent.id)}">remove</button></div></div>`;
   }).join('') || '<div class="empty">Summon an agent from the active office to place them on this map.</div>';
+  watchRenderIdeas();
   watchPaint();
 }
 
@@ -7818,22 +7996,58 @@ function watchPaint() {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = '#07090e'; ctx.fillRect(0, 0, width, height);
+  const bgCanvas = $('watch-canvas-bg');
+  if (bgCanvas) {
+    const bgWidth = Math.round(width * ratio); const bgHeight = Math.round(height * ratio);
+    if (bgCanvas.width !== bgWidth || bgCanvas.height !== bgHeight) { bgCanvas.width = bgWidth; bgCanvas.height = bgHeight; }
+  }
   const map = watch.map;
   if (!map) return;
   const size = map.size || 32;
   const world = mapWorld(size);
-  const scale = Math.max(0.15, Math.min(1.4, Math.min((width - 28) / world.w, (height - 28) / world.h)));
-  const offsetX = (width - world.w * scale) / 2;
-  const offsetY = (height - world.h * scale) / 2;
-  watch.transform = { scale, offsetX, offsetY, width, height, size };
-  ctx.save(); ctx.translate(offsetX, offsetY); ctx.scale(scale, scale);
-  ctx.drawImage(mbBackdropCanvas(map.backdrop || 'space', size), 0, 0, world.w, world.h);
-  mbDrawGrid(ctx, size);
+  const fitScale = Math.max(0.15, Math.min(1.4, Math.min((width - 28) / world.w, (height - 28) / world.h)));
+  const scale = fitScale * watch.zoom;
+  const offsetX = (width - world.w * scale) / 2 + watch.panX;
+  const offsetY = (height - world.h * scale) / 2 + watch.panY;
+  watch.transform = { scale, fitScale, offsetX, offsetY, width, height, size };
+  const zoomLevel = $('watch-zoom-level');
+  if (zoomLevel) zoomLevel.textContent = `${Math.round(watch.zoom * 100)}%`;
+  const bg = bgCanvas?.getContext('2d');
+  if (bg) {
+    bg.setTransform(ratio, 0, 0, ratio, 0, 0);
+    bg.clearRect(0, 0, width, height);
+    bg.fillStyle = '#07090e'; bg.fillRect(0, 0, width, height);
+    bg.save(); bg.translate(offsetX, offsetY); bg.scale(scale, scale);
+    bg.drawImage(mbBackdropCanvas(map.backdrop || 'space', size), 0, 0, world.w, world.h);
+    bg.restore();
+  }
   const layerOrder = new Map((map.layers || MB_DEFAULT_LAYERS).map((layer, index) => [layer.id, index]));
-  const pieces = (map.items || []).filter((item) => mbPiece(item.asset)?.topDown === true)
+  const pieces = (map.items || []).filter((item) => mbIsometricPiece(item.asset))
     .sort((a, b) => (layerOrder.get(mbItemLayer(a)) || 0) - (layerOrder.get(mbItemLayer(b)) || 0));
-  for (const item of pieces) mbDrawOne(ctx, mbPiece(item.asset), item, cellToScreen(size, item.u, item.v));
+  const agents = watchOfficeAgents().filter((agent) => (watch.life?.summoned || []).includes(agent.id));
+  const workstationByAgent = new Map();
+  for (const agent of agents) {
+    const workstation = watchAgentWorkstation(agent.id);
+    if (workstation) workstationByAgent.set(agent.id, workstation);
+  }
+  const actorItems = agents.flatMap((agent, index) => {
+    const position = watch.life.positions?.[agent.id];
+    if (!position || position.u < 0 || position.v < 0 || position.u >= size || position.v >= size) return [];
+    const asset = watch.life.sprites?.[agent.id] || watchDefaultCharacterAsset(agent.id);
+    const workstation = workstationByAgent.get(agent.id);
+    const run = watchCurrentRun(agent.id);
+    return mbIsometricPiece(asset) ? [{ id: `watch-agent-${agent.id}`, asset, u: position.u, v: position.v, layer: 'character', flip: false, rot: 0, scale: 1, height: 0, snap: true, animation: run?.status === 'running' ? workstation?.workAnimation : undefined, watchAgentId: agent.id, watchOrder: index }] : [];
+  });
+  const three = watch3dRender(width, height, scale, offsetX, offsetY, size, [...pieces, ...actorItems]);
+  if (!three) {
+    ctx.fillStyle = '#07090e'; ctx.fillRect(0, 0, width, height);
+    ctx.save(); ctx.translate(offsetX, offsetY); ctx.scale(scale, scale);
+    ctx.drawImage(mbBackdropCanvas(map.backdrop || 'space', size), 0, 0, world.w, world.h);
+    mbDrawGrid(ctx, size);
+    for (const item of pieces) mbDrawIsometricPreview(ctx, mbPiece(item.asset), item, cellToScreen(size, item.u, item.v));
+    ctx.restore();
+  }
+  ctx.save(); ctx.translate(offsetX, offsetY); ctx.scale(scale, scale);
   const agentsById = new Map(watchOfficeAgents().map((agent) => [agent.id, agent]));
   for (const agentId of watch.life?.summoned || []) {
     const agent = agentsById.get(agentId); const position = watch.life.positions?.[agentId];
@@ -7842,9 +8056,11 @@ function watchPaint() {
     const run = watchCurrentRun(agentId);
     const color = run?.status === 'running' ? '#63dfa2' : run ? '#ffbd66' : 'rgba(160,174,192,.45)';
     ctx.beginPath(); ctx.arc(point.x, point.y - 5, 9, 0, Math.PI * 2); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
-    const sprite = watch.life.sprites?.[agentId] ? mbPiece(watch.life.sprites[agentId]) : null;
-    if (sprite) mbDrawOne(ctx, sprite, { scale: 1, flip: false, rot: 0 }, point, 1);
-    else drawOfficeFigure(ctx, point.x, point.y + 6, officeFigureLook(agent), { scale: 0.42 });
+    if (!three) {
+      const sprite = watch.life.sprites?.[agentId] ? mbPiece(watch.life.sprites[agentId]) : mbPiece(watchDefaultCharacterAsset(agentId));
+      if (mbIsometricPiece(sprite)) mbDrawIsometricPreview(ctx, sprite, { scale: 1 }, point);
+      else drawOfficeFigure(ctx, point.x, point.y + 6, officeFigureLook(agent), { scale: 0.42 });
+    }
     ctx.save(); ctx.textAlign = 'center'; ctx.font = `${13 / scale}px system-ui`; ctx.fillStyle = '#f2f5fa';
     ctx.shadowColor = '#07090e'; ctx.shadowBlur = 3; ctx.fillText(agent.name, point.x, point.y - 15); ctx.restore();
   }
@@ -7855,14 +8071,85 @@ function watchPaint() {
   ctx.restore();
 }
 
+function watch3dRender(width, height, zoom, offsetX, offsetY, size, items) {
+  const api = window.mb3d;
+  if (!api?.ready || !watch.map || $('view-watch').hidden) return false;
+  mbAttach3DCanvas('watch-stage');
+  const world = mapWorld(size);
+  const target = cellFromScreenExact(size, (width / 2 - offsetX) / zoom, (height / 2 - offsetY) / zoom);
+  const version = `${watch.map.updatedAt || watch.map.version || 0}|${api.stats?.().models || 0}|${items.map((item) => `${item.id}:${item.u}:${item.v}:${item.asset}`).join(',')}`;
+  try {
+    api.render({
+      width, height, size, mapKey: `${watch.officeId}|watch`, version, zoom: watch.zoom, target,
+      items, catalogue: mb.catalogue, hidden: [], layers: watch.map.layers || MB_DEFAULT_LAYERS,
+      held: null, heldRot: 0, heldLayer: 'character', hover: null, grid: true,
+      scale: MB_TILE_A.x / Math.cos(Math.PI / 6) * Math.max(0.15, Math.min(1.4, Math.min((width - 28) / world.w, (height - 28) / world.h))),
+    });
+    return true;
+  } catch (error) {
+    console.warn('Isometric Watch view unavailable:', error);
+    return false;
+  }
+}
+
+function watchSetZoom(value, anchorX, anchorY) {
+  const transform = watch.transform;
+  const zoom = Math.max(0.25, Math.min(20, Math.round(value * 100) / 100));
+  if (transform && zoom !== watch.zoom) {
+    const x = Number.isFinite(anchorX) ? anchorX : transform.width / 2;
+    const y = Number.isFinite(anchorY) ? anchorY : transform.height / 2;
+    const world = mapWorld(transform.size);
+    const worldX = (x - transform.offsetX) / transform.scale;
+    const worldY = (y - transform.offsetY) / transform.scale;
+    const scale = transform.fitScale * zoom;
+    watch.panX = x - worldX * scale - (transform.width - world.w * scale) / 2;
+    watch.panY = y - worldY * scale - (transform.height - world.h * scale) / 2;
+  }
+  watch.zoom = zoom;
+  watchPaint();
+}
+
+$('watch-zoom-in').addEventListener('click', () => watchSetZoom(watch.zoom * 1.25));
+$('watch-zoom-out').addEventListener('click', () => watchSetZoom(watch.zoom / 1.25));
+$('watch-zoom-fit').addEventListener('click', () => {
+  watch.panX = 0; watch.panY = 0; watch.zoom = 1;
+  watchPaint();
+});
+$('watch-canvas').addEventListener('wheel', (event) => {
+  event.preventDefault();
+  const canvas = $('watch-canvas'); const rect = canvas.getBoundingClientRect();
+  watchSetZoom(watch.zoom * Math.exp(-event.deltaY * 0.0015), event.clientX - rect.left - canvas.clientLeft, event.clientY - rect.top - canvas.clientTop);
+}, { passive: false });
+
 $('watch-summon').addEventListener('click', async () => {
   const id = $('watch-agent-pick').value;
-  if (!watch.life || !id || watch.life.summoned.length >= 12) return;
+  if (!watch.life || !id || watch.life.summoned.length >= 64) return;
   watch.life.summoned.push(id);
   const size = watch.map?.size || 32;
   watch.life.positions[id] = { u: Math.min(size - 1, 1 + watch.life.summoned.length), v: Math.min(size - 1, 1) };
   watch.placeId = id;
   await watchSave(); watchRender();
+});
+
+$('watch-life-enabled').addEventListener('change', async (event) => {
+  if (!watch.life) return;
+  if (!watch.life.settings || typeof watch.life.settings !== 'object') watch.life.settings = {};
+  const previous = watch.life.settings.ideasEnabled === true;
+  const enabled = event.target.checked;
+  watch.life.settings.ideasEnabled = enabled;
+  if (await watchSave()) {
+    $('watch-life-message').textContent = `Agent Life brainstorming ${enabled ? 'enabled' : 'disabled'}.`;
+  } else {
+    watch.life.settings.ideasEnabled = previous;
+    event.target.checked = previous;
+  }
+});
+
+$('watch-life-panel').addEventListener('click', (event) => {
+  if (event.target.closest('#watch-ideas-refresh')) { void watchRefreshIdeas(); return; }
+  if (event.target.closest('#watch-ideas-clear')) { void watchClearIdeas(); return; }
+  const ideaAction = event.target.closest('[data-watch-idea]');
+  if (ideaAction) void watchResolveIdea(ideaAction.dataset.ideaId, ideaAction.dataset.watchIdea);
 });
 
 $('watch-roster').addEventListener('click', async (event) => {
@@ -7888,21 +8175,54 @@ $('watch-roster').addEventListener('change', async (event) => {
   await watchSave(); watchRender();
 });
 
+$('watch-canvas').addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  const canvas = $('watch-canvas');
+  try { canvas.setPointerCapture(event.pointerId); } catch { /* Dragging can still work without pointer capture. */ }
+  watch.panGesture = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, panX: watch.panX, panY: watch.panY, moved: false };
+});
 $('watch-canvas').addEventListener('pointermove', (event) => {
   const t = watch.transform;
+  const gesture = watch.panGesture;
+  if (gesture && gesture.pointerId === event.pointerId) {
+    const dx = event.clientX - gesture.x; const dy = event.clientY - gesture.y;
+    if (Math.hypot(dx, dy) > 3) gesture.moved = true;
+    if (gesture.moved) {
+      watch.panX = gesture.panX + dx; watch.panY = gesture.panY + dy;
+      $('watch-canvas').classList.add('is-panning');
+      watchPaint();
+    }
+    return;
+  }
   if (!t || !watch.placeId) return;
-  const rect = $('watch-canvas').getBoundingClientRect();
-  const exact = cellFromScreenExact(t.size, (event.clientX - rect.left - t.offsetX) / t.scale, (event.clientY - rect.top - t.offsetY) / t.scale);
+  const canvas = $('watch-canvas'); const rect = canvas.getBoundingClientRect();
+  const exact = cellFromScreenExact(t.size, (event.clientX - rect.left - canvas.clientLeft - t.offsetX) / t.scale, (event.clientY - rect.top - canvas.clientTop - t.offsetY) / t.scale);
   const point = { u: Math.round(exact.u), v: Math.round(exact.v) };
   if (point.u >= 0 && point.v >= 0 && point.u < t.size && point.v < t.size) t.preview = point;
   watchPaint();
 });
+$('watch-canvas').addEventListener('pointerup', (event) => {
+  const gesture = watch.panGesture;
+  if (!gesture || gesture.pointerId !== event.pointerId) return;
+  watch.panGesture = null;
+  watch.suppressClick = gesture.moved;
+  $('watch-canvas').classList.remove('is-panning');
+  if ($('watch-canvas').hasPointerCapture(event.pointerId)) $('watch-canvas').releasePointerCapture(event.pointerId);
+  if (gesture.moved) setTimeout(() => { watch.suppressClick = false; }, 0);
+});
+$('watch-canvas').addEventListener('pointercancel', (event) => {
+  if (watch.panGesture?.pointerId !== event.pointerId) return;
+  watch.panGesture = null;
+  watch.suppressClick = false;
+  $('watch-canvas').classList.remove('is-panning');
+});
 $('watch-canvas').addEventListener('pointerleave', () => { if (watch.transform) watch.transform.preview = null; watchPaint(); });
 $('watch-canvas').addEventListener('click', async (event) => {
+  if (watch.suppressClick) { watch.suppressClick = false; return; }
   const t = watch.transform;
   if (!t || !watch.placeId || !watch.life) return;
-  const rect = $('watch-canvas').getBoundingClientRect();
-  const exact = cellFromScreenExact(t.size, (event.clientX - rect.left - t.offsetX) / t.scale, (event.clientY - rect.top - t.offsetY) / t.scale);
+  const canvas = $('watch-canvas'); const rect = canvas.getBoundingClientRect();
+  const exact = cellFromScreenExact(t.size, (event.clientX - rect.left - canvas.clientLeft - t.offsetX) / t.scale, (event.clientY - rect.top - canvas.clientTop - t.offsetY) / t.scale);
   const u = Math.round(exact.u); const v = Math.round(exact.v);
   if (u < 0 || v < 0 || u >= t.size || v >= t.size) return;
   watch.life.positions[watch.placeId] = { u, v };
@@ -8154,7 +8474,7 @@ function mbGroups() {
 function mbFillPaletteOnce() {
   const packs = $('mb-pack');
   if (packs && mb.catalogue && packs.dataset.filled !== 'yes') {
-    const rows = mb.catalogue.packs.filter((row) => MB_TOPDOWN_PACKS.has(row.id));
+    const rows = mb.catalogue.packs.filter((row) => MB_ISOMETRIC_PACKS.has(row.id));
     packs.innerHTML = rows.map((pack) => `<option value="${esc(pack.id)}">${esc(pack.name)}</option>`).join('');
     packs.dataset.filled = 'yes';
   }
@@ -8198,7 +8518,7 @@ function mbRenderPieceNote() {
 }
 
 function mbFilteredPieces() {
-  const list = (mb.catalogue?.pieces || []).filter((piece) => piece.topDown === true && piece.pack === mb.pack);
+  const list = (mb.catalogue?.pieces || []).filter((piece) => mbIsometricPiece(piece) && piece.pack === mb.pack);
   const query = mb.search.trim().toLowerCase();
   const order = new Map(mbCategories().map((category, index) => [category.id, index]));
   return list.filter((piece) => {
@@ -8501,11 +8821,11 @@ function mbRenderChrome() {
   const stats = $('mb-stats');
   if (stats) {
     const items = mb.doc?.items || [];
-    const count = items.filter((item) => mbPiece(item.asset)?.topDown === true).length;
+    const count = items.filter((item) => mbIsometricPiece(item.asset)).length;
     const hiddenModels = items.length - count;
     const zoom = Math.round(mb.zoom * 100);
-    const hidden = hiddenModels ? ` · ${hiddenModels} saved 3D item${hiddenModels === 1 ? '' : 's'} hidden` : '';
-    stats.textContent = `${count} sprite${count === 1 ? '' : 's'}${hidden} · ${size}×${size} · ${mb.exists ? 'saved map' : 'new map'} · ${zoom}%`;
+    const hidden = hiddenModels ? ` · ${hiddenModels} saved piece${hiddenModels === 1 ? '' : 's'} retained` : '';
+    stats.textContent = `${count} piece${count === 1 ? '' : 's'}${hidden} · ${size}×${size} · ${mb.exists ? 'saved map' : 'new map'} · ${zoom}%`;
   }
   const build = $('office-build');
   if (build) build.classList.toggle('preview', mb.preview);
@@ -8619,7 +8939,12 @@ function renderOfficeBuild() {
   }
   mbRenderLayers();
   mbRenderItem();
-  if (mb.doc) requestAnimationFrame(() => { if (!mb.fitted) mbFit(); else mbPaint(); });
+  if (mb.doc) {
+    mbAttach3DCanvas('mb-stage');
+    const canvas = $('mb-canvas');
+    if (window.mb3d?.ready && canvas?.clientWidth && canvas.clientHeight) mb3dRender(canvas.clientWidth, canvas.clientHeight);
+    requestAnimationFrame(() => { if (!mb.fitted) mbFit(); else mbPaint(); });
+  }
 }
 
 /** Draw the grid at the map's size: a thin stroke per cell edge, nothing per pixel. */
@@ -8649,11 +8974,21 @@ function mbDrawGrid(ctx, size) {
 
 function mbCellDiamond(ctx, size, u, v, color, width = 1, dash = []) {
   const point = cellToScreen(size, u, v);
+  const corners = [
+    { x: point.x - (MB_TILE_A.x + MB_TILE_B.x) / 2, y: point.y - (MB_TILE_A.y + MB_TILE_B.y) / 2 },
+    { x: point.x + (MB_TILE_A.x - MB_TILE_B.x) / 2, y: point.y + (MB_TILE_A.y - MB_TILE_B.y) / 2 },
+    { x: point.x + (MB_TILE_A.x + MB_TILE_B.x) / 2, y: point.y + (MB_TILE_A.y + MB_TILE_B.y) / 2 },
+    { x: point.x + (MB_TILE_B.x - MB_TILE_A.x) / 2, y: point.y + (MB_TILE_B.y - MB_TILE_A.y) / 2 },
+  ];
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.setLineDash(dash);
-  ctx.strokeRect(point.x - MB_CELL / 2, point.y - MB_CELL / 2, MB_CELL, MB_CELL);
+  ctx.beginPath();
+  ctx.moveTo(corners[0].x, corners[0].y);
+  for (const corner of corners.slice(1)) ctx.lineTo(corner.x, corner.y);
+  ctx.closePath();
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -8662,7 +8997,7 @@ function mbDrawOrder() {
   const list = [];
   for (const layer of mbLayers()) {
     if (mb.hidden.has(layer.id)) continue;
-    const rows = (mb.doc?.items || []).filter((item) => mbItemLayer(item) === layer.id && mbPiece(item.asset)?.topDown === true);
+    const rows = (mb.doc?.items || []).filter((item) => mbItemLayer(item) === layer.id && mbIsometricPiece(item.asset));
     rows.sort((a, b) => (a.u + a.v) - (b.u + b.v) || a.u - b.u);
     for (const item of rows) list.push({ item, screen: cellToScreen(size, item.u, item.v) });
   }
@@ -8683,6 +9018,17 @@ function mbDrawOne(ctx, piece, item, screen, alpha = 1) {
   if (item.flip) ctx.scale(-1, 1);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(image, -w * scale / 2, -h * scale / 2, w * scale, h * scale);
+  ctx.restore();
+}
+
+function mbDrawIsometricPreview(ctx, piece, item, screen, alpha = 1) {
+  if (!mbIsometricPiece(piece)) return;
+  const image = mbImage(piece.src);
+  if (!image.complete || !image.naturalWidth) return;
+  const scale = Number(item.scale) || 1;
+  const box = pieceDrawBox(piece, screen, scale);
+  ctx.save(); ctx.globalAlpha = alpha;
+  ctx.drawImage(image, box.x, box.y, box.w, box.h);
   ctx.restore();
 }
 
@@ -8711,21 +9057,29 @@ function mbPaint() {
     const ctx = canvas.getContext('2d');
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
+    const bgCanvas = $('mb-canvas-bg');
+    let bg = null;
+    if (bgCanvas) {
+      const bgWidth = Math.round(cssWidth * ratio); const bgHeight = Math.round(cssHeight * ratio);
+      if (bgCanvas.width !== bgWidth || bgCanvas.height !== bgHeight) { bgCanvas.width = bgWidth; bgCanvas.height = bgHeight; }
+      bg = bgCanvas.getContext('2d');
+      bg.setTransform(ratio, 0, 0, ratio, 0, 0);
+      bg.clearRect(0, 0, cssWidth, cssHeight);
+    }
     if (!mb.doc) return;
     const size = mb.doc.size || 32;
     const world = mapWorld(size);
-    ctx.fillStyle = '#07090e';
-    ctx.fillRect(0, 0, cssWidth, cssHeight);
-    ctx.save();
-    ctx.translate(mb.panX, mb.panY);
-    ctx.scale(mb.zoom, mb.zoom);
-    ctx.drawImage(mbBackdropCanvas(mb.doc.backdrop, size), 0, 0, world.w, world.h);
-    if (mb.grid) mbDrawGrid(ctx, size);
-    for (const row of mbDrawOrder()) {
-      const piece = mbPiece(row.item.asset);
-      if (piece) mbDrawOne(ctx, piece, row.item, row.screen);
+    const three = mb3dRender(cssWidth, cssHeight);
+    const bgCtx = three && bg ? bg : ctx;
+    bgCtx.save(); bgCtx.translate(mb.panX, mb.panY); bgCtx.scale(mb.zoom, mb.zoom);
+    bgCtx.drawImage(mbBackdropCanvas(mb.doc.backdrop, size), 0, 0, world.w, world.h);
+    bgCtx.restore();
+    if (!three) {
+      ctx.save(); ctx.translate(mb.panX, mb.panY); ctx.scale(mb.zoom, mb.zoom);
+      if (mb.grid) mbDrawGrid(ctx, size);
+      for (const row of mbDrawOrder()) mbDrawIsometricPreview(ctx, mbPiece(row.item.asset), row.item, row.screen);
+      ctx.restore();
     }
-    ctx.restore();
     ctx.save();
     ctx.translate(mb.panX, mb.panY);
     ctx.scale(mb.zoom, mb.zoom);
@@ -8745,7 +9099,7 @@ function mbPaint() {
         const u = mb.hover.u + source.du; const v = mb.hover.v + source.dv;
         if (u < 0 || v < 0 || u >= size || v >= size) continue;
         const piece = mbPiece(source.asset);
-        if (piece) mbDrawOne(ctx, piece, source, cellToScreen(size, u, v), 0.62);
+        if (!three) mbDrawIsometricPreview(ctx, piece, source, cellToScreen(size, u, v), 0.62);
         mbCellDiamond(ctx, size, u, v, 'rgba(143,233,255,.85)', 1.2);
       }
     } else if (mb.held && mb.hover) {
@@ -8753,9 +9107,9 @@ function mbPaint() {
       const layer = mbActiveLayer();
       const point = cellToScreen(size, mb.hover.u, mb.hover.v);
       const occupied = layer ? mbItemAt(mb.hover.u, mb.hover.v, layer.id) : null;
-      const replace = occupied && mbPiece(occupied.asset)?.topDown === true ? occupied : null;
+      const replace = occupied && mbIsometricPiece(occupied.asset) ? occupied : null;
       const preserve = occupied && !replace;
-      mbDrawOne(ctx, piece, { scale: 1, flip: false, rot: mb.heldRot, layer: layer?.id || '' }, point, 0.55);
+      if (!three) mbDrawIsometricPreview(ctx, piece, { scale: 1, flip: false, rot: mb.heldRot, layer: layer?.id || '' }, point, 0.55);
       mbCellDiamond(ctx, size, mb.hover.u, mb.hover.v, replace || preserve ? 'rgba(255,194,120,.95)' : 'rgba(143,233,255,.85)', 1.5);
       if (replace || preserve) {
         ctx.save();
@@ -8772,7 +9126,7 @@ function mbPaint() {
     for (const selected of selectedRows) {
       mbCellDiamond(ctx, size, selected.u, selected.v, '#8fe9ff', 1.5);
       const piece = mbPiece(selected.asset);
-      if (piece?.topDown === true) {
+      if (mbIsometricPiece(piece)) {
         const box = pieceDrawBox(piece, cellToScreen(size, selected.u, selected.v), selected.scale);
         ctx.save();
         ctx.strokeStyle = 'rgba(143,233,255,.75)';
@@ -8784,6 +9138,43 @@ function mbPaint() {
     }
     ctx.restore();
   });
+}
+
+function mbAttach3DCanvas(stageId) {
+  const canvas = $('mb-canvas-3d'); const stage = $(stageId);
+  if (canvas && stage && canvas.parentElement !== stage) stage.prepend(canvas);
+  return canvas;
+}
+
+function mb3dRender(width, height) {
+  const api = window.mb3d;
+  if (!api?.ready || !mb.doc) return false;
+  mbAttach3DCanvas('mb-stage');
+  const size = mb.doc.size || 32;
+  const target = cellFromScreenExact(size, (width / 2 - mb.panX) / mb.zoom, (height / 2 - mb.panY) / mb.zoom);
+  try {
+    api.render({
+      width, height, size, mapKey: `${mb.officeId}|${mb.token}`, version: `${mb.version}|${api.stats?.().models || 0}`,
+      zoom: mb.zoom, target, items: (mb.doc.items || []).filter((item) => mbIsometricPiece(item.asset)),
+      catalogue: mb.catalogue, hidden: [...mb.hidden], layers: mbLayers(),
+      held: mbIsometricPiece(mb.held) ? mb.held : null, heldRot: mb.heldRot, heldLayer: mb.layer,
+      hover: mb.hover, grid: mb.grid, scale: MB_TILE_A.x / Math.cos(Math.PI / 6),
+    });
+    return true;
+  } catch (error) {
+    console.warn('Isometric map view unavailable:', error);
+    return false;
+  }
+}
+
+function mbRefresh3DView() {
+  if (activeView === 'watch') { watchPaint(); return; }
+  if (activeView !== 'office' || officeMode !== 'build') return;
+  const canvas = $('mb-canvas');
+  if (!canvas?.clientWidth || !canvas.clientHeight) return;
+  mbAttach3DCanvas('mb-stage');
+  mb3dRender(canvas.clientWidth, canvas.clientHeight);
+  mbPaint();
 }
 
 function mbFit() {
@@ -8823,6 +9214,7 @@ function mbHitTest(px, py) {
   const wx = (px - mb.panX) / mb.zoom;
   const wy = (py - mb.panY) / mb.zoom;
   const rows = mbDrawOrder();
+  const shapeIndex = mbBuildShapeItemIndex(mb.doc.items || []);
   // The cell under the pointer wins; large sprite art can overhang its cell.
   const cell = mbCellAt(px, py);
   if (cell) {
@@ -8835,7 +9227,7 @@ function mbHitTest(px, py) {
   // selectable where no piece owns the cell.
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const { item, screen } = rows[index];
-    const piece = mbPiece(item.asset);
+    const piece = mbPiece(mbRenderAssetForItem(item, shapeIndex));
     if (!piece) continue;
     const box = pieceDrawBox(piece, screen, item.scale);
     if (wx >= box.x && wx <= box.x + box.w && wy >= box.y && wy <= box.y + box.h) return item;
@@ -8861,6 +9253,22 @@ function mbSettleCell(item) {
   return true;
 }
 
+function mbChooseAutotileAsset(set) {
+  const alts = Array.isArray(set?.alts) ? set.alts : [];
+  if (!set?.center || !alts.length) return set?.center || '';
+  const usable = alts.filter((alt) => mbPiece(alt.asset)?.topDown === true && Number.isInteger(Number(alt.chance)) && Number(alt.chance) > 0);
+  const total = usable.reduce((sum, alt) => sum + Number(alt.chance), 0);
+  // Invalid hand-edited localStorage should never make one alt deterministic.
+  if (!usable.length || total > 100) return set.center;
+  const roll = Math.random() * 100;
+  let boundary = 0;
+  for (const alt of usable) {
+    boundary += Number(alt.chance);
+    if (roll < boundary) return alt.asset;
+  }
+  return set.center;
+}
+
 function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors = true } = {}) {
   if (!mb.doc || !mb.held) return;
   const size = mb.doc.size || 32;
@@ -8873,13 +9281,14 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     mb.layer = layer.id;
     if (mbPieceRole(mb.held) === 'ground') toast(`Floors go on ${layer.name}.`);
   }
-  const activeAutoSet = mb.autoTilePaint ? mb.autotileSets.find((row) => row.id === mb.autoSet) : null;
+  const activeAutoSet = mb.autoTilePaint && mb.held?.topDown === true ? mb.autotileSets.find((row) => row.id === mb.autoSet) : null;
+  const shapeMode = Boolean(activeAutoSet && activeAutoSet.shapeVariants && typeof activeAutoSet.shapeVariants === 'object');
   const targetAsset = assetOverride || (activeAutoSet?.center
-    ? activeAutoSet.center
+    ? mbChooseAutotileAsset(activeAutoSet)
     : activeAutoSet?.rules ? mbLegacyAutotileAssetAt(u, v, layer.id, activeAutoSet) : mb.held.id);
   let existing = mbItemAt(u, v, layer.id);
   let preservedLegacy = false;
-  if (existing && mbPiece(existing.asset)?.topDown !== true) {
+  if (existing && !mbIsometricPiece(existing.asset)) {
     const alternate = mbLayers().find((candidate) => !mbItemAt(u, v, candidate.id));
     if (!alternate) {
       toast('Every layer has saved content in this cell; nothing was changed.');
@@ -8900,15 +9309,22 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     existing.scale = 1;
     existing.height = 0;
     existing.snap = true;
+    if (shapeMode) {
+      existing.autotileSetId = activeAutoSet.id;
+    } else {
+      delete existing.autotileSetId;
+    }
     mb.sel = existing.id;
     item = existing;
   } else {
     item = { id: mbNewId(), asset: targetAsset, u, v, layer: layer.id, flip: false, rot: mb.heldRot, scale: 1, height: 0, snap: true };
+    if (shapeMode) item.autotileSetId = activeAutoSet.id;
     mb.doc.items.push(item);
     mb.sel = item.id;
   }
   mbSettleCell(item);
-  const pattern = mb.autoTilePaint && stampNeighbors ? activeAutoSet : null;
+  if (shapeMode) mbAdoptConnectedShapeSources(item, activeAutoSet);
+  const pattern = mb.autoTilePaint && stampNeighbors && !shapeMode ? activeAutoSet : null;
   if (pattern?.center && pattern.neighbors) {
     for (const [du, dv, bit] of MB_AUTOTILE_NEIGHBORS) {
       const asset = pattern.neighbors[String(bit)];
@@ -9074,7 +9490,7 @@ function mbDeleteSelected() {
 function mbCopySelected() {
   if (!mb.doc) return;
   const ids = mb.selected.size ? mb.selected : new Set(mb.sel ? [mb.sel] : []);
-  const items = (mb.doc.items || []).filter((item) => ids.has(item.id) && mbPiece(item.asset)?.topDown === true);
+  const items = (mb.doc.items || []).filter((item) => ids.has(item.id) && mbIsometricPiece(item.asset));
   if (!items.length) { toast('Select one or more sprite tiles first.'); return; }
   const minU = Math.min(...items.map((item) => item.u));
   const minV = Math.min(...items.map((item) => item.v));
@@ -9083,7 +9499,8 @@ function mbCopySelected() {
     height: Math.max(...items.map((item) => item.v)) - minV + 1,
     items: items.map((item) => ({ asset: item.asset, du: item.u - minU, dv: item.v - minV,
       layer: mbItemLayer(item), flip: item.flip, rot: item.rot, scale: item.scale,
-      height: item.height, snap: item.snap })),
+      height: item.height, snap: item.snap,
+      ...(item.autotileSetId ? { autotileSetId: item.autotileSetId } : {}) })),
   };
   mb.pasteHeld = true;
   mb.selectMode = false;
@@ -9103,7 +9520,7 @@ function mbPasteAt(u, v, clipboard = mb.clipboard) {
     if (!layer) layer = mbRoleLayer(mbPieceRole(mbPiece(source.asset)) || 'props');
     if (mbPieceRole(mbPiece(source.asset)) === 'ground') layer = mbRoleLayer('ground');
     const occupied = mbItemAt(x, y, layer?.id);
-    if (occupied && mbPiece(occupied.asset)?.topDown !== true) continue;
+    if (occupied && !mbIsometricPiece(occupied.asset)) continue;
     made.push({ ...source, u: x, v: y, layer: layer?.id || 'props' });
   }
   if (!made.length) { toast('Nothing fits at that destination.'); return; }
@@ -9111,10 +9528,11 @@ function mbPasteAt(u, v, clipboard = mb.clipboard) {
   const selected = new Set();
   for (const source of made) {
     const prior = mbItemAt(source.u, source.v, source.layer);
-    if (prior && mbPiece(prior.asset)?.topDown === true) mb.doc.items = mb.doc.items.filter((row) => row !== prior);
+    if (prior && mbIsometricPiece(prior.asset)) mb.doc.items = mb.doc.items.filter((row) => row !== prior);
     const item = { id: mbNewId(), asset: source.asset, u: source.u, v: source.v, layer: source.layer,
       flip: source.flip === true, rot: Number(source.rot) || 0, scale: Number(source.scale) || 1,
-      height: Number(source.height) || 0, snap: source.snap !== false };
+      height: Number(source.height) || 0, snap: source.snap !== false,
+      ...(source.autotileSetId ? { autotileSetId: source.autotileSetId } : {}) };
     mb.doc.items.push(item);
     selected.add(item.id);
   }
@@ -9129,7 +9547,7 @@ function mbPasteAt(u, v, clipboard = mb.clipboard) {
 function mbSaveTemplate() {
   if (!mb.doc) return;
   const ids = mb.selected.size ? mb.selected : new Set(mb.sel ? [mb.sel] : []);
-  const items = (mb.doc.items || []).filter((item) => ids.has(item.id) && mbPiece(item.asset)?.topDown === true);
+  const items = (mb.doc.items || []).filter((item) => ids.has(item.id) && mbIsometricPiece(item.asset));
   if (!items.length) { toast('Select the room tiles you want to save first.'); return; }
   const name = String(prompt('Name this room template:', 'New room') || '').trim().slice(0, 40);
   if (!name) return;
@@ -9141,7 +9559,8 @@ function mbSaveTemplate() {
     height: Math.max(...items.map((item) => item.v)) - minV + 1,
     items: items.map((item) => ({ asset: item.asset, du: item.u - minU, dv: item.v - minV,
       layer: mbItemLayer(item), flip: item.flip, rot: item.rot, scale: item.scale,
-      height: item.height, snap: item.snap })),
+      height: item.height, snap: item.snap,
+      ...(item.autotileSetId ? { autotileSetId: item.autotileSetId } : {}) })),
   };
   mb.templates = [...mb.templates, template].slice(-40);
   try {
@@ -9180,19 +9599,122 @@ const MB_AUTOTILE_NEIGHBORS = [
   [-1, -1, 1], [0, -1, 2], [1, -1, 4], [-1, 0, 8],
   [1, 0, 16], [-1, 1, 32], [0, 1, 64], [1, 1, 128],
 ];
+const MB_AUTOTILE_CARDINAL = [[0, -1, 1, 'N'], [1, 0, 2, 'E'], [0, 1, 4, 'S'], [-1, 0, 8, 'W']];
+
+function mbShapeMaskLabel(mask) {
+  if (mask === 0) return 'isolated';
+  if (mask === 15) return 'interior';
+  return MB_AUTOTILE_CARDINAL.filter(([, , bit]) => mask & bit).map(([, , , label]) => label).join(' · ');
+}
+
+function mbBuildShapeItemIndex(items) {
+  const index = new Map();
+  for (const item of items || []) {
+    index.set(`${mbItemLayer(item)}:${item.u}:${item.v}`, item);
+  }
+  return index;
+}
+
+function mbShapeMaskAt(item, setId, index) {
+  let mask = 0;
+  for (const [du, dv, bit] of MB_AUTOTILE_CARDINAL) {
+    const neighbor = index.get(`${mbItemLayer(item)}:${item.u + du}:${item.v + dv}`);
+    if (neighbor?.autotileSetId === setId) mask |= bit;
+  }
+  return mask;
+}
+
+function mbLocalShapeMask(item, worldMask) {
+  const turn = ((Number(item.rot) || 0) % 4 + 4) % 4;
+  let mask = 0;
+  for (const [dx, dy, bit] of MB_AUTOTILE_CARDINAL) {
+    if (!(worldMask & bit)) continue;
+    let x = dx; let y = dy;
+    // Invert the item's rotation, then its horizontal mirror, because the
+    // selected sprite is transformed only after its local variant is chosen.
+    for (let step = 0; step < turn; step += 1) [x, y] = [y, -x];
+    if (item.flip) x = -x;
+    const local = MB_AUTOTILE_CARDINAL.find(([cx, cy]) => cx === x && cy === y);
+    if (local) mask |= local[2];
+  }
+  return mask;
+}
+
+function mbShapeVariantAsset(set, mask, baseAsset) {
+  // The fully connected center is the authored source/alt. Keep its per-cell
+  // alt roll stable while edges and corners adapt to the region's outline.
+  if (mask === 15) return baseAsset;
+  const variants = set?.shapeVariants;
+  if (!variants || typeof variants !== 'object') return baseAsset;
+  const exact = variants[String(mask)];
+  if (exact && mbPiece(exact)?.topDown === true) return exact;
+  let bestAsset = '';
+  let bestScore = Infinity;
+  for (const [key, asset] of Object.entries(variants)) {
+    const candidateMask = Number(key);
+    if (!Number.isInteger(candidateMask) || candidateMask < 0 || candidateMask > 14 || mbPiece(asset)?.topDown !== true) continue;
+    // A border on a connected side creates a visible seam, so missing an
+    // actual connection costs far more than showing an extra open side.
+    const missedConnections = popcount4(mask & ~candidateMask);
+    const extraConnections = popcount4(candidateMask & ~mask);
+    const score = missedConnections * 100 + extraConnections;
+    if (score < bestScore) { bestScore = score; bestAsset = asset; }
+  }
+  return bestAsset || baseAsset;
+}
+
+function popcount4(value) {
+  let bits = value & 15;
+  bits = bits - ((bits >>> 1) & 5);
+  bits = (bits & 3) + ((bits >>> 2) & 3);
+  return bits;
+}
+
+function mbRenderAssetForItem(item, shapeIndex) {
+  const setId = String(item?.autotileSetId || '');
+  if (!setId) return item?.asset || '';
+  const set = mb.autotileSets.find((row) => row.id === setId);
+  if (!set || !set.shapeVariants || typeof set.shapeVariants !== 'object') return item.asset;
+  const worldMask = mbShapeMaskAt(item, setId, shapeIndex || new Map());
+  return mbShapeVariantAsset(set, mbLocalShapeMask(item, worldMask), item.asset);
+}
+
+function mbAdoptConnectedShapeSources(item, set) {
+  if (!item || !set?.id || !mb.doc) return;
+  const sourceAssets = new Set([set.center, ...(Array.isArray(set.alts) ? set.alts.map((alt) => alt.asset) : [])]);
+  const index = mbBuildShapeItemIndex(mb.doc.items || []);
+  const queue = [item];
+  const visited = new Set();
+  while (queue.length) {
+    const current = queue.pop();
+    const key = `${mbItemLayer(current)}:${current.u}:${current.v}`;
+    if (visited.has(key)) continue;
+    visited.add(key);
+    for (const [du, dv] of MB_AUTOTILE_CARDINAL) {
+      const neighbor = index.get(`${mbItemLayer(current)}:${current.u + du}:${current.v + dv}`);
+      if (!neighbor || neighbor.autotileSetId) continue;
+      if (!sourceAssets.has(neighbor.asset)) continue;
+      neighbor.autotileSetId = set.id;
+      queue.push(neighbor);
+    }
+  }
+}
 
 function mbRenderAutotileEditor() {
   const grid = $('mb-bitmask');
   const name = $('mb-autotile-name');
   const rules = $('mb-autotile-rules');
-  if (!grid || !name || !rules) return;
+  const altList = $('mb-autotile-alt-list');
+  const shapeGrid = $('mb-shape-mask-grid');
+  const shapeToggle = $('mb-autotile-shape-toggle');
+  if (!grid || !name || !rules || !altList || !shapeGrid || !shapeToggle) return;
   const active = $('mb-autotile-active');
   if (active) {
     active.innerHTML = mb.autotileSets.length ? mb.autotileSets.map((row) => `<option value="${esc(row.id)}">${esc(row.name)}</option>`).join('') : '<option value="">no autotile sets</option>';
     active.value = mb.autoSet;
   }
   const set = mb.autotileSets.find((row) => row.id === mb.autotileEditingId) || mb.autotileSets.find((row) => row.name.toLowerCase() === name.value.trim().toLowerCase());
-  const pattern = mb.autotileDraft || { center: mb.held?.id || '', neighbors: {} };
+  const pattern = mb.autotileDraft || { center: mb.held?.id || '', neighbors: {}, alts: [] };
   const buttons = [];
   for (let pos = 0; pos < 9; pos += 1) {
     const neighbor = MB_AUTOTILE_NEIGHBORS.find(([du, dv]) => (dv + 1) * 3 + du + 1 === pos);
@@ -9209,8 +9731,56 @@ function mbRenderAutotileEditor() {
     button.title = mbPiece(asset)?.label || (slot === 'center' ? 'Choose center source tile' : 'Choose neighbor tile');
   }
   const slotNames = { 1: 'northwest corner', 2: 'north edge', 4: 'northeast corner', 8: 'west edge', 16: 'east edge', 32: 'southwest corner', 64: 'south edge', 128: 'southeast corner' };
-  const slot = mb.autoSlot === 'center' ? 'center source tile' : slotNames[Number(mb.autoSlot)] || 'neighbor';
-  $('mb-autotile-slot-hint').textContent = `Assigning ${slot}. Click a sprite in the palette to set this square.`;
+  const altSlotId = String(mb.autoSlot).startsWith('alt:') ? String(mb.autoSlot).slice(4) : '';
+  const shapeSlot = String(mb.autoSlot).startsWith('shape:') ? Number(String(mb.autoSlot).slice(6)) : null;
+  const slot = mb.autoSlot === 'center' ? 'center source tile' : altSlotId ? 'alternate source tile' : slotNames[Number(mb.autoSlot)] || 'neighbor';
+  $('mb-autotile-slot-hint').textContent = shapeSlot !== null
+    ? `Assigning the ${mbShapeMaskLabel(shapeSlot)} shape tile. Click a sprite in the palette.`
+    : `Assigning ${slot}. Click a sprite in the palette to set this square.`;
+  const shapeEnabled = pattern.shapeVariants && typeof pattern.shapeVariants === 'object';
+  const altHint = $('mb-autotile-alt-hint');
+  if (altHint) altHint.textContent = shapeEnabled
+    ? 'Replace interior source cells by chance. Boundary masks use the assigned shape sprites.'
+    : 'Replace the source tile by chance. Each alt uses this set’s same outer tiles.';
+  shapeToggle.textContent = shapeEnabled ? 'enabled' : 'enable';
+  shapeToggle.classList.toggle('primary', Boolean(shapeEnabled));
+  shapeToggle.setAttribute('aria-pressed', shapeEnabled ? 'true' : 'false');
+  shapeGrid.hidden = !shapeEnabled;
+  const shapePositions = new Map([[1, 1], [3, 8], [4, 4], [5, 2], [7, 4]]);
+  if (shapeEnabled) {
+    shapeGrid.innerHTML = Array.from({ length: 16 }, (_, mask) => {
+      const interior = mask === 15;
+      const asset = interior ? pattern.center : pattern.shapeVariants[String(mask)];
+      const piece = mbPiece(asset);
+      const selected = mb.autoSlot === `shape:${mask}`;
+      const cells = Array.from({ length: 9 }, (_, position) => {
+        const bit = shapePositions.get(position);
+        const on = position === 4 || (bit !== undefined && Boolean(mask & bit));
+        return `<i class="${on ? 'on' : ''}"></i>`;
+      }).join('');
+      const label = interior ? 'center + alts' : mbShapeMaskLabel(mask);
+      return `<button type="button" data-mb-shape-mask="${mask}" class="${selected ? 'on' : ''}" aria-pressed="${selected}"${interior ? ' disabled title="Fully connected cells use the source tile and its alt chances"' : ''}><span class="mb-shape-diagram" aria-hidden="true">${cells}</span><span>${esc(label)}</span><span title="${esc(piece?.label || 'choose edge tile')}">${esc(piece?.label || (interior ? 'source tile' : 'choose edge tile'))}</span></button>`;
+    }).join('');
+  } else {
+    shapeGrid.innerHTML = '';
+  }
+  const shapeSlotHint = $('mb-shape-slot-hint');
+  if (shapeSlotHint) shapeSlotHint.textContent = shapeEnabled
+    ? 'Choose a shape, then click a sprite in the palette. Unassigned masks use the closest tile that avoids seams on connected sides.'
+    : 'Enable connected variants to assign edge and corner tiles by their neighboring cells.';
+  const alts = Array.isArray(pattern.alts) ? pattern.alts : [];
+  altList.innerHTML = alts.map((alt, index) => {
+    const id = String(alt.id || index);
+    const piece = mbPiece(alt.asset);
+    const picked = mb.autoSlot === `alt:${id}`;
+    return `<div class="mb-autotile-alt-row"><button type="button" class="mb-autotile-alt-pick${picked ? ' on' : ''}" data-mb-auto-alt="${esc(id)}" aria-pressed="${picked}" title="Choose this alternate tile in the palette">${piece ? `<img src="/office/${esc(piece.src)}" alt="" />` : '＋'}<span>${esc(piece?.label || 'choose an alt tile')}</span></button><input class="mb-autotile-alt-chance" type="number" min="0" max="100" step="1" value="${esc(alt.chance ?? 10)}" data-mb-auto-alt-chance="${esc(id)}" aria-label="Chance for ${esc(piece?.label || 'alternate tile')} in percent" title="Percent of painted source cells replaced by this tile" /><button type="button" class="ghost tiny danger" data-mb-auto-alt-remove="${esc(id)}" aria-label="Remove alternate tile">×</button></div>`;
+  }).join('') || '<span class="tiny muted">No alternate tiles yet.</span>';
+  const chanceTotal = alts.reduce((sum, alt) => sum + (Number(alt.chance) || 0), 0);
+  const totalNode = $('mb-autotile-alt-total');
+  totalNode.classList.toggle('invalid', chanceTotal > 100);
+  totalNode.textContent = chanceTotal > 100
+    ? `Alt chances total ${chanceTotal}% — reduce to 100% or less.`
+    : `${chanceTotal}% alt chance · ${100 - chanceTotal}% stays source`;
   rules.innerHTML = mb.autotileSets.length ? mb.autotileSets.map((row) => `<div class="mb-template-row"><span class="tiny">${esc(row.name)}</span><span class="tiny muted">${esc(mbPiece(row.center)?.label || 'legacy mask set')}</span><button type="button" class="ghost tiny danger" data-mb-auto-delete="${esc(row.id)}" title="Remove this pattern">×</button></div>`).join('') : '<div class="tiny muted">No patterns saved yet.</div>';
 }
 
@@ -9221,8 +9791,8 @@ function mbOpenAutotileEditor() {
   input.value = set?.name || 'New autotile';
   mb.autotileEditingId = set?.id || '';
   mb.autotileDraft = set?.center
-    ? { center: set.center, neighbors: { ...(set.neighbors || {}) } }
-    : { center: mb.held?.id || '', neighbors: {} };
+    ? { center: set.center, neighbors: { ...(set.neighbors || {}) }, alts: (Array.isArray(set.alts) ? set.alts : []).map((alt) => ({ ...alt, id: String(alt.id || crypto.randomUUID()) })), ...(set.shapeVariants && typeof set.shapeVariants === 'object' ? { shapeVariants: { ...set.shapeVariants } } : {}) }
+    : { center: mb.held?.id || '', neighbors: {}, alts: [] };
   mb.autoSlot = 'center';
   mbRenderAutotileEditor();
   dialog.show();
@@ -9231,15 +9801,41 @@ function mbOpenAutotileEditor() {
 function mbAssignAutotileSlot(asset) {
   const piece = mbPiece(asset);
   if (!piece?.sprite || piece.topDown !== true) { toast('Autotile patterns use top-down sprite tiles.'); return; }
-  if (mb.autoSlot !== 'center') {
+  const draft = mb.autotileDraft;
+  const altId = String(mb.autoSlot).startsWith('alt:') ? String(mb.autoSlot).slice(4) : '';
+  const shapeMask = String(mb.autoSlot).startsWith('shape:') ? Number(String(mb.autoSlot).slice(6)) : null;
+  if (altId) {
+    const center = mbPiece(draft?.center);
+    const alt = draft?.alts?.find((row) => String(row.id) === altId);
+    if (!alt) return;
+    if (!center) { toast('Choose the source tile before assigning alternatives.'); return; }
+    if (asset === draft.center || draft.alts.some((row) => row !== alt && row.asset === asset)) { toast('Each alternate must use a different tile from the source and other alts.'); return; }
+    if (Number(piece.layer) !== Number(center.layer)) { toast('Alternate tiles must use the same builder layer as the source tile.'); return; }
+    alt.asset = asset;
+  } else if (shapeMask !== null) {
+    const center = mbPiece(draft?.center);
+    if (!Number.isInteger(shapeMask) || shapeMask < 0 || shapeMask > 14) return;
+    if (!center) { toast('Choose a clean interior source tile first.'); return; }
+    if (Number(piece.layer) !== Number(center.layer)) { toast('Shape variants must use the same builder layer as the center tile.'); return; }
+    if (!draft.shapeVariants || typeof draft.shapeVariants !== 'object') draft.shapeVariants = {};
+    draft.shapeVariants[String(shapeMask)] = asset;
+  } else if (mb.autoSlot !== 'center') {
     const center = mbPiece(mb.autotileDraft?.center);
     if (center && Number(piece.layer) !== Number(center.layer)) { toast('Neighbor tiles must use the same builder layer as the center tile.'); return; }
   } else {
-    const mismatch = Object.values(mb.autotileDraft?.neighbors || {}).some((id) => Number(mbPiece(id)?.layer) !== Number(piece.layer));
-    if (mismatch) { toast('Choose a center tile on the same layer as the assigned neighbors.'); return; }
+    const assigned = [
+      ...Object.values(draft?.neighbors || {}),
+      ...(draft?.alts || []).map((alt) => alt.asset).filter(Boolean),
+      ...Object.values(draft?.shapeVariants || {}),
+    ];
+    const mismatch = assigned.some((id) => Number(mbPiece(id)?.layer) !== Number(piece.layer));
+    if (mismatch) { toast('Choose a center tile on the same layer as the assigned neighbors and alternatives.'); return; }
+    if (draft?.alts?.some((alt) => alt.asset === asset)) { toast('The source tile must be different from its alternatives.'); return; }
   }
   if (!mb.autotileDraft) mb.autotileDraft = { center: '', neighbors: {} };
-  if (mb.autoSlot === 'center') mb.autotileDraft.center = asset;
+  if (altId) { /* assigned above */ }
+  else if (shapeMask !== null) { /* assigned above */ }
+  else if (mb.autoSlot === 'center') mb.autotileDraft.center = asset;
   else mb.autotileDraft.neighbors[String(mb.autoSlot)] = asset;
   mbRenderAutotileEditor();
 }
@@ -9248,12 +9844,39 @@ function mbSaveAutotilePattern() {
   const name = String($('mb-autotile-name').value || '').trim().slice(0, 32);
   if (!name) { toast('Give this autotile set a name.'); return; }
   if (!mb.autotileDraft?.center || !mbPiece(mb.autotileDraft.center)) { toast('Choose the center source tile first.'); return; }
+  const center = mbPiece(mb.autotileDraft.center);
+  const alts = Array.isArray(mb.autotileDraft.alts) ? mb.autotileDraft.alts : [];
+  let altChanceTotal = 0;
+  const usedAltAssets = new Set([mb.autotileDraft.center]);
+  for (const alt of alts) {
+    const piece = mbPiece(alt.asset);
+    const chance = Number(alt.chance);
+    if (!piece?.sprite || piece.topDown !== true) { toast('Assign a top-down sprite to every alt or remove the empty alt.'); return; }
+    if (usedAltAssets.has(alt.asset)) { toast('The source and each alt must use different sprite tiles.'); return; }
+    if (Number(piece.layer) !== Number(center.layer)) { toast('Every alt must use the same builder layer as the source tile.'); return; }
+    if (!Number.isInteger(chance) || chance < 0 || chance > 100) { toast('Alt chances must be whole percentages from 0 to 100.'); return; }
+    altChanceTotal += chance;
+    usedAltAssets.add(alt.asset);
+  }
+  if (altChanceTotal > 100) { toast('Alt chances cannot total more than 100%. Lower one or more alt chances.'); return; }
+  const shapeVariants = mb.autotileDraft.shapeVariants && typeof mb.autotileDraft.shapeVariants === 'object'
+    ? mb.autotileDraft.shapeVariants : null;
+  const normalizedShapeVariants = {};
+  for (const [mask, asset] of Object.entries(shapeVariants || {})) {
+    const piece = mbPiece(asset);
+    if (!/^(?:[0-9]|1[0-4])$/.test(mask) || !piece?.sprite || piece.topDown !== true) { toast('Every connected shape needs a valid top-down sprite.'); return; }
+    if (Number(piece.layer) !== Number(center.layer)) { toast('Shape variants must use the same builder layer as the center tile.'); return; }
+    normalizedShapeVariants[mask] = asset;
+  }
   let set = mb.autotileSets.find((row) => row.id === mb.autotileEditingId) || mb.autotileSets.find((row) => row.name.toLowerCase() === name.toLowerCase());
   if (!set) { set = { id: crypto.randomUUID(), name, center: '', neighbors: {} }; mb.autotileSets.push(set); }
   set.name = name;
   set.center = mb.autotileDraft.center;
   delete set.rules;
   set.neighbors = Object.fromEntries(Object.entries(mb.autotileDraft.neighbors).filter(([bit, asset]) => MB_AUTOTILE_NEIGHBORS.some((row) => String(row[2]) === bit) && mbPiece(asset)));
+  set.alts = alts.map((alt) => ({ id: String(alt.id || crypto.randomUUID()), asset: alt.asset, chance: Number(alt.chance) }));
+  if (shapeVariants) set.shapeVariants = normalizedShapeVariants;
+  else delete set.shapeVariants;
   mb.autoSet = set.id;
   mb.autotileEditingId = set.id;
   try {
@@ -9595,12 +10218,49 @@ $('mb-item').addEventListener('change', (event) => {
   else if (field === 'height') mbUpdateSelected({ height: Math.round(Number(event.target.value) * 4) / 4 });
 });
 $('mb-autotile-dialog').addEventListener('click', (event) => {
-  const button = event.target.closest('[data-mb-auto], [data-mb-auto-slot], [data-mb-auto-delete]');
+  const button = event.target.closest('[data-mb-auto], [data-mb-auto-slot], [data-mb-auto-alt], [data-mb-auto-alt-remove], [data-mb-shape-mask], [data-mb-auto-delete]');
   if (!button) return;
   if (button.dataset.mbAuto === 'close') { $('mb-autotile-dialog').close(); return; }
   if (button.dataset.mbAuto === 'save-pattern') { mbSaveAutotilePattern(); return; }
+  if (button.dataset.mbAuto === 'toggle-shapes') {
+    if (!mb.autotileDraft?.center) { toast('Choose a clean interior source tile first.'); return; }
+    if (mb.autotileDraft.shapeVariants && typeof mb.autotileDraft.shapeVariants === 'object') {
+      delete mb.autotileDraft.shapeVariants;
+      if (String(mb.autoSlot).startsWith('shape:')) mb.autoSlot = 'center';
+    } else {
+      mb.autotileDraft.shapeVariants = {};
+      mb.autoSlot = 'shape:0';
+    }
+    mbRenderAutotileEditor();
+    return;
+  }
+  if (button.dataset.mbAuto === 'add-alt') {
+    if (!mb.autotileDraft?.center) { toast('Choose the source tile before adding alternatives.'); return; }
+    if (!Array.isArray(mb.autotileDraft.alts)) mb.autotileDraft.alts = [];
+    const id = crypto.randomUUID();
+    mb.autotileDraft.alts.push({ id, asset: '', chance: 10 });
+    mb.autoSlot = `alt:${id}`;
+    mbRenderAutotileEditor();
+    return;
+  }
   if (button.dataset.mbAutoSlot !== undefined) {
     mb.autoSlot = button.dataset.mbAutoSlot === 'center' ? 'center' : Number(button.dataset.mbAutoSlot);
+    mbRenderAutotileEditor();
+    return;
+  }
+  if (button.dataset.mbAutoAlt !== undefined) {
+    mb.autoSlot = `alt:${button.dataset.mbAutoAlt}`;
+    mbRenderAutotileEditor();
+    return;
+  }
+  if (button.dataset.mbShapeMask !== undefined) {
+    mb.autoSlot = `shape:${button.dataset.mbShapeMask}`;
+    mbRenderAutotileEditor();
+    return;
+  }
+  if (button.dataset.mbAutoAltRemove !== undefined) {
+    mb.autotileDraft.alts = (mb.autotileDraft.alts || []).filter((alt) => String(alt.id) !== button.dataset.mbAutoAltRemove);
+    if (mb.autoSlot === `alt:${button.dataset.mbAutoAltRemove}`) mb.autoSlot = 'center';
     mbRenderAutotileEditor();
     return;
   }
@@ -9611,6 +10271,19 @@ $('mb-autotile-dialog').addEventListener('click', (event) => {
     mbRenderAutotileEditor(); mbRenderChrome();
   }
 });
+$('mb-autotile-dialog').addEventListener('input', (event) => {
+  const input = event.target.closest('[data-mb-auto-alt-chance]');
+  if (!input) return;
+  const alt = mb.autotileDraft?.alts?.find((row) => String(row.id) === input.dataset.mbAutoAltChance);
+  if (!alt) return;
+  alt.chance = input.value === '' ? 0 : Number(input.value);
+  const total = mb.autotileDraft.alts.reduce((sum, row) => sum + (Number(row.chance) || 0), 0);
+  const totalNode = $('mb-autotile-alt-total');
+  totalNode.classList.toggle('invalid', total > 100);
+  totalNode.textContent = total > 100
+    ? `Alt chances total ${total}% — reduce to 100% or less.`
+    : `${total}% alt chance · ${100 - total}% stays source`;
+});
 $('mb-autotile-name').addEventListener('input', mbRenderAutotileEditor);
 $('mb-autotile-active').addEventListener('change', (event) => {
   mb.autoSet = event.target.value;
@@ -9618,7 +10291,8 @@ $('mb-autotile-active').addEventListener('change', (event) => {
   if (set) {
     mb.autotileEditingId = set.id;
     $('mb-autotile-name').value = set.name;
-    mb.autotileDraft = { center: set.center || '', neighbors: { ...(set.neighbors || {}) } };
+    mb.autotileDraft = { center: set.center || '', neighbors: { ...(set.neighbors || {}) }, alts: (Array.isArray(set.alts) ? set.alts : []).map((alt) => ({ ...alt, id: String(alt.id || crypto.randomUUID()) })) };
+    if (set.shapeVariants && typeof set.shapeVariants === 'object') mb.autotileDraft.shapeVariants = { ...set.shapeVariants };
     mb.autoSlot = 'center';
   }
   mbRenderAutotileEditor(); mbRenderChrome();
@@ -11942,6 +12616,12 @@ setInterval(refreshState, 2000);
 setInterval(refreshProviders, 15000);
 setInterval(refreshRuntime, 15000);
 setInterval(refreshDetail, 1500);
+window.addEventListener('mb3d-ready', mbRefresh3DView);
+window.addEventListener('mb3d-update', mbRefresh3DView);
 </script>
+<script type="importmap">
+{"imports":{"three":"/office/vendor/three.module.js"}}
+</script>
+<script type="module" src="/office/vendor/map3d.js"></script>
 </body>
 </html>

@@ -14,7 +14,7 @@ on Windows, branch `main`). Sprite labels and the autotile builder were merged i
 on 2026-12-16. The repository is private:
 `github.com/MadeBySaints/AutoHydra`.
 
-Your job is to continue the build from the current state (app **0.44.16** installed) without breaking
+Your job is to continue the build from the current state (app **0.44.17** installed) without breaking
 the rules below. Read the project's own map and rulebook before you change anything.
 
 ### 1. What the product is
@@ -46,8 +46,8 @@ public bind, a tunnel, CORS `*`, or a second open port.
   store is 17 agents and 16 task cards. Treat it as user data. Do not write to it from a second server
   while the installed app is open — the app holds the store in memory and its next save would drop
   your records. Use a temp `PLATFORM_DATA` for tests.
-- The installed app is **0.44.16**, built and installed on 2026-12-16. Its installed payload hashes
-  match source. AutoHydra is open on port 8791. The API Key Finders map is 96×96 and has 333 saved pieces at the last check;
+- The installed app is **0.44.17**, built and installed on 2026-12-16. Its installed payload hashes
+  matched the source at install. AutoHydra is open on port 8791. The API Key Finders map is 96×96 and has 333 saved pieces at the last check;
   treat it as user data. Before the 0.44.13 install shutdown, the live API had reported 341 pieces;
   the current file has 333 and `.prev` has 332. No larger local map copy was found. Do not restore
   or overwrite it without the owner’s direction. A temporary 16-piece perimeter showed template walls meeting corners and doors sharing
@@ -69,7 +69,12 @@ life file; no work data is modified. The platform suite passes 88/88. Installed-
 palette assignment, a source-plus-neighbor stamp, and one-step undo; the screenshot is `%TEMP%\autohydra-installed-04416.png`. A fresh llama.cpp review confirmed two detected
 models and a real response through AutoHydra agent chat. Models and Options were visually inspected
 in a temporary source browser; the Options card navigation and model-list-based detection were fixed.
-The 0.44.16 installer is built and installed. The llama
+0.44.17 adds Watch map zoom controls (minus, plus, fit and mouse wheel), bounded from 50% to 300%.
+The installed Watch view changed from 100% to 120% during a read-only visual check; no map or life
+data was changed. Its installer is built and installed, and the app is open. The current uninstalled
+source adds drag-to-pan and cursor-anchored wheel zoom up to 2000%; the fit control resets pan and zoom.
+That change passed temporary browser interaction checks; the installed app remains on 0.44.17.
+The llama
 endpoint defaults to LlamaApp `127.0.0.1:9931/v1`, then llama.cpp `127.0.0.1:8080/v1`; it uses no
 API key. Temporary source server uses port 8973 and `%TEMP%/autohydra-llamacpp-review`.
 0.44.4 adds permanent structural role layers and per-piece height. 0.44.7 keeps floors on ground
@@ -259,6 +264,7 @@ Take the next item from the plan and the board's **To Do** list; do not invent s
 | 0.44.5 — Draw mode and automatic top snapping | **built and installed 2026-12-14** | Drag-to-draw paints a continuous cell path with one undo step. Placed models snap to the highest lower-layer GLB top by default; “remove top snapping” returns the selected piece to grid height. Four focused map tests pass; a temporary browser check painted four boxes in one drag with 0 page errors. The installed builder also loads with the new controls. |
 | 0.44.7 — Flexible layer placement | **built and installed 2026-12-14** | Floors stay on ground. All other pieces can be placed and moved to any layer; API checks pass and installed UI read-only selection showed a chair held while overhead remained active. |
 | 0.44.8 — Rotate the held brush | **built and installed 2026-12-14** | Rotate the next piece with the brush-panel button or `R`. The 3D ghost, single placements and draw strokes use that rotation. |
+| 0.44.17 — Watch map zoom | **built and installed 2026-12-16** | Added Watch map zoom out, zoom in, fit and wheel controls, with a 50%–300% range and visible zoom percentage. The installed UI hash matches source; a read-only Watch check changed the displayed zoom from 100% to 120%. |
 | 0.44.10 — Modular Space Kit scale pass | **built, merged and installed 2026-12-14** | Restricts new palette placements to 40 Modular Space Kit assets, scales the GLBs at 4 model units per map cell, and uses one 3×3 corridor prefab. The complete manifest remains available for old maps. PR #60 merged to `main` as `bd5cf88`; the installed app responds on port 8791. |
 | 0.44.9 — Eraser and kit prefabs | **built and installed 2026-12-14** | Eraser removes the top visible piece by click or drag (E). Six starter map stamps use the requested kits. One undo step restores/removes each eraser stroke or stamp; pieces remain individually editable. |
 | 0.44.1 — Skinned characters | **built and installed 2026-12-14** | Every placed model is cloned with `SkeletonUtils.clone`, because `Object3D.clone` shared the source bones and left the mini-characters invisible. The vendored `utils/SkeletonUtils.js` is the sixth `/office/vendor/*` file. A temp-store room (101 pieces, 5 characters) shows the mini-characters; 88 tests pass. Installed and read back on 2026-12-14. |
