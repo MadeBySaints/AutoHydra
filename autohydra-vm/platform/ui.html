@@ -208,6 +208,15 @@
   .watch-feature b{font-size:12px;color:var(--text)}
   .watch-feature span{font-size:11px;line-height:1.45;color:var(--muted)}
   @media(max-width:820px){.watch-grid{grid-template-columns:1fr}}
+  .watch-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}
+  .watch-layout{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:10px;align-items:start}
+  #watch-canvas{display:block;width:100%;height:560px;border:1px solid var(--line);border-radius:9px;background:#07090e;cursor:crosshair;touch-action:none}
+  .watch-roster{display:grid;gap:6px;max-height:560px;overflow:auto}
+  .watch-agent{padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+  .watch-agent-head{display:flex;gap:7px;align-items:center;font-weight:650}
+  .watch-agent-dot{width:8px;height:8px;border-radius:50%;background:#64748b;flex:none}
+  .watch-agent-dot.running{background:#63dfa2}.watch-agent-dot.waiting{background:#ffbd66}.watch-agent-actions{display:flex;gap:5px;margin-top:7px}
+  @media(max-width:820px){.watch-layout{grid-template-columns:1fr}#watch-canvas{height:420px}.watch-roster{max-height:none}}
   #view-office{max-width:1560px}
   #view-office .card>h2{flex-wrap:wrap;row-gap:6px}
   #office-create{display:inline-flex;gap:6px;flex-wrap:wrap}
@@ -351,6 +360,28 @@
   .run-log .run .when{color:var(--muted);font-size:11px;white-space:nowrap}
   .run-log .run .pill{font-size:10px;padding:1px 6px}
   .run.on{background:#141925;box-shadow:inset 2px 0 0 var(--accent)}
+  .summary-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;padding:12px}
+  .summary-stat{border:1px solid var(--line);border-radius:8px;background:var(--panel2);padding:10px;min-width:0}
+  .summary-stat b{display:block;font-size:19px;font-weight:650;overflow-wrap:anywhere}
+  .summary-stat span{font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+  .summary-panels{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(300px,1fr);gap:10px;padding:0 12px 12px}
+  .summary-panel{border:1px solid var(--line);border-radius:9px;min-width:0;overflow:hidden}
+  .summary-panel h3{margin:0;padding:10px 12px;border-bottom:1px solid var(--line);font-size:12px}
+  .summary-chart{padding:12px}
+  .summary-bars{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:5px;align-items:end;height:152px}
+  .summary-day{display:flex;flex-direction:column;align-items:center;justify-content:end;height:100%;min-width:0;gap:5px}
+  .summary-stack{display:flex;flex-direction:column;justify-content:end;width:min(100%,24px);height:126px;background:#0a0d13;border-radius:4px 4px 0 0;overflow:hidden}
+  .summary-out{background:#72a5ff;min-height:0}.summary-in{background:#46cfa1;min-height:0}
+  .summary-day label{font-size:9px;color:var(--dim);white-space:nowrap;writing-mode:vertical-rl;transform:rotate(180deg);height:22px}
+  .summary-legend{display:flex;gap:12px;margin-top:9px;color:var(--muted);font-size:10px}
+  .summary-legend i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:4px}
+  .summary-table{width:100%;border-collapse:collapse;font-size:11px}
+  .summary-table th,.summary-table td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left}
+  .summary-table th{color:var(--dim);font-size:9px;text-transform:uppercase;letter-spacing:.05em}
+  .summary-table td:last-child,.summary-table th:last-child{text-align:right;white-space:nowrap}
+  .summary-model{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .summary-empty{padding:16px;color:var(--muted);font-size:12px}
+  @media(max-width:800px){.summary-panels{grid-template-columns:1fr}}
   .pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);text-transform:capitalize;white-space:nowrap}
   .pill.completed{color:#9ff0c0;background:#10251a;border-color:#1e4533}
   .pill.failed{color:#ffb3b3;background:#2a1418;border-color:#4a2a31}
@@ -540,10 +571,7 @@
   .mb-save.saved{color:var(--green)}
   .mb-wrap{position:relative;background:#07090e;overflow:hidden;min-height:0}
   .mb-stage{position:relative;min-height:0}
-  .mb-canvas-bg,.mb-canvas-3d{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
-  .mb-canvas-bg{z-index:0;background:#07090e}
-  .mb-canvas-3d{z-index:1;background:transparent}
-  .mb-canvas{display:block;width:100%;height:clamp(430px,calc(100vh - 273px),900px);touch-action:none;cursor:grab;background:transparent;position:relative;z-index:2}
+  .mb-canvas{display:block;width:100%;height:clamp(430px,calc(100vh - 273px),900px);touch-action:none;cursor:grab;background:#07090e;position:relative;z-index:1}
   #office-build-hint{display:none}
   .mb-canvas.holding{cursor:crosshair}
   .mb-size{width:auto;font-size:11px;padding:4px 7px}
@@ -556,6 +584,13 @@
   .mb-prefabs{border:1px solid #253b4b;border-radius:7px;padding:5px 7px;background:rgba(20,31,43,.7)}
   .mb-prefabs summary{cursor:pointer;font-size:10px;color:#d8e6f0;list-style-position:inside}
   .mb-prefab-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding-top:6px}
+  .mb-template-row{display:flex;gap:3px;min-width:0}.mb-template-row [data-mb-template]{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .mb-bitmask{display:grid;grid-template-columns:repeat(3,minmax(82px,1fr));grid-template-rows:repeat(3,76px);gap:5px;justify-content:center;margin:16px auto;max-width:360px}
+  .mb-bitmask button{display:flex;min-width:0;flex-direction:column;align-items:center;justify-content:center;gap:3px;overflow:hidden;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--muted);font-size:9px;text-align:center;cursor:pointer}
+  .mb-bitmask button img{width:32px;height:32px;object-fit:contain;image-rendering:pixelated}
+  .mb-bitmask button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 3px}
+  .mb-bitmask button.on{border-color:#8fe9ff;background:#102633;color:#8fe9ff}
+  .mb-auto-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}.mb-auto-rules{display:grid;gap:4px;margin-top:12px;max-height:180px;overflow:auto}
   .mb-prefab-grid button{font-size:9px;padding:4px 5px}
   .mb-prefab-grid button.primary{color:#dbe6ff}
   .mb-panel-head button{margin-left:auto;letter-spacing:0;text-transform:none}
@@ -619,6 +654,7 @@
     <button class="tab" type="button" data-view="watch">Watch</button>
     <button class="tab" type="button" data-view="tasks">Tasks</button>
     <button class="tab" type="button" data-view="runs">Runs</button>
+    <button class="tab" type="button" data-view="summary">Summary</button>
     <button class="tab" type="button" data-view="machine">Machine</button>
     <button class="tab" type="button" data-view="agents">Agents</button>
     <button class="tab" type="button" data-view="acquire">Acquire</button>
@@ -641,15 +677,12 @@
 
 <main id="view-watch" class="options wide" hidden>
   <section class="card">
-    <h2>Watch <span class="spacer"></span><span class="chip">not built yet</span></h2>
+    <h2>Watch <span class="spacer"></span><span class="tiny muted" id="watch-office-name"></span></h2>
     <div class="body">
-      <div class="hint">This will be the living office: the agents you summon walk the floor, do their real tasks and gain XP. It is a view, not a second agent system. Nothing here can start work or change an agent.</div>
-      <div class="watch-grid">
-        <div class="watch-feature"><b>Summoned agents</b><span>Pick the agents you want to watch. A summon never changes a studio, a crew or a task.</span></div>
-        <div class="watch-feature"><b>Real work only</b><span>A live run shows its true status at the agent's place; an idle agent is idle.</span></div>
-        <div class="watch-feature"><b>XP that was earned</b><span>Work XP comes from completed runs. Walking and talking never pay work XP.</span></div>
-      </div>
-      <p class="hint" style="margin:14px 0 0">The first Watch release will be a scene over the active office map. The full plan is <code>docs/agent-life-plan.md</code>.</p>
+      <div class="hint">Summon an existing office agent, assign its look in the character editor, and place it on the map. Status and task names come from real runs. Watch cannot start work or change an agent's scope.</div>
+      <div class="watch-toolbar"><select id="watch-agent-pick" aria-label="Choose an office agent"><option value="">choose an agent</option></select><button class="primary" id="watch-summon">summon</button><span class="tiny muted" id="watch-place-hint">Pick an agent to add it to this scene.</span></div>
+      <div class="watch-layout"><canvas id="watch-canvas" aria-label="Watch office scene"></canvas><aside class="watch-roster" id="watch-roster"><div class="empty">Choose an office to begin.</div></aside></div>
+      <div class="tiny muted" id="watch-message" aria-live="polite"></div>
     </div>
   </section>
 </main>
@@ -665,6 +698,7 @@
             <div class="field"><label for="f-provider">Route</label>
               <select id="f-provider">
                 <option value="local">Local LLM</option>
+                <option value="llamacpp">llama.cpp</option>
                 <option value="anthropic">Claude</option>
                 <option value="openrouter">OpenRouter</option>
                 <option value="compatible">OpenAI-compatible</option>
@@ -733,6 +767,14 @@
   </div>
 </main>
 
+<main id="view-summary" class="options wide" hidden>
+  <section class="card">
+    <h2>Summary <span class="spacer"></span><span class="tiny muted" id="summary-scope"></span></h2>
+    <div class="hint" id="summary-note" style="padding:0 14px 10px"></div>
+    <div id="summary-content"><div class="empty">Run some work to see usage trends.</div></div>
+  </section>
+</main>
+
 <main id="view-machine" class="options wide" hidden>
   <section class="card">
     <h2>Machine <span class="spacer"></span><span class="tiny muted">the Linux desktop the agents work in</span><a class="tiny muted" id="machine-link" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">open full screen ↗</a></h2>
@@ -798,19 +840,21 @@
       </div>
       <div class="mb-wrap" id="mb-wrap">
         <div class="mb-stage" id="mb-stage">
-          <canvas class="mb-canvas-bg" id="mb-canvas-bg" aria-hidden="true"></canvas>
-          <canvas class="mb-canvas-3d" id="mb-canvas-3d" aria-hidden="true"></canvas>
           <canvas class="mb-canvas" id="mb-canvas" aria-label="Office map"></canvas>
         </div>
         <aside class="mb-palette" id="mb-palette" aria-label="Piece palette">
           <div class="mb-panel-head">pieces <span class="tiny muted" id="mb-piece-note"></span></div>
-          <details class="mb-prefabs">
+          <details class="mb-prefabs" hidden>
             <summary>map prefabs <span class="tiny muted">1 modular layout</span></summary>
             <div class="mb-prefab-grid" id="mb-prefabs">
               <button class="ghost tiny" data-mb-prefab="modular-space">modular room</button>
             </div>
           </details>
-          <input id="mb-search" placeholder="search Modular Space Kit" spellcheck="false" autocomplete="off" />
+          <details class="mb-prefabs" id="mb-room-library">
+            <summary>saved rooms <span class="tiny muted" id="mb-room-count">0 templates</span></summary>
+            <div class="mb-prefab-grid" id="mb-room-list"><span class="tiny muted">Select tiles and save a room template.</span></div>
+          </details>
+          <input id="mb-search" placeholder="search sprites" spellcheck="false" autocomplete="off" />
           <div class="mb-filters">
             <select id="mb-pack" aria-label="Filter by pack"><option value="">all packs</option></select>
             <select class="mb-category" id="mb-category" aria-label="Filter by category"><option value="">all categories</option></select>
@@ -834,6 +878,12 @@
         <span class="spacer"></span>
         <button class="ghost" data-mb-act="undo" title="Ctrl+Z">undo</button>
         <button class="ghost" data-mb-act="redo" title="Ctrl+Shift+Z">redo</button>
+    <button class="ghost" data-mb-act="select" aria-pressed="false" title="Select and move tiles · S">select</button>
+    <button class="ghost" data-mb-act="copy" title="Copy selected tiles · Ctrl+C" disabled>copy</button>
+    <button class="ghost" data-mb-act="paste" title="Paste copied tiles, then click a destination" disabled>paste</button>
+        <button class="ghost" data-mb-act="save-template" title="Save selected tiles as a reusable room template" disabled>save room</button>
+        <button class="ghost" data-mb-act="autotile-editor" title="Author a 3×3 autotile bitmask for the selected sprite">autotiles</button>
+        <button class="ghost" data-mb-act="autotile-paint" aria-pressed="false" title="Paint with the active autotile set">autotile paint</button>
         <button class="ghost" data-mb-act="draw" aria-pressed="false" title="Choose a piece, then click and drag to paint tiles">draw</button>
         <button class="ghost" data-mb-act="erase" aria-pressed="false" title="Click or drag over pieces to erase them">eraser</button>
         <button class="ghost" data-mb-act="zoom-out" aria-label="Zoom out">−</button>
@@ -850,6 +900,19 @@
     </div>
   </section>
 </main>
+
+<dialog id="mb-autotile-dialog" class="card" style="width:min(620px,calc(100vw - 24px));max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);padding:16px">
+  <form method="dialog" id="mb-autotile-form">
+    <h2 style="margin-top:0">Build an autotile pattern</h2>
+    <p class="hint">Choose the source tile in the center, then assign the sprites that should touch it on each side and corner. Select a square below, then choose a sprite from the palette.</p>
+    <div class="field"><label for="mb-autotile-active">Active set for painting</label><select id="mb-autotile-active"><option value="">no autotile sets</option></select></div>
+    <div class="field"><label for="mb-autotile-name">Tile set</label><input id="mb-autotile-name" maxlength="32" value="Walls" /></div>
+    <div class="mb-bitmask" id="mb-bitmask" aria-label="3 by 3 neighbor bitmask"></div>
+    <div class="hint" id="mb-autotile-slot-hint">Choose a square, then click a sprite in the palette to assign it.</div>
+    <div class="mb-auto-actions"><button type="button" class="primary" data-mb-auto="save-pattern">Save pattern</button><button type="button" class="ghost" data-mb-auto="close">close</button></div>
+    <div class="mb-auto-rules" id="mb-autotile-rules"></div>
+  </form>
+</dialog>
 
 <main id="view-agents" class="options" hidden>
   <section class="card" id="unemployed-card" hidden>
@@ -1143,6 +1206,7 @@
         <div class="field"><label for="o-route">Route</label>
           <select id="o-route">
             <option value="local">Local LLM</option>
+            <option value="llamacpp">llama.cpp</option>
             <option value="anthropic">Claude</option>
             <option value="openrouter">OpenRouter</option>
             <option value="compatible">OpenAI-compatible</option>
@@ -1590,6 +1654,8 @@ const noModelsText = (route) => route === 'codex'
     ? 'No Claude models loaded yet. Add a key or press Refresh models.'
     : route === 'openrouter'
       ? 'No OpenRouter models loaded yet. Add a key or press Refresh models.'
+    : route === 'llamacpp'
+      ? 'No llama.cpp models found yet. Check that its local server is running or set its URL under Models.'
       : route === 'compatible'
         ? 'The endpoint has not listed models yet. Set its base URL and key under Endpoints.'
         : 'No models detected. Is Ollama running? Press Refresh models.';
@@ -3464,6 +3530,65 @@ function renderRuns() {
     </div>`).join('');
 }
 
+function renderSummary() {
+  const runs = visibleRuns();
+  const withUsage = runs.map((run) => {
+    const usage = run.usage || {};
+    const input = Math.max(0, Number(usage.prompt_tokens ?? usage.input_tokens ?? usage.input) || 0);
+    const output = Math.max(0, Number(usage.completion_tokens ?? usage.output_tokens ?? usage.output) || 0);
+    const total = Math.max(0, Number(usage.total_tokens ?? usage.total) || input + output);
+    const elapsedMs = Date.parse(run.endedAt || '') - Date.parse(run.startedAt || '');
+    return { run, input, output, total, elapsedMs };
+  });
+  const measured = withUsage.filter((row) => row.total > 0);
+  const totals = measured.reduce((sum, row) => ({ input: sum.input + row.input, output: sum.output + row.output, total: sum.total + row.total }), { input: 0, output: 0, total: 0 });
+  $('summary-scope').textContent = `${runs.length} of ${state?.runs?.length || 0} retained runs`;
+  $('summary-note').textContent = 'Usage is shown when a provider reports token counts. History retains the latest 50 runs; model speed is estimated as output tokens ÷ end-to-end run time, including tool work.';
+
+  const days = [];
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  for (let offset = 13; offset >= 0; offset -= 1) {
+    const date = new Date(today.getTime() - offset * 86400000);
+    days.push({ key: date.toISOString().slice(0, 10), label: date.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' }), input: 0, output: 0, total: 0 });
+  }
+  const byDay = new Map(days.map((day) => [day.key, day]));
+  for (const row of measured) {
+    const day = byDay.get(String(row.run.startedAt || '').slice(0, 10));
+    if (day) { day.input += row.input; day.output += row.output; day.total += row.total; }
+  }
+  const peak = Math.max(1, ...days.map((day) => day.total));
+  const timeline = days.map((day) => {
+    const inputHeight = Math.max(0, day.input / peak * 100);
+    const outputHeight = Math.max(0, day.output / peak * 100);
+    const title = `${day.label}: ${day.input.toLocaleString()} input · ${day.output.toLocaleString()} output · ${day.total.toLocaleString()} total`;
+    return `<div class="summary-day" title="${esc(title)}"><div class="summary-stack"><i class="summary-out" style="height:${outputHeight}%"></i><i class="summary-in" style="height:${inputHeight}%"></i></div><label>${esc(day.label)}</label></div>`;
+  }).join('');
+
+  const models = new Map();
+  for (const row of withUsage) {
+    if (row.run.status !== 'completed' || row.output <= 0 || !(row.elapsedMs > 0)) continue;
+    const key = `${row.run.provider || 'unknown'}\u0000${row.run.model || '(default)'}`;
+    const current = models.get(key) || { provider: row.run.provider || 'unknown', model: row.run.model || '(default)', output: 0, elapsed: 0, samples: 0 };
+    current.output += row.output;
+    current.elapsed += row.elapsedMs;
+    current.samples += 1;
+    models.set(key, current);
+  }
+  const fastest = [...models.values()].map((model) => ({ ...model, rate: model.output / (model.elapsed / 1000) }))
+    .sort((a, b) => b.rate - a.rate).slice(0, 8);
+  const modelRows = fastest.map((model) => `<tr><td>${esc(model.provider)}</td><td class="summary-model" title="${esc(model.model)}">${esc(model.model)}</td><td>${model.samples}</td><td>${model.rate.toFixed(2)}</td></tr>`).join('');
+  const stats = [
+    ['Total tokens', totals.total], ['Input tokens', totals.input], ['Output tokens', totals.output], ['Runs with usage', measured.length],
+  ];
+  $('summary-content').innerHTML = `
+    <div class="summary-stats">${stats.map(([label, value]) => `<div class="summary-stat"><b>${Number(value).toLocaleString()}</b><span>${label}</span></div>`).join('')}</div>
+    <div class="summary-panels">
+      <section class="summary-panel"><h3>Token timeline · 14 days</h3><div class="summary-chart">${measured.length ? `<div class="summary-bars" role="img" aria-label="Daily input and output token counts for the last 14 days">${timeline}</div><div class="summary-legend"><span><i style="background:#46cfa1"></i>input</span><span><i style="background:#72a5ff"></i>output</span></div>` : '<div class="summary-empty">No token usage recorded in the retained runs.</div>'}</div></section>
+      <section class="summary-panel"><h3>Fastest models · estimated output tokens / second</h3>${modelRows ? `<table class="summary-table"><thead><tr><th>Provider</th><th>Model</th><th>Runs</th><th>tok/s</th></tr></thead><tbody>${modelRows}</tbody></table>` : '<div class="summary-empty">Completed runs with output token counts will appear here.</div>'}</section>
+    </div>`;
+}
+
 function renderProviders() {
   const el = $('providers');
   if (el.contains(document.activeElement) && ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
@@ -3471,6 +3596,7 @@ function renderProviders() {
   const p = providers.providers || {};
   const d = providers.defaults || {};
   const local = p.local || {};
+  const llamacpp = p.llamacpp || {};
   const anthropic = p.anthropic || {};
   const openrouter = p.openrouter || {};
   const compatible = p.compatible || {};
@@ -3493,6 +3619,24 @@ function renderProviders() {
         ${fact('context', endpointContext('local', ctxOf('local')))}
       </div>
       ${local.ok ? `<div class="model-list" aria-label="Ollama models">${modelChips(local.models || [], d.local?.model || '')}</div>` : `<div class="meta bad">${esc(local.error || 'not reachable')}</div>`}
+    </div>
+    <div class="ep-card">
+      ${head(llamacpp.ok ? 'on' : 'off', 'llama.cpp', 'tool loop', 'llamacpp')}
+      <div class="meta">Local llama.cpp server · ${esc(llamacpp.baseUrl || '')}</div>
+      <div class="ep-facts">
+        ${fact('models', count(llamacpp.models))}
+        ${fact('default', esc(d.llamacpp?.model || ''))}
+        ${fact('key', '<span class="state off">no key needed</span>')}
+        ${fact('context', endpointContext('llamacpp', ctxOf('llamacpp')))}
+      </div>
+      ${llamacpp.error ? `<div class="meta bad">${esc(llamacpp.error)}</div>` : ''}
+      <div class="inline">
+        <input id="llamacpp-base" value="${esc(llamacpp.savedBaseUrl || '')}" placeholder="${esc(llamacpp.baseUrl || 'http://127.0.0.1:8080/v1')}" spellcheck="false" autocomplete="off" />
+        <button data-act="save-llamacpp-base">Set URL</button>
+        <button class="ghost tiny" data-act="clear-llamacpp-base" title="Forget the saved URL and detect a running llama.cpp server">auto</button>
+      </div>
+      <div class="meta">Auto-detects local llama.cpp servers; models stay on your machine.</div>
+      ${(llamacpp.models || []).length ? `<div class="model-list">${modelChips(llamacpp.models, d.llamacpp?.model || '')}</div>` : ''}
     </div>
     <div class="ep-card">
       ${head(anthropic.hasKey ? 'on' : 'off', 'Claude', 'tool loop', 'anthropic')}
@@ -3853,7 +3997,8 @@ async function refreshState() {
       tourWasShown = true;
       openTour(Number(state?.settings?.onboarding?.step) || 0);
     }
-    renderHeader(); renderOfficeSwitcher(); populateAgents(); renderTasks(); renderOffice(false); renderAgents(); renderProfiles(); renderRuns(); renderOptions(); renderTelegram(); renderSkills(); renderSkillsBrowse(); renderStudioSkills(); renderLibrary();
+    renderHeader(); renderOfficeSwitcher(); populateAgents(); renderTasks(); renderOffice(false); renderAgents(); renderProfiles(); renderRuns(); if (activeView === 'summary') renderSummary(); renderOptions(); renderTelegram(); renderSkills(); renderSkillsBrowse(); renderStudioSkills(); renderLibrary();
+    if (activeView === 'watch') { if (watch.officeId !== (activeOfficeId() || offices()[0]?.id || '')) void watchOpenOffice(activeOfficeId() || offices()[0]?.id || ''); else watchRender(); }
     renderAutomation(state?.automation);
     if (tourOpen()) placeTour();
   } catch (e) {
@@ -4346,7 +4491,7 @@ function applyProviderDefaults() {
 /* ------------------------------- options -------------------------------- */
 
 function routeLabel(route) {
-  return { local: 'Local LLM', anthropic: 'Claude', openrouter: 'OpenRouter', compatible: 'OpenAI-compatible', codex: 'Codex', opencode: 'OpenCode' }[route] || route;
+  return { local: 'Local LLM', llamacpp: 'llama.cpp', anthropic: 'Claude', openrouter: 'OpenRouter', compatible: 'OpenAI-compatible', codex: 'Codex', opencode: 'OpenCode' }[route] || route;
 }
 
 function syncOptionsModels(fillDefault = false, preferred) {
@@ -4379,6 +4524,7 @@ function syncOptionsModels(fillDefault = false, preferred) {
   }
   const notes = {
     local: 'Ollama on this machine. Effort is sent as an Ollama thinking level; model suggestions come from the running Ollama server.',
+    llamacpp: 'A local llama.cpp server using its OpenAI-compatible API. No key needed; models are discovered from its /v1/models endpoint.',
     anthropic: 'Claude through the Anthropic API. Effort is sent as output_config.effort; the API key is under Models below.',
     openrouter: 'Any OpenRouter model through your own key. Effort is sent as reasoning_effort when the model accepts it; the key is under Endpoints.',
     compatible: 'Any OpenAI-compatible endpoint — FreeLLMAPI, LM Studio, vLLM, Groq — with its own base URL and key. Effort is sent as reasoning_effort when the model accepts it.',
@@ -4789,6 +4935,34 @@ function renderRuntime() {
     }));
   }
 
+  const llamaCpp = pr.llamacpp || {};
+  const llamaTool = toolBy('llamacpp');
+  const llamaBusy = toolBusy === 'llamacpp';
+  const llamaButtons = [];
+  if (llamaTool?.installed) {
+    llamaButtons.push(llamaTool.running
+      ? '<button class="ghost tiny danger" data-rt="tool-stop" data-key="llamacpp">Stop</button>'
+      : '<button class="primary tiny" data-rt="tool-launch" data-key="llamacpp">Launch</button>');
+    llamaButtons.push(updateButton(llamaTool, llamaBusy));
+  } else {
+    llamaButtons.push(setupButton(llamaTool));
+  }
+  rows.push(runtimeCard({
+    name: 'llama.cpp',
+    dot: llamaBusy ? 'warn' : (llamaTool?.running ? 'on' : (llamaTool?.installed ? 'warn' : 'off')),
+    status: llamaBusy ? 'updating…'
+      : llamaTool?.running ? `running · ${(llamaCpp.models || []).length} models`
+        : llamaTool?.installed ? 'not running' : 'not installed',
+    fields: [
+      rtField(llamaTool?.version ? `v${llamaTool.version}` : '', 'ver'),
+      rtField(llamaCpp.baseUrl || 'api 127.0.0.1:8080/v1', 'addr'),
+      rtUpdateField(llamaTool),
+      rtField('local models', 'kind'),
+    ],
+    buttons: `${llamaButtons.join('')}<button class="ghost tiny tab" type="button" data-view="models">Configure in Models</button>`,
+    extra: `${llamaCpp.error ? `<div class="pmeta">${esc(llamaCpp.error)}</div>` : ''}${barFor('llamacpp')}${lastFor('llamacpp')}`,
+  }));
+
   // FreeLLMAPI is the OpenAI-compatible route's router, so its model count is the
   // same list the Models tab shows and the two can never disagree.
   const fleTool = toolBy('freellmapi');
@@ -4998,7 +5172,7 @@ async function runtimeAction(button) {
     const name = tool.name || key;
     const ask = toolAction === 'tool-install'
       ? `${tool.installed ? 'Update' : 'Install'} ${name} with winget? Windows may ask for permission.`
-      : toolAction === 'tool-stop' ? `Stop ${name}? The OpenAI-compatible route stops answering until you launch it again.` : '';
+      : toolAction === 'tool-stop' ? `Stop ${name}? Its local model endpoint stops answering until you launch it again.` : '';
     if (ask && !confirm(ask)) return;
     const label = button.textContent;
     button.disabled = true;
@@ -5017,7 +5191,7 @@ async function runtimeAction(button) {
             : `${name} is installed${shown ? ' (' + shown + ')' : ''}.`);
       } else {
         await api(`/api/runtime/tools/${toolAction === 'tool-launch' ? 'launch' : 'stop'}`, { method: 'POST', body: JSON.stringify({ key }) });
-        const opened = key === 'freellmapi' ? `${name} is running.` : `${name} opened in its own window.`;
+        const opened = key === 'freellmapi' || key === 'llamacpp' ? `${name} is running.` : `${name} opened in its own window.`;
         toast(toolAction === 'tool-launch' ? opened : `${name} stopped.`);
       }
       await refreshOllama();
@@ -5094,6 +5268,8 @@ async function runtimeAction(button) {
 }
 
 $('runtime').addEventListener('click', (event) => {
+  const view = event.target.closest('button[data-view]');
+  if (view) { setView(view.dataset.view); return; }
   const button = event.target.closest('[data-rt]');
   if (!button || button.disabled) return;
   void runtimeAction(button);
@@ -6706,15 +6882,18 @@ function setAcquireSub(sub) {
   $('view-scripts').hidden = sub !== 'scripts';
 }
 
+let activeView = 'office';
 function setView(view) {
   const isAcquireSub = ACQUIRE_SUBVIEWS.includes(view);
   const topView = isAcquireSub ? 'acquire' : view;
   if (isAcquireSub) acquireSub = view;
+  activeView = topView;
   document.querySelectorAll('nav[aria-label="Main views"] > .tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === topView));
   $('view-office').hidden = topView !== 'office';
   $('view-watch').hidden = topView !== 'watch';
   $('view-tasks').hidden = topView !== 'tasks';
   $('view-runs').hidden = topView !== 'runs';
+  $('view-summary').hidden = topView !== 'summary';
   $('view-machine').hidden = topView !== 'machine';
   $('view-agents').hidden = topView !== 'agents';
   $('view-models').hidden = topView !== 'models';
@@ -6722,8 +6901,10 @@ function setView(view) {
   $('view-connectors').hidden = topView !== 'connectors';
   $('view-acquire').hidden = topView !== 'acquire';
   if (topView === 'office') renderOffice();
+  if (topView === 'watch') void watchOpenOffice(activeOfficeId() || offices()[0]?.id || '');
   if (topView === 'tasks') renderTasks();
   if (topView === 'runs') { renderRuns(); if (selected) void refreshDetail(); }
+  if (topView === 'summary') renderSummary();
   if (topView === 'agents') renderAgents();
   if (topView === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
   if (topView === 'options') { refreshRuntime(); if (!providers) refreshProviders(); }
@@ -7367,39 +7548,43 @@ document.addEventListener('keydown', (event) => {
 
 const MB_DEFAULT_LAYERS = [
   { id: 'ground', name: 'ground', role: 'ground', locked: true, flat: true },
-  { id: 'walls', name: 'walls', role: 'walls', locked: true, flat: false },
-  { id: 'props', name: 'props', role: 'props', locked: true, flat: false },
-  { id: 'character', name: 'character', role: 'character', locked: true, flat: false },
-  { id: 'overhead', name: 'overhead', role: 'overhead', locked: true, flat: false },
+  { id: 'walls', name: 'walls', role: 'walls', locked: false, flat: false },
+  { id: 'props', name: 'props', role: 'props', locked: false, flat: false },
+  { id: 'character', name: 'character', role: 'character', locked: false, flat: false },
+  { id: 'overhead', name: 'overhead', role: 'overhead', locked: false, flat: false },
 ];
-const MB_ACTIVE_PACK = 'modular-space-kit';
+const MB_ACTIVE_PACK = 'tiny-factory';
+const MB_TOPDOWN_PACKS = new Set(['tiny-factory', 'tiny-city', 'tiny-dungeon', 'tiny-farm', 'tiny-town', 'desert-shooter']);
 const MAP_ROLE_NAMES = MB_DEFAULT_LAYERS.map((layer) => layer.role);
 const MB_BACKDROP_NAMES = ['space', 'desert', 'forest', 'meadow', 'snow', 'city-night', 'dungeon', 'void'];
 const MB_SCALES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const MB_SIZE_PRESETS = [16, 24, 32, 48, 64];
 const MB_MIN_SIZE = 8;
 const MB_MAX_SIZE = 96;
-const MB_CELL = 64;
+const MB_CELL = 16;
 const MB_MIN_ZOOM = 0.08;
-// Most Kenney previews use a 30° yaw / 30° pitch camera, not a 2:1 diamond:
-// one cell is this parallelogram. Building Kit's floors are HD `cellFrame`
-// renders; its plain wall is an HD render placed with a `cellFit`.
-const MB_TILE_A = { x: 40.57437, y: 11.71281 };
-const MB_TILE_B = { x: -23.42562, y: 20.28718 };
-// A 90° turn in cell space, not a 90° screen turn: T→R→B→L. The HD floor
-// renders already sit in this frame, so this rotates their footprint in place.
-const MB_CELL_ROTATION = [
-  [1, 0, 0, 1, 0, 0],
-  [0, 0.5, -2, 0, 96, 16],
-  [-1, 0, 0, -1, 64, 64],
-  [0, -0.5, 2, 0, -32, 48],
-];
-
+// One native 16 px sprite tile is one square top-down map cell.
+const MB_TILE_A = { x: 16, y: 0 };
+const MB_TILE_B = { x: 0, y: 16 };
+function mbReadTemplates() {
+  try {
+    const value = JSON.parse(localStorage.getItem('autohydra.mb.templates') || '[]');
+    return Array.isArray(value) ? value.filter((row) => row && typeof row.name === 'string' && Array.isArray(row.items)) : [];
+  } catch { return []; }
+}
+function mbReadAutotiles() {
+  try {
+    const value = JSON.parse(localStorage.getItem('autohydra.mb.autotiles') || '[]');
+    return Array.isArray(value) ? value.filter((row) => row && typeof row.name === 'string' && ((row.rules && typeof row.rules === 'object') || (typeof row.center === 'string' && row.neighbors && typeof row.neighbors === 'object'))) : [];
+  } catch { return []; }
+}
 const mb = {
   officeId: '', doc: null, exists: false, token: 0, loading: false, error: '',
   layer: '', hidden: new Set(), held: null, heldRot: 0, prefabHeld: '', eraseMode: false, eraseStroke: null, sel: null, hover: null, drawMode: false, drawStroke: null,
   zoom: 0.45, panX: 0, panY: 0, fitted: false,
   catalogue: null, catError: '', search: '', pack: '', category: '', group: '', shown: 60,
+  selectMode: false, selected: new Set(), clipboard: null, pasteHeld: false, templates: mbReadTemplates(),
+  autotileSets: mbReadAutotiles(), autoSet: mbReadAutotiles()[0]?.id || '', autoSlot: 'center', autotileDraft: null, autotileEditingId: '', autoTilePaint: false,
   layerEdit: false, sizeCustom: false, preview: false, grid: true,
   saveTimer: null, inflight: null, dirty: false, version: 0, saving: false, saveState: 'saved', saveError: '',
   undo: [], redo: [], drag: null, pan: null, space: false, raf: 0,
@@ -7470,10 +7655,10 @@ function mbItemLayer(item) {
 function mapWorld(size = 32) {
   const cells = Number.isInteger(size) && size > 0 ? size : 32;
   return {
-    w: cells * 64 + 256,
-    h: cells * 32 + 256,
-    originX: 160 + (cells - 1) * -MB_TILE_B.x,
-    originY: 144,
+    w: cells * MB_CELL + 256,
+    h: cells * MB_CELL + 256,
+    originX: 128 + MB_CELL / 2,
+    originY: 128 + MB_CELL / 2,
   };
 }
 
@@ -7507,28 +7692,11 @@ function cellFromScreenExact(size, x, y) {
  * Every other piece stands with its visible bottom-centre on the cell centre,
  * so walls, props and characters share the same point as the floor.
  */
-function pieceDrawBox(piece, screen, scale = 1, flip = false, flat = false, bleed = 1) {
-  const width = MB_CELL * scale * bleed;
-  if (flat) return { x: screen.x - width / 2, y: screen.y - width / 2, w: width, h: width };
-  const ax = flip ? MB_CELL - Number(piece.anchor?.x || 32) : Number(piece.anchor?.x || 32);
-  const ay = Number(piece.anchor?.y || 63);
-  return { x: screen.x - ax * scale, y: screen.y - ay * scale, w: MB_CELL * scale, h: MB_CELL * scale };
-}
-
-/**
- * Floors are cell surfaces, not standing props. Draw floor art in the cell frame
- * on every layer, and give it a few percent of bleed so neighbouring tiles meet
- * without a dark line. Building Kit's native cell-frame floors need a little
- * more than their stored bleed; other packs' floors are fitted to the cell here.
- */
-function mbFloorBleed(piece) {
-  if (piece.category !== 'floors') return 1;
-  const base = Number(piece.cellBleed) || 1;
-  if (piece.cellFrame === true) return base * 1.06;
-  // Space-station panels carry a deep modelled bevel around a smaller top face.
-  // They need extra overlap so their bases meet while the raised tops stay clear.
-  if (String(piece.id).startsWith('space-station-kit/floor-panel')) return 1.24;
-  return 1.10;
+function pieceDrawBox(piece, screen, scale = 1) {
+  if (piece?.topDown !== true) return { x: screen.x, y: screen.y, w: 0, h: 0 };
+  const w = Number(piece.w) || MB_CELL;
+  const h = Number(piece.h) || MB_CELL;
+  return { x: screen.x - w * scale / 2, y: screen.y - h * scale / 2, w: w * scale, h: h * scale };
 }
 
 function mbPiece(id) {
@@ -7543,10 +7711,204 @@ function mbImage(src) {
   // A manifest `src` is written from the office folder (`packs/...`), and the
   // route that serves it lives under `/office/`.
   image.src = `/office/${src}`;
-  image.addEventListener('load', () => mbPaint(), { once: true });
+  image.addEventListener('load', () => { mbPaint(); watchPaint(); }, { once: true });
   mb.images.set(src, image);
   return image;
 }
+
+const watch = { officeId: '', map: null, life: null, placeId: '', loading: false, error: '', transform: null };
+
+function watchOfficeAgents() {
+  const workspaceIds = new Set(studios().filter((row) => row.officeId === watch.officeId).map((row) => row.id));
+  return (state?.agents || []).filter((agent) => workspaceIds.has(agent.workspaceId))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function watchOpenOffice(officeId) {
+  const id = String(officeId || '');
+  if (!id) {
+    watch.officeId = ''; watch.map = null; watch.life = null;
+    $('watch-office-name').textContent = 'No office selected';
+    $('watch-roster').innerHTML = '<div class="empty">Create an office and add a sprite map to watch agents here.</div>';
+    watchPaint(); return;
+  }
+  if (id === watch.officeId && watch.life && watch.map) { watchRender(); return; }
+  watch.officeId = id; watch.loading = true; watch.error = '';
+  $('watch-message').textContent = 'Loading office scene…';
+  try {
+    await mbCatalogue();
+    const [map, life] = await Promise.all([
+      api(`/api/offices/${encodeURIComponent(id)}/map`),
+      api(`/api/offices/${encodeURIComponent(id)}/life`),
+    ]);
+    if (watch.officeId !== id) return;
+    watch.map = map.map;
+    watch.life = life.life;
+    watch.life.summoned = (watch.life.summoned || []).filter((agentId) => watchOfficeAgents().some((agent) => agent.id === agentId));
+    watchRender();
+  } catch (error) {
+    watch.error = error.message;
+    $('watch-message').textContent = `Watch could not load: ${error.message}`;
+    $('watch-roster').innerHTML = '<div class="empty">Watch scene unavailable.</div>';
+  } finally { watch.loading = false; }
+}
+
+async function watchSave() {
+  if (!watch.officeId || !watch.life) return;
+  try {
+    const res = await api(`/api/offices/${encodeURIComponent(watch.officeId)}/life`, {
+      method: 'PUT', body: JSON.stringify(watch.life),
+    });
+    watch.life = res.life;
+    $('watch-message').textContent = 'Watch positions saved.';
+  } catch (error) { $('watch-message').textContent = `Could not save Watch scene: ${error.message}`; }
+}
+
+function watchCurrentRun(agentId) {
+  return (state?.runs || []).find((run) => run.agentId === agentId && ['running', 'waiting_approval', 'awaiting_input', 'queued'].includes(run.status)) || null;
+}
+
+function watchRunText(agentId) {
+  const run = watchCurrentRun(agentId);
+  if (!run) return 'Idle · no active run';
+  const task = (state?.tasks || []).find((row) => row.id === (run.taskId || run.task));
+  const name = run.taskName || task?.name || 'active run';
+  return `${String(run.status || 'active').replaceAll('_', ' ')} · ${name}`;
+}
+
+function watchCharacterSprites() {
+  return (mb.catalogue?.pieces || []).filter((piece) => piece.topDown === true && /(?:^|\/)(?:characters?|players?|enemies?)(?:\/|-)/i.test(piece.src));
+}
+
+function watchRender() {
+  if (!watch.officeId || !watch.life) return;
+  $('watch-office-name').textContent = officeName(watch.officeId) || 'Office';
+  const agents = watchOfficeAgents();
+  const summoned = new Set(watch.life.summoned || []);
+  const pick = $('watch-agent-pick');
+  const available = agents.filter((agent) => !summoned.has(agent.id));
+  const key = available.map((agent) => agent.id).join('|');
+  if (pick.dataset.key !== key) {
+    pick.innerHTML = '<option value="">choose an agent</option>' + available.map((agent) => `<option value="${esc(agent.id)}">${esc(agent.name)}</option>`).join('');
+    pick.dataset.key = key;
+  }
+  $('watch-summon').disabled = !available.length || summoned.size >= 12;
+  $('watch-summon').title = summoned.size >= 12 ? 'Watch supports up to 12 agents.' : '';
+  $('watch-place-hint').textContent = watch.placeId ? `Click the map to place ${agentOf(watch.placeId)?.name || 'agent'}.` : 'Choose a summoned agent and click place to move them.';
+  $('watch-message').textContent = watch.error || (watch.map?.items?.length ? '' : 'This office has no built floor yet. Build a room in Office → build; agents can still be placed on the blank grid.');
+  $('watch-roster').innerHTML = agents.filter((agent) => summoned.has(agent.id)).map((agent) => {
+    const run = watchCurrentRun(agent.id);
+    const statusClass = run?.status === 'running' ? 'running' : run ? 'waiting' : '';
+    const position = watch.life.positions?.[agent.id];
+    const place = position ? `cell ${position.u + 1}, ${position.v + 1}` : 'not placed';
+    const assigned = watch.life.sprites?.[agent.id] || '';
+    const spriteOptions = watchCharacterSprites().map((piece) => `<option value="${esc(piece.id)}" ${piece.id === assigned ? 'selected' : ''}>${esc(piece.pack)} · ${esc(piece.label)}</option>`).join('');
+    return `<div class="watch-agent"><div class="watch-agent-head"><span class="watch-agent-dot ${statusClass}"></span>${esc(agent.name)}</div><div class="tiny muted">${esc(watchRunText(agent.id))}</div><div class="tiny muted">${place}</div><select data-watch-sprite="${esc(agent.id)}" aria-label="Sprite for ${esc(agent.name)}"><option value="">use character look</option>${spriteOptions}</select><div class="watch-agent-actions"><button class="ghost tiny" data-watch-place="${esc(agent.id)}">place</button><button class="ghost tiny" data-watch-character="${esc(agent.id)}">character look</button><button class="ghost tiny danger" data-watch-remove="${esc(agent.id)}">remove</button></div></div>`;
+  }).join('') || '<div class="empty">Summon an agent from the active office to place them on this map.</div>';
+  watchPaint();
+}
+
+function watchPaint() {
+  const canvas = $('watch-canvas');
+  if (!canvas) return;
+  const width = canvas.clientWidth; const height = canvas.clientHeight;
+  if (!width || !height) return;
+  const ratio = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#07090e'; ctx.fillRect(0, 0, width, height);
+  const map = watch.map;
+  if (!map) return;
+  const size = map.size || 32;
+  const world = mapWorld(size);
+  const scale = Math.max(0.15, Math.min(1.4, Math.min((width - 28) / world.w, (height - 28) / world.h)));
+  const offsetX = (width - world.w * scale) / 2;
+  const offsetY = (height - world.h * scale) / 2;
+  watch.transform = { scale, offsetX, offsetY, width, height, size };
+  ctx.save(); ctx.translate(offsetX, offsetY); ctx.scale(scale, scale);
+  ctx.drawImage(mbBackdropCanvas(map.backdrop || 'space', size), 0, 0, world.w, world.h);
+  mbDrawGrid(ctx, size);
+  const layerOrder = new Map((map.layers || MB_DEFAULT_LAYERS).map((layer, index) => [layer.id, index]));
+  const pieces = (map.items || []).filter((item) => mbPiece(item.asset)?.topDown === true)
+    .sort((a, b) => (layerOrder.get(mbItemLayer(a)) || 0) - (layerOrder.get(mbItemLayer(b)) || 0));
+  for (const item of pieces) mbDrawOne(ctx, mbPiece(item.asset), item, cellToScreen(size, item.u, item.v));
+  const agentsById = new Map(watchOfficeAgents().map((agent) => [agent.id, agent]));
+  for (const agentId of watch.life?.summoned || []) {
+    const agent = agentsById.get(agentId); const position = watch.life.positions?.[agentId];
+    if (!agent || !position || position.u >= size || position.v >= size) continue;
+    const point = cellToScreen(size, position.u, position.v);
+    const run = watchCurrentRun(agentId);
+    const color = run?.status === 'running' ? '#63dfa2' : run ? '#ffbd66' : 'rgba(160,174,192,.45)';
+    ctx.beginPath(); ctx.arc(point.x, point.y - 5, 9, 0, Math.PI * 2); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+    const sprite = watch.life.sprites?.[agentId] ? mbPiece(watch.life.sprites[agentId]) : null;
+    if (sprite) mbDrawOne(ctx, sprite, { scale: 1, flip: false, rot: 0 }, point, 1);
+    else drawOfficeFigure(ctx, point.x, point.y + 6, officeFigureLook(agent), { scale: 0.42 });
+    ctx.save(); ctx.textAlign = 'center'; ctx.font = `${13 / scale}px system-ui`; ctx.fillStyle = '#f2f5fa';
+    ctx.shadowColor = '#07090e'; ctx.shadowBlur = 3; ctx.fillText(agent.name, point.x, point.y - 15); ctx.restore();
+  }
+  if (watch.placeId && watch.transform) {
+    const p = watch.transform.preview;
+    if (p) mbCellDiamond(ctx, size, p.u, p.v, '#8fe9ff', 2, [3, 2]);
+  }
+  ctx.restore();
+}
+
+$('watch-summon').addEventListener('click', async () => {
+  const id = $('watch-agent-pick').value;
+  if (!watch.life || !id || watch.life.summoned.length >= 12) return;
+  watch.life.summoned.push(id);
+  const size = watch.map?.size || 32;
+  watch.life.positions[id] = { u: Math.min(size - 1, 1 + watch.life.summoned.length), v: Math.min(size - 1, 1) };
+  watch.placeId = id;
+  await watchSave(); watchRender();
+});
+
+$('watch-roster').addEventListener('click', async (event) => {
+  const place = event.target.closest('[data-watch-place]');
+  if (place) { watch.placeId = place.dataset.watchPlace; watchRender(); return; }
+  const character = event.target.closest('[data-watch-character]');
+  if (character) { openCharacter(character.dataset.watchCharacter); return; }
+  const remove = event.target.closest('[data-watch-remove]');
+  if (remove && watch.life) {
+    const id = remove.dataset.watchRemove;
+    watch.life.summoned = watch.life.summoned.filter((agentId) => agentId !== id);
+    delete watch.life.positions[id];
+    if (watch.placeId === id) watch.placeId = '';
+    await watchSave(); watchRender();
+  }
+});
+$('watch-roster').addEventListener('change', async (event) => {
+  const select = event.target.closest('[data-watch-sprite]');
+  if (!select || !watch.life) return;
+  if (!watch.life.sprites) watch.life.sprites = {};
+  if (select.value) watch.life.sprites[select.dataset.watchSprite] = select.value;
+  else delete watch.life.sprites[select.dataset.watchSprite];
+  await watchSave(); watchRender();
+});
+
+$('watch-canvas').addEventListener('pointermove', (event) => {
+  const t = watch.transform;
+  if (!t || !watch.placeId) return;
+  const rect = $('watch-canvas').getBoundingClientRect();
+  const exact = cellFromScreenExact(t.size, (event.clientX - rect.left - t.offsetX) / t.scale, (event.clientY - rect.top - t.offsetY) / t.scale);
+  const point = { u: Math.round(exact.u), v: Math.round(exact.v) };
+  if (point.u >= 0 && point.v >= 0 && point.u < t.size && point.v < t.size) t.preview = point;
+  watchPaint();
+});
+$('watch-canvas').addEventListener('pointerleave', () => { if (watch.transform) watch.transform.preview = null; watchPaint(); });
+$('watch-canvas').addEventListener('click', async (event) => {
+  const t = watch.transform;
+  if (!t || !watch.placeId || !watch.life) return;
+  const rect = $('watch-canvas').getBoundingClientRect();
+  const exact = cellFromScreenExact(t.size, (event.clientX - rect.left - t.offsetX) / t.scale, (event.clientY - rect.top - t.offsetY) / t.scale);
+  const u = Math.round(exact.u); const v = Math.round(exact.v);
+  if (u < 0 || v < 0 || u >= t.size || v >= t.size) return;
+  watch.life.positions[watch.placeId] = { u, v };
+  watch.placeId = '';
+  await watchSave(); watchRender();
+});
 
 function mbDefaultOffice() {
   return activeOfficeId() || offices()[0]?.id || '';
@@ -7590,6 +7952,7 @@ function mbRestore(snapshot) {
     if (!mbLayers().some((layer) => layer.id === mb.layer)) mb.layer = mbLayers()[0]?.id || '';
     mb.hidden = new Set([...mb.hidden].filter((id) => mbLayers().some((layer) => layer.id === id)));
     mb.sel = mb.doc.items.some((item) => item.id === mb.sel) ? mb.sel : null;
+    mb.selected = new Set([...mb.selected].filter((id) => mb.doc.items.some((item) => item.id === id)));
   } catch {
     return;
   }
@@ -7694,6 +8057,9 @@ async function mbOpen(officeId, options = {}) {
   mb.exists = false;
   mb.held = null;
   mb.sel = null;
+  mb.selected.clear();
+  mb.selectMode = false;
+  mb.pasteHeld = false;
   mb.hover = null;
   mb.undo.length = 0;
   mb.redo.length = 0;
@@ -7755,7 +8121,7 @@ function mbCategories() {
   if (!Array.isArray(mb.catalogue?.categories)) return [];
   const counts = new Map();
   for (const piece of mb.catalogue.pieces || []) {
-    if (piece.pack !== MB_ACTIVE_PACK) continue;
+    if (piece.pack !== mb.pack) continue;
     counts.set(piece.category, (counts.get(piece.category) || 0) + 1);
   }
   return mb.catalogue.categories
@@ -7788,8 +8154,8 @@ function mbGroups() {
 function mbFillPaletteOnce() {
   const packs = $('mb-pack');
   if (packs && mb.catalogue && packs.dataset.filled !== 'yes') {
-    const pack = mb.catalogue.packs.find((row) => row.id === MB_ACTIVE_PACK);
-    packs.innerHTML = pack ? `<option value="${esc(pack.id)}">${esc(pack.name)}</option>` : '';
+    const rows = mb.catalogue.packs.filter((row) => MB_TOPDOWN_PACKS.has(row.id));
+    packs.innerHTML = rows.map((pack) => `<option value="${esc(pack.id)}">${esc(pack.name)}</option>`).join('');
     packs.dataset.filled = 'yes';
   }
   const category = $('mb-category');
@@ -7818,7 +8184,7 @@ function mbFillPaletteOnce() {
       button.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
-  if (packs && packs.value !== MB_ACTIVE_PACK) packs.value = MB_ACTIVE_PACK;
+  if (packs && packs.value !== mb.pack) packs.value = mb.pack;
   mbRenderPieceNote();
 }
 
@@ -7826,12 +8192,13 @@ function mbRenderPieceNote() {
   const note = $('mb-piece-note');
   if (!note || !mb.catalogue) return;
   const found = mbFilteredPieces().length;
-  const total = mb.catalogue.pieces.filter((piece) => piece.pack === MB_ACTIVE_PACK).length;
-  note.textContent = found === total ? `${total} · Modular Space Kit` : `${found} of ${total} · Modular Space Kit`;
+  const pack = mb.catalogue.packs.find((row) => row.id === mb.pack);
+  const total = mb.catalogue.pieces.filter((piece) => piece.pack === mb.pack).length;
+  note.textContent = found === total ? `${total} · ${pack?.name || mb.pack}` : `${found} of ${total} · ${pack?.name || mb.pack}`;
 }
 
 function mbFilteredPieces() {
-  const list = (mb.catalogue?.pieces || []).filter((piece) => piece.pack === MB_ACTIVE_PACK);
+  const list = (mb.catalogue?.pieces || []).filter((piece) => piece.topDown === true && piece.pack === mb.pack);
   const query = mb.search.trim().toLowerCase();
   const order = new Map(mbCategories().map((category, index) => [category.id, index]));
   return list.filter((piece) => {
@@ -7916,9 +8283,9 @@ function mbRenderLayers(force = false) {
         <input class="mb-layer-name" data-mb-layer-name="${esc(layer.id)}" value="${esc(layer.name)}" maxlength="32" aria-label="Name of ${esc(layer.name)} layer" />
         <select class="mb-layer-role" data-mb-layer-role="${esc(layer.id)}" aria-label="Role of ${esc(layer.name)} layer">${MAP_ROLE_NAMES.map((role) => `<option value="${role}" ${mbLayerRole(layer.id) === role ? 'selected' : ''}>${role}</option>`).join('')}</select>
         <button class="mb-mini${layer.flat ? ' on' : ''}" data-mb-layer-flat="${esc(layer.id)}" aria-pressed="${layer.flat ? 'true' : 'false'}" title="Flat layer: pieces stay at 1× and sit on the cell">flat</button>
-        <button class="mb-mini" data-mb-layer-up="${esc(layer.id)}" title="Move up" ${index === layers.length - 1 ? 'disabled' : ''}>↑</button>
+        <button class="mb-mini" data-mb-layer-up="${esc(layer.id)}" title="Move up" ${index < MAP_ROLE_NAMES.length || index === layers.length - 1 ? 'disabled' : ''}>↑</button>
         <button class="mb-mini" data-mb-layer-down="${esc(layer.id)}" title="Move down" ${index < MAP_ROLE_NAMES.length ? 'disabled' : ''}>↓</button>
-        <button class="mb-mini danger" data-mb-layer-del="${esc(layer.id)}" title="Delete this layer" ${layers.length <= 1 ? 'disabled' : ''}>×</button>
+        <button class="mb-mini danger" data-mb-layer-del="${esc(layer.id)}" title="Delete this layer" ${index < MAP_ROLE_NAMES.length || layers.length <= 1 ? 'disabled' : ''}>×</button>
       </div>`);
     } else if (mb.layerEdit) {
       rows.push(`<div class="mb-layer locked${on ? ' on' : ''}" data-mb-layer-row="${esc(layer.id)}">
@@ -8094,6 +8461,7 @@ function mbDeleteLayer(id) {
 function mbRenderChrome() {
   mbFillPaletteOnce();
   mbRenderBackdrops();
+  mbRenderRoomTemplates();
   const select = $('mb-office');
   if (select) {
     const list = offices();
@@ -8132,9 +8500,12 @@ function mbRenderChrome() {
   if (layerAdd) layerAdd.hidden = !mb.layerEdit || !mb.doc;
   const stats = $('mb-stats');
   if (stats) {
-    const count = mb.doc?.items?.length || 0;
+    const items = mb.doc?.items || [];
+    const count = items.filter((item) => mbPiece(item.asset)?.topDown === true).length;
+    const hiddenModels = items.length - count;
     const zoom = Math.round(mb.zoom * 100);
-    stats.textContent = `${count} piece${count === 1 ? '' : 's'} · ${size}×${size} · ${mb.exists ? 'saved map' : 'new map'} · ${zoom}%`;
+    const hidden = hiddenModels ? ` · ${hiddenModels} saved 3D item${hiddenModels === 1 ? '' : 's'} hidden` : '';
+    stats.textContent = `${count} sprite${count === 1 ? '' : 's'}${hidden} · ${size}×${size} · ${mb.exists ? 'saved map' : 'new map'} · ${zoom}%`;
   }
   const build = $('office-build');
   if (build) build.classList.toggle('preview', mb.preview);
@@ -8189,6 +8560,25 @@ function mbRenderChrome() {
     eraser.setAttribute('aria-pressed', mb.eraseMode ? 'true' : 'false');
     eraser.disabled = !mb.doc;
   }
+  const autoPaint = document.querySelector('[data-mb-act="autotile-paint"]');
+  if (autoPaint) {
+    autoPaint.classList.toggle('primary', mb.autoTilePaint);
+    autoPaint.setAttribute('aria-pressed', mb.autoTilePaint ? 'true' : 'false');
+    autoPaint.disabled = !mb.doc || !mb.autotileSets.length;
+  }
+  const selectTool = document.querySelector('[data-mb-act="select"]');
+  if (selectTool) {
+    selectTool.classList.toggle('primary', mb.selectMode);
+    selectTool.setAttribute('aria-pressed', mb.selectMode ? 'true' : 'false');
+    selectTool.disabled = !mb.doc;
+  }
+  const selectedCount = mb.selected.size || (mb.sel ? 1 : 0);
+  const copy = document.querySelector('[data-mb-act="copy"]');
+  const paste = document.querySelector('[data-mb-act="paste"]');
+  const saveTemplate = document.querySelector('[data-mb-act="save-template"]');
+  if (copy) copy.disabled = !selectedCount;
+  if (paste) { paste.disabled = !mb.clipboard; paste.classList.toggle('primary', mb.pasteHeld); }
+  if (saveTemplate) saveTemplate.disabled = !selectedCount;
   document.querySelectorAll('[data-mb-prefab]').forEach((button) => {
     const selected = button.dataset.mbPrefab === mb.prefabHeld;
     button.classList.toggle('primary', selected);
@@ -8213,6 +8603,7 @@ function renderOfficeBuild() {
     mb.officeId = '';
     mb.dirty = false;
     mb.sel = null;
+    mb.selected.clear();
     mb.held = null;
     mbSetSave('saved');
   }
@@ -8258,23 +8649,11 @@ function mbDrawGrid(ctx, size) {
 
 function mbCellDiamond(ctx, size, u, v, color, width = 1, dash = []) {
   const point = cellToScreen(size, u, v);
-  // The four corners of a cell centred on `point`, from the same basis the
-  // art and the grid use. No fixed 32/16 offsets: a basis change moves all.
-  const corners = [
-    { x: point.x - (MB_TILE_A.x + MB_TILE_B.x) / 2, y: point.y - (MB_TILE_A.y + MB_TILE_B.y) / 2 },
-    { x: point.x + (MB_TILE_A.x - MB_TILE_B.x) / 2, y: point.y + (MB_TILE_A.y - MB_TILE_B.y) / 2 },
-    { x: point.x + (MB_TILE_A.x + MB_TILE_B.x) / 2, y: point.y + (MB_TILE_A.y + MB_TILE_B.y) / 2 },
-    { x: point.x + (MB_TILE_B.x - MB_TILE_A.x) / 2, y: point.y + (MB_TILE_B.y - MB_TILE_A.y) / 2 },
-  ];
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.setLineDash(dash);
-  ctx.beginPath();
-  ctx.moveTo(corners[0].x, corners[0].y);
-  for (const corner of corners.slice(1)) ctx.lineTo(corner.x, corner.y);
-  ctx.closePath();
-  ctx.stroke();
+  ctx.strokeRect(point.x - MB_CELL / 2, point.y - MB_CELL / 2, MB_CELL, MB_CELL);
   ctx.restore();
 }
 
@@ -8283,7 +8662,7 @@ function mbDrawOrder() {
   const list = [];
   for (const layer of mbLayers()) {
     if (mb.hidden.has(layer.id)) continue;
-    const rows = (mb.doc?.items || []).filter((item) => mbItemLayer(item) === layer.id);
+    const rows = (mb.doc?.items || []).filter((item) => mbItemLayer(item) === layer.id && mbPiece(item.asset)?.topDown === true);
     rows.sort((a, b) => (a.u + a.v) - (b.u + b.v) || a.u - b.u);
     for (const item of rows) list.push({ item, screen: cellToScreen(size, item.u, item.v) });
   }
@@ -8291,66 +8670,19 @@ function mbDrawOrder() {
 }
 
 function mbDrawOne(ctx, piece, item, screen, alpha = 1) {
+  if (piece.topDown !== true) return;
   const image = mbImage(piece.src);
   if (!image.complete || !image.naturalWidth) return;
-  const flat = mbLayerFlat(mbItemLayer(item));
   const scale = Number(item.scale) || 1;
+  const w = Number(piece.w) || MB_CELL;
+  const h = Number(piece.h) || MB_CELL;
   ctx.save();
   ctx.globalAlpha = alpha;
-  if (piece.cellFrame === true) {
-    // A 256×256 render already made at the shared 30/30 camera. Draw it in the
-    // 64-unit cell frame; a 90° turn keeps it on the same cell, and the high-res
-    // source stays sharp at the builder's zoom.
-    ctx.translate(screen.x, screen.y);
-    ctx.scale(scale, scale);
-    ctx.translate(-MB_CELL / 2, -MB_CELL / 2);
-    const rot = ((Number(item.rot) || 0) % 4 + 4) % 4;
-    const bleed = mbFloorBleed(piece);
-    const drawSize = MB_CELL * bleed;
-    const edge = -(drawSize - MB_CELL) / 2;
-    if (rot) ctx.transform(...MB_CELL_ROTATION[rot]);
-    if (item.flip) ctx.transform(-1, 0, 0, 1, MB_CELL, 0);
-    ctx.drawImage(image, edge, edge, drawSize, drawSize);
-  } else if (piece.category === 'floors' && !Array.isArray(piece.cellFit)) {
-    // A floor from another pack: its preview is fitted to a 64-unit cell, but its
-    // sprite anchor includes the preview's shadow and margin. Centre it like a
-    // ground tile even on the prop or build layer, so it cannot sink below the
-    // cell. The small bleed overlaps the transparent margin at each edge.
-    const bleed = mbFloorBleed(piece);
-    const drawSize = MB_CELL * bleed;
-    const edge = -(drawSize - MB_CELL) / 2;
-    ctx.translate(screen.x, screen.y);
-    ctx.scale(scale, scale);
-    ctx.translate(-MB_CELL / 2, -MB_CELL / 2);
-    if (item.flip) ctx.transform(-1, 0, 0, 1, MB_CELL, 0);
-    ctx.drawImage(image, edge, edge, drawSize, drawSize);
-  } else if (Array.isArray(piece.cellFit) && piece.cellFit.length === 6) {
-    // A piece from a pack whose camera differs from the shared cell. The six
-    // numbers map its 64×64 frame into cell space: floors at their 2×2, 1×2 or
-    // 1×1 footprint, the plain wall onto its back-left edge. A flip may select a
-    // second fit, so a wall lands on the opposite edge instead of tilting.
-    const flippedFit = item.flip && Array.isArray(piece.cellFitFlip) ? piece.cellFitFlip : null;
-    const [a, b, c, d, e, f] = flippedFit || piece.cellFit;
-    const pivot = (item.flip && Array.isArray(piece.cellPivotFlip) ? piece.cellPivotFlip : null)
-      || (Array.isArray(piece.cellPivot) ? piece.cellPivot : [MB_CELL / 2, MB_CELL / 2]);
-    ctx.translate(screen.x, screen.y);
-    ctx.translate(pivot[0], pivot[1]);
-    ctx.scale(scale, scale);
-    ctx.translate(-pivot[0], -pivot[1]);
-    ctx.translate(-MB_CELL / 2, -MB_CELL / 2);
-    if (item.flip && !flippedFit) ctx.transform(-a, -b, c, d, MB_CELL * a + e, MB_CELL * b + f);
-    else ctx.transform(a, b, c, d, e, f);
-    ctx.drawImage(image, 0, 0, MB_CELL, MB_CELL);
-  } else {
-    const box = pieceDrawBox(piece, screen, scale, item.flip, flat);
-    if (item.flip) {
-      ctx.translate(box.x + box.w, box.y);
-      ctx.scale(-1, 1);
-      ctx.drawImage(image, 0, 0, box.w, box.h);
-    } else {
-      ctx.drawImage(image, box.x, box.y, box.w, box.h);
-    }
-  }
+  ctx.translate(screen.x, screen.y);
+  ctx.rotate((((Number(item.rot) || 0) % 4) + 4) % 4 * Math.PI / 2);
+  if (item.flip) ctx.scale(-1, 1);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(image, -w * scale / 2, -h * scale / 2, w * scale, h * scale);
   ctx.restore();
 }
 
@@ -8379,48 +8711,21 @@ function mbPaint() {
     const ctx = canvas.getContext('2d');
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
-    // The backdrop sits on its own canvas below the transparent 3D scene, so the
-    // map's backdrop control keeps its meaning in the GLB view.
-    const bgCanvas = $('mb-canvas-bg');
-    let bg = null;
-    if (bgCanvas) {
-      const bgWidth = Math.round(cssWidth * ratio);
-      const bgHeight = Math.round(cssHeight * ratio);
-      if (bgCanvas.width !== bgWidth || bgCanvas.height !== bgHeight) {
-        bgCanvas.width = bgWidth;
-        bgCanvas.height = bgHeight;
-      }
-      bg = bgCanvas.getContext('2d');
-      bg.setTransform(ratio, 0, 0, ratio, 0, 0);
-      bg.clearRect(0, 0, cssWidth, cssHeight);
-    }
     if (!mb.doc) return;
     const size = mb.doc.size || 32;
     const world = mapWorld(size);
-    // The GLB view draws the map. The 2D canvas stays as the transparent click
-    // and selection layer; the PNG map below is only the fallback.
-    const three = mb3dRender(cssWidth, cssHeight);
-    if (three && bg) {
-      bg.save();
-      bg.translate(mb.panX, mb.panY);
-      bg.scale(mb.zoom, mb.zoom);
-      bg.drawImage(mbBackdropCanvas(mb.doc.backdrop, size), 0, 0, world.w, world.h);
-      bg.restore();
+    ctx.fillStyle = '#07090e';
+    ctx.fillRect(0, 0, cssWidth, cssHeight);
+    ctx.save();
+    ctx.translate(mb.panX, mb.panY);
+    ctx.scale(mb.zoom, mb.zoom);
+    ctx.drawImage(mbBackdropCanvas(mb.doc.backdrop, size), 0, 0, world.w, world.h);
+    if (mb.grid) mbDrawGrid(ctx, size);
+    for (const row of mbDrawOrder()) {
+      const piece = mbPiece(row.item.asset);
+      if (piece) mbDrawOne(ctx, piece, row.item, row.screen);
     }
-    if (!three) {
-      ctx.fillStyle = '#07090e';
-      ctx.fillRect(0, 0, cssWidth, cssHeight);
-      ctx.save();
-      ctx.translate(mb.panX, mb.panY);
-      ctx.scale(mb.zoom, mb.zoom);
-      ctx.drawImage(mbBackdropCanvas(mb.doc.backdrop, size), 0, 0, world.w, world.h);
-      if (mb.grid) mbDrawGrid(ctx, size);
-      for (const row of mbDrawOrder()) {
-        const piece = mbPiece(row.item.asset);
-        if (piece) mbDrawOne(ctx, piece, row.item, row.screen);
-      }
-      ctx.restore();
-    }
+    ctx.restore();
     ctx.save();
     ctx.translate(mb.panX, mb.panY);
     ctx.scale(mb.zoom, mb.zoom);
@@ -8435,77 +8740,50 @@ function mbPaint() {
           mbCellDiamond(ctx, size, u, v, 'rgba(143,233,255,.8)', 1.3, [3, 2]);
         }
       }
+    } else if (mb.pasteHeld && mb.clipboard && mb.hover) {
+      for (const source of mb.clipboard.items) {
+        const u = mb.hover.u + source.du; const v = mb.hover.v + source.dv;
+        if (u < 0 || v < 0 || u >= size || v >= size) continue;
+        const piece = mbPiece(source.asset);
+        if (piece) mbDrawOne(ctx, piece, source, cellToScreen(size, u, v), 0.62);
+        mbCellDiamond(ctx, size, u, v, 'rgba(143,233,255,.85)', 1.2);
+      }
     } else if (mb.held && mb.hover) {
       const piece = mb.held;
       const layer = mbActiveLayer();
       const point = cellToScreen(size, mb.hover.u, mb.hover.v);
-      const replace = layer ? mbItemAt(mb.hover.u, mb.hover.v, layer.id) : null;
-      if (!three) mbDrawOne(ctx, piece, { scale: 1, flip: false, rot: mb.heldRot, layer: layer?.id || '' }, point, 0.55);
-      mbCellDiamond(ctx, size, mb.hover.u, mb.hover.v, replace ? 'rgba(255,194,120,.95)' : 'rgba(143,233,255,.85)', 1.5);
-      if (replace) {
+      const occupied = layer ? mbItemAt(mb.hover.u, mb.hover.v, layer.id) : null;
+      const replace = occupied && mbPiece(occupied.asset)?.topDown === true ? occupied : null;
+      const preserve = occupied && !replace;
+      mbDrawOne(ctx, piece, { scale: 1, flip: false, rot: mb.heldRot, layer: layer?.id || '' }, point, 0.55);
+      mbCellDiamond(ctx, size, mb.hover.u, mb.hover.v, replace || preserve ? 'rgba(255,194,120,.95)' : 'rgba(143,233,255,.85)', 1.5);
+      if (replace || preserve) {
         ctx.save();
         ctx.font = '10px ui-monospace,SFMono-Regular,Consolas,monospace';
         ctx.textAlign = 'center';
         ctx.fillStyle = 'rgba(8,11,17,.88)';
         ctx.fillRect(point.x - 26, point.y + 20, 52, 15);
         ctx.fillStyle = '#ffc278';
-        ctx.fillText('replace', point.x, point.y + 31);
+        ctx.fillText(preserve ? 'kept' : 'replace', point.x, point.y + 31);
         ctx.restore();
       }
     }
-    const selected = (mb.doc.items || []).find((item) => item.id === mb.sel);
-    if (selected) {
+    const selectedRows = (mb.doc.items || []).filter((item) => mb.selected.has(item.id) || item.id === mb.sel);
+    for (const selected of selectedRows) {
       mbCellDiamond(ctx, size, selected.u, selected.v, '#8fe9ff', 1.5);
-      if (!three) {
-        const piece = mbPiece(selected.asset);
-        if (piece) {
-          const flat = mbLayerFlat(mbItemLayer(selected));
-          const box = pieceDrawBox(piece, cellToScreen(size, selected.u, selected.v), selected.scale, selected.flip, flat);
-          ctx.save();
-          ctx.strokeStyle = 'rgba(143,233,255,.75)';
-          ctx.lineWidth = 1;
-          ctx.setLineDash([4, 3]);
-          ctx.strokeRect(box.x, box.y, box.w, box.h);
-          ctx.restore();
-        }
+      const piece = mbPiece(selected.asset);
+      if (piece?.topDown === true) {
+        const box = pieceDrawBox(piece, cellToScreen(size, selected.u, selected.v), selected.scale);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(143,233,255,.75)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(box.x, box.y, box.w, box.h);
+        ctx.restore();
       }
     }
     ctx.restore();
   });
-}
-
-/** Draw the 3D view; false means the 2D fallback should draw the map. */
-function mb3dRender(width, height) {
-  const api = window.mb3d;
-  if (!api || !api.ready || !mb.doc) return false;
-  const size = mb.doc.size || 32;
-  // Keep the fraction: rounding this target moves an even-sized map half a cell.
-  const target = cellFromScreenExact(size, (width / 2 - mb.panX) / mb.zoom, (height / 2 - mb.panY) / mb.zoom);
-  try {
-    api.render({
-      width,
-      height,
-      size,
-      mapKey: `${mb.officeId}|${mb.token}`,
-      version: mb.version,
-      zoom: mb.zoom,
-      target,
-      items: mb.doc.items || [],
-      catalogue: mb.catalogue,
-      hidden: [...mb.hidden],
-      layers: mbLayers(),
-      held: mb.held,
-      heldRot: mb.heldRot,
-      heldLayer: mb.layer,
-      hover: mb.hover,
-      grid: mb.grid,
-      scale: MB_TILE_A.x / Math.cos(Math.PI / 6),
-    });
-    return true;
-  } catch (error) {
-    console.warn('3D map view unavailable:', error);
-    return false;
-  }
 }
 
 function mbFit() {
@@ -8545,9 +8823,7 @@ function mbHitTest(px, py) {
   const wx = (px - mb.panX) / mb.zoom;
   const wy = (py - mb.panY) / mb.zoom;
   const rows = mbDrawOrder();
-  // The cell under the pointer wins. A 64x64 sprite has transparent margins,
-  // so its image box can cover a neighbouring cell; clicking that cell must not
-  // grab the piece beside it.
+  // The cell under the pointer wins; large sprite art can overhang its cell.
   const cell = mbCellAt(px, py);
   if (cell) {
     for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -8561,9 +8837,7 @@ function mbHitTest(px, py) {
     const { item, screen } = rows[index];
     const piece = mbPiece(item.asset);
     if (!piece) continue;
-    const floorPiece = piece.category === 'floors' && !Array.isArray(piece.cellFit);
-    const flat = mbLayerFlat(mbItemLayer(item)) || floorPiece;
-    const box = pieceDrawBox(piece, screen, item.scale, item.flip, flat, floorPiece ? mbFloorBleed(piece) : 1);
+    const box = pieceDrawBox(piece, screen, item.scale);
     if (wx >= box.x && wx <= box.x + box.w && wy >= box.y && wy <= box.y + box.h) return item;
   }
   return null;
@@ -8583,14 +8857,15 @@ function mbSettleCell(item) {
   if (!drop.size) return false;
   mb.doc.items = items.filter((row) => !drop.has(row.id));
   if (drop.has(mb.sel)) mb.sel = item.id;
+  mb.selected = new Set([...mb.selected].filter((id) => !drop.has(id)));
   return true;
 }
 
-function mbPlaceAt(u, v, { skipUndo = false } = {}) {
+function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors = true } = {}) {
   if (!mb.doc || !mb.held) return;
   const size = mb.doc.size || 32;
   if (u < 0 || v < 0 || u >= size || v >= size) return;
-  const layer = mbPieceRole(mb.held) === 'ground'
+  let layer = mbPieceRole(mb.held) === 'ground'
     ? mbRoleLayer('ground', 'ground')
     : mbRoleLayer(null, mb.layer);
   if (!layer) return;
@@ -8598,12 +8873,28 @@ function mbPlaceAt(u, v, { skipUndo = false } = {}) {
     mb.layer = layer.id;
     if (mbPieceRole(mb.held) === 'ground') toast(`Floors go on ${layer.name}.`);
   }
-  const existing = mbItemAt(u, v, layer.id);
+  const activeAutoSet = mb.autoTilePaint ? mb.autotileSets.find((row) => row.id === mb.autoSet) : null;
+  const targetAsset = assetOverride || (activeAutoSet?.center
+    ? activeAutoSet.center
+    : activeAutoSet?.rules ? mbLegacyAutotileAssetAt(u, v, layer.id, activeAutoSet) : mb.held.id);
+  let existing = mbItemAt(u, v, layer.id);
+  let preservedLegacy = false;
+  if (existing && mbPiece(existing.asset)?.topDown !== true) {
+    const alternate = mbLayers().find((candidate) => !mbItemAt(u, v, candidate.id));
+    if (!alternate) {
+      toast('Every layer has saved content in this cell; nothing was changed.');
+      return;
+    }
+    layer = alternate;
+    existing = null;
+    mb.layer = layer.id;
+    preservedLegacy = true;
+  }
   if (!skipUndo) mbPushUndo();
   let item;
   if (existing) {
     // One cell holds one piece per layer: place replaces, it does not stack.
-    existing.asset = mb.held.id;
+    existing.asset = targetAsset;
     existing.flip = false;
     existing.rot = mb.heldRot;
     existing.scale = 1;
@@ -8612,14 +8903,26 @@ function mbPlaceAt(u, v, { skipUndo = false } = {}) {
     mb.sel = existing.id;
     item = existing;
   } else {
-    item = { id: mbNewId(), asset: mb.held.id, u, v, layer: layer.id, flip: false, rot: mb.heldRot, scale: 1, height: 0, snap: true };
+    item = { id: mbNewId(), asset: targetAsset, u, v, layer: layer.id, flip: false, rot: mb.heldRot, scale: 1, height: 0, snap: true };
     mb.doc.items.push(item);
     mb.sel = item.id;
   }
   mbSettleCell(item);
+  const pattern = mb.autoTilePaint && stampNeighbors ? activeAutoSet : null;
+  if (pattern?.center && pattern.neighbors) {
+    for (const [du, dv, bit] of MB_AUTOTILE_NEIGHBORS) {
+      const asset = pattern.neighbors[String(bit)];
+      const nu = u + du; const nv = v + dv;
+      if (!asset || !mbPiece(asset) || nu < 0 || nv < 0 || nu >= size || nv >= size || mbItemAt(nu, nv, layer.id)) continue;
+      mb.doc.items.push({ id: mbNewId(), asset, u: nu, v: nv, layer: layer.id, flip: false, rot: 0, scale: 1, height: 0, snap: true });
+    }
+  }
+  if (mb.autoTilePaint && activeAutoSet?.rules && !activeAutoSet.center) mbRefreshLegacyAutotileAround(u, v, layer.id, activeAutoSet);
+  mb.selected = new Set([item.id]);
   mb.exists = true;
   mbTouch();
   mbRenderAll();
+  if (preservedLegacy) toast(`Placed on ${layer.name}; the saved 3D piece is still there on its layer.`);
 }
 
 // A 3×3 assembly of the kit's one-cell corridor modules. Keeping each module
@@ -8656,6 +8959,7 @@ function mbPlacePrefabAt(u, v) {
     made.push(item);
   }
   mb.sel = made.at(-1)?.id || null;
+  mb.selected = new Set(made.map((item) => item.id));
   mb.exists = true;
   mbTouch();
   mbRenderAll();
@@ -8675,6 +8979,7 @@ function mbEraseAt(u, v, stroke = null) {
   }
   mb.doc.items = mb.doc.items.filter((item) => item.id !== target.id);
   if (mb.sel === target.id) mb.sel = null;
+  mb.selected.delete(target.id);
   mb.exists = true;
   mbTouch();
 }
@@ -8753,14 +9058,231 @@ function mbApplySize(value) {
 }
 
 function mbDeleteSelected() {
-  if (!mb.doc || !mb.sel) return;
-  const index = mb.doc.items.findIndex((row) => row.id === mb.sel);
-  if (index < 0) return;
+  if (!mb.doc || !(mb.sel || mb.selected.size)) return;
+  const ids = mb.selected.size ? new Set(mb.selected) : new Set([mb.sel]);
+  const before = mb.doc.items.length;
   mbPushUndo();
-  mb.doc.items.splice(index, 1);
+  mb.doc.items = mb.doc.items.filter((row) => !ids.has(row.id));
+  if (mb.doc.items.length === before) return;
   mb.sel = null;
+  mb.selected.clear();
+  mb.selected.clear();
   mbTouch();
   mbRenderAll();
+}
+
+function mbCopySelected() {
+  if (!mb.doc) return;
+  const ids = mb.selected.size ? mb.selected : new Set(mb.sel ? [mb.sel] : []);
+  const items = (mb.doc.items || []).filter((item) => ids.has(item.id) && mbPiece(item.asset)?.topDown === true);
+  if (!items.length) { toast('Select one or more sprite tiles first.'); return; }
+  const minU = Math.min(...items.map((item) => item.u));
+  const minV = Math.min(...items.map((item) => item.v));
+  mb.clipboard = {
+    width: Math.max(...items.map((item) => item.u)) - minU + 1,
+    height: Math.max(...items.map((item) => item.v)) - minV + 1,
+    items: items.map((item) => ({ asset: item.asset, du: item.u - minU, dv: item.v - minV,
+      layer: mbItemLayer(item), flip: item.flip, rot: item.rot, scale: item.scale,
+      height: item.height, snap: item.snap })),
+  };
+  mb.pasteHeld = true;
+  mb.selectMode = false;
+  mbRenderChrome();
+  mbPaint();
+  toast(`Copied ${items.length} tile${items.length === 1 ? '' : 's'}. Click to place the copy.`);
+}
+
+function mbPasteAt(u, v, clipboard = mb.clipboard) {
+  if (!mb.doc || !clipboard?.items?.length) return;
+  const size = mb.doc.size || 32;
+  const made = [];
+  for (const source of clipboard.items) {
+    const x = u + source.du; const y = v + source.dv;
+    if (x < 0 || y < 0 || x >= size || y >= size || !mbPiece(source.asset)) continue;
+    let layer = mbLayers().find((row) => row.id === source.layer);
+    if (!layer) layer = mbRoleLayer(mbPieceRole(mbPiece(source.asset)) || 'props');
+    if (mbPieceRole(mbPiece(source.asset)) === 'ground') layer = mbRoleLayer('ground');
+    const occupied = mbItemAt(x, y, layer?.id);
+    if (occupied && mbPiece(occupied.asset)?.topDown !== true) continue;
+    made.push({ ...source, u: x, v: y, layer: layer?.id || 'props' });
+  }
+  if (!made.length) { toast('Nothing fits at that destination.'); return; }
+  mbPushUndo();
+  const selected = new Set();
+  for (const source of made) {
+    const prior = mbItemAt(source.u, source.v, source.layer);
+    if (prior && mbPiece(prior.asset)?.topDown === true) mb.doc.items = mb.doc.items.filter((row) => row !== prior);
+    const item = { id: mbNewId(), asset: source.asset, u: source.u, v: source.v, layer: source.layer,
+      flip: source.flip === true, rot: Number(source.rot) || 0, scale: Number(source.scale) || 1,
+      height: Number(source.height) || 0, snap: source.snap !== false };
+    mb.doc.items.push(item);
+    selected.add(item.id);
+  }
+  mb.selected = selected;
+  mb.sel = [...selected].at(-1) || null;
+  mb.pasteHeld = false;
+  mb.exists = true;
+  mbTouch();
+  mbRenderAll();
+}
+
+function mbSaveTemplate() {
+  if (!mb.doc) return;
+  const ids = mb.selected.size ? mb.selected : new Set(mb.sel ? [mb.sel] : []);
+  const items = (mb.doc.items || []).filter((item) => ids.has(item.id) && mbPiece(item.asset)?.topDown === true);
+  if (!items.length) { toast('Select the room tiles you want to save first.'); return; }
+  const name = String(prompt('Name this room template:', 'New room') || '').trim().slice(0, 40);
+  if (!name) return;
+  const minU = Math.min(...items.map((item) => item.u));
+  const minV = Math.min(...items.map((item) => item.v));
+  const template = {
+    id: crypto.randomUUID(), name,
+    width: Math.max(...items.map((item) => item.u)) - minU + 1,
+    height: Math.max(...items.map((item) => item.v)) - minV + 1,
+    items: items.map((item) => ({ asset: item.asset, du: item.u - minU, dv: item.v - minV,
+      layer: mbItemLayer(item), flip: item.flip, rot: item.rot, scale: item.scale,
+      height: item.height, snap: item.snap })),
+  };
+  mb.templates = [...mb.templates, template].slice(-40);
+  try {
+    localStorage.setItem('autohydra.mb.templates', JSON.stringify(mb.templates));
+    mbRenderRoomTemplates();
+    toast(`Saved “${name}” with ${items.length} tiles.`);
+  } catch { toast('Could not save the room template in this browser profile.'); }
+}
+
+function mbRenderRoomTemplates() {
+  const box = $('mb-room-list');
+  const count = $('mb-room-count');
+  if (!box) return;
+  if (count) count.textContent = `${mb.templates.length} template${mb.templates.length === 1 ? '' : 's'}`;
+  box.innerHTML = mb.templates.length ? mb.templates.map((template) => `<span class="mb-template-row"><button class="ghost tiny" data-mb-template="${esc(template.id)}" title="${template.width}×${template.height} · ${template.items.length} tiles">${esc(template.name)}</button><button class="ghost tiny danger" data-mb-template-delete="${esc(template.id)}" title="Delete template">×</button></span>`).join('') : '<span class="tiny muted">Select tiles and save a room template.</span>';
+}
+
+function mbLoadTemplate(id) {
+  const template = mb.templates.find((row) => row.id === id);
+  if (!template) return;
+  mb.clipboard = template;
+  mb.pasteHeld = true;
+  mb.selectMode = false;
+  mbRenderChrome();
+  mbPaint();
+  toast(`Click a cell to place “${template.name}”.`);
+}
+
+function mbDeleteTemplate(id) {
+  mb.templates = mb.templates.filter((row) => row.id !== id);
+  try { localStorage.setItem('autohydra.mb.templates', JSON.stringify(mb.templates)); } catch { /* storage can be disabled */ }
+  mbRenderRoomTemplates();
+}
+
+const MB_AUTOTILE_NEIGHBORS = [
+  [-1, -1, 1], [0, -1, 2], [1, -1, 4], [-1, 0, 8],
+  [1, 0, 16], [-1, 1, 32], [0, 1, 64], [1, 1, 128],
+];
+
+function mbRenderAutotileEditor() {
+  const grid = $('mb-bitmask');
+  const name = $('mb-autotile-name');
+  const rules = $('mb-autotile-rules');
+  if (!grid || !name || !rules) return;
+  const active = $('mb-autotile-active');
+  if (active) {
+    active.innerHTML = mb.autotileSets.length ? mb.autotileSets.map((row) => `<option value="${esc(row.id)}">${esc(row.name)}</option>`).join('') : '<option value="">no autotile sets</option>';
+    active.value = mb.autoSet;
+  }
+  const set = mb.autotileSets.find((row) => row.id === mb.autotileEditingId) || mb.autotileSets.find((row) => row.name.toLowerCase() === name.value.trim().toLowerCase());
+  const pattern = mb.autotileDraft || { center: mb.held?.id || '', neighbors: {} };
+  const buttons = [];
+  for (let pos = 0; pos < 9; pos += 1) {
+    const neighbor = MB_AUTOTILE_NEIGHBORS.find(([du, dv]) => (dv + 1) * 3 + du + 1 === pos);
+    const bit = neighbor?.[2] || 0;
+    const asset = pos === 4 ? pattern.center : pattern.neighbors[String(bit)];
+    const piece = asset ? mbPiece(asset) : null;
+    const label = piece?.label || (pos === 4 ? 'choose source tile' : 'empty');
+    buttons.push(`<button type="button" data-mb-auto-slot="${bit || 'center'}" class="${mb.autoSlot === (bit || 'center') ? 'on' : ''}" aria-pressed="${mb.autoSlot === (bit || 'center')}">${piece ? `<img src="/office/${esc(piece.src)}" alt="" />` : '＋'}<span>${esc(label)}</span></button>`);
+  }
+  grid.innerHTML = buttons.join('');
+  const slot = mb.autoSlot === 'center' ? 'center source tile' : MB_AUTOTILE_NEIGHBORS.find((row) => row[2] === Number(mb.autoSlot))?.slice(0, 2).join(', ') || 'neighbor';
+  $('mb-autotile-slot-hint').textContent = `Assigning ${slot}. Click a sprite in the palette to set this square.`;
+  rules.innerHTML = mb.autotileSets.length ? mb.autotileSets.map((row) => `<div class="mb-template-row"><span class="tiny">${esc(row.name)}</span><span class="tiny muted">${esc(mbPiece(row.center)?.label || 'legacy mask set')}</span><button type="button" class="ghost tiny danger" data-mb-auto-delete="${esc(row.id)}" title="Remove this pattern">×</button></div>`).join('') : '<div class="tiny muted">No patterns saved yet.</div>';
+}
+
+function mbOpenAutotileEditor() {
+  const dialog = $('mb-autotile-dialog');
+  const input = $('mb-autotile-name');
+  const set = mb.autotileSets.find((row) => row.id === mb.autoSet);
+  input.value = set?.name || 'New autotile';
+  mb.autotileEditingId = set?.id || '';
+  mb.autotileDraft = set?.center
+    ? { center: set.center, neighbors: { ...(set.neighbors || {}) } }
+    : { center: mb.held?.id || '', neighbors: {} };
+  mb.autoSlot = 'center';
+  mbRenderAutotileEditor();
+  dialog.show();
+}
+
+function mbAssignAutotileSlot(asset) {
+  const piece = mbPiece(asset);
+  if (!piece?.sprite || piece.topDown !== true) { toast('Autotile patterns use top-down sprite tiles.'); return; }
+  if (mb.autoSlot !== 'center') {
+    const center = mbPiece(mb.autotileDraft?.center);
+    if (center && Number(piece.layer) !== Number(center.layer)) { toast('Neighbor tiles must use the same builder layer as the center tile.'); return; }
+  } else {
+    const mismatch = Object.values(mb.autotileDraft?.neighbors || {}).some((id) => Number(mbPiece(id)?.layer) !== Number(piece.layer));
+    if (mismatch) { toast('Choose a center tile on the same layer as the assigned neighbors.'); return; }
+  }
+  if (!mb.autotileDraft) mb.autotileDraft = { center: '', neighbors: {} };
+  if (mb.autoSlot === 'center') mb.autotileDraft.center = asset;
+  else mb.autotileDraft.neighbors[String(mb.autoSlot)] = asset;
+  mbRenderAutotileEditor();
+}
+
+function mbSaveAutotilePattern() {
+  const name = String($('mb-autotile-name').value || '').trim().slice(0, 32);
+  if (!name) { toast('Give this autotile set a name.'); return; }
+  if (!mb.autotileDraft?.center || !mbPiece(mb.autotileDraft.center)) { toast('Choose the center source tile first.'); return; }
+  let set = mb.autotileSets.find((row) => row.id === mb.autotileEditingId) || mb.autotileSets.find((row) => row.name.toLowerCase() === name.toLowerCase());
+  if (!set) { set = { id: crypto.randomUUID(), name, center: '', neighbors: {} }; mb.autotileSets.push(set); }
+  set.name = name;
+  set.center = mb.autotileDraft.center;
+  delete set.rules;
+  set.neighbors = Object.fromEntries(Object.entries(mb.autotileDraft.neighbors).filter(([bit, asset]) => MB_AUTOTILE_NEIGHBORS.some((row) => String(row[2]) === bit) && mbPiece(asset)));
+  mb.autoSet = set.id;
+  mb.autotileEditingId = set.id;
+  try {
+    localStorage.setItem('autohydra.mb.autotiles', JSON.stringify(mb.autotileSets));
+    mbRenderAutotileEditor(); mbRenderChrome();
+    toast(`Saved autotile pattern “${set.name}”.`);
+  } catch { toast('Could not save autotile pattern in this browser profile.'); }
+}
+
+// Keep browser-local mask sets created by older builds usable until their
+// owner opens, edits, and saves them as 3×3 patterns.
+function mbAutotileMaskAt(u, v, layerId, accepted) {
+  let mask = 0;
+  for (const [du, dv, bit] of MB_AUTOTILE_NEIGHBORS) {
+    const neighbor = mbItemAt(u + du, v + dv, layerId);
+    if (neighbor && accepted.has(neighbor.asset)) mask |= bit;
+  }
+  return mask;
+}
+
+function mbLegacyAutotileAssetAt(u, v, layerId, set) {
+  const accepted = new Set(Object.values(set.rules || {}));
+  const mask = mbAutotileMaskAt(u, v, layerId, accepted);
+  const variant = set.rules[String(mask)];
+  return variant && mbPiece(variant) ? variant : set.rules['0'] || mb.held?.id;
+}
+
+function mbRefreshLegacyAutotileAround(u, v, layerId, set) {
+  const accepted = new Set(Object.values(set.rules || {}));
+  for (let dv = -1; dv <= 1; dv += 1) for (let du = -1; du <= 1; du += 1) {
+    const item = mbItemAt(u + du, v + dv, layerId);
+    if (!item || !accepted.has(item.asset)) continue;
+    const asset = mbLegacyAutotileAssetAt(item.u, item.v, layerId, set);
+    if (asset && mbPiece(asset)) item.asset = asset;
+  }
 }
 
 function mbNudge(du, dv) {
@@ -8807,6 +9329,36 @@ function mbAction(action) {
   }
   if (action === 'undo') { mbUndoAction(); return; }
   if (action === 'redo') { mbRedoAction(); return; }
+  if (action === 'select') {
+    mb.selectMode = !mb.selectMode;
+    if (mb.selectMode) { mb.held = null; mb.prefabHeld = ''; mb.pasteHeld = false; mb.eraseMode = false; mb.drawMode = false; }
+    mbRenderAll();
+    return;
+  }
+  if (action === 'copy') { mbCopySelected(); return; }
+  if (action === 'paste') {
+    if (!mb.clipboard) return;
+    mb.pasteHeld = !mb.pasteHeld;
+    mb.selectMode = false;
+    mb.held = null;
+    mb.prefabHeld = '';
+    mb.eraseMode = false;
+    mb.drawMode = false;
+    mbRenderChrome(); mbPaint();
+    return;
+  }
+  if (action === 'save-template') { mbSaveTemplate(); return; }
+  if (action === 'autotile-editor') { mbOpenAutotileEditor(); return; }
+  if (action === 'autotile-paint') {
+    const set = mb.autotileSets.find((row) => row.id === mb.autoSet);
+    if (!(set?.center && mbPiece(set.center)) && !set?.rules) { toast('Build and save an autotile pattern first.'); return; }
+    if (set.center && mbPiece(set.center)) mb.held = mbPiece(set.center);
+    mb.autoTilePaint = !mb.autoTilePaint;
+    mb.drawMode = mb.autoTilePaint;
+    mb.selectMode = false; mb.eraseMode = false; mb.pasteHeld = false;
+    mbRenderChrome(); mbPaint();
+    return;
+  }
   if (action === 'fit') { mbFit(); return; }
   if (action === 'zoom-in') { mb.zoom = Math.min(2.5, Math.round((mb.zoom + 0.1) * 100) / 100); mbRenderChrome(); mbPaint(); return; }
   if (action === 'zoom-out') { mb.zoom = Math.max(MB_MIN_ZOOM, Math.round((mb.zoom - 0.1) * 100) / 100); mbRenderChrome(); mbPaint(); return; }
@@ -8815,6 +9367,8 @@ function mbAction(action) {
     if (!mb.held) { toast('Choose a piece in the palette first.'); return; }
     mb.eraseMode = false;
     mb.prefabHeld = '';
+    mb.selectMode = false;
+    mb.pasteHeld = false;
     mb.drawMode = !mb.drawMode;
     mbRenderChrome();
     mbPaint();
@@ -8822,7 +9376,7 @@ function mbAction(action) {
   }
   if (action === 'erase') {
     mb.eraseMode = !mb.eraseMode;
-    if (mb.eraseMode) { mb.held = null; mb.prefabHeld = ''; mb.drawMode = false; }
+    if (mb.eraseMode) { mb.held = null; mb.prefabHeld = ''; mb.drawMode = false; mb.selectMode = false; mb.pasteHeld = false; }
     mbRenderAll();
     return;
   }
@@ -8840,6 +9394,7 @@ function mbAction(action) {
     mbPushUndo();
     mb.doc.items = [];
     mb.sel = null;
+    mb.selected.clear();
     mbTouch();
     mbRenderAll();
   }
@@ -8905,13 +9460,21 @@ $('mb-pieces').addEventListener('click', (event) => {
   if (!button) return;
   const piece = mbPiece(button.dataset.mbPiece);
   if (!piece) return;
+  if ($('mb-autotile-dialog').open) {
+    mbAssignAutotileSlot(piece.id);
+    return;
+  }
   mb.held = mb.held?.id === piece.id ? null : piece;
   mb.heldRot = 0;
   mb.prefabHeld = '';
+  mb.selectMode = false;
+  mb.pasteHeld = false;
+  mb.autoTilePaint = false;
   mb.eraseMode = false;
   if (!mb.held) mb.drawMode = false;
   if (mb.held) mb.layer = mbRoleLayer(mbPieceRole(piece), mb.layer)?.id || 'ground';
   mb.sel = null;
+  mb.selected.clear();
   mbRenderPieces();
   mbRenderItem();
   mbRenderChrome();
@@ -8928,11 +9491,20 @@ $('mb-prefabs').addEventListener('click', (event) => {
     mb.held = null;
     mb.eraseMode = false;
     mb.drawMode = false;
+    mb.selectMode = false;
+    mb.pasteHeld = false;
+    mb.selected.clear();
     toast(`Click the map to place ${MB_MAP_PREFABS[id].label}. The highlighted cells show its footprint.`);
   }
   mbRenderItem();
   mbRenderChrome();
   mbPaint();
+});
+$('mb-room-list').addEventListener('click', (event) => {
+  const remove = event.target.closest('[data-mb-template-delete]');
+  if (remove) { mbDeleteTemplate(remove.dataset.mbTemplateDelete); return; }
+  const button = event.target.closest('[data-mb-template]');
+  if (button) mbLoadTemplate(button.dataset.mbTemplate);
 });
 $('mb-backdrops').addEventListener('click', (event) => {
   const button = event.target.closest('[data-mb-backdrop]');
@@ -9016,6 +9588,35 @@ $('mb-item').addEventListener('change', (event) => {
   else if (field === 'layer') mbUpdateSelected({ layer: event.target.value });
   else if (field === 'height') mbUpdateSelected({ height: Math.round(Number(event.target.value) * 4) / 4 });
 });
+$('mb-autotile-dialog').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-mb-auto], [data-mb-auto-slot], [data-mb-auto-delete]');
+  if (!button) return;
+  if (button.dataset.mbAuto === 'close') { $('mb-autotile-dialog').close(); return; }
+  if (button.dataset.mbAuto === 'save-pattern') { mbSaveAutotilePattern(); return; }
+  if (button.dataset.mbAutoSlot !== undefined) {
+    mb.autoSlot = button.dataset.mbAutoSlot === 'center' ? 'center' : Number(button.dataset.mbAutoSlot);
+    mbRenderAutotileEditor();
+    return;
+  }
+  if (button.dataset.mbAutoDelete !== undefined) {
+    mb.autotileSets = mb.autotileSets.filter((row) => row.id !== button.dataset.mbAutoDelete);
+    if (mb.autoSet === button.dataset.mbAutoDelete) mb.autoSet = mb.autotileSets[0]?.id || '';
+    try { localStorage.setItem('autohydra.mb.autotiles', JSON.stringify(mb.autotileSets)); } catch { /* storage can be disabled */ }
+    mbRenderAutotileEditor(); mbRenderChrome();
+  }
+});
+$('mb-autotile-name').addEventListener('input', mbRenderAutotileEditor);
+$('mb-autotile-active').addEventListener('change', (event) => {
+  mb.autoSet = event.target.value;
+  const set = mb.autotileSets.find((row) => row.id === mb.autoSet);
+  if (set) {
+    mb.autotileEditingId = set.id;
+    $('mb-autotile-name').value = set.name;
+    mb.autotileDraft = { center: set.center || '', neighbors: { ...(set.neighbors || {}) } };
+    mb.autoSlot = 'center';
+  }
+  mbRenderAutotileEditor(); mbRenderChrome();
+});
 $('office-build').addEventListener('click', (event) => {
   const action = event.target.closest('[data-mb-act]')?.dataset.mbAct;
   if (!action) return;
@@ -9035,6 +9636,11 @@ $('mb-canvas').addEventListener('pointerdown', (event) => {
     return;
   }
   if (event.button !== 0) return;
+  if (mb.pasteHeld) {
+    const cell = mbCellAt(point.x, point.y);
+    if (cell) mbPasteAt(cell.u, cell.v);
+    return;
+  }
   if (mb.eraseMode) {
     const cell = mbCellAt(point.x, point.y);
     if (!cell) return;
@@ -9066,15 +9672,37 @@ $('mb-canvas').addEventListener('pointerdown', (event) => {
     return;
   }
   const hit = mbHitTest(point.x, point.y);
+  if (mb.selectMode) {
+    if (!hit) {
+      if (!event.shiftKey) { mb.selected.clear(); mb.sel = null; }
+      mbRenderChrome(); mbRenderItem(); mbPaint();
+      return;
+    }
+    if (event.shiftKey) {
+      if (mb.selected.has(hit.id)) mb.selected.delete(hit.id);
+      else mb.selected.add(hit.id);
+    } else if (!mb.selected.has(hit.id)) {
+      mb.selected.clear();
+      mb.selected.add(hit.id);
+    }
+    mb.sel = hit.id;
+    const rows = (mb.doc.items || []).filter((item) => mb.selected.has(item.id));
+    mb.drag = { ids: rows.map((item) => item.id), from: rows.map((item) => ({ id: item.id, u: item.u, v: item.v })), start: mbCellAt(point.x, point.y) || { u: hit.u, v: hit.v }, moved: false, pointerId: event.pointerId };
+    $('mb-canvas').setPointerCapture(event.pointerId);
+    mbRenderChrome(); mbRenderItem(); mbPaint();
+    return;
+  }
   if (hit) {
     const cell = mbCellAt(point.x, point.y);
     mb.sel = hit.id;
-    mb.drag = { id: hit.id, from: { u: hit.u, v: hit.v }, start: cell || { u: hit.u, v: hit.v }, moved: false, pointerId: event.pointerId };
+    mb.selected = new Set([hit.id]);
+    mb.drag = { ids: [hit.id], from: [{ id: hit.id, u: hit.u, v: hit.v }], start: cell || { u: hit.u, v: hit.v }, moved: false, pointerId: event.pointerId };
     $('mb-canvas').setPointerCapture(event.pointerId);
     mbRenderItem();
     mbRenderLayers();
   } else {
     mb.sel = null;
+    mb.selected.clear();
     mbRenderItem();
   }
   mbPaint();
@@ -9106,25 +9734,27 @@ $('mb-canvas').addEventListener('pointermove', (event) => {
     return;
   }
   if (mb.drag && mb.doc) {
-    const item = mb.doc.items.find((row) => row.id === mb.drag.id);
     const cell = mbCellAt(point.x, point.y);
-    if (!item || !cell) return;
-    const u = Math.max(0, Math.min(mb.doc.size - 1, mb.drag.from.u + (cell.u - mb.drag.start.u)));
-    const v = Math.max(0, Math.min(mb.doc.size - 1, mb.drag.from.v + (cell.v - mb.drag.start.v)));
-    if (u === item.u && v === item.v) return;
+    if (!cell || !mb.drag.from.length) return;
+    const du = cell.u - mb.drag.start.u;
+    const dv = cell.v - mb.drag.start.v;
+    const moves = mb.drag.from.map((from) => {
+      const item = mb.doc.items.find((row) => row.id === from.id);
+      return item ? { item, u: Math.max(0, Math.min(mb.doc.size - 1, from.u + du)), v: Math.max(0, Math.min(mb.doc.size - 1, from.v + dv)) } : null;
+    }).filter(Boolean);
+    if (!moves.length || moves.every(({ item, u, v }) => u === item.u && v === item.v)) return;
     if (!mb.drag.moved) {
       mbPushUndo();
       mb.drag.moved = true;
     }
-    item.u = u;
-    item.v = v;
+    for (const { item, u, v } of moves) { item.u = u; item.v = v; }
     mbTouch();
     mbRenderItem();
     mbRenderLayers();
     mbPaint();
     return;
   }
-  if (mb.held || mb.prefabHeld || mb.eraseMode) {
+  if (mb.held || mb.prefabHeld || mb.eraseMode || mb.pasteHeld) {
     const cell = mbCellAt(point.x, point.y);
     if ((cell?.u ?? null) !== (mb.hover?.u ?? null) || (cell?.v ?? null) !== (mb.hover?.v ?? null)) {
       mb.hover = cell;
@@ -9149,8 +9779,12 @@ function mbEndPointer(event) {
     // A drag is a placement too: landing on an occupied cell replaces the
     // piece there. The undo snapshot was taken when the drag first moved.
     if (drag.moved && mb.doc) {
-      const item = (mb.doc.items || []).find((row) => row.id === drag.id);
-      if (item && mbSettleCell(item)) {
+      let changed = false;
+      for (const id of drag.ids || []) {
+        const item = (mb.doc.items || []).find((row) => row.id === id);
+        if (item) changed = mbSettleCell(item) || changed;
+      }
+      if (changed) {
         mbTouch();
         mbRenderAll();
       }
@@ -9174,6 +9808,7 @@ $('mb-canvas').addEventListener('contextmenu', (event) => {
   if (!item) return;
   const label = mbPiece(item.asset)?.label || item.asset;
   mb.sel = item.id;
+  mb.selected = new Set([item.id]);
   mbDeleteSelected();
   toast(`${label} deleted.`);
 });
@@ -9207,9 +9842,12 @@ document.addEventListener('keydown', (event) => {
     mb.held = null;
     mb.prefabHeld = '';
     mb.eraseMode = false;
+    mb.selectMode = false;
+    mb.pasteHeld = false;
     mb.drawMode = false;
     mb.drawStroke = null;
     mb.sel = null;
+    mb.selected.clear();
     mbRenderPieces();
     mbRenderItem();
     $('mb-canvas').classList.remove('holding');
@@ -9220,6 +9858,14 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     if (event.shiftKey) mbRedoAction();
     else mbUndoAction();
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+    if (mb.sel || mb.selected.size) { event.preventDefault(); mbCopySelected(); }
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') {
+    if (mb.clipboard) { event.preventDefault(); mbAction('paste'); }
     return;
   }
   if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -9246,11 +9892,12 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.key.toLowerCase() === 'e') {
     mb.eraseMode = !mb.eraseMode;
-    if (mb.eraseMode) { mb.held = null; mb.prefabHeld = ''; mb.drawMode = false; }
+    if (mb.eraseMode) { mb.held = null; mb.prefabHeld = ''; mb.drawMode = false; mb.selectMode = false; mb.pasteHeld = false; }
     mbRenderChrome();
     mbPaint();
     return;
   }
+  if (!event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 's') { event.preventDefault(); mbAction('select'); return; }
   if (event.key.toLowerCase() === 'r') {
     if (mb.held) { event.preventDefault(); mbRotateHeld(); return; }
     if (!mb.sel) return;
@@ -9293,6 +9940,7 @@ window.addEventListener('beforeunload', (event) => {
 });
 
 window.addEventListener('resize', () => {
+  if (activeView === 'watch') { watchPaint(); return; }
   if (officeMode !== 'build' || !mb.doc) return;
   if (!mb.fitted) mbFit();
   else mbPaint();
@@ -10151,7 +10799,7 @@ const TOUR_STEPS = [
     title: '8 · Profiles and models',
     view: 'models',
     target: '#providers',
-    body: '<b>Profiles</b> prefills the New agent form from a built-in or a downloaded profile, and downloading never creates an agent. <b>Models</b> holds every route: Ollama on this machine, Claude with your own key, OpenRouter and any OpenAI-compatible gateway. FreeLLMAPI reads that app’s own key for you — nothing to paste.',
+    body: '<b>Profiles</b> prefills the New agent form from a built-in or a downloaded profile, and downloading never creates an agent. <b>Models</b> holds every route: Ollama and llama.cpp on this machine, Claude with your own key, OpenRouter and any OpenAI-compatible gateway. FreeLLMAPI reads that app’s own key for you — nothing to paste.',
   },
   {
     title: '9 · Options: automation and runtime',
@@ -10399,6 +11047,7 @@ function renderAgentForm(id) {
       <div class="field"><label for="a-provider">Route</label>
         <select id="a-provider">
           <option value="local">Local LLM</option>
+          <option value="llamacpp">llama.cpp</option>
           <option value="anthropic">Claude</option>
           <option value="openrouter">OpenRouter</option>
           <option value="compatible">OpenAI-compatible</option>
@@ -10458,6 +11107,7 @@ function syncAgentForm(preferred) {
   $('a-context').disabled = provider !== 'local';
   const note = $('a-note');
   if (provider === 'compatible') note.textContent = 'Runs against the OpenAI-compatible endpoint configured under Models → Endpoints (base URL and key).';
+  else if (provider === 'llamacpp') note.textContent = 'Runs against your local llama.cpp server. Its URL and detected models are configured under Models.';
   else if (provider === 'codex' && scope === 'workspace') note.textContent = 'Codex workspace agents run with Codex’s own workspace-write sandbox. The VM tools stay available for GUI work.';
   else if (provider === 'codex') note.textContent = 'Codex machine agents run only the VM desktop; the host sandbox stays read-only.';
   else if (provider === 'opencode') note.textContent = 'OpenCode agents operate the VM through the autohydra_vm tools; its own shell, edit and fetch tools are denied in every scope.';
@@ -10719,6 +11369,16 @@ async function providerAction(event) {
     try {
       const res = await api('/api/providers/compatible', { method: 'POST', body: JSON.stringify({ baseUrl: $('compatible-base').value.trim() }) });
       toast(res.compatible?.models?.length ? `${res.compatible.models.length} models found.` : 'Endpoint URL saved.');
+      await refreshProviders();
+    } catch (e) { toast(e.message); }
+    return;
+  }
+  const llamaCppBase = event.target.closest('button[data-act="save-llamacpp-base"], button[data-act="clear-llamacpp-base"]');
+  if (llamaCppBase) {
+    const clearing = llamaCppBase.dataset.act === 'clear-llamacpp-base';
+    try {
+      const result = await api('/api/providers/llamacpp', { method: 'POST', body: JSON.stringify({ baseUrl: clearing ? '' : $('llamacpp-base').value.trim() }) });
+      toast(result.llamacpp?.models?.length ? `${result.llamacpp.models.length} llama.cpp models found.` : (clearing ? 'URL cleared — searching local llama.cpp ports.' : 'llama.cpp URL saved.'));
       await refreshProviders();
     } catch (e) { toast(e.message); }
     return;
@@ -11276,12 +11936,6 @@ setInterval(refreshState, 2000);
 setInterval(refreshProviders, 15000);
 setInterval(refreshRuntime, 15000);
 setInterval(refreshDetail, 1500);
-window.addEventListener('mb3d-ready', () => { if (officeMode === 'build') mbPaint(); });
-window.addEventListener('mb3d-update', () => { if (officeMode === 'build') mbPaint(); });
 </script>
-<script type="importmap">
-{"imports":{"three":"/office/vendor/three.module.js"}}
-</script>
-<script type="module" src="/office/vendor/map3d.js"></script>
 </body>
 </html>

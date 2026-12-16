@@ -22,6 +22,11 @@ const run = promisify(execFile);
 export const LOCAL_BASE = (process.env.PLATFORM_MODEL_URL || 'http://127.0.0.1:11434/v1').replace(/\/$/, '');
 export const ANTHROPIC_BASE = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '');
 export const LOCAL_DEFAULT_MODEL = process.env.PLATFORM_MODEL || 'qwen3:4b';
+export const LLAMACPP_DEFAULT_MODEL = process.env.PLATFORM_LLAMACPP_MODEL || 'auto';
+const LLAMACPP_ENV_BASE = String(process.env.LLAMACPP_BASE_URL || '').trim().replace(/\/$/, '');
+export const LLAMACPP_DETECT_URLS = (process.env.LLAMACPP_DETECT_URLS || 'http://127.0.0.1:9931/v1,http://127.0.0.1:8080/v1')
+  .split(',').map((value) => value.trim().replace(/\/$/, '')).filter(Boolean);
+export const LLAMACPP_BASE = LLAMACPP_ENV_BASE || LLAMACPP_DETECT_URLS[0] || 'http://127.0.0.1:8080/v1';
 export const ANTHROPIC_DEFAULT_MODEL = process.env.PLATFORM_ANTHROPIC_MODEL || 'claude-sonnet-4-5';
 export const OPENROUTER_BASE = (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, '');
 export const OPENROUTER_DEFAULT_MODEL = process.env.PLATFORM_OPENROUTER_MODEL || 'openrouter/auto';
@@ -44,6 +49,14 @@ export const PROVIDERS = {
     kind: 'tool-loop',
     defaultModel: LOCAL_DEFAULT_MODEL,
     defaultBaseUrl: LOCAL_BASE,
+  },
+  llamacpp: {
+    id: 'llamacpp',
+    label: 'llama.cpp',
+    hint: 'Local llama.cpp server · no key',
+    kind: 'tool-loop',
+    defaultModel: LLAMACPP_DEFAULT_MODEL,
+    defaultBaseUrl: LLAMACPP_BASE,
   },
   anthropic: {
     id: 'anthropic',
@@ -223,6 +236,33 @@ export function compatibleTarget(baseUrl) {
   return 'custom';
 }
 
+let detectedLlamaCppBase = '';
+let detectedLlamaCppAt = 0;
+export function llamacppBase(store) {
+  const saved = String(store?.data?.settings?.llamacpp?.baseUrl || '').trim();
+  return (saved || LLAMACPP_ENV_BASE || detectedLlamaCppBase || LLAMACPP_BASE).replace(/\/$/, '');
+}
+export function resetLlamaCppDetection() { detectedLlamaCppBase = ''; detectedLlamaCppAt = 0; }
+export async function detectLlamaCppBase(store, { force = false } = {}) {
+  const saved = String(store?.data?.settings?.llamacpp?.baseUrl || '').trim();
+  if (saved || LLAMACPP_ENV_BASE) return llamacppBase(store);
+  if (!force && detectedLlamaCppBase && Date.now() - detectedLlamaCppAt < 20000) return detectedLlamaCppBase;
+  for (const base of LLAMACPP_DETECT_URLS) {
+    try {
+      const res = await fetch(`${base}/models`, { signal: AbortSignal.timeout(1200) });
+      if (!res.ok) continue;
+      const payload = await res.json();
+      if (!Array.isArray(payload?.data) || !payload.data.some((model) => typeof model?.id === 'string' && model.id.trim())) continue;
+      detectedLlamaCppBase = base;
+      detectedLlamaCppAt = Date.now();
+      return base;
+    } catch { /* try the next known server address */ }
+  }
+  detectedLlamaCppBase = '';
+  detectedLlamaCppAt = Date.now();
+  return llamacppBase(store);
+}
+
 async function fetchJson(url, { headers = {}, timeout = 4000 } = {}) {
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeout) });
   const text = await res.text();
@@ -248,6 +288,14 @@ export function parseOpencodeModels(stdout) {
 }
 
 export async function listModels(provider, { store, baseUrl } = {}) {
+  if (provider === 'llamacpp') {
+    const base = (baseUrl || await detectLlamaCppBase(store)).replace(/\/$/, '');
+    let got;
+    try { got = await fetchJson(`${base}/models`, { timeout: 6000 }); }
+    catch { throw new Error(`Nothing answered at ${base}. Is the llama.cpp server running?`); }
+    if (!got.ok) throw new Error(`llama.cpp did not list models at ${base} (${got.status}).`);
+    return [...new Set((got.json?.data || []).map((model) => model.id).filter(Boolean))];
+  }
   if (provider === 'local') {
     const base = (baseUrl || LOCAL_BASE).replace(/\/$/, '');
     // Prefer Ollama's native tags endpoint; fall back to the OpenAI-compatible list.
@@ -389,6 +437,7 @@ export async function freellmapiInfo(store, { refresh = false } = {}) {
 export async function providerStatus(store) {
   const status = {
     local: { ok: false, baseUrl: LOCAL_BASE, defaultModel: LOCAL_DEFAULT_MODEL, models: [] },
+    llamacpp: { ok: false, baseUrl: LLAMACPP_BASE, savedBaseUrl: String(store?.data?.settings?.llamacpp?.baseUrl || '').trim(), defaultModel: LLAMACPP_DEFAULT_MODEL, models: [] },
     anthropic: {
       ok: false,
       baseUrl: ANTHROPIC_BASE,
@@ -424,6 +473,12 @@ export async function providerStatus(store) {
   } catch (e) {
     status.local.error = e.message;
   }
+
+  status.llamacpp.baseUrl = await detectLlamaCppBase(store);
+  try {
+    status.llamacpp.models = await listModels('llamacpp', { store, baseUrl: status.llamacpp.baseUrl });
+    status.llamacpp.ok = status.llamacpp.models.length > 0;
+  } catch (e) { status.llamacpp.error = e.message; }
 
   const key = anthropicKey(store);
   status.anthropic.hasKey = !!key.key;

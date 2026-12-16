@@ -95,8 +95,16 @@ if (canvas) {
     // bones, which leaves a character invisible; SkeletonUtils rewires them.
     const obj = cloneSkeleton(model.root);
     const flip = item.flip ? -1 : 1;
-    // The model origin is the cell centre. Do not re-centre on the bounding box:
-    // a road-side or wall-mounted freezer keeps the offset the kit authored.
+    const offset = Array.isArray(piece.modelOffset) ? piece.modelOffset : [0, 0];
+    // Manifest offsets are measured in map-cell units, while `scale` also
+    // includes the GLB's model-unit conversion. Keep the offset in cells and
+    // only apply the user's extra item scale; multiplying by `scale` shrinks
+    // edge-mounted walls and doors back toward the cell centre.
+    const itemScale = Number(item.scale) || 1;
+    obj.position.x = (Number(offset[0]) || 0) * itemScale * flip;
+    obj.position.z = (Number(offset[1]) || 0) * itemScale;
+    // Keep each GLB's authored origin except for an explicit manifest offset:
+    // edge-mounted or side-mounted models rely on that authored pivot.
     obj.scale.set(scale * flip, scale, scale);
     if (opacity < 1) {
       const faded = (material) => {
