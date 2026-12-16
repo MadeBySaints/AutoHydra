@@ -11,6 +11,7 @@
  */
 import http from 'node:http';
 import { spawn } from 'node:child_process';
+import { refuseForeign } from '../platform/request-guard.mjs';
 
 const NAME = process.env.VM_CONTAINER || 'autohydra-vm';
 const PORT = Number(process.env.VM_API_PORT || 8790);
@@ -393,6 +394,7 @@ async function handle(req, res) {
 
 http
   .createServer((req, res) => {
+    if (refuseForeign(req, res)) return;
     handle(req, res).catch((e) => {
       log(`request failed: ${(e && e.stack) || e}`);
       try {
