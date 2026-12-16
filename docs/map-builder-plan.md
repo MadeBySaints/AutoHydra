@@ -1,6 +1,6 @@
 # Office map builder
 
-## Current source state — top-down sprites (2026-12-15)
+## Current source state — top-down sprites (2026-12-16)
 
 AutoHydra 0.44.15 is installed; the 0.44.16 source changes are not built or installed. The builder
 uses a square top-down grid with one native 16×16 sprite per cell. It loads no Three.js map module
@@ -23,11 +23,11 @@ scenes are not placed assets.
 placement, and room templates saved in the local browser profile. Its autotile builder saves a
 center source tile and up to eight directional neighbor sprites. Painting stamps that pattern around
 each source into empty neighboring cells, leaving existing/source cells untouched. Patterns remain
-in the browser profile. Watch has a first
-scene slice: summon existing office agents, assign a top-down character sprite or their existing
-character look, place them on the office map, and show only real active-run status. Summons and
-positions are stored in a separate per-office `data/life/` file. These changes received syntax
-checks only; the UI has not been visually reviewed, and the version is not built or installed.
+in the browser profile. Watch has a first scene slice: summon existing office agents, assign a
+top-down character sprite or their existing character look, place them on the office map, and show
+only real active-run status. Summons and positions are stored in a separate per-office `data/life/`
+file. The platform suite passes 88/88. A temporary browser check verified pattern assignment,
+source and neighbor placement, and one-step undo. The 0.44.16 build and install are pending.
 
 Old GLB item records remain unchanged in map files and in the generated catalogue. The sprite view
 filters them out of draw and hit testing; it does not delete or convert them. The Three.js vendor
