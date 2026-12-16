@@ -55,8 +55,9 @@ only PNG/GLB/texture paths named by the manifest. `office-assets.mjs` is the whi
 - Floors remain restricted to `ground`; other pieces can use any layer. The layer is a draw-order
   convention, not physical 3D height.
 - One cell holds one item per layer. Placing into an occupied cell/layer replaces that item.
-- The palette holds a selected sprite. `R` rotates that held sprite before placement; the brush
-  can click or drag, and the eraser removes pieces. Undo/redo and debounced map saves are preserved.
+- The palette holds a selected sprite. `R` rotates that held sprite before placement. The build
+  tools support click placement, freehand strokes, straight lines, filled boxes, and erasing; each
+  drawing gesture is one undo step. Undo/redo and debounced map saves are preserved.
 - Piece rotation and flip occur around the source image center. Selection and pointer mapping use
   the same square-cell basis as the grid.
 - The backdrop, grid, sprites, hover state, selection and hit test are all painted by the 2D canvas.

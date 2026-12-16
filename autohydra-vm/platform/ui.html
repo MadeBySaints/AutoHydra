@@ -803,7 +803,7 @@
     </h2>
     <div class="body" style="padding-bottom:0">
       <div class="hint" id="office-hud-hint">The floor is live: a green dot is a run in progress, amber waits for you, and a dashed token is on the bench. Each token wears the agent's character; select it for the panel, or press <b>character</b> to change the look. Select a studio, a crew or an agent for its panel. <b>Setup</b> edits the records; the header filters still narrow every tab.</div>
-      <div class="hint" id="office-build-hint" hidden>One map per office. Pick a backdrop and size, choose a piece, then click or turn on draw mode to paint a path. Pieces on occupied cells in lower layers stack automatically; turn off top snapping in the item panel to place one at grid height. Drag a placed piece to move it; right-click to delete. Every other office map waits on disk; only this one is loaded.</div>
+      <div class="hint" id="office-build-hint" hidden>One map per office. Pick a backdrop and size, choose a piece, then click to place it or use freehand, line or filled box drawing. Drag a placed piece to move it; right-click to delete. Every other office map waits on disk; only this one is loaded.</div>
       <div class="hint" id="office-setup-hint" hidden>An office is the top level. It holds studios; a studio holds departments; a department holds crews; a crew holds agents. <b>Set as active</b> is a filter: the Tasks, Runs and Agents tabs show that office only, and every studio keeps its schedule. The tree edits the record you select; it never moves work by itself.</div>
     </div>
     <div id="office-hud">
@@ -884,7 +884,9 @@
         <button class="ghost" data-mb-act="save-template" title="Save selected tiles as a reusable room template" disabled>save room</button>
         <button class="ghost" data-mb-act="autotile-editor" title="Author a 3×3 autotile bitmask for the selected sprite">autotiles</button>
         <button class="ghost" data-mb-act="autotile-paint" aria-pressed="false" title="Paint with the active autotile set">autotile paint</button>
-        <button class="ghost" data-mb-act="draw" aria-pressed="false" title="Choose a piece, then click and drag to paint tiles">draw</button>
+        <button class="ghost" data-mb-act="draw" aria-pressed="false" title="Freehand paint with the selected piece">freehand</button>
+        <button class="ghost" data-mb-act="draw-line" aria-pressed="false" title="Drag between two cells to paint a straight line">line</button>
+        <button class="ghost" data-mb-act="draw-box" aria-pressed="false" title="Drag between two cells to fill a rectangular area">box</button>
         <button class="ghost" data-mb-act="erase" aria-pressed="false" title="Click or drag over pieces to erase them">eraser</button>
         <button class="ghost" data-mb-act="zoom-out" aria-label="Zoom out">−</button>
         <button class="ghost" data-mb-act="fit" title="Show the whole map">fit</button>
@@ -7580,7 +7582,7 @@ function mbReadAutotiles() {
 }
 const mb = {
   officeId: '', doc: null, exists: false, token: 0, loading: false, error: '',
-  layer: '', hidden: new Set(), held: null, heldRot: 0, prefabHeld: '', eraseMode: false, eraseStroke: null, sel: null, hover: null, drawMode: false, drawStroke: null,
+  layer: '', hidden: new Set(), held: null, heldRot: 0, prefabHeld: '', eraseMode: false, eraseStroke: null, sel: null, hover: null, drawMode: false, drawTool: 'freehand', drawStroke: null,
   zoom: 0.45, panX: 0, panY: 0, fitted: false,
   catalogue: null, catError: '', search: '', pack: '', category: '', group: '', shown: 60,
   selectMode: false, selected: new Set(), clipboard: null, pasteHeld: false, templates: mbReadTemplates(),
@@ -8549,10 +8551,19 @@ function mbRenderChrome() {
   }
   const draw = document.querySelector('[data-mb-act="draw"]');
   if (draw) {
-    draw.classList.toggle('primary', mb.drawMode);
-    draw.setAttribute('aria-pressed', mb.drawMode ? 'true' : 'false');
+    const active = mb.drawMode && mb.drawTool === 'freehand';
+    draw.classList.toggle('primary', active);
+    draw.setAttribute('aria-pressed', active ? 'true' : 'false');
     draw.disabled = !mb.held;
     draw.title = mb.held ? 'Click and drag to paint with the selected piece' : 'Choose a piece first';
+  }
+  for (const [action, tool] of [['draw-line', 'line'], ['draw-box', 'box']]) {
+    const button = document.querySelector(`[data-mb-act="${action}"]`);
+    if (!button) continue;
+    const active = mb.drawMode && mb.drawTool === tool;
+    button.classList.toggle('primary', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    button.disabled = !mb.held;
   }
   const eraser = document.querySelector('[data-mb-act="erase"]');
   if (eraser) {
@@ -8729,7 +8740,18 @@ function mbPaint() {
     ctx.save();
     ctx.translate(mb.panX, mb.panY);
     ctx.scale(mb.zoom, mb.zoom);
-    if (mb.eraseMode && mb.hover) {
+    if (mb.drawStroke && mb.drawStroke.tool !== 'freehand' && mb.held) {
+      const piece = mb.held;
+      const stroke = mb.drawStroke;
+      for (const cell of mbDrawShapeCells(stroke.start, stroke.current || stroke.start, stroke.tool, size)) {
+        const point = cellToScreen(size, cell.u, cell.v);
+        const layer = mbPieceRole(piece) === 'ground' ? mbRoleLayer('ground', 'ground') : mbRoleLayer(null, mb.layer);
+        const occupied = layer ? mbItemAt(cell.u, cell.v, layer.id) : null;
+        const replace = occupied && mbPiece(occupied.asset)?.topDown === true;
+        mbDrawOne(ctx, piece, { scale: 1, flip: false, rot: mb.heldRot, layer: layer?.id || '' }, point, 0.5);
+        mbCellDiamond(ctx, size, cell.u, cell.v, replace ? 'rgba(255,194,120,.95)' : 'rgba(143,233,255,.8)', 1.1);
+      }
+    } else if (mb.eraseMode && mb.hover) {
       mbCellDiamond(ctx, size, mb.hover.u, mb.hover.v, 'rgba(255,111,117,.95)', 2);
     } else if (mb.prefabHeld && mb.hover) {
       const prefab = MB_MAP_PREFABS[mb.prefabHeld];
@@ -8861,7 +8883,7 @@ function mbSettleCell(item) {
   return true;
 }
 
-function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors = true } = {}) {
+function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors = true, deferRender = false } = {}) {
   if (!mb.doc || !mb.held) return;
   const size = mb.doc.size || 32;
   if (u < 0 || v < 0 || u >= size || v >= size) return;
@@ -8921,7 +8943,7 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
   mb.selected = new Set([item.id]);
   mb.exists = true;
   mbTouch();
-  mbRenderAll();
+  if (!deferRender) mbRenderAll();
   if (preservedLegacy) toast(`Placed on ${layer.name}; the saved 3D piece is still there on its layer.`);
 }
 
@@ -8994,6 +9016,7 @@ function mbRotateHeld() {
 function mbDrawStrokeTo(cell) {
   const stroke = mb.drawStroke;
   if (!stroke || !cell || !mb.held || mb.held.id !== stroke.asset) return;
+  const before = mb.version;
   const from = stroke.last || cell;
   const du = cell.u - from.u;
   const dv = cell.v - from.v;
@@ -9004,9 +9027,50 @@ function mbDrawStrokeTo(cell) {
     const key = `${u}:${v}`;
     if (stroke.visited.has(key)) continue;
     stroke.visited.add(key);
-    mbPlaceAt(u, v, { skipUndo: true });
+    mbPlaceAt(u, v, { skipUndo: true, deferRender: true });
   }
   stroke.last = { u: cell.u, v: cell.v };
+  if (mb.version !== before) mbRenderAll();
+}
+
+function mbDrawShapeCells(start, end, tool, size = mb.doc?.size || 32) {
+  if (!start || !end) return [];
+  const cells = [];
+  if (tool === 'box') {
+    const minU = Math.max(0, Math.min(start.u, end.u));
+    const maxU = Math.min(size - 1, Math.max(start.u, end.u));
+    const minV = Math.max(0, Math.min(start.v, end.v));
+    const maxV = Math.min(size - 1, Math.max(start.v, end.v));
+    for (let v = minV; v <= maxV; v += 1) {
+      for (let u = minU; u <= maxU; u += 1) cells.push({ u, v });
+    }
+    return cells;
+  }
+  const du = end.u - start.u;
+  const dv = end.v - start.v;
+  const steps = Math.max(Math.abs(du), Math.abs(dv), 1);
+  const seen = new Set();
+  for (let step = 0; step <= steps; step += 1) {
+    const u = Math.round(start.u + du * step / steps);
+    const v = Math.round(start.v + dv * step / steps);
+    const key = `${u}:${v}`;
+    if (u >= 0 && v >= 0 && u < size && v < size && !seen.has(key)) {
+      seen.add(key);
+      cells.push({ u, v });
+    }
+  }
+  return cells;
+}
+
+function mbCommitDrawShape(stroke) {
+  if (!stroke || stroke.tool === 'freehand' || !mb.held || mb.held.id !== stroke.asset) return;
+  const cells = mbDrawShapeCells(stroke.start, stroke.current || stroke.start, stroke.tool);
+  if (!cells.length) return;
+  mbPushUndo();
+  for (const cell of cells) {
+    mbPlaceAt(cell.u, cell.v, { skipUndo: true, deferRender: true });
+  }
+  mbRenderAll();
 }
 
 function mbToggleSelectedSnap() {
@@ -9371,11 +9435,25 @@ function mbAction(action) {
   if (action === 'grid') { mb.grid = !mb.grid; mbRenderChrome(); mbPaint(); return; }
   if (action === 'draw') {
     if (!mb.held) { toast('Choose a piece in the palette first.'); return; }
+    const wasFreehand = mb.drawMode && mb.drawTool === 'freehand';
+    mb.drawTool = 'freehand';
     mb.eraseMode = false;
     mb.prefabHeld = '';
     mb.selectMode = false;
     mb.pasteHeld = false;
-    mb.drawMode = !mb.drawMode;
+    mb.drawMode = wasFreehand && !mb.autoTilePaint ? false : true;
+    mbRenderChrome();
+    mbPaint();
+    return;
+  }
+  if (action === 'draw-line' || action === 'draw-box') {
+    if (!mb.held) { toast('Choose a piece in the palette first.'); return; }
+    mb.drawTool = action === 'draw-line' ? 'line' : 'box';
+    mb.drawMode = true;
+    mb.eraseMode = false;
+    mb.prefabHeld = '';
+    mb.selectMode = false;
+    mb.pasteHeld = false;
     mbRenderChrome();
     mbPaint();
     return;
@@ -9661,10 +9739,12 @@ $('mb-canvas').addEventListener('pointerdown', (event) => {
     const cell = mbCellAt(point.x, point.y);
     if (!cell) return;
     event.preventDefault();
-    mbPushUndo();
-    mb.drawStroke = { pointerId: event.pointerId, asset: mb.held.id, last: null, visited: new Set() };
+    const tool = mb.drawTool || 'freehand';
+    if (tool === 'freehand') mbPushUndo();
+    mb.drawStroke = { pointerId: event.pointerId, asset: mb.held.id, tool, start: cell, current: cell, last: null, visited: new Set() };
     $('mb-canvas').setPointerCapture(event.pointerId);
-    mbDrawStrokeTo(cell);
+    if (tool === 'freehand') mbDrawStrokeTo(cell);
+    else mbPaint();
     return;
   }
   if (mb.prefabHeld) {
@@ -9725,7 +9805,8 @@ $('mb-canvas').addEventListener('pointermove', (event) => {
   if (mb.drawStroke && mb.doc) {
     const cell = mbCellAt(point.x, point.y);
     mb.hover = cell;
-    mbDrawStrokeTo(cell);
+    if (mb.drawStroke.tool === 'freehand') mbDrawStrokeTo(cell);
+    else if (cell) { mb.drawStroke.current = cell; mbPaint(); }
     mbPaint();
     return;
   }
@@ -9772,8 +9853,10 @@ $('mb-canvas').addEventListener('pointermove', (event) => {
 function mbEndPointer(event) {
   if (mb.pan && mb.pan.pointerId === event.pointerId) mb.pan = null;
   if (mb.drawStroke && mb.drawStroke.pointerId === event.pointerId) {
+    const stroke = mb.drawStroke;
+    if (event.type !== 'pointercancel' && stroke.tool !== 'freehand') mbCommitDrawShape(stroke);
     mb.drawStroke = null;
-    mbRenderChrome();
+    mbRenderAll();
   }
   if (mb.eraseStroke && mb.eraseStroke.pointerId === event.pointerId) {
     mb.eraseStroke = null;
