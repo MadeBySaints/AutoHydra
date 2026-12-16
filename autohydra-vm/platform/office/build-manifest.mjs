@@ -553,8 +553,7 @@ async function buildManifest() {
   const packs = [];
   const pieces = [];
   const seen = new Set();
-  const spriteLabelSource = await readFile(join(PACKS_DIR, 'sprite-labels.json'), 'utf8');
-  const spriteLabels = JSON.parse(spriteLabelSource.replace(/^\uFEFF/, ''));
+  const spriteLabels = {};
   const spriteLabelDir = join(PACKS_DIR, 'sprite-labels');
   for (const file of await readdir(spriteLabelDir).catch(() => [])) {
     if (!file.endsWith('.json')) continue;
@@ -658,6 +657,7 @@ async function buildManifest() {
       banner: `packs/${id}/Preview.png`,
       topDown: true,
     });
+    const labelUse = new Map();
     for (const file of files) {
       const relativeFile = relative(dir, file).split('\\').join('/');
       const collection = relativeFile.split('/')[1] || '';
@@ -666,13 +666,18 @@ async function buildManifest() {
       const pieceId = `${id}/${nameKey}`;
       if (seen.has(pieceId)) throw new Error(`duplicate piece id ${pieceId}`);
       seen.add(pieceId);
+      const sourceLabel = spriteLabels[pieceId] || spriteLabels[id]?.[nameKey] || spriteLabels[id]?.[Number(nameKey.match(/tile-(\d+)$/)?.[1])];
+      if (typeof sourceLabel !== 'string' || !sourceLabel.trim()) throw new Error(`${pieceId}: missing descriptive sprite label`);
+      const labelCount = (labelUse.get(sourceLabel) || 0) + 1;
+      labelUse.set(sourceLabel, labelCount);
+      const displayLabel = labelCount === 1 ? sourceLabel : `${sourceLabel} — Variant ${labelCount}`;
       const box = pngSize(await readFile(file), `${id}/${relativeFile}`);
       if (box.w > 32 || box.h > 32) throw new Error(`${pieceId}: ${box.w}x${box.h}, expected a 16px or 24px sprite`);
       pieces.push({
         id: pieceId,
         pack: id,
         name: nameKey,
-        label: spriteLabels[`${id}/${nameKey}`] || spriteLabels[id]?.[nameKey] || spriteLabels[id]?.[Number(nameKey.match(/tile-(\d+)$/)?.[1])] || labelFor(nameKey),
+        label: displayLabel,
         layer: id === 'desert-shooter' && /^(players|enemies)$/i.test(collection) ? 3 : 2,
         category: id === 'desert-shooter' && /^interface$/i.test(collection) ? 'interface-tiles' : 'world-tiles',
         src: `packs/${id}/${relativeFile}`,

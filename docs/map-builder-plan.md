@@ -14,14 +14,16 @@ The generated manifest contains 23 CC0 Kenney packs and 2,810 asset records:
 Town (132 tiles each), plus Desert Shooter (306 world tiles and 198 interface tiles).
 
 The UI palette lists only the six sprite packs. Source sprites are drawn at native dimensions with
-image smoothing off. Tiny tiles are 16×16; Desert Shooter includes 24×24 sprites. The numbered
-source files have numbered labels in the palette. Desert Shooter's interface tiles appear in a
-separate Interface palette group from World tiles. The Desert Shooter audio files and sample scenes
-are not placed assets.
+image smoothing off. Tiny tiles are 16×16; Desert Shooter includes 24×24 sprites. Each sprite has a
+descriptive display name keyed by its original stable ID; Desert Shooter's interface tiles appear
+in a separate Interface palette group from World tiles. The Desert Shooter audio files and sample
+scenes are not placed assets.
 
 0.44.16 source adds a select tool with shift-click multi-selection, group movement, Ctrl+C/Ctrl+V
-placement, and room templates saved in the local browser profile. Its autotile editor maps explicit
-8-neighbor 3×3 masks to sprites and refreshes adjacent variants while painting. Watch has a first
+placement, and room templates saved in the local browser profile. Its autotile builder saves a
+center source tile and up to eight directional neighbor sprites. Painting stamps that pattern around
+each source into empty neighboring cells, leaving existing/source cells untouched. Patterns remain
+in the browser profile. Watch has a first
 scene slice: summon existing office agents, assign a top-down character sprite or their existing
 character look, place them on the office map, and show only real active-run status. Summons and
 positions are stored in a separate per-office `data/life/` file. These changes received syntax
