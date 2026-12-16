@@ -29,6 +29,12 @@ import { CHARACTER_CATALOG, defaultCharacter, validCharacter } from './character
 import { describeImage, imageMediaType, pickVisionModel, seesImages, visionHint } from './vision.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+function uiFunction(name, bindings = {}) {
+  const html = fs.readFileSync(path.join(here, 'ui.html'), 'utf8');
+  const match = new RegExp(`^function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(html);
+  assert.ok(match, `ui.html defines ${name}`);
+  return Function(...Object.keys(bindings), `${match[0]}\nreturn ${name};`)(...Object.values(bindings));
+}
 // A spawned platform must never read this machine's own FreeLLMAPI store: a path
 // that does not exist keeps every child keyless unless a test sets its own.
 process.env.FREELLMAPI_DB = path.join(os.tmpdir(), 'autohydra-no-freellmapi', 'freeapi.db');
@@ -7028,6 +7034,54 @@ test('platform: office map size is bounded and belongs to each map', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('platform: shape-autotile tags round-trip and remain optional for older maps', () => {
+  const knownAsset = (id) => [...MAP_TEST_ASSETS, MAP_ASSET].includes(id);
+  const item = (patch = {}) => ({ id: 'abcdef01', asset: MAP_ASSET, u: 1, v: 1, layer: 'walls', ...patch });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-shape-map-'));
+  const mapStore = createMapStore({ dir, knownAsset, officeExists: () => true });
+  try {
+    const legacy = mapStore.save('office_a', { backdrop: 'space', items: [item()] });
+    assert.equal(Object.hasOwn(legacy.map.items[0], 'autotileSetId'), false, 'old map items stay untagged');
+    const saved = mapStore.save('office_a', { backdrop: 'space', items: [item({ autotileSetId: 'wall-set_1' })] });
+    assert.equal(saved.map.items[0].autotileSetId, 'wall-set_1');
+    assert.equal(mapStore.read('office_a').map.items[0].autotileSetId, 'wall-set_1', 'shape identity survives disk round-trip');
+    assert.throws(() => normalizeMap({ backdrop: 'space', items: [item({ autotileSetId: '' })] }, 'office_a', knownAsset), /autotileSetId/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('platform: saved autotile patterns and per-cell alt chances remain compatible', () => {
+  const source = 'tiny-factory/tile-0000';
+  const altOne = 'tiny-factory/tile-0001';
+  const altTwo = 'tiny-factory/tile-0002';
+  const legacy = { id: 'legacy', name: 'Walls', center: source, neighbors: { 2: 'tiny-factory/tile-0003' } };
+  const shaped = { id: 'shaped', name: 'Panels', center: source, neighbors: {}, alts: [{ asset: altOne, chance: 35 }], shapeVariants: { 0: 'tiny-factory/tile-0004' } };
+  const read = uiFunction('mbReadAutotiles', {
+    localStorage: { getItem: (key) => key === 'autohydra.mb.autotiles' ? JSON.stringify([legacy, shaped]) : null },
+  });
+  assert.deepEqual(read(), [legacy, shaped], 'legacy neighbor patterns and shape/alt fields load without conversion');
+
+  const supported = new Set([altOne, altTwo]);
+  let roll = 0;
+  const choose = uiFunction('mbChooseAutotileAsset', {
+    mbPiece: (id) => supported.has(id) ? { topDown: true } : null,
+    Math: { random: () => roll },
+  });
+  const set = { center: source, alts: [
+    { asset: altOne, chance: 35 },
+    { asset: altTwo, chance: 15 },
+  ] };
+  roll = 0.349;
+  assert.equal(choose(set), altOne, 'the first alt owns its configured 35% range');
+  roll = 0.35;
+  assert.equal(choose(set), altTwo, 'the second alt starts at the first alt boundary');
+  roll = 0.5;
+  assert.equal(choose(set), source, 'the remaining 50% stays the source tile');
+  assert.equal(choose({ center: source, alts: [] }), source, 'sets without alts stay unchanged');
+  assert.equal(choose({ ...set, alts: [{ asset: altOne, chance: 110 }] }), source, 'invalid totals safely fall back to the source');
 });
 
 test('platform: office map layers are nameable, ordered and migrate from numbers', () => {
