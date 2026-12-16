@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The in-place upgrade check starts from this published release.
-  UPGRADE_FROM: "0.45.0"
+  UPGRADE_FROM: "0.45.1"
 
 concurrency:
   group: checks-${{ github.ref }}

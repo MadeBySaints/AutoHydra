@@ -6979,9 +6979,9 @@ test('platform: one office map per office, validated, served with its assets', a
   assert.doesNotMatch(viewer, /model\.box\.max\.y \* scale/, 'floors are not top-aligned to the grid');
   assert.doesNotMatch(viewer, /model\.root\.clone\(true\)/, 'a raw clone would share the source bones');
   const builderUi = await (await fetch(`${boot.base}/`)).text();
-  assert.match(builderUi, /const MB_CELL = 16;/, 'the builder cell is one native Tiny tile');
-  assert.match(builderUi, /const MB_TILE_A = \{ x: 16, y: 0 \}/, 'the canvas grid is square and top-down');
-  assert.doesNotMatch(builderUi, /src="\/office\/vendor\/map3d\.js"/, 'the map UI no longer loads the isometric GLB renderer');
+  assert.match(builderUi, /const MB_CELL = 64;/, 'the builder cell is one isometric tile');
+  assert.match(builderUi, /const MB_TILE_A = \{ x: 40\.57437, y: 11\.71281 \}/, 'the canvas grid is isometric');
+  assert.match(builderUi, /src="\/office\/vendor\/map3d\.js"/, 'the map UI loads the isometric GLB renderer');
   assert.match(builderUi, /piece\.topDown !== true/, 'the canvas refuses to draw legacy isometric pieces');
   assert.equal((await boot.call('/office/vendor/nope.js')).status, 404);
   assert.equal((await boot.call('/office/packs/building-kit/Models/GLB%20format/nope.glb')).status, 404);

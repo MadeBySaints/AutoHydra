@@ -727,7 +727,7 @@
     <h2>Watch <span class="spacer"></span><span class="tiny muted" id="watch-office-name"></span></h2>
     <div class="body">
       <div class="hint">Summon an existing office agent, assign its look in the character editor, and place it on the map. Place an agent in front of a register or table to work there during a real running task. Status and task names come from real runs. Watch cannot start work or change an agent's scope.</div>
-      <section class="watch-life-panel" aria-labelledby="watch-life-title">
+      <section class="watch-life-panel" id="watch-life-panel" aria-labelledby="watch-life-title">
         <div class="watch-life-head">
           <label class="watch-life-toggle" id="watch-life-title"><input type="checkbox" id="watch-life-enabled"> Allow Agent Life brainstorming</label>
           <div class="inline"><button class="ghost tiny" id="watch-ideas-refresh" type="button">refresh ideas</button><button class="ghost tiny" id="watch-ideas-clear" type="button">clear ideas</button></div>
@@ -8096,7 +8096,7 @@ function watch3dRender(width, height, zoom, offsetX, offsetY, size, items) {
 
 function watchSetZoom(value, anchorX, anchorY) {
   const transform = watch.transform;
-  const zoom = Math.max(0.25, Math.min(20, Math.round(value * 100) / 100));
+  const zoom = Math.max(0.25, Math.min(100, Math.round(value * 100) / 100));
   if (transform && zoom !== watch.zoom) {
     const x = Number.isFinite(anchorX) ? anchorX : transform.width / 2;
     const y = Number.isFinite(anchorY) ? anchorY : transform.height / 2;
