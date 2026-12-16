@@ -69,7 +69,7 @@ export function createAssetCatalogue(options = {}) {
   /** The whole list for the palette; the client asks once and keeps it. */
   const list = () => {
     const full = catalogue();
-    return { version: full.version, license: full.license, cell: full.cell, layers: full.layers, counts: full.counts, categories: full.categories, packs: full.packs, pieces: full.pieces };
+    return { version: full.version, license: full.license, cell: full.cell, topDownCell: full.topDownCell, layers: full.layers, counts: full.counts, categories: full.categories, packs: full.packs, pieces: full.pieces };
   };
 
   /** One piece by its `pack/name` id, or null. Exact match only. */

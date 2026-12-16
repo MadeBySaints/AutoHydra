@@ -782,6 +782,7 @@ test('platform: every bring-your-own tool has a winget install and an upgrade', 
   assert.deepEqual(WINGET_IDS, {
     docker: 'Docker.DockerDesktop',
     ollama: 'Ollama.Ollama',
+    llamacpp: 'HuggingFace.Llama',
     freellmapi: 'TashfeenAhmed.FreeLLMAPI',
     codex: 'OpenAI.Codex',
     claude: 'Anthropic.Claude',
@@ -1444,7 +1445,7 @@ test('platform: workspaces, agents, approvals and serialized runs', async (t) =>
     `docker phase ${runtime.json.docker.phase}`);
   assert.equal(typeof runtime.json.ollama.installed, 'boolean');
   assert.equal(typeof runtime.json.ollama.running, 'boolean');
-  assert.deepEqual(runtime.json.tools?.items?.map((item) => item.key).sort(), ['claude', 'codex', 'freellmapi', 'ollama', 'opencode'],
+  assert.deepEqual(runtime.json.tools?.items?.map((item) => item.key).sort(), ['claude', 'codex', 'freellmapi', 'llamacpp', 'ollama', 'opencode'],
     'runtime lists the installable tools');
   const opencode = runtime.json.tools.items.find((item) => item.key === 'opencode');
   assert.equal(opencode.wingetId, 'Anomaly.OpenCode');
@@ -6796,7 +6797,7 @@ test('platform: one office map per office, validated, served with its assets', a
   assert.equal(saved.json.map.items.length, 5);
   assert.equal(saved.json.map.items.every((item) => item.snap === true), true, 'newly saved items default to top snapping');
   assert.equal(saved.json.map.size, MAP_DEFAULT_SIZE);
-  assert.deepEqual(saved.json.map.layers.slice(0, 5), MAP_CORE_LAYERS.map((name, index) => ({ id: name, name, role: name, locked: true, flat: index === 0 })));
+  assert.deepEqual(saved.json.map.layers.slice(0, 5), MAP_CORE_LAYERS.map((name, index) => ({ id: name, name, role: name, locked: index === 0, flat: index === 0 })));
   assert.deepEqual(saved.json.map.items.map((item) => item.layer), MAP_CORE_LAYERS);
   const fileA = path.join(boot.dataDir, 'maps', `${officeA}.json`);
   const onDisk = JSON.parse(fs.readFileSync(fileA, 'utf8'));
@@ -6883,23 +6884,56 @@ test('platform: one office map per office, validated, served with its assets', a
 
   const catalogue = await boot.call('/api/office/assets');
   assert.equal(catalogue.status, 200);
-  assert.equal(catalogue.json.packs.length, 17);
-  assert.equal(catalogue.json.pieces.length, 1646);
+  assert.equal(catalogue.json.packs.length, 23);
+  assert.equal(catalogue.json.pieces.length, 2810);
   assert.deepEqual(catalogue.json.layers, MAP_CORE_LAYERS);
   assert.equal(catalogue.json.cell.width, 64);
-  assert.equal(catalogue.json.categories.length, 33, 'the palette gets the granular categories');
-  assert.equal(catalogue.json.categories.reduce((total, category) => total + category.count, 0), 1646);
+  assert.equal(catalogue.json.categories.length, 35, 'the palette gets granular categories, including separate world and interface tiles');
+  assert.equal(catalogue.json.categories.reduce((total, category) => total + category.count, 0), 2810);
   const categoryIds = new Set(catalogue.json.categories.map((category) => category.id));
   assert.equal(catalogue.json.pieces.every((piece) => categoryIds.has(piece.category)), true, 'every piece has a listed category');
   assert.equal(categoryIds.has('misc'), false, 'there is no catch-all category');
 
-  // Every piece places its Kenney GLB, not its preview image. The manifest names
-  // the model and each pack's one texture; the 3D builder loads those files.
-  assert.equal(catalogue.json.pieces.every((piece) => typeof piece.model === 'string' && piece.model.endsWith('.glb')), true, 'every piece names its GLB model');
-  assert.equal(catalogue.json.pieces.every((piece) => Number.isFinite(piece.cellUnits) && piece.cellUnits > 0), true, 'every piece names its cell units');
-  assert.equal(catalogue.json.packs.every((pack) => Array.isArray(pack.textures) && pack.textures.length === 1 && pack.textures[0].endsWith('Textures/colormap.png')), true, 'every pack names its texture');
+  // Legacy 3D packs remain in the catalogue for map-data compatibility. The
+  // builder palette exposes the new native top-down sprite packs separately.
+  const models = catalogue.json.pieces.filter((piece) => piece.topDown !== true);
+  const sprites = catalogue.json.pieces.filter((piece) => piece.topDown === true);
+  assert.equal(models.length, 1646);
+  assert.equal(sprites.length, 1164);
+  const expectedSpriteCounts = {
+    'tiny-factory': 132, 'tiny-city': 132, 'tiny-dungeon': 132,
+    'tiny-farm': 132, 'tiny-town': 132, 'desert-shooter': 504,
+  };
+  for (const [pack, count] of Object.entries(expectedSpriteCounts)) {
+    assert.equal(sprites.filter((piece) => piece.pack === pack).length, count, `${pack} exposes its complete visual tile set`);
+  }
+  assert.equal(models.every((piece) => typeof piece.model === 'string' && piece.model.endsWith('.glb')), true, 'every legacy piece names its GLB model');
+  assert.equal(models.every((piece) => Number.isFinite(piece.cellUnits) && piece.cellUnits > 0), true, 'every legacy piece names its cell units');
+  assert.equal(catalogue.json.packs.filter((pack) => !pack.topDown).every((pack) => Array.isArray(pack.textures) && pack.textures.length === 1 && pack.textures[0].endsWith('Textures/colormap.png')), true, 'every 3D pack names its texture');
+  assert.deepEqual(catalogue.json.topDownCell, { width: 16, height: 16 });
+  assert.equal(catalogue.json.packs.filter((pack) => pack.topDown).length, 6);
+  assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'tiny-factory/tile-0000').sprite, true);
+  assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'desert-shooter/players-tile-0000').layer, 3);
+  const desertInterface = sprites.filter((piece) => piece.pack === 'desert-shooter' && piece.src.includes('/Interface/'));
+  const desertWorld = sprites.filter((piece) => piece.pack === 'desert-shooter' && !piece.src.includes('/Interface/'));
+  assert.equal(desertInterface.length, 198, 'Desert Shooter interface tiles are counted separately');
+  assert.equal(desertInterface.every((piece) => piece.category === 'interface-tiles'), true);
+  assert.equal(desertWorld.length, 306);
+  assert.equal(desertWorld.every((piece) => piece.category === 'world-tiles'), true);
+  assert.deepEqual(
+    catalogue.json.categories.filter((category) => ['world-tiles', 'interface-tiles'].includes(category.id)).map(({ id, label, group, count }) => ({ id, label, group, count })),
+    [
+      { id: 'world-tiles', label: 'World tiles', group: 'world', count: 966 },
+      { id: 'interface-tiles', label: 'Interface tiles', group: 'interface', count: 198 },
+    ],
+    'the builder palette separates world art from UI art',
+  );
   assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'building-kit/wall').cellUnits, 2, 'Building Kit builds a cell from 2 units');
-  assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'modular-space-kit/corridor').cellUnits, 4, 'Modular Space Kit builds a grid cell from 4 model units');
+  assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'modular-space-kit/corridor').cellUnits, 2, 'the current legacy metadata uses 2 model units per modular corridor cell');
+  assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'modular-space-kit/template-floor').category, 'floors', 'modular floor panels are recognized as floors');
+  assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'modular-space-kit/template-wall').category, 'walls', 'modular wall panels are recognized as walls');
+  assert.deepEqual(catalogue.json.pieces.find((piece) => piece.id === 'modular-space-kit/corridor-wide').modelOffset, [0.5, 0.5], 'even-footprint corridors align their bounds to the grid');
+  assert.deepEqual(catalogue.json.pieces.find((piece) => piece.id === 'modular-space-kit/template-wall').modelOffset, [0, 0.5], 'edge-mounted wall details align to the cell boundary');
   assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'brick-kit/bevel-hq-brick-1x1').cellUnits, 0.08, 'Brick Kit nominal footprint is scaled from its 0.08-unit GLB width');
   assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'survival-kit/floor-old').cellUnits, 0.5, 'Survival Kit builds a cell from half a unit');
 
@@ -6923,6 +6957,11 @@ test('platform: one office map per office, validated, served with its assets', a
   assert.match(viewer, /const y = -model\.box\.min\.y \* scale/, 'every model bottom rests on the grid plane');
   assert.doesNotMatch(viewer, /model\.box\.max\.y \* scale/, 'floors are not top-aligned to the grid');
   assert.doesNotMatch(viewer, /model\.root\.clone\(true\)/, 'a raw clone would share the source bones');
+  const builderUi = await (await fetch(`${boot.base}/`)).text();
+  assert.match(builderUi, /const MB_CELL = 16;/, 'the builder cell is one native Tiny tile');
+  assert.match(builderUi, /const MB_TILE_A = \{ x: 16, y: 0 \}/, 'the canvas grid is square and top-down');
+  assert.doesNotMatch(builderUi, /src="\/office\/vendor\/map3d\.js"/, 'the map UI no longer loads the isometric GLB renderer');
+  assert.match(builderUi, /piece\.topDown !== true/, 'the canvas refuses to draw legacy isometric pieces');
   assert.equal((await boot.call('/office/vendor/nope.js')).status, 404);
   assert.equal((await boot.call('/office/packs/building-kit/Models/GLB%20format/nope.glb')).status, 404);
 
@@ -6933,6 +6972,12 @@ test('platform: one office map per office, validated, served with its assets', a
   const banner = await fetch(`${boot.base}/office/packs/factory-kit/Preview.png`);
   assert.equal(banner.status, 200, 'the pack banner is listed too');
   assert.equal((await boot.call('/office/packs/factory-kit/Previews/nope.png')).status, 404);
+  const sprite = await fetch(`${boot.base}/office/packs/tiny-factory/Sprites/tile_0000.png`);
+  assert.equal(sprite.status, 200, 'a Tiny Factory sprite is served from the whitelist');
+  assert.equal(sprite.headers.get('content-type'), 'image/png');
+  const desertSprite = await fetch(`${boot.base}/office/packs/desert-shooter/Sprites/Players/tile_0000.png`);
+  assert.equal(desertSprite.status, 200, 'a Desert Shooter character sprite is served from the whitelist');
+  assert.equal(desertSprite.headers.get('content-type'), 'image/png');
   assert.equal((await boot.call('/office/packs/%2e%2e/%2e%2e/server.mjs')).status, 404);
   assert.equal((await boot.call('/office/packs/factory-kit/License.txt')).status, 404);
 
@@ -6988,7 +7033,7 @@ test('platform: office map layers are nameable, ordered and migrate from numbers
   const oldShape = { version: 1, officeId: 'office_a', backdrop: 'space', size: 32, items: mapItems() };
   const migrated = normalizeMap(oldShape, 'office_a', knownAsset);
   assert.equal(migrated.version, MAP_VERSION);
-  assert.deepEqual(migrated.layers.slice(0, 5), MAP_CORE_LAYERS.map((name, index) => ({ id: name, name, role: name, locked: true, flat: index === 0 })));
+  assert.deepEqual(migrated.layers.slice(0, 5), MAP_CORE_LAYERS.map((name, index) => ({ id: name, name, role: name, locked: index === 0, flat: index === 0 })));
   assert.deepEqual(migrated.items.map((item) => item.layer), MAP_CORE_LAYERS, 'legacy layer aliases normalize to core ids');
   assert.equal(migrated.items.every((item) => item.snap === true), true, 'legacy items enable top snapping by default');
   const optOut = normalizeMap({ backdrop: 'space', items: [{ id: 'eeee0001', asset: MAP_ASSET, u: 0, v: 0, layer: 'props', snap: false }] }, 'office_a', knownAsset);

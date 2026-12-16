@@ -38,7 +38,7 @@ const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 
 /** Permanent structural layers, bottom to top. */
 function defaultLayers() {
-  return MAP_LAYERS.map((name) => ({ id: name, name, role: name, locked: true, flat: name === 'ground' }));
+  return MAP_LAYERS.map((name) => ({ id: name, name, role: name, locked: name === 'ground', flat: name === 'ground' }));
 }
 
 function validSize(value) {

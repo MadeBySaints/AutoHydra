@@ -29,6 +29,7 @@ import {
   PROVIDERS,
   LOCAL_BASE,
   LOCAL_DEFAULT_MODEL,
+  LLAMACPP_DEFAULT_MODEL,
   ANTHROPIC_BASE,
   ANTHROPIC_DEFAULT_MODEL,
   OPENROUTER_BASE,
@@ -38,6 +39,8 @@ import {
   openRouterKey,
   compatibleBase,
   compatibleKey,
+  llamacppBase,
+  resetLlamaCppDetection,
   detectCompatibleBase,
   freellmapiInfo,
   resetCompatibleDetection,
@@ -88,6 +91,7 @@ import { parseStarNetBackup } from './starnet-import.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
 import { CHARACTER_CATALOG, normalizeCharacter, validCharacter } from './characters.mjs';
 import { createMapStore } from './office-map.mjs';
+import { createOfficeLifeStore } from './office-life.mjs';
 import { ASSET_ROUTE_PREFIX, assetSrcFromUrl, createAssetCatalogue } from './office-assets.mjs';
 import {
   MANUAL_RUN_SCOPE_ORDER,
@@ -111,7 +115,7 @@ const DELIVER_MAX_BYTES = 25 * 1024 * 1024;
 const LEASH_MAX_MINUTES = 720;
 const LEASH_MAX_TOKENS = 500000000;
 // The context a route asks for by default, set on the Models tab's endpoint cards.
-const CONTEXT_ROUTES = ['local', 'anthropic', 'openrouter', 'compatible'];
+const CONTEXT_ROUTES = ['local', 'llamacpp', 'anthropic', 'openrouter', 'compatible'];
 const DEFAULT_CONTEXT_TOKENS = 32768;
 // Session continuity: each agent carries the outcome of its last few runs.
 const SESSION_ENTRIES = 6;
@@ -165,6 +169,7 @@ const OFFICE_ACCENTS = ['cyan', 'violet', 'ember', 'moss', 'slate'];
 const OFFICE_ASSETS = path.join(here, 'office');
 // Maps are files beside the store, never fields in it: one per office.
 const MAPS_DIR = path.join(DATA, 'maps');
+const LIFE_DIR = path.join(DATA, 'life');
 
 /** The machine facts a fit badge is measured against, for the dashboard. */
 function machineFit(hardware, contextLength) {
@@ -474,6 +479,7 @@ store.data.settings.telegram = {
 store.data.settings.compatible = {
   baseUrl: String(store.data.settings.compatible?.baseUrl || '').trim(),
 };
+store.data.settings.llamacpp = { baseUrl: String(store.data.settings.llamacpp?.baseUrl || '').trim() };
 // Start the local-port search at boot so the first status call already has an answer.
 detectCompatibleBase(store).catch(() => {});
 // A task's group is a department of its studio. A department that no longer
@@ -773,16 +779,17 @@ function chatRoute(agent) {
     if (!key) throw Object.assign(new Error('No Claude API key saved yet. Add one under Models, then try again.'), { status: 400 });
     return { baseUrl: String(saved || ANTHROPIC_BASE).replace(/\/$/, ''), key };
   }
-  if (agent.provider === 'openrouter' || agent.provider === 'compatible') {
+  if (agent.provider === 'openrouter' || agent.provider === 'compatible' || agent.provider === 'llamacpp') {
     const isCompatible = agent.provider === 'compatible';
-    const { key } = isCompatible ? compatibleKey(store) : openRouterKey(store);
-    if (!key && !isCompatible) {
+    const isLlamaCpp = agent.provider === 'llamacpp';
+    const { key } = isCompatible ? compatibleKey(store) : isLlamaCpp ? { key: '' } : openRouterKey(store);
+    if (!key && !isCompatible && !isLlamaCpp) {
       throw Object.assign(new Error('No OpenRouter key saved yet. Add one under Models, then try again.'), { status: 400 });
     }
-    const base = String(saved || (isCompatible ? compatibleBase(store) : OPENROUTER_BASE)).replace(/\/$/, '');
+    const base = String(saved || (isCompatible ? compatibleBase(store) : agent.provider === 'llamacpp' ? llamacppBase(store) : OPENROUTER_BASE)).replace(/\/$/, '');
     return { baseUrl: base, key };
   }
-  return { baseUrl: String(saved || LOCAL_BASE).replace(/\/$/, ''), key: '' };
+  return { baseUrl: String(saved || (agent.provider === 'llamacpp' ? llamacppBase(store) : LOCAL_BASE)).replace(/\/$/, ''), key: '' };
 }
 
 /** A coordinator turn sees the recent transcript plus this message. */
@@ -889,13 +896,14 @@ async function chatCompletion(agent, messages, system = chatSystemPrompt(agent))
   const model = String(agent.model || '').trim();
   const history = messages.map(({ role, content }) => ({ role, content }));
 
-  if (agent.provider === 'openrouter' || agent.provider === 'compatible') {
+  if (agent.provider === 'openrouter' || agent.provider === 'compatible' || agent.provider === 'llamacpp') {
     const isCompatible = agent.provider === 'compatible';
-    const { key } = isCompatible ? compatibleKey(store) : openRouterKey(store);
-    if (!key && !isCompatible) {
+    const isLlamaCpp = agent.provider === 'llamacpp';
+    const { key } = isCompatible ? compatibleKey(store) : isLlamaCpp ? { key: '' } : openRouterKey(store);
+    if (!key && !isCompatible && !isLlamaCpp) {
       throw Object.assign(new Error('No OpenRouter key saved yet. Add one under Models, then try again.'), { status: 400 });
     }
-    const base = String(agent.baseUrl || (isCompatible ? compatibleBase(store) : OPENROUTER_BASE)).replace(/\/$/, '');
+    const base = String(agent.baseUrl || (isCompatible ? compatibleBase(store) : isLlamaCpp ? llamacppBase(store) : OPENROUTER_BASE)).replace(/\/$/, '');
     const res = await fetch(base + '/chat/completions', {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
@@ -908,7 +916,7 @@ async function chatCompletion(agent, messages, system = chatSystemPrompt(agent))
       signal: AbortSignal.timeout(180000),
     });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error((json && json.error && json.error.message) || (isCompatible ? 'The endpoint' : 'OpenRouter') + ' returned ' + res.status + (isCompatible && res.status === 401 ? ' — check its key under Models.' : '.')), { status: 502 });
+    if (!res.ok) throw Object.assign(new Error((json && json.error && json.error.message) || (isLlamaCpp ? 'llama.cpp' : isCompatible ? 'The endpoint' : 'OpenRouter') + ' returned ' + res.status + (isCompatible && res.status === 401 ? ' — check its key under Models.' : '.')), { status: 502 });
     const choice = (json.choices && json.choices[0] && json.choices[0].message) || {};
     return {
       text: String(choice.content || '').trim() || '(no text returned)',
@@ -1607,7 +1615,8 @@ function resolveConfig(task) {
   const baseUrl = agent?.baseUrl || task.baseUrl
     || (provider === 'anthropic' ? ANTHROPIC_BASE
       : provider === 'openrouter' ? OPENROUTER_BASE
-        : provider === 'compatible' ? compatibleBase(store)
+      : provider === 'compatible' ? compatibleBase(store)
+        : provider === 'llamacpp' ? llamacppBase(store)
           : provider === 'local' ? LOCAL_BASE : '');
   const scope = agent ? agent.scope : 'vm';
   const workspace = agent?.workspaceId ? workspaceById(agent.workspaceId) : null;
@@ -2509,7 +2518,8 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
             ? ANTHROPIC_BASE
             : pick.provider === 'openrouter'
               ? OPENROUTER_BASE
-              : pick.provider === 'compatible' ? compatibleBase(store) : LOCAL_BASE;
+              : pick.provider === 'compatible' ? compatibleBase(store)
+                : pick.provider === 'llamacpp' ? llamacppBase(store) : LOCAL_BASE;
           const key = pick.provider === 'anthropic'
             ? anthropicKey(store).key
             : pick.provider === 'openrouter'
@@ -2810,6 +2820,10 @@ function profilerHandle() {
 }
 
 function summarize(run) {
+  const usage = run.usage || null;
+  const inputTokens = Math.max(0, Number(usage?.prompt_tokens ?? usage?.input_tokens ?? usage?.input) || 0);
+  const outputTokens = Math.max(0, Number(usage?.completion_tokens ?? usage?.output_tokens ?? usage?.output) || 0);
+  const totalTokens = Math.max(0, Number(usage?.total_tokens ?? usage?.total) || inputTokens + outputTokens);
   return {
     id: run.id,
     taskId: run.taskId,
@@ -2828,6 +2842,7 @@ function summarize(run) {
     chainFrom: run.chainFrom || null,
     startedAt: run.startedAt,
     endedAt: run.endedAt,
+    usage: usage ? { prompt_tokens: inputTokens, completion_tokens: outputTokens, total_tokens: totalTokens } : null,
     stepCount: run.steps.length,
     outboxCount: Array.isArray(run.outbox) ? run.outbox.length : 0,
     lastStep: run.steps.length ? run.steps[run.steps.length - 1] : null,
@@ -3127,7 +3142,7 @@ function launchRun(run, task, cfg) {
         // A keyless compatible endpoint is normal (LM Studio, llama.cpp).
         const key = cfg.provider === 'openrouter' ? openRouterApiKey
           : cfg.provider === 'compatible' ? compatibleApiKey
-            : anthropicApiKey;
+            : cfg.provider === 'anthropic' ? anthropicApiKey : '';
         if (cfg.provider === 'anthropic' && !anthropicApiKey) {
           throw new Error('No Claude API key saved. Add one under Models → Claude.');
         }
@@ -3558,6 +3573,7 @@ function providerPayload(status) {
     providers: status,
     defaults: {
       local: { model: LOCAL_DEFAULT_MODEL, baseUrl: LOCAL_BASE, contextTokens: routeContext('local') },
+      llamacpp: { model: status?.llamacpp?.models?.[0] || LLAMACPP_DEFAULT_MODEL, baseUrl: llamacppBase(store), contextTokens: routeContext('llamacpp') },
       anthropic: { model: ANTHROPIC_DEFAULT_MODEL, baseUrl: ANTHROPIC_BASE, contextTokens: routeContext('anthropic') },
       openrouter: { model: OPENROUTER_DEFAULT_MODEL, baseUrl: OPENROUTER_BASE, contextTokens: routeContext('openrouter') },
       compatible: { model: COMPATIBLE_DEFAULT_MODEL, baseUrl: compatibleBase(store), contextTokens: routeContext('compatible') },
@@ -3644,11 +3660,18 @@ const maps = createMapStore({
   officeExists: (id) => Boolean(officeById(id)),
   log,
 });
+const officeLife = createOfficeLifeStore({
+  dir: LIFE_DIR,
+  officeExists: (id) => Boolean(officeById(id)),
+  knownSprite: (id) => assets.piece(id)?.topDown === true,
+});
 // A store rebuilt from nothing is not proof that every map is garbage, so the
 // same rule the run-file sweep uses applies here: never prune after recovery.
 if (!storeRecovery) {
   const pruned = maps.prune();
   if (pruned.removed.length) log(`removed ${pruned.removed.length} map file(s) for offices that no longer exist`);
+  const removedLife = officeLife.prune();
+  if (removedLife) log(`removed ${removedLife} Watch file(s) for offices that no longer exist`);
 }
 
 /** The Office art this install actually has; empty until the atlas is rendered. */
@@ -3789,6 +3812,7 @@ async function handle(req, res) {
       runs: store.data.runs.map(summarize),
       defaults: {
         local: LOCAL_DEFAULT_MODEL,
+        llamacpp: LLAMACPP_DEFAULT_MODEL,
         anthropic: ANTHROPIC_DEFAULT_MODEL,
         openrouter: OPENROUTER_DEFAULT_MODEL,
         compatible: COMPATIBLE_DEFAULT_MODEL,
@@ -3946,7 +3970,7 @@ async function handle(req, res) {
     if (!CONTEXT_ROUTES.includes(provider)) {
       return sendJson(res, 400, {
         ok: false,
-        error: '`provider` must be local, anthropic, openrouter or compatible.',
+        error: '`provider` must be local, llamacpp, anthropic, openrouter or compatible.',
       });
     }
     const value = Number(body.contextTokens);
@@ -4044,6 +4068,20 @@ async function handle(req, res) {
     } catch (error) {
       return sendJson(res, 200, { ok: true, compatible: { hasKey: !!compatibleKey(store).key } });
     }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/providers/llamacpp') {
+    const body = await readJson(req);
+    if (body.baseUrl !== undefined) {
+      const base = String(body.baseUrl || '').trim().replace(/\/$/, '');
+      if (base && !/^https?:\/\//i.test(base)) return sendJson(res, 400, { ok: false, error: '`baseUrl` must start with http:// or https://.' });
+      store.data.settings.llamacpp = { baseUrl: base };
+      store.save();
+      resetLlamaCppDetection();
+    }
+    statusCache = { at: 0, value: null };
+    const status = await providerStatus(store);
+    return sendJson(res, 200, { ok: true, llamacpp: status.llamacpp });
   }
 
   // Forgetting a sign-in: codex runs its own `logout`, Claude's key is cleared
@@ -4376,8 +4414,32 @@ async function handle(req, res) {
       // The map belongs to the office record, so it goes with it. The route
       // checks that the office exists before this point, so the id is stored.
       maps.remove(office.id);
+      officeLife.remove(office.id);
       store.save();
       return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  // Watch stores only who is summoned and where their token is placed. This
+  // file is separate from agent/work records and never changes a task or run.
+  const officeLifeMatch = pathname.match(/^\/api\/offices\/([^/]+)\/life$/);
+  if (officeLifeMatch) {
+    const office = officeById(officeLifeMatch[1]);
+    if (!office) return sendJson(res, 404, { ok: false, error: 'Office not found.' });
+    const workspaceIds = new Set(store.data.workspaces.filter((row) => row.officeId === office.id).map((row) => row.id));
+    const allowedAgents = new Set(store.data.agents.filter((agent) => workspaceIds.has(agent.workspaceId)).map((agent) => agent.id));
+    try {
+      if (req.method === 'GET') return sendJson(res, 200, { ok: true, ...officeLife.read(office.id, allowedAgents) });
+      if (req.method === 'PUT') {
+        const body = await readJson(req, 128 * 1024);
+        return sendJson(res, 200, { ok: true, ...officeLife.save(office.id, body, allowedAgents) });
+      }
+      if (req.method === 'DELETE') {
+        officeLife.remove(office.id);
+        return sendJson(res, 200, { ok: true });
+      }
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
     }
   }
 
