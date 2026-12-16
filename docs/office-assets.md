@@ -11,9 +11,9 @@ The current builder is top-down: one 16×16 sprite tile per square cell. Its act
 1,164 individual sprites from the six recent downloads: 132 tiles each from Tiny Factory, Tiny City,
 Tiny Dungeon, Tiny Farm and Tiny Town, plus 504 sprites from Desert Shooter (306 world tiles and
 198 interface tiles). The palette separates World tiles and Interface tiles, so UI elements do not
-mix into world-building picks. The palette labels these files by pack and tile number because the
-archives name them numerically. The source PNGs are unchanged. The Desert Shooter audio files and
-the packs' sample scenes are not map pieces.
+mix into world-building picks. Their palette labels describe visible materials, objects, glyphs,
+and tile connections. The source PNGs and saved asset IDs are unchanged. The Desert Shooter audio
+files and the packs' sample scenes are not map pieces.
 
 | Active pack | Pieces | Sprite sizes | License |
 | --- | ---: | --- | --- |
@@ -102,8 +102,9 @@ under `office/`. Each file route checks the generated whitelist.
 
 `topDownCell` is **16×16**. The Tiny packs use native 16×16 sprites; Desert Shooter contains both
 16×16 and 24×24 sprites. The current canvas draws those source PNGs at native size with smoothing
-off, centered on each grid cell. Sprite labels use the tile number because the archives do not give
-each file a semantic name. The `cellUnits` field remains only on old GLB records. A missing GLB,
+off, centered on each grid cell. Sprite labels are curated by stable asset ID because the archives
+name their files numerically. Duplicate visual descriptions receive a variant suffix. The
+`cellUnits` field remains only on old GLB records. A missing GLB,
 texture or sprite fails the build.
 
 The previous builder used the GLB catalogue. The current builder filters its palette to the six

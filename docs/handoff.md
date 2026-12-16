@@ -62,8 +62,8 @@ Shooter; 1,164 individual PNG sprites). The 3D script is no longer loaded. Old G
 saved but are hidden in the current renderer. The generated manifest has 23 packs and 2,810 total
 pieces (1,646 old GLBs + 1,164 sprites). Desert Shooter now separates 966 world tiles from 198
 interface tiles in distinct palette groups. Version 0.44.14 is installed, but not open. The current
-unbuilt 0.44.16 source adds selection, copy/paste, browser-profile room templates, a full 3×3 autotile
-autotile mask editor and the first Watch scene slice (summon, assign a sprite, place, show real run
+unbuilt 0.44.16 source adds selection, copy/paste, browser-profile room templates, a 3×3 autotile
+pattern builder and the first Watch scene slice (summon, assign a sprite, place, show real run
 status). Watch positions and sprite assignments have a separate per-office life file; no work data
 is modified. UI/server/module syntax checks pass. A fresh llama.cpp review confirmed two detected
 models and a real response through AutoHydra agent chat. Models and Options were visually inspected

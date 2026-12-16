@@ -6906,6 +6906,9 @@ test('platform: one office map per office, validated, served with its assets', a
   };
   for (const [pack, count] of Object.entries(expectedSpriteCounts)) {
     assert.equal(sprites.filter((piece) => piece.pack === pack).length, count, `${pack} exposes its complete visual tile set`);
+    const packSprites = sprites.filter((piece) => piece.pack === pack);
+    assert.equal(packSprites.every((piece) => typeof piece.label === 'string' && piece.label.trim() && !/^tile\s*\d+$/i.test(piece.label)), true, `${pack} uses descriptive labels instead of numbered tile names`);
+    assert.equal(new Set(packSprites.map((piece) => piece.label)).size, count, `${pack} labels distinguish every sprite variant`);
   }
   assert.equal(models.every((piece) => typeof piece.model === 'string' && piece.model.endsWith('.glb')), true, 'every legacy piece names its GLB model');
   assert.equal(models.every((piece) => Number.isFinite(piece.cellUnits) && piece.cellUnits > 0), true, 'every legacy piece names its cell units');
