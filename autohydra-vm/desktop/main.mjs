@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, safeStorage, session, shell } from 'electron';
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -20,10 +20,21 @@ const WORKSPACES_DIR = app.isPackaged
   : path.join(DEV_ROOT, 'autohydra-vm', 'workspaces');
 const LOG_DIR = app.isPackaged ? path.join(app.getPath('userData'), 'logs') : path.join(here, 'logs');
 const APP_LOG = path.join(LOG_DIR, 'app.log');
-const VM_HEALTH = 'http://127.0.0.1:8790/health';
-const VM_VIEWER = 'http://127.0.0.1:8790/';
-const PLATFORM_URL = 'http://127.0.0.1:8791/';
-const PLATFORM_STATE = 'http://127.0.0.1:8791/api/state';
+const VM_PORT = Number(process.env.VM_API_PORT || 8790);
+const PLATFORM_PORT = Number(process.env.PLATFORM_PORT || 8791);
+const VM_VIEWER = `http://127.0.0.1:${VM_PORT}/`;
+const PLATFORM_URL = `http://127.0.0.1:${PLATFORM_PORT}/`;
+const PLATFORM_ORIGIN = `http://127.0.0.1:${PLATFORM_PORT}`;
+const VM_ORIGIN = `http://127.0.0.1:${VM_PORT}`;
+
+// The local services answer only to these. New at every launch, handed to the
+// services over stdin and to our own pages as a request header; never written
+// to disk, argv or the environment.
+const TOKEN_HEADER = 'x-autohydra-token';
+const launchTokens = {
+  ui: crypto.randomBytes(32).toString('base64url'),
+  vm: crypto.randomBytes(32).toString('base64url'),
+};
 const SECURE_WEB_PREFERENCES = {
   contextIsolation: true,
   nodeIntegration: false,
@@ -63,7 +74,9 @@ process.on('uncaughtException', (error) => log(`uncaught exception: ${error?.sta
 process.on('unhandledRejection', (error) => log(`unhandled rejection: ${error?.stack || error}`));
 
 const children = [];
-const startedServices = new Set();
+/** name -> { ready, exited } for the services this launch started. */
+const services = new Map();
+const serviceOrigins = { [PLATFORM_ORIGIN]: 'platform', [VM_ORIGIN]: 'vm-api' };
 
 function prepareServiceDirectories() {
   for (const dir of [DATA_DIR, WORKSPACES_DIR]) fs.mkdirSync(dir, { recursive: true });
@@ -94,13 +107,16 @@ function platformVaultKey() {
   }
 }
 
-function startService(name, script, extraEnv = {}) {
-  if (startedServices.has(name)) return;
-  startedServices.add(name);
+function startService(name, script, secrets) {
+  const running = services.get(name);
+  if (running && !running.exited) return running;
+  const service = { ready: false, exited: false };
+  services.set(name, service);
 
   if (!fs.existsSync(script)) {
     log(`${name}: missing ${script}`);
-    return;
+    service.exited = true;
+    return service;
   }
 
   const logFile = path.join(LOG_DIR, `${name}.log`);
@@ -114,26 +130,61 @@ function startService(name, script, extraEnv = {}) {
       ELECTRON_RUN_AS_NODE: '1',
       PLATFORM_DATA: DATA_DIR,
       PLATFORM_WORKSPACES_ROOT: WORKSPACES_DIR,
-      ...extraEnv,
+      AUTOHYDRA_SECRETS_STDIN: '1',
     },
     windowsHide: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
+  // Left open on purpose: the service exits when this pipe closes.
+  child.stdin.on('error', () => {});
+  child.stdin.write(`${JSON.stringify(secrets)}\n`);
+  // Ready means our own child holds the port. Until then, and after it exits, no token is sent there.
+  const watch = (chunk) => {
+    if (/control (plane|API) on http/.test(String(chunk))) service.ready = true;
+  };
+  child.stdout.on('data', watch);
+  child.stderr.on('data', watch);
 
   children.push(child);
   child.stdout.pipe(out, { end: false });
   child.stderr.pipe(out, { end: false });
   child.on('error', (error) => {
+    service.exited = true;
     out.write(`\n[spawn error] ${error.stack || error}\n`);
     log(`${name}: spawn failed: ${error.message}`);
   });
   child.on('exit', (code, signal) => {
+    service.exited = true;
     out.write(`\n--- ${new Date().toISOString()} exited code=${code} signal=${signal} ---\n`);
     out.end();
     log(`${name}: exited code=${code} signal=${signal}`);
   });
 
   log(`${name}: started pid ${child.pid}`);
+  return service;
+}
+
+/** Add the token to requests that our own pages make to our own services. */
+function installTokenHeader() {
+  session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    const headers = { ...details.requestHeaders };
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === TOKEN_HEADER) delete headers[key];
+    }
+    let target = '';
+    let from = '';
+    try {
+      target = new URL(details.url).origin;
+      from = details.frame?.origin || '';
+    } catch {
+      /* a frame that is already gone gets no token */
+    }
+    const service = services.get(serviceOrigins[target]);
+    const ours = (details.resourceType === 'mainFrame' && details.method === 'GET')
+      || from === PLATFORM_ORIGIN || from === VM_ORIGIN;
+    if (service?.ready && !service.exited && ours) headers[TOKEN_HEADER] = launchTokens.ui;
+    callback({ requestHeaders: headers });
+  });
 }
 
 function stopServices() {
@@ -151,50 +202,34 @@ function stopServices() {
   }
 }
 
-async function probe(url) {
-  try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(1200) });
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
-async function waitFor(url, timeoutMs) {
+async function waitUntilReady(service, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await probe(url)) return true;
-    await new Promise((resolve) => setTimeout(resolve, 250));
+  while (!service.ready && !service.exited && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  return probe(url);
+  return service.ready && !service.exited;
 }
 
 async function ensureServices() {
   prepareServiceDirectories();
 
-  // Give already-running services a moment to answer, so opening the app while
-  // start.sh is active does not start a second copy on the same ports.
-  const [vmWasUp, platformWasUp] = await Promise.all([
-    waitFor(VM_HEALTH, 1500),
-    waitFor(PLATFORM_STATE, 1500),
-  ]);
+  // Both services are always our own children: a server that was already on the
+  // port would not know this launch's token, and must not be sent it.
+  const vm = startService('vm-api', path.join(SERVICE_ROOT, 'server', 'server.mjs'), launchTokens);
+  const platform = startService('platform', path.join(PLATFORM_DIR, 'server.mjs'), {
+    ...launchTokens,
+    vaultKey: platformVaultKey(),
+  });
 
-  if (!vmWasUp) startService('vm-api', path.join(SERVICE_ROOT, 'server', 'server.mjs'));
-  if (!platformWasUp) {
-    startService('platform', path.join(PLATFORM_DIR, 'server.mjs'), { PLATFORM_VAULT_KEY: platformVaultKey() });
-  }
-
-  const [vmUp, platformUp] = await Promise.all([
-    waitFor(VM_HEALTH, 30000),
-    waitFor(PLATFORM_STATE, 30000),
-  ]);
+  const [vmUp, platformUp] = await Promise.all([waitUntilReady(vm, 30000), waitUntilReady(platform, 30000)]);
 
   if (!vmUp || !platformUp) {
     throw new Error(
       [
         'The local AutoHydra services did not become ready.',
-        `VM control API (${VM_HEALTH}): ${vmUp ? 'ready' : 'not answering'}`,
-        `Platform (${PLATFORM_STATE}): ${platformUp ? 'ready' : 'not answering'}`,
+        `VM control API (port ${VM_PORT}): ${vmUp ? 'ready' : 'not running'}`,
+        `Platform (port ${PLATFORM_PORT}): ${platformUp ? 'ready' : 'not running'}`,
+        'If another copy of AutoHydra (or start.sh) is running, close it and press Retry.',
         `Logs: ${LOG_DIR}`,
       ].join('\n'),
     );
@@ -323,6 +358,7 @@ async function createMainWindow() {
 
 async function run() {
   Menu.setApplicationMenu(buildMenu());
+  installTokenHeader();
   const window = await createMainWindow();
   if (!window) {
     app.quit();
@@ -334,6 +370,9 @@ async function run() {
       await ensureServices();
       if (window.isDestroyed()) return;
       await window.loadURL(PLATFORM_URL);
+      // loadURL also resolves for an error page, so ask the page itself.
+      const status = await window.webContents.executeJavaScript("fetch('/api/state').then((r) => r.status)");
+      if (status !== 200) throw new Error(`The dashboard opened but its API answered ${status}.`);
       log('dashboard loaded');
       return;
     } catch (error) {

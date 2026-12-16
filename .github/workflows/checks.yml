@@ -1,0 +1,63 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # The in-place upgrade check starts from this published release.
+  UPGRADE_FROM: "0.45.0"
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          set -e
+          (cd autohydra-vm/platform && npm ci)
+          (cd autohydra-vm/desktop && npm ci)
+
+      - name: Tests
+        shell: bash
+        run: node --test autohydra-vm/platform/*.test.mjs autohydra-vm/platform/test.mjs
+
+      - name: Build the installer
+        working-directory: autohydra-vm/desktop
+        run: npx electron-builder --win nsis --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Install, launch and uninstall it
+        shell: pwsh
+        working-directory: autohydra-vm/desktop
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          ./verify-installer.ps1 -Installer "dist/AutoHydra-Setup-$version.exe"
+
+      - name: Upgrade in place from the previous release
+        shell: pwsh
+        working-directory: autohydra-vm/desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $old = Join-Path $env:RUNNER_TEMP "previous"
+          gh release download "v$env:UPGRADE_FROM" --pattern "AutoHydra-Setup-$env:UPGRADE_FROM.exe" --dir $old
+          ./verify-installer.ps1 -Installer "dist/AutoHydra-Setup-$version.exe" -UpgradeFrom "$old/AutoHydra-Setup-$env:UPGRADE_FROM.exe"

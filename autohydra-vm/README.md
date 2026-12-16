@@ -74,6 +74,9 @@ start when you first open the viewer page and then stay available until the cont
 The noVNC bell is muted.
 
 - Viewer: <http://127.0.0.1:8790> (starts noVNC on first open, shows the screen)
+- Both APIs require a token. In a browser, sign in first with `./hydra open`. For `curl`, add
+  `-H "x-autohydra-token: $(cat autohydra-vm/platform/data/vm-client.token)"` (desktop tools only; the file is
+  in `%APPDATA%\AutoHydra\data` for the packaged app).
 - Direct noVNC: <http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale&bell=off>
   (available after the viewer page has started it once)
 

@@ -38,6 +38,19 @@ function uiFunction(name, bindings = {}) {
 // A spawned platform must never read this machine's own FreeLLMAPI store: a path
 // that does not exist keeps every child keyless unless a test sets its own.
 process.env.FREELLMAPI_DB = path.join(os.tmpdir(), 'autohydra-no-freellmapi', 'freeapi.db');
+// The platform requires a token. Every spawned platform reads this one, and the
+// tests' own loopback requests carry it, like the dashboard's do.
+const TEST_UI_TOKEN = 'test-ui-token';
+const authDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-test-auth-'));
+process.env.AUTOHYDRA_AUTH_FILE = path.join(authDir, 'local-auth.json');
+fs.writeFileSync(process.env.AUTOHYDRA_AUTH_FILE, JSON.stringify({ ui: TEST_UI_TOKEN, vm: 'test-vm-token' }));
+process.on('exit', () => fs.rmSync(authDir, { recursive: true, force: true }));
+const plainFetch = globalThis.fetch;
+globalThis.fetch = (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url ?? String(input));
+  if (url.hostname !== '127.0.0.1') return plainFetch(input, init);
+  return plainFetch(input, { ...init, headers: { 'x-autohydra-token': TEST_UI_TOKEN, ...init.headers } });
+};
 const GB = 1024 ** 3;
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -3233,7 +3246,7 @@ test('cli: hydra -p starts a one-shot run, reports it and maps exit codes', asyn
 
   const cli = (args) => new Promise((resolve) => {
     const proc = spawn(process.execPath, [path.join(here, 'cli.mjs'), ...args], {
-      env: { ...process.env, PLATFORM_PORT: String(platformPort) },
+      env: { ...process.env, PLATFORM_PORT: String(platformPort), PLATFORM_DATA: dataDir },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
