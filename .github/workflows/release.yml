@@ -71,7 +71,7 @@ jobs:
         working-directory: autohydra-vm/desktop
         env:
           GH_TOKEN: ${{ github.token }}
-          UPGRADE_FROM: "0.45.1"
+          UPGRADE_FROM: "0.45.0"
         run: |
           $old = Join-Path $env:RUNNER_TEMP "previous"
           gh release download "v$env:UPGRADE_FROM" --pattern "AutoHydra-Setup-$env:UPGRADE_FROM.exe" --dir $old
