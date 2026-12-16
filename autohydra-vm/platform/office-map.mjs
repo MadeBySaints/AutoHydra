@@ -8,7 +8,7 @@
  * loaded map at a time, so a read for another office drops the first before it
  * reads bytes. There is no all-maps getter and no map list.
  *
- * Shape 4 adds structural layer roles, item height offsets and top snapping. The five core
+ * Shape 4 adds structural layer roles and item height offsets. The five core
  * roles are permanent; additional layers can share a role. A 0.42 file has
  * fixed 32 cells and numeric layers 0-4; `normalizeMap()` migrates both.
  */
@@ -32,6 +32,7 @@ export const MAP_VERSION = 4;
 const ID_RE = /^[a-f0-9]{8}$/;
 const LAYER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
 const OFFICE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+const AUTOTILE_SET_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const fail = (message) => { throw Object.assign(new Error(message), { status: 400 }); };
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
@@ -168,10 +169,13 @@ function normalizeItem(raw, index, knownAsset, seen, size, layerById, options) {
   }
   const flip = raw.flip === true;
 
-  if (raw.snap !== undefined && typeof raw.snap !== 'boolean') {
-    fail(`\`snap\` must be true or false (item ${index + 1}).`);
+  let autotileSetId = '';
+  if (raw.autotileSetId !== undefined) {
+    if (typeof raw.autotileSetId !== 'string' || !AUTOTILE_SET_ID_RE.test(raw.autotileSetId)) {
+      fail(`\`autotileSetId\` must be a non-empty id of at most 80 characters (item ${index + 1}).`);
+    }
+    autotileSetId = raw.autotileSetId;
   }
-  const snap = raw.snap !== false;
 
   let rot = 0;
   if (raw.rot !== undefined) {
@@ -199,7 +203,11 @@ function normalizeItem(raw, index, knownAsset, seen, size, layerById, options) {
     fail(`A piece on the flat layer "${layer.name}" must stay at scale 1 (item ${index + 1}).`);
   }
 
-  return { id, asset, u, v, layer: layer.id, flip, rot, scale, height: Math.round(height * 10000) / 10000, snap };
+  return {
+    id, asset, u, v, layer: layer.id, flip, rot, scale,
+    height: Math.round(height * 10000) / 10000,
+    ...(autotileSetId ? { autotileSetId } : {}),
+  };
 }
 
 /**

@@ -1,7 +1,23 @@
 # Agent Life plan
 
-Status: **first Watch slice in source, not installed**, 2026-12-15. Summon/place and real run-status
-display are started; movement, conversations and life records beyond placement remain future work.
+Status: **Watch presence and Agent Life idea preview in source, not installed**, 2026-12-16.
+Summon/place, real run status, registered Mini Shop workstation poses, and opt-in office-local idea
+proposals with a review queue are implemented. Autonomous movement and ambient social routines
+remain future work.
+
+## Product direction (2026-12-16)
+
+The owner wants Watch to grow into a visible, isometric office using Kenney Mini Shop
+(`mini-shop`) and Mini Characters (`mini-characters`), with workstation props that make a real
+active run legible in the scene. The builder and Watch now render these GLBs; keep existing map
+asset IDs and data intact.
+
+Agent Life is an opt-in idea room. Placed agents may brainstorm their current projects with local
+LLMs, referring to their own bounded work-log context. Ideas wait in a reviewable backlog for the
+owner to read on return; model output never starts work, edits a project, changes an agent, or enters
+a work prompt. The existing one-at-a-time setting must cap background generations when enabled.
+Office-local life remains the default scope. A user can put all their agents in one larger office;
+cross-office sharing requires an explicit later scope choice.
 
 Agent Life is the living layer of an office: summoned agents walk the floor, meet, talk, build small
 routines and show the experience they really earn. It is a **view over real agents**, not a second
@@ -71,8 +87,9 @@ The key rule: **Watch observes and narrates the office; it does not become the o
    count, no sound. The owner finds the transcript when they visit.
 6. **No fake numbers.** A token's level and XP are the real fields. A mood is clearly a mood, not a
    productivity score.
-7. **Respect motion and privacy.** Reduced motion stops wandering. Transcripts are plain text, are
-   not sent anywhere and are never inserted into a work prompt.
+7. **Respect motion and privacy.** Reduced motion stops wandering. Life brainstorming is off by
+   default; when enabled, it uses only bounded, read-only log context for the participating agents
+   and stores reviewable ideas locally. Nothing from it is inserted into a work prompt.
 
 ## What the owner sees
 
@@ -93,7 +110,7 @@ The key rule: **Watch observes and narrates the office; it does not become the o
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **summon** opens a picker of agents in the active office. The owner picks up to 12. A bench agent
+- **summon** opens a picker of agents in the active office. The owner can place up to 64. A bench agent
   or an agent in another office is not offered in v1. Summoning does not assign a studio or task.
 - **pause life** stops wandering and conversations for this office. It does not stop work or the
   scheduler for tasks.
@@ -442,7 +459,10 @@ All routes are loopback-only and use the existing `sendJson` and `valid*()` patt
 - No tools, shell, files, browser, connectors, network, payments, database or schedule from a life
   conversation. The engine has no executor and no tool registry.
 - No `startRun()`, `queue`, task edit, agent edit, map write or station write.
-- No agent instructions, memory, session, run log, outbox or secret in the prompt.
+- No agent instructions, memory, session, outbox or secret in the prompt. Only when the owner
+  explicitly enables idea brainstorming may a generator receive a short, sanitized summary of the
+  participating agents' own recent project/run logs. Never include raw file contents, credentials,
+  tool arguments, or another office's logs.
 - No model output is used as an instruction, a system prompt or a file path.
 - No automatic memory or lesson from a conversation. The owner may copy a line by hand; the app
   does not.
@@ -452,8 +472,10 @@ All routes are loopback-only and use the existing `sendJson` and `valid*()` patt
 ### Cost controls
 
 - Off by default. Two explicit switches: the global Life switch and this office's switch.
-- Local model only in the first model release. Hosted dialogue is a later opt-in.
-- One conversation at a time per office; 6 turns max; 15-minute minimum interval; 50,000-token
+- Local model only in the first model release. Hosted dialogue is a later explicit opt-in.
+- Brainstorm calls use the existing global `maxConcurrentRuns` limit: 1 means one at a time across
+  offices, a higher value is the cap, and 0 means unlimited. Keep each exchange to 6 turns max;
+  15-minute minimum interval; 50,000-token
   hard daily ceiling per office; 20,000 default.
 - No retries on a bad reply. No background call when no one has enabled Life.
 - The life timer is one timer for the app, not one timer per agent.
@@ -462,13 +484,15 @@ All routes are loopback-only and use the existing `sendJson` and `valid*()` patt
 ### Privacy controls
 
 - Transcripts are local plain text in `data/life/`.
-- Prompts are not stored. Only the final lines and the source label are stored.
+- Prompts and log excerpts are not stored. Only the final lines, participating agents, project label,
+  and source model are stored with each idea.
 - The owner can clear one transcript or all life data.
 - Life is not exported by the agent backup or the platform export. If a future export includes it,
   it must be a separate opt-in file.
-- No analytics, no telemetry, no external call except the configured local model.
-- The model prompt uses public-facing identity only (name, category, mood, public moments), not
-  instructions or work.
+- No analytics or telemetry. In the first release, model calls go only to a configured local model.
+- When idea generation is enabled, a prompt may include the project label and a bounded, sanitized
+  excerpt from each participating agent's own recent work logs. It never includes instructions,
+  secrets, raw files or work logs from agents outside the active office.
 
 ### Failure behaviour
 
@@ -507,7 +531,7 @@ release number by itself, but it must not break the office, map or agent model.
 
 - Add `life-store.mjs` with `normalizeLife()`, one cache, atomic save, corrupt copy and prune.
 - Add `GET|PUT|DELETE /api/offices/:id/life` and `prune()` at boot.
-- Add the summon picker (office agents only, max 12) and the Watch scene from the active map.
+- Add the summon picker (office agents only, max 64) and the Watch scene from the active map.
 - Draw `officeFigureLook` tokens at a home cell; show real status ring, task name and work level.
 - Add the **while you were away** empty card and the no-map state.
 - No conversations, no walking, no model.
@@ -535,9 +559,12 @@ network call, and a live run immediately takes priority.
 
 - Add the Life settings dialog: enable, model, interval, idle window, turns, daily tokens,
   retention.
-- Add the one-call-per-turn engine with the exact public prompt.
+- Add the one-call-per-turn engine with the exact public prompt. Opt-in project brainstorming may
+  read bounded, sanitized work-log summaries from the participating agents and save proposed ideas
+  to a local backlog for owner review; it never applies an idea or starts work.
 - Add the global hard cap and the office usage day.
 - Label source and token count; no prompt storage.
+- Respect the global run-concurrency limit and keep an explicit log-context scope in Watch settings.
 - Add `POST /talk` for a manual test and a fake-model test for the scheduler.
 - Add the in-flight cancellation on stop and on a live run.
 
@@ -548,8 +575,11 @@ secret is stored; a failed model call leaves no fake line.
 
 **Goal:** Watch shows the work that is really happening, not a parallel show.
 
-- Use `run.station` when it exists; otherwise use the normal place.
-- Walk to the station before the work pose; return when the run ends.
+- Add an explicit workstation assignment for a real map prop; do not assume `run.station` exists.
+- Start with Mini Shop's staffed cash register and self-checkout. The GLB review found these read
+  clearly as stations at the isometric camera angle; the clothing table reads as stocking/display.
+- Use the matching Mini Characters `interact-*` animation only while a real run is active, then
+  return to idle when it ends.
 - Show the real status ring, task name and step count.
 - Animate **+XP** only from the real `learning.xp` delta.
 - A run always wins over a conversation.
