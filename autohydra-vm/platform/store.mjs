@@ -11,7 +11,7 @@ import path from 'node:path';
 
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 
-export function createStore(dir) {
+export function createStore(dir, { saveDelayMs = 400, saveMaxDelayMs = 2000 } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'platform.json');
   const prevFile = `${file}.prev`;
@@ -61,7 +61,12 @@ export function createStore(dir) {
     recovered.push({ file: 'secrets.json', kept: keep(secretsFile), restoredFrom: '' });
   }
 
+  let pending = null; // { timer, deadline } while a saveSoon() is waiting
+
   const save = () => {
+    // A full save covers whatever saveSoon() was holding.
+    if (pending) clearTimeout(pending.timer);
+    pending = null;
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
     if (diskGood) {
@@ -75,11 +80,33 @@ export function createStore(dir) {
     diskGood = true;
   };
 
+  /** Write a waiting saveSoon() now. Safe to call at any time, including on exit. */
+  const flush = () => {
+    if (!pending) return;
+    try {
+      save();
+    } catch (error) {
+      console.error(`store: deferred save failed: ${error.message}`);
+    }
+  };
+
+  /**
+   * For high-frequency changes (run steps): coalesce calls into one write after a
+   * short quiet period, and never later than saveMaxDelayMs after the first call.
+   */
+  const saveSoon = () => {
+    const deadline = pending ? pending.deadline : Date.now() + saveMaxDelayMs;
+    if (pending) clearTimeout(pending.timer);
+    const timer = setTimeout(flush, Math.max(0, Math.min(saveDelayMs, deadline - Date.now())));
+    timer.unref?.();
+    pending = { timer, deadline };
+  };
+
   const saveSecrets = () => {
     const tmp = `${secretsFile}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(secrets, null, 2), { mode: 0o600 });
     fs.renameSync(tmp, secretsFile);
   };
 
-  return { dir, file, secretsFile, data, secrets, recovered, save, saveSecrets };
+  return { dir, file, secretsFile, data, secrets, recovered, save, saveSoon, flush, saveSecrets };
 }

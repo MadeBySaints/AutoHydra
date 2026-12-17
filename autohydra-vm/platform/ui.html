@@ -1754,6 +1754,49 @@ function modelChips(models, selected = '') {
   return models.map((m) => `<button type="button" class="model-chip${m === selected ? ' active' : ''}" data-pick-model="${esc(m)}" title="Use ${esc(m)}">${esc(m)}</button>`).join('');
 }
 
+// A route can list hundreds of models, so each list draws the first 20 behind a
+// filter. The chosen filter and "show all" live here, so a re-render keeps them.
+const MODEL_LIST_CAP = 20;
+const modelListUi = {};
+function modelListState(key) {
+  return (modelListUi[key] ||= { filter: '', all: false });
+}
+
+/** The rows to draw: the matches (capped unless opened), plus any pinned model they left out. */
+function modelListSlice(key, items, pinned, idOf = (item) => item, textOf = idOf) {
+  const { filter, all } = modelListState(key);
+  const needle = filter.trim().toLowerCase();
+  const matches = needle ? items.filter((item) => textOf(item).toLowerCase().includes(needle)) : items;
+  const shown = all ? [...matches] : matches.slice(0, MODEL_LIST_CAP);
+  const drawn = new Set(shown.map(idOf));
+  shown.unshift(...items.filter((item) => pinned.includes(idOf(item)) && !drawn.has(idOf(item))));
+  const more = matches.length > MODEL_LIST_CAP
+    ? `<button type="button" class="ghost tiny" data-model-more="${esc(key)}">${all ? 'show fewer' : `show all (${matches.length})`}</button>`
+    : '';
+  return { matches, shown, more };
+}
+
+function pinnedModels(route) {
+  const settings = state?.settings || {};
+  return [providers?.defaults?.[route]?.model, settings.defaultRoute === route ? settings.defaultModel : '']
+    .filter(Boolean);
+}
+
+function modelListBody(route) {
+  const models = providers?.providers?.[route]?.models || [];
+  const { matches, shown, more } = modelListSlice(route, models, pinnedModels(route));
+  return more + modelChips(shown, providers?.defaults?.[route]?.model || '')
+    + (models.length && !matches.length ? '<span class="tiny muted">no model matches that filter</span>' : '');
+}
+
+function modelList(route, label = '') {
+  const models = providers?.providers?.[route]?.models || [];
+  const search = models.length > MODEL_LIST_CAP
+    ? `<input type="search" data-model-filter="${esc(route)}" value="${esc(modelListState(route).filter)}" placeholder="filter models…" aria-label="Filter models" spellcheck="false" autocomplete="off" />`
+    : '';
+  return `${search}<div class="model-list" data-model-list="${esc(route)}"${label ? ` aria-label="${esc(label)}"` : ''}>${modelListBody(route)}</div>`;
+}
+
 function renderHeader() {
   const notice = state?.storeNotice || '';
   $('store-warn').hidden = !notice;
@@ -3692,7 +3735,7 @@ function renderProviders() {
         ${fact('key', '<span class="state off">no key needed</span>')}
         ${fact('context', endpointContext('local', ctxOf('local')))}
       </div>
-      ${local.ok ? `<div class="model-list" aria-label="Ollama models">${modelChips(local.models || [], d.local?.model || '')}</div>` : `<div class="meta bad">${esc(local.error || 'not reachable')}</div>`}
+      ${local.ok ? `${modelList('local', 'Ollama models')}` : `<div class="meta bad">${esc(local.error || 'not reachable')}</div>`}
     </div>
     <div class="ep-card">
       ${head(llamacpp.ok ? 'on' : 'off', 'llama.cpp', 'tool loop', 'llamacpp')}
@@ -3710,7 +3753,7 @@ function renderProviders() {
         <button class="ghost tiny" data-act="clear-llamacpp-base" title="Forget the saved URL and detect a running llama.cpp server">auto</button>
       </div>
       <div class="meta">Auto-detects local llama.cpp servers; models stay on your machine.</div>
-      ${(llamacpp.models || []).length ? `<div class="model-list">${modelChips(llamacpp.models, d.llamacpp?.model || '')}</div>` : ''}
+      ${(llamacpp.models || []).length ? `${modelList('llamacpp')}` : ''}
     </div>
     <div class="ep-card">
       ${head(anthropic.hasKey ? 'on' : 'off', 'Claude', 'tool loop', 'anthropic')}
@@ -3740,7 +3783,7 @@ function renderProviders() {
         <input id="openrouter-key" type="password" placeholder="${openrouter.hasKey ? 'replace key…' : 'sk-or-v1-…'}" autocomplete="off" />
         <button data-act="save-openrouter-key">Save</button>
       </div>
-      ${(openrouter.models || []).length ? `<div class="model-list">${modelChips(openrouter.models, d.openrouter?.model || '')}</div>` : ''}
+      ${(openrouter.models || []).length ? `${modelList('openrouter')}` : ''}
       ${openrouter.error ? `<div class="meta bad">${esc(openrouter.error)}</div>` : ''}
     </div>
     <div class="ep-card">
@@ -3763,7 +3806,7 @@ function renderProviders() {
         <button data-act="save-compatible-key">Save</button>
       </div>
       <div class="meta">FreeLLMAPI, LM Studio, vLLM or anything that speaks <code>/v1</code>. No URL saved means the port search picks <code>127.0.0.1:31415</code>, then <code>:3001</code>.</div>
-      ${(compatible.models || []).length ? `<div class="model-list">${modelChips(compatible.models, d.compatible?.model || '')}</div>` : ''}
+      ${(compatible.models || []).length ? `${modelList('compatible')}` : ''}
     </div>
     <div class="ep-card">
       ${head(codex.installed && codex.loggedIn ? 'on' : (codex.installed ? 'warn' : 'off'), 'Codex', 'delegate', 'codex')}
@@ -4062,9 +4105,43 @@ async function decideApproval(approved) {
   } catch (e) { toast(e.message); }
 }
 
-async function refreshState() {
+// The 2 s poll is conditional: unchanged state comes back as a 304 with no body,
+// and the profile catalog is only downloaded again when its tag changes.
+let stateTag = '';
+let stateProfiles = null;
+let stateProfilesTag = '';
+let statePaintedAt = 0;
+let stateTouched = false;
+for (const type of ['pointerdown', 'keydown', 'input', 'change', 'focusout']) {
+  document.addEventListener(type, () => { stateTouched = true; }, true);
+}
+
+/** Loads /api/state into `state`. False when a conditional request found nothing new. */
+async function loadState(conditional) {
+  const res = await fetch('/api/state' + (stateProfiles ? '?profiles=' + encodeURIComponent(stateProfilesTag) : ''), {
+    cache: 'no-store',
+    headers: conditional && stateTag ? { 'if-none-match': stateTag } : {},
+  });
+  if (res.status === 304) return false;
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.ok === false) throw new Error(json.error || `HTTP ${res.status}`);
+  if (json.profiles) { stateProfiles = json.profiles; stateProfilesTag = json.profilesTag || ''; }
+  else json.profiles = stateProfiles;
+  stateTag = res.headers.get('etag') || '';
+  state = json;
+  return true;
+}
+
+async function refreshState(poll) {
   try {
-    state = await api('/api/state');
+    // Nothing new: repaint only for a live run's clock, after the user touched
+    // the page (a render may have waited for a field), or once in a while.
+    if (!await loadState(poll === true)) {
+      const live = state?.activeRunIds?.length || state?.queueCount;
+      if (!live && !stateTouched && Date.now() - statePaintedAt < 15000) return;
+    }
+    statePaintedAt = Date.now();
+    stateTouched = false;
     normalizeDepartmentFilter();
     // First use only: the tour starts itself until it is finished or skipped.
     if (!tourWasShown && state?.settings?.onboarding?.done !== true) {
@@ -4076,6 +4153,7 @@ async function refreshState() {
     renderAutomation(state?.automation);
     if (tourOpen()) placeTour();
   } catch (e) {
+    stateTag = ''; // the next answer must repaint over this
     $('vm-text').textContent = 'platform unreachable';
     $('vm-dot').className = 'dot off';
   }
@@ -4703,21 +4781,24 @@ function renderFreeLLMAPI() {
   const needle = freellmapiFilter.trim().toLowerCase();
   const models = (d.models || []).filter((m) => !needle || `${m.id} ${m.owner}`.toLowerCase().includes(needle));
   const groups = new Map();
-  for (const model of models) {
+  modelListState('freellmapi').filter = freellmapiFilter;
+  const { shown, more } = modelListSlice('freellmapi', d.models || [], pinnedModels('compatible'),
+    (m) => m.id, (m) => `${m.id} ${m.owner}`);
+  for (const model of shown) {
     const owner = model.owner || 'other';
     if (!groups.has(owner)) groups.set(owner, []);
     groups.get(owner).push(model);
   }
   const rows = [...groups.entries()].map(([owner, list]) => `
-    <div class="adv-group">${esc(owner)} · ${list.length}</div>
+    <div class="adv-group">${esc(owner)} · ${models.filter((m) => (m.owner || 'other') === owner).length || list.length}</div>
     ${list.map((model) => `
     <div class="cand">
       <span class="m">${esc(model.id)}</span>
       <span class="spacer"></span>
       <button class="ghost tiny" data-fl-use="${esc(model.id)}">use</button>
     </div>`).join('')}`).join('');
-  $('fl-list').innerHTML = models.length
-    ? `<div style="max-height:340px;overflow:auto">${rows}</div>`
+  $('fl-list').innerHTML = shown.length
+    ? `<div style="max-height:340px;overflow:auto">${rows}</div>${more}`
     : `<div class="tiny muted" style="padding:6px 0">${d.error ? esc(d.error) : (needle ? 'no model matches that filter' : 'the router listed no models')}</div>`;
   $('fl-note').textContent = d.ok
     ? `${Number(d.count).toLocaleString()} models from ${target} · use sets the OpenAI-compatible route's default · ${(d.detectUrls || []).length} addresses searched when no URL is saved`
@@ -5921,10 +6002,27 @@ function renderProfiler() {
     : '<div class="empty">no samples yet</div>';
 }
 
+let profilerInView = false;
+const profilerOnScreen = () => profilerInView && !document.hidden;
+
+// The graphs are polled only while they can be seen, and re-read the moment they can.
+function watchProfiler() {
+  new IntersectionObserver((entries) => {
+    const was = profilerInView;
+    profilerInView = entries[entries.length - 1].isIntersecting;
+    if (profilerInView && !was && !document.hidden) void loadProfiler();
+    else if (!profilerInView) scheduleProfilerPoll();
+  }).observe($('prof-grid'));
+  document.addEventListener('visibilitychange', () => {
+    if (profilerOnScreen()) void loadProfiler();
+    else scheduleProfilerPoll();
+  });
+}
+
 function scheduleProfilerPoll() {
   if (profilerTimer) clearTimeout(profilerTimer);
   profilerTimer = null;
-  if (!profilerData || !profilerData.enabled) return;
+  if (!profilerData || !profilerData.enabled || !profilerOnScreen()) return;
   profilerTimer = setTimeout(() => { void loadProfiler(); }, 2500);
 }
 
@@ -12527,6 +12625,20 @@ $('tasks').addEventListener('change', async (e) => {
   }
 });
 $('providers').addEventListener('click', providerAction);
+$('providers').addEventListener('input', (event) => {
+  const route = event.target.dataset?.modelFilter;
+  if (!route) return;
+  modelListState(route).filter = event.target.value;
+  $('providers').querySelector(`[data-model-list="${route}"]`).innerHTML = modelListBody(route);
+});
+document.addEventListener('click', (event) => {
+  const key = event.target.closest?.('[data-model-more]')?.dataset.modelMore;
+  if (!key) return;
+  const view = modelListState(key);
+  view.all = !view.all;
+  if (key === 'freellmapi') renderFreeLLMAPI();
+  else $('providers').querySelector(`[data-model-list="${key}"]`).innerHTML = modelListBody(key);
+});
 
 // The context selector on an endpoint card saves one number for that route.
 $('providers').addEventListener('change', async (event) => {
@@ -12888,13 +13000,13 @@ document.addEventListener('keydown', (event) => {
 });
 
 restoreCards();
-loadProfiler();
+watchProfiler();
 setView('office');
 refreshState(); refreshProviders(); refreshOllama(); refreshFreeLLMAPI(); refreshRuntime();
 refreshConnectors();
 window.addEventListener('focus', () => { if (!$('view-connectors').hidden) refreshConnectors(); });
 $('screen').src = `${vmBase}/screenshot.png?width=1100&t=${Date.now()}`;
-setInterval(refreshState, 2000);
+setInterval(() => refreshState(true), 2000);
 setInterval(refreshProviders, 15000);
 setInterval(refreshRuntime, 15000);
 setInterval(refreshDetail, 1500);
