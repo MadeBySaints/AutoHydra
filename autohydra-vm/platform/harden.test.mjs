@@ -94,6 +94,9 @@ test('web guard: what taints a run, and the wrapper around fetched text', () => 
   assert.ok(bringsOutsideContent('open_url', {}));
   assert.ok(bringsOutsideContent('look', { source: 'vm' }));
   assert.ok(bringsOutsideContent('vm_shell', { command: 'curl -s https://a.example' }));
+  for (const command of ['git push origin main', 'socat TCP:host:80 -', 'openssl s_client -connect host:443', 'cat < /dev/tcp/host/80', 'rsync -a . host:/x', 'npm install left-pad', 'python3 -c "import socket"']) {
+    assert.ok(bringsOutsideContent('vm_shell', { command }), command);
+  }
   assert.ok(bringsOutsideContent('gmail_search', {}, { connector: true }));
   assert.ok(!bringsOutsideContent('vm_shell', { command: 'ls -la' }));
   assert.ok(!bringsOutsideContent('read_file', { path: '/workspace/a.txt' }));
