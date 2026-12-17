@@ -450,6 +450,7 @@
   .muted{color:var(--muted)} .tiny{font-size:11px}
   .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#241418;border:1px solid #4a2a31;color:#ffc9c9;padding:9px 14px;border-radius:9px;max-width:70vw;opacity:0;pointer-events:none;transition:opacity .18s;z-index:80}
   .toast.show{opacity:1}
+  .toast.ok{background:#11201a;border-color:#2b4a3a;color:#bfe8d2}
   .usage{display:flex;gap:14px;color:var(--muted);font-size:12px;margin:0 0 12px;flex-wrap:wrap}
   .modal{position:fixed;inset:0;background:rgba(3,5,9,.72);display:grid;place-items:center;padding:20px;z-index:60}
   .modal[hidden]{display:none}
@@ -1777,9 +1778,13 @@ let modalId = null;
 let modalProfile = null;
 let profileModalId = null;
 
+// Most toasts are errors; only a message that plainly reports success loses the red border.
+const TOAST_OK = /\b(created|saved|deleted|copied|cleared|added|removed|updated|imported|installed|connected|approved|sent)\b|\bis open\.|^Showing every|^(Denied|Approved)\./i;
+const TOAST_BAD = /\b(not|no|cannot|could|couldn't|can't|didn't|isn't|failed|error|first|but|already|never|must|unable|refused)\b/i;
 function toast(message) {
   const el = $('toast');
   el.textContent = message;
+  el.classList.toggle('ok', TOAST_OK.test(String(message)) && !TOAST_BAD.test(String(message)));
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 4200);
@@ -2176,6 +2181,12 @@ async function activateStudio(id) {
     await refreshState();
     toast(res.activeWorkspaceId ? `${studioName(res.activeWorkspaceId) || 'Studio'} is open.` : 'Showing every studio.');
   } catch (error) { toast(error.message); }
+}
+
+/** One "show all" drops whichever of the two header filters are on. */
+async function clearScopeFilters() {
+  if (activeStudioId()) await activateStudio('');
+  if (activeOfficeId()) await activateOffice('');
 }
 
 /* ------------------------------ office setup ----------------------------- */
@@ -4253,7 +4264,8 @@ function renderDetail() {
   const run = detail.run || {};
   // Nothing new since the last poll and the same view chosen: leave the card
   // alone. The answer draft, the caret and every scroll offset stay as they are.
-  const signature = JSON.stringify(run) + '|' + outputView + '|' + reviewOpen;
+  const signature = JSON.stringify(run) + '|' + outputView + '|' + reviewOpen
+    + (reviewOpen ? '|' + JSON.stringify(reviewerAgents().map((agent) => [agent.id, agent.name])) : '');
   if (!card.hidden && signature === detailSignature) return;
   detailSignature = signature;
   const offsets = scrollSnapshot($('detail'));
@@ -7478,7 +7490,9 @@ function renderSubnav() {
 }
 $('subnav').addEventListener('click', (event) => {
   const button = event.target.closest('[data-sub]');
-  if (button) setView(button.dataset.sub);
+  if (!button) return;
+  if (button.dataset.sub === 'setup' && simpleOffice()) revealOfficeConcepts();
+  else setView(button.dataset.sub);
 });
 
 /** A top-level tab opens on the sub-view it was last left on. */
@@ -7727,8 +7741,9 @@ function hudView() {
   // card sits in the lounge, so it is drawn there and not at a desk as well.
   const bench = simpleOffice() ? [] : unemployedAgents().filter(({ agent }) => !agent.workspaceId || studioIds.has(agent.workspaceId));
   const benchIds = new Set(bench.map(({ agent }) => agent.id));
-  const agentList = allAgents.filter((agent) => agent.workspaceId && studioIds.has(agent.workspaceId) && !benchIds.has(agent.id));
-  const machine = allAgents.filter((agent) => !agent.workspaceId && !benchIds.has(agent.id));
+  // Before the owner organises anything there are no rooms: every agent is on the one floor.
+  const agentList = simpleOffice() ? [] : allAgents.filter((agent) => agent.workspaceId && studioIds.has(agent.workspaceId) && !benchIds.has(agent.id));
+  const machine = simpleOffice() ? allAgents : allAgents.filter((agent) => !agent.workspaceId && !benchIds.has(agent.id));
   const status = {};
   for (const agent of [...agentList, ...machine]) {
     const live = (state?.runs || []).find((run) => run.agentId === agent.id && HUD_LIVE.includes(run.status));
@@ -7867,6 +7882,8 @@ function hudRoomHtml(studio, view) {
   const depts = view.departments.filter((dept) => dept.workspaceId === studio.id);
   const agents = view.agents.filter((agent) => agent.workspaceId === studio.id);
   const open = activeStudioId() === studio.id;
+  const crewed = new Set(view.crews.filter((crew) => depts.some((dept) => dept.id === crew.departmentId)).flatMap((crew) => crew.agentIds || []));
+  const loose = agents.filter((agent) => !crewed.has(agent.id) && !depts.some((dept) => (dept.agentIds || []).includes(agent.id)));
   return `
     <section class="hud-room${open ? ' open' : ''}">
       <button class="hud-room-head" data-hud-kind="studio" data-hud-id="${esc(studio.id)}" title="Open ${esc(studio.name)} in the panel">
@@ -7877,6 +7894,7 @@ function hudRoomHtml(studio, view) {
       <div class="hud-zones">
         ${depts.map((dept) => hudZoneHtml(dept, studio, view)).join('') || '<div class="hud-quiet">no department yet</div>'}
       </div>
+      ${loose.length ? `<div class="hud-desks">${loose.map((agent) => hudDeskHtml(agent, view.status[agent.id])).join('')}</div>` : ''}
     </section>`;
 }
 
@@ -12464,7 +12482,7 @@ function renderAgentForm(id) {
   const a = (state?.agents || []).find((x) => x.id === id) || {
     name: profile?.name || '', instructions: profile?.instructions || '', provider: profile?.provider || defaultRoute, model: profile?.model || defaultModel,
     effort: profile?.effort || settings.defaultEffort || 'auto',
-    scope: profile?.scope || 'workspace', workspaceId: newAgentWorkspaceId || (state?.workspaces || [])[0]?.id || '',
+    scope: profile?.scope || 'workspace', workspaceId: newAgentWorkspaceId || activeStudioId() || visibleStudios()[0]?.id || (state?.workspaces || [])[0]?.id || '',
     contextTokens: profile?.contextTokens || routeContextOf(profile?.provider || defaultRoute), maxSteps: profile?.maxSteps || 12,
     memory: '', dailyTokens: 0, style: 'normal', category: '',
   };
@@ -12717,6 +12735,7 @@ function renderDepartmentForm(id) {
 }
 
 async function saveModal() {
+  let createdAgentId = '';
   try {
     if (modalKind === 'agent') {
       const body = {
@@ -12736,7 +12755,7 @@ async function saveModal() {
         avatar: avatarDraft.value,
       };
       if (modalId) await api(`/api/agents/${modalId}`, { method: 'PATCH', body: JSON.stringify(body) });
-      else await api('/api/agents', { method: 'POST', body: JSON.stringify(body) });
+      else createdAgentId = (await api('/api/agents', { method: 'POST', body: JSON.stringify(body) })).agent?.id || '';
       toast(modalId ? 'Agent saved.' : 'Agent created.');
     } else if (modalKind === 'department') {
       const body = {
@@ -12765,6 +12784,10 @@ async function saveModal() {
     }
     closeModal();
     await refreshState();
+    if (createdAgentId && !visibleAgents().some(({ agent }) => agent.id === createdAgentId)) {
+      await clearScopeFilters();
+      toast('Agent created. It works in another studio, so the filter was cleared.');
+    }
   } catch (e) { toast(e.message); }
 }
 
@@ -12928,7 +12951,7 @@ document.addEventListener('click', (event) => {
   const agentBtn = event.target.closest('[data-agent-act]');
   if (agentBtn) {
     const id = agentBtn.closest('[data-id]').dataset.id;
-    if (agentBtn.dataset.agentAct === 'chat') openChat(id);
+    if (agentBtn.dataset.agentAct === 'chat') window.openDockChat(id);
     else if (agentBtn.dataset.agentAct === 'skills') { skillsAgentId = id; setView('skills'); renderSkills(); }
     else if (agentBtn.dataset.agentAct === 'stats') {
       if (statsOpen.has(id)) statsOpen.delete(id);
@@ -12966,8 +12989,7 @@ $('header-stop').addEventListener('click', () => {
 });
 document.addEventListener('click', (event) => {
   if (event.target.closest('[data-organise]')) { revealOfficeConcepts(); return; }
-  if (event.target.closest('[data-office-all]')) { void activateOffice(''); return; }
-  if (event.target.closest('[data-studio-all]')) { void activateStudio(''); return; }
+  if (event.target.closest('[data-office-all], [data-studio-all]')) { void clearScopeFilters(); return; }
   if (event.target.closest('[data-dept-all]')) { toggleDepartment(''); return; }
   const log = event.target.closest('[data-studio-log]');
   if (log) void openStudioLogs(log.dataset.studioLog);
@@ -13935,6 +13957,10 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
     const overlay = window.innerWidth - width < 900;
     const space = (ui.open && !overlay ? width : RAIL) + 'px';
     const dock = $('chat-dock');
+    // The dock starts under the header, which keeps the full width: Stop and the tabs stay reachable.
+    const header = document.querySelector('header');
+    header.style.marginRight = '-' + space;
+    dock.style.top = header.offsetHeight + 'px';
     dock.style.setProperty('--dock-w', width + 'px');
     dock.classList.toggle('open', ui.open);
     dock.classList.toggle('overlay', overlay);
@@ -14262,6 +14288,17 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
     answer(event.target.closest('[data-pending]'), event.target.value);
   });
 
+  window.openDockChat = (agentId) => {
+    const agent = agentOf(agentId);
+    if (!agent) return;
+    if (!chattable(agent)) { toast(agent.name + ' runs through its own CLI and has no chat.'); return; }
+    if (!ui.mains.includes(agentId)) ui.mains.push(agentId);
+    ui.open = true;
+    activate('a:' + agentId);
+    layout();
+    $('dock-input').focus();
+  };
+
   function setOpen(open) {
     ui.open = open;
     if (open) unread.delete(ui.active);
@@ -14336,6 +14373,7 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
     handle.addEventListener('pointercancel', up);
   });
   window.addEventListener('resize', layout);
+  new ResizeObserver(() => requestAnimationFrame(layout)).observe(document.querySelector('header'));
 
   let ticks = 0;
   setInterval(() => {
