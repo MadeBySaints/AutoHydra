@@ -1,6 +1,6 @@
 # Workstations plan (after 0.43.0)
 
-Status: **phases 1–2 built** (Stations: map data and build editor, branch `feat/office-stations`; Stations: HUD floor, branch `feat/office-stations-hud`); phases 3–4 are not built. Plan 2026-12-14.
+Status: **phases 1–3 built** (Stations: map data and build editor, branch `feat/office-stations`; Stations: HUD floor, branch `feat/office-stations-hud`; Stations: run claim, branch `feat/office-stations-run-claim`); phase 4 (interaction) is not built. Plan 2026-12-14.
 
 A workstation is a piece the owner marks as a place where an agent works. The owner chooses the
 piece, gives the station a name and a type, and may assign one agent. The station is part of the
@@ -191,7 +191,7 @@ another office never leaks into the current floor.
 The build badge and the station panel exist. No run, task or agent record changes. This phase proves
 the data and the editor.
 
-### Phase 2: a run claims its station
+### Phase 3: a run claims its station
 
 When a run starts, the platform may snapshot the agent's station onto the run:
 
@@ -206,18 +206,21 @@ When a run starts, the platform may snapshot the agent's station onto the run:
 }
 ```
 
-- The claim happens once in `startRun()`, not on every step. The run's agent must be assigned in
-  the run's office map. The platform reads it through `mapStore`; one read per start may replace the
-  cache entry, with one map still in memory and the client's own document intact.
+- The claim happens once in `startRun()`, not on every step, so manual, scheduled, chain and CLI runs
+  share it. The run's agent must be assigned in the run's office map. A workspace run uses its
+  studio's office; a machine-wide run has no studio office and uses the active office at start,
+  falling back to the first office. The platform reads through `mapStore`; one read per start may
+  replace the cache entry, with one map still in memory and the client's own document intact.
 - A missing map, a corrupt map, no station, a duplicate assignment or an unreadable file gives no
   claim. The run continues with one log line.
 - The claim writes neither the map nor the agent. It changes no task, schedule, scope, provider or model.
 - If the owner edits or deletes the station during the run, the run keeps its snapshot. The HUD uses
-  the snapshot for the label and the current map for the position.
-- `/api/state` may carry `run.station` (small run state), never the map or item list. Two runs of one
-  agent may both carry the same station; a claim is not a lock.
+  the snapshot name for the label and the current map for the position; if the item is deleted, the
+  HUD falls back to the agent's normal place. The run detail shows the snapshot line.
+- `/api/state` carries `run.station` (only the small six-field snapshot, or null), never the map or
+  item list. Two runs of one agent may both carry the same station; a claim is not a lock.
 
-### Phase 3: interaction (optional)
+### Phase 4: interaction (optional)
 
 The visual interaction is safe and needs no tool:
 
@@ -227,7 +230,7 @@ The visual interaction is safe and needs no tool:
   active. Stop it when the run ends or the agent goes offline.
 - Respect `prefers-reduced-motion`: no loop, or a static pose.
 
-A `use_station` model tool is a separate decision and is **not** part of phase 3 by default. If the
+A `use_station` model tool is a separate decision and is **not** part of phase 4 by default. If the
 owner asks for it later:
 
 - It is read-only: it returns the station name, type and interaction state, and writes only
@@ -309,7 +312,7 @@ other number.
 
 Four cards, in order. Each card is one shippable step.
 
-Phase 1 is implemented: optional `item.station` (`name?`, `type`, `agentId?`, `interactive`) is validated by `normalizeMap()` and covered by `platform/office-stations.test.mjs`; the builder has the station dialog and item-bar button, badges and selected/hover labels, the one-agent **move here** rule, and confirmations for delete, clear and shrink. Phase 2 is implemented: the HUD reuses the one client map document, fetches the active office map once on demand without polling or map writes on load, draws a persistent map ground with station badges and agent tokens at their station cells with the real status ring, moves stationed agents off desk rows, and adds the station panel, agent-panel station link and unassigned, missing, other-office, duplicate and deleted-item fallbacks. `stationForAgent()` tests and the isolated browser HUD pass cover the card. Phases 3–4 below are not built yet.
+Phase 1 is implemented: optional `item.station` (`name?`, `type`, `agentId?`, `interactive`) is validated by `normalizeMap()` and covered by `platform/office-stations.test.mjs`; the builder has the station dialog and item-bar button, badges and selected/hover labels, the one-agent **move here** rule, and confirmations for delete, clear and shrink. Phase 2 is implemented: the HUD reuses the one client map document, fetches the active office map once on demand without polling or map writes on load, draws a persistent map ground with station badges and agent tokens at their station cells with the real status ring, moves stationed agents off desk rows, and adds the station panel, agent-panel station link and unassigned, missing, other-office, duplicate and deleted-item fallbacks. `stationForAgent()` tests and the isolated browser HUD pass cover the card. Phase 3 is implemented: `stationClaimForAgent()` validates and builds the six-field snapshot, `startRun()` resolves it once through `mapStore` with one log line and safe guards for missing, corrupt, absent and duplicate stations, `/api/state` summaries and run detail carry it, and the HUD uses the snapshot name with the current map position. `office-stations.test.mjs` and `office-run-claim.test.mjs` plus the isolated browser pass cover the card; phase 4 below is not built yet.
 
 ### 1. Stations: map data and build editor
 
