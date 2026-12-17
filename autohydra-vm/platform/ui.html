@@ -7614,7 +7614,7 @@ const MB_DEFAULT_LAYERS = [
   { id: 'overhead', name: 'overhead', role: 'overhead', locked: false, flat: false },
 ];
 const MB_ACTIVE_PACK = 'mini-shop';
-const MB_ISOMETRIC_PACKS = new Set(['mini-shop', 'mini-characters', 'mini-arcade', 'survival-kit', 'space-station-kit']);
+const MB_ISOMETRIC_PACKS = new Set(['mini-shop', 'mini-characters', 'mini-arcade', 'survival-kit', 'space-station-kit', 'blocky-characters', 'kaykit-adventurers', 'animated-protagonists']);
 const MAP_ROLE_NAMES = MB_DEFAULT_LAYERS.map((layer) => layer.role);
 const MB_BACKDROP_NAMES = ['space', 'desert', 'forest', 'meadow', 'snow', 'city-night', 'dungeon', 'void'];
 const MB_SCALES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -7935,7 +7935,7 @@ function watchCharacterAsset(agentId) {
 function watchDefaultCharacterAsset(agentId) {
   const people = characterPieces().filter((piece) => piece.pack === 'mini-characters');
   if (!people.length) return '';
-  const workers = people.filter((piece) => /^character-(?:female-|male-|worker$)/.test(piece.name || ''));
+  const workers = people.filter((piece) => piece.pack === 'mini-characters' && /^character-(?:female-|male-|worker$)/.test(piece.name || ''));
   const choices = workers.length ? workers : people;
   let hash = 0;
   for (const char of String(agentId || '')) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
@@ -8047,7 +8047,7 @@ function watchPaint() {
     const asset = watchCharacterAsset(agent.id);
     const workstation = workstationByAgent.get(agent.id);
     const run = watchCurrentRun(agent.id);
-    return mbPiece(asset)?.character ? [{ id: `watch-agent-${agent.id}`, asset, u: position.u, v: position.v, layer: 'character', flip: false, rot: 0, scale: 1, height: 0, snap: true, animation: run?.status === 'running' ? workstation?.workAnimation : undefined, watchAgentId: agent.id, watchOrder: index }] : [];
+    return mbPiece(asset)?.character ? [{ id: `watch-agent-${agent.id}`, asset, u: position.u, v: position.v, layer: 'character', flip: false, rot: 0, scale: 1, height: 0, snap: true, animation: (run?.status === 'running' && workstation?.workAnimation) || 'idle', watchAgentId: agent.id, watchOrder: index }] : [];
   });
   const three = watch3dRender(width, height, scale, offsetX, offsetY, size, [...pieces, ...actorItems]);
   if (!three) {

@@ -66,6 +66,28 @@ const PACKS = [
   ['city-kit-roads', 'City Kit Roads'],
 ];
 
+/**
+ * Character-only CC0 packs. Every piece is one self-contained GLB (texture and
+ * clips embedded, already scaled to stand with Mini Characters in one cell), so
+ * these packs have no shared colormap.
+ */
+const CHARACTER_PACKS = [
+  ['blocky-characters', 'Blocky Characters', 'https://kenney.nl/assets/blocky-characters'],
+  ['kaykit-adventurers', 'KayKit Adventurers', 'https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0'],
+  ['animated-protagonists', 'Animated Characters: Protagonists', 'https://kenney.nl/assets/animated-characters-protagonists'],
+];
+
+/**
+ * What each pack calls the clips the Office asks for. A role a pack leaves out
+ * falls back to its `idle` in the renderer.
+ */
+const CHARACTER_CLIPS = {
+  'mini-characters': { idle: 'idle', walk: 'walk', sit: 'sit', interact: 'interact-right' },
+  'blocky-characters': { idle: 'idle', walk: 'walk', sit: 'sit', interact: 'interact-right' },
+  'kaykit-adventurers': { idle: 'Idle', walk: 'Walking_A', sit: 'Sit_Chair_Idle', interact: 'Interact' },
+  'animated-protagonists': { idle: 'Idle', walk: 'Walk' },
+};
+
 /** The six newly supplied 2D packs; their PNG tiles are the builder assets. */
 const SPRITE_PACKS = [
   ['tiny-factory', 'Tiny Factory', 'https://kenney.nl/assets/tiny-factory'],
@@ -241,6 +263,7 @@ export function categoryFor(pack, name) {
   }
 
   // Whole-pack sorts and packs whose words mean something else elsewhere.
+  if (CHARACTER_PACKS.some(([id]) => id === pack)) return 'people';
   if (pack === 'brick-kit') return 'blocks';
   if (pack === 'train-kit') return 'trains';
 
@@ -608,6 +631,7 @@ async function buildManifest() {
         category,
         src,
         model,
+        ...(CHARACTER_CLIPS[id] && /^character-/.test(base) ? { clips: { ...CHARACTER_CLIPS[id] } } : {}),
         cellUnits: id === 'modular-space-kit' && MODULAR_SPACE_CELL_UNITS.has(base)
           ? 2
           : cellUnitsFor(id),
@@ -636,6 +660,56 @@ async function buildManifest() {
               : {}),
           }
           : {}),
+      });
+    }
+  }
+  for (const [id, name, source] of CHARACTER_PACKS) {
+    const dir = join(PACKS_DIR, id);
+    const license = await readFile(join(dir, 'License.txt'), 'utf8').catch(() => '');
+    if (!/CC0|Creative Commons Zero/i.test(license)) throw new Error(`${id}: License.txt does not declare CC0`);
+    const files = (await readdir(join(dir, 'Previews'))).filter((file) => file.toLowerCase().endsWith('.png')).sort();
+    if (!files.length) throw new Error(`${id}: no previews`);
+    packs.push({
+      id,
+      name,
+      version: await readVersion(dir, name),
+      count: files.length,
+      license: 'CC0 1.0',
+      source,
+      banner: `packs/${id}/Preview.png`,
+      textures: [],
+    });
+    for (const file of files) {
+      const base = file.slice(0, -4);
+      const pieceId = `${id}/${base}`;
+      if (seen.has(pieceId)) throw new Error(`duplicate piece id ${pieceId}`);
+      seen.add(pieceId);
+      const box = pngVisibleBox(await readFile(join(dir, 'Previews', file)), `${id}/${file}`);
+      if (box.w !== 64 || box.h !== 64) throw new Error(`${id}/${file}: ${box.w}x${box.h}, expected 64x64`);
+      const hd = await readFile(join(dir, 'Previews-hd', file)).catch(() => null);
+      if (!hd) throw new Error(`${pieceId}: missing 256px render at Previews-hd/${file}`);
+      const hdBox = pngVisibleBox(hd, `${id}/Previews-hd/${file}`);
+      if (hdBox.w !== 256 || hdBox.h !== 256) throw new Error(`${id}/Previews-hd/${file}: ${hdBox.w}x${hdBox.h}, expected 256x256`);
+      try {
+        await readFile(join(dir, 'Models', 'GLB format', `${base}.glb`));
+      } catch {
+        throw new Error(`${pieceId}: missing GLB model at Models/GLB format/${base}.glb`);
+      }
+      const category = categoryFor(id, base);
+      pieces.push({
+        id: pieceId,
+        pack: id,
+        name: base,
+        label: labelFor(base),
+        layer: layerForPiece(base, category),
+        category,
+        src: `packs/${id}/Previews-hd/${file}`,
+        model: `packs/${id}/Models/GLB format/${base}.glb`,
+        clips: { ...CHARACTER_CLIPS[id] },
+        cellUnits: 1,
+        w: box.w,
+        h: box.h,
+        anchor: box.anchor,
       });
     }
   }
