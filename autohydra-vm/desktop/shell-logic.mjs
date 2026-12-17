@@ -49,11 +49,18 @@ function approvalAction(request) {
  * `seen` is the Set of keys already handled, or null on the first poll; runs
  * that had already failed by then are history. Returns the new Set, pruned to
  * what still exists, so each pending item and each failure is reported once.
+ * `throttle` (a Map the caller keeps) holds when each task last announced a failure:
+ * a task that keeps failing is announced again after an hour or after it succeeded.
  */
-export function notificationsFor(seen, runs, { windowVisible }) {
+export function notificationsFor(seen, runs, { windowVisible, throttle = new Map(), now = Date.now() }) {
   const next = new Set();
   const notices = [];
-  for (const run of Array.isArray(runs) ? runs : []) {
+  const list = Array.isArray(runs) ? runs : [];
+  for (const run of list) {
+    if (run?.status !== 'completed' || !throttle.has(run.taskId)) continue;
+    if (new Date(run.endedAt || 0).getTime() > throttle.get(run.taskId)) throttle.delete(run.taskId);
+  }
+  for (const run of list) {
     if (!run?.id) continue;
     const task = safeText(run.taskName, 70) || 'a task';
     const who = safeText(run.agentName, 50) || task;
@@ -68,7 +75,10 @@ export function notificationsFor(seen, runs, { windowVisible }) {
       notice = { title: `${who} has a question`, body: `${subject}${safeText(run.pendingQuestion.question)}` };
     } else if (run.status === 'failed') {
       key = `failed:${run.id}`;
-      if (seen && (run.trigger !== 'manual' || !windowVisible)) {
+      const background = run.trigger !== 'manual';
+      const last = background && run.taskId ? throttle.get(run.taskId) : undefined;
+      if (seen && !seen.has(key) && (background || !windowVisible) && !(now - last < 3600000)) {
+        if (background && run.taskId) throttle.set(run.taskId, now);
         notice = { title: `${who}: run failed`, body: `${task}. Open AutoHydra to see why.` };
       }
     } else continue;
