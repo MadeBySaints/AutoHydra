@@ -157,7 +157,7 @@ test('first run: the helper reads a web page without the desktop (fetch_url reac
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
   t.after(() => { server.close(); server.closeAllConnections(); });
-  const call = await boot(t, null, { PLATFORM_MODEL_URL: base + '/v1', PLATFORM_OLLAMA_NATIVE: '0' });
+  const call = await boot(t, null, { PLATFORM_MODEL_URL: base + '/v1', PLATFORM_OLLAMA_NATIVE: '0', PLATFORM_TEST_FETCH_ALLOW: new URL(base).host });
   const workspaceId = (await call('POST', '/api/workspaces', { name: 'fetch check' })).json.workspace.id;
   const agentId = (await call('POST', '/api/agents', { name: 'Helper', scope: 'workspace', workspaceId, provider: 'local', model: 'fake', skills: ['web'] })).json.agent.id;
   const taskId = (await call('POST', '/api/tasks', { agentId, goal: 'read the page', name: 'read' })).json.task.id;
