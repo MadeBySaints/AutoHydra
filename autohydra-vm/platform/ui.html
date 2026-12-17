@@ -294,13 +294,25 @@
   .hud-map-token.bench .hud-map-token-ring{border-style:dashed;border-color:#9aa7b4}
   .hud-map-token.offline .hud-map-token-ring{border-color:#5f687a}
   .hud-map-token.on .hud-map-token-ring{border-color:#8fe9ff;box-shadow:0 0 0 2px rgba(41,240,255,.35)}
-  .hud-map-badge{position:absolute;z-index:2;transform:translate(-50%,-50%);display:grid;place-items:center;width:16px;height:16px;padding:0;border:1.5px solid #9aa7b4;border-radius:4px;background:rgba(24,29,38,.96);cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.5)}
-  .hud-map-badge-dot{width:5px;height:5px;border-radius:50%;background:currentColor;display:none}
+  .hud-map-badge{position:absolute;z-index:2;transform:translate(-50%,-50%);display:grid;place-items:center;width:16px;height:16px;padding:0;border:1.5px solid #9aa7b4;border-radius:4px;background:rgba(24,29,38,.96);color:#9aa7b4;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+  .hud-map-badge-glyph{display:block;width:10px;height:10px;margin:-2px 0 0 -2px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+  .hud-map-badge-dot{position:absolute;right:-2px;bottom:-2px;width:5px;height:5px;border:1px solid rgba(7,9,14,.92);border-radius:50%;background:currentColor;display:none;pointer-events:none}
   .hud-map-badge.interactive .hud-map-badge-dot{display:block}
   .hud-map-badge.assigned{border-color:#29f0ff;color:#29f0ff;background:rgba(11,44,54,.96)}
   .hud-map-badge.unassigned{border-color:#9aa7b4;color:#9aa7b4;background:rgba(24,29,38,.96)}
   .hud-map-badge.missing,.hud-map-badge.other-office,.hud-map-badge.duplicate{border-color:#f2b23e;color:#f2b23e;background:rgba(48,34,10,.96)}
   .hud-map-badge.on{box-shadow:0 0 0 2px rgba(143,233,255,.55)}
+  .hud-map-token .hud-map-avatar{transform-origin:50% 88%}
+  .hud-map-token.working .hud-map-avatar{animation-name:var(--hud-work-anim,hud-idle);animation-duration:var(--hud-work-dur,1.2s);animation-timing-function:ease-in-out;animation-iteration-count:infinite}
+  @keyframes hud-write{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-1px) rotate(-2deg)}}
+  @keyframes hud-serve{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.2px)}}
+  @keyframes hud-operate{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}
+  @keyframes hud-hammer{0%,100%{transform:rotate(0)}35%{transform:rotate(-8deg)}70%{transform:rotate(4deg)}}
+  @keyframes hud-sort{0%,100%{transform:translateX(0)}50%{transform:translateX(1.4px)}}
+  @keyframes hud-play{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.8px)}}
+  @keyframes hud-tend{0%,100%{transform:rotate(0)}50%{transform:rotate(5deg)}}
+  @keyframes hud-idle{0%,100%{transform:translateY(0)}50%{transform:translateY(-.8px)}}
+  @media (prefers-reduced-motion: reduce){.hud-map-token.working .hud-map-avatar{animation:none !important}}
   .hud-at-station{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .hud-desk.offline{opacity:.5}
   .hud-warn{color:var(--amber)}
@@ -8194,7 +8206,8 @@ function paintHudMap(view = null) {
     const on = hudSel?.kind === 'station' && hudSel.id === item.id;
     const label = hudStationLabel(currentView, item);
     const title = `${label} · ${state.label}`;
-    badgeHtml.push(`<button class="hud-map-badge ${esc(state.kind)}${station?.interactive !== false ? ' interactive' : ''}${on ? ' on' : ''}" data-hud-kind="station" data-hud-id="${esc(item.id)}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" title="${esc(title)}" aria-label="${esc(title)}" aria-pressed="${on ? 'true' : 'false'}"><span class="hud-map-badge-dot" aria-hidden="true"></span></button>`);
+    const stationType = MB_STATION_TYPES.includes(station?.type) ? station.type : 'generic';
+    badgeHtml.push(`<button class="hud-map-badge ${esc(state.kind)}${station?.interactive !== false ? ' interactive' : ''}${on ? ' on' : ''}" data-hud-kind="station" data-hud-id="${esc(item.id)}" data-station-type="${esc(stationType)}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" title="${esc(title)}" aria-label="${esc(title)}" aria-pressed="${on ? 'true' : 'false'}"><svg class="hud-map-badge-glyph" viewBox="0 0 12 12" aria-hidden="true"><path d="${stationGlyph(stationType)}"/></svg><span class="hud-map-badge-dot" aria-hidden="true"></span></button>`);
   }
   const tokenAgents = [
     ...currentView.agents,
@@ -8212,11 +8225,16 @@ function paintHudMap(view = null) {
     const x = transform.offsetX + point.x * transform.scale;
     const y = transform.offsetY + point.y * transform.scale;
     const status = currentView.benchIds.has(agent.id) ? 'bench' : (currentView.status[agent.id] || 'idle');
+    const station = mbStation(item);
+    const stationType = MB_STATION_TYPES.includes(station?.type) ? station.type : 'generic';
+    const work = hudStationWorkPose(station, status);
+    const workClass = work ? ` pose-${work.pose}${work.loop ? ' working' : ''}` : '';
+    const workVars = work ? `--hud-work-anim:${work.anim};--hud-work-dur:${work.duration};` : '';
     const on = hudSel?.kind === 'agent' && hudSel.id === agent.id;
     const title = `${agent.name} · ${HUD_STATUS[status] || status}`;
-    tokenHtml.push(`<button class="hud-map-token ${esc(status)}${on ? ' on' : ''}" data-hud-kind="agent" data-hud-id="${esc(agent.id)}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" title="${esc(title)}" aria-pressed="${on ? 'true' : 'false'}">
+    tokenHtml.push(`<button class="hud-map-token ${esc(status)}${workClass}${on ? ' on' : ''}" data-hud-kind="agent" data-hud-id="${esc(agent.id)}" data-station-type="${esc(stationType)}" data-pose="${work ? work.pose : 'still'}" style="${workVars}left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" title="${esc(title)}" aria-pressed="${on ? 'true' : 'false'}">
       <span class="hud-map-token-ring" aria-hidden="true"></span>
-      ${officeFigureCanvas(agent, 'hud-map-avatar', 28, 34)}
+      ${officeFigureCanvas(agent, 'hud-map-avatar', 28, 34, work ? work.pose : '')}
       <span class="hud-map-token-name">${esc(agent.name)}</span>
     </button>`);
   }
@@ -8563,6 +8581,7 @@ function hudPanelHtml(view) {
         ['type', esc(station.type || 'generic')],
         ['agent', agentText],
         ['interaction', station.interactive === false ? 'not interactive' : 'interactive'],
+        ['pose', station.interactive === false ? 'stands still' : esc(stationPose(station.type).label)],
         ['cell', `${Number(item.u) + 1}, ${Number(item.v) + 1}`],
       ])}
       <div class="office-actions">${actions.join('')}</div>`;
@@ -9822,6 +9841,49 @@ function mbRenderLayers(force = false) {
 }
 
 const MB_STATION_TYPES = ['desk', 'counter', 'machine', 'forge', 'shelf', 'arcade', 'plant', 'generic'];
+/** Eight badge glyphs: SVG path data on a 12 x 12 stroke grid. */
+const STATION_GLYPHS = Object.freeze({
+  desk: 'M1.5 4.2h9M2.6 4.2v5.2M9.4 4.2v5.2M2.6 7.3h6.8',
+  counter: 'M1.5 4.6h9l-1.1 5.4h-6.8zM3.6 7.2h4.8',
+  machine: 'M6 4.2a1.8 1.8 0 1 0 0 3.6a1.8 1.8 0 1 0 0-3.6M6 1.8v1.3M6 8.9v1.3M1.8 6h1.3M8.9 6h1.3M3 3l.9.9M8.1 8.1l.9.9M9 3l-.9.9M3.9 8.1L3 9',
+  forge: 'M2.4 9.6L7 5M5.7 2.5l3.7 3.7-1.2 1.2-3.7-3.7z',
+  shelf: 'M2 4.4L6 2.4l4 2v5.2L6 11.6 2 9.6zM2 4.4l4 2 4-2M6 6.4v5.2',
+  arcade: 'M2.6 9.6h6.8M6 9.6V4.8M4.8 3.7a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0',
+  plant: 'M2.5 9.5C2.5 5 5 2.8 9.5 2.5C9.5 7 7.2 9.5 2.5 9.5ZM4.2 7.8L7.8 4.2',
+  generic: 'M6 4.6a1.4 1.4 0 1 0 0 2.8a1.4 1.4 0 1 0 0-2.8',
+});
+/** The work pose each station type shows at the HUD token. */
+const STATION_POSES = Object.freeze({
+  desk: Object.freeze({ pose: 'write', label: 'sit and write', anim: 'hud-write', duration: '1.1s' }),
+  counter: Object.freeze({ pose: 'serve', label: 'stand and serve', anim: 'hud-serve', duration: '1.2s' }),
+  machine: Object.freeze({ pose: 'operate', label: 'operate', anim: 'hud-operate', duration: '0.9s' }),
+  forge: Object.freeze({ pose: 'hammer', label: 'hammer', anim: 'hud-hammer', duration: '0.8s' }),
+  shelf: Object.freeze({ pose: 'sort', label: 'sort stock', anim: 'hud-sort', duration: '1.1s' }),
+  arcade: Object.freeze({ pose: 'play', label: 'play', anim: 'hud-play', duration: '0.7s' }),
+  plant: Object.freeze({ pose: 'tend', label: 'tend', anim: 'hud-tend', duration: '1.3s' }),
+  generic: Object.freeze({ pose: 'idle', label: 'idle at the piece', anim: 'hud-idle', duration: '1.8s' }),
+});
+
+/** Badge glyph path for a station type; unknown types use the generic dot. */
+function stationGlyph(type) {
+  return typeof type === 'string' && Object.hasOwn(STATION_GLYPHS, type) ? STATION_GLYPHS[type] : STATION_GLYPHS.generic;
+}
+
+/** Work pose entry for a station type; unknown types use the generic pose. */
+function stationPose(type) {
+  return typeof type === 'string' && Object.hasOwn(STATION_POSES, type) ? STATION_POSES[type] : STATION_POSES.generic;
+}
+
+/**
+ * The work pose for an agent at a station. Interactive stations get their
+ * type's pose; only a running, online agent loops it. Non-interactive stands still.
+ */
+function hudStationWorkPose(station, status) {
+  if (!station || typeof station !== 'object' || Array.isArray(station)) return null;
+  if (station.interactive === false) return null;
+  const entry = stationPose(station.type);
+  return { pose: entry.pose, loop: status === 'running', anim: entry.anim, duration: entry.duration };
+}
 
 function mbStation(item) {
   const station = item?.station;
@@ -10451,6 +10513,18 @@ function mbRoundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function mbDrawStationGlyph(ctx, type, cx, cy, size, color) {
+  ctx.save();
+  ctx.translate(cx - size / 2, cy - size / 2);
+  ctx.scale(size / 12, size / 12);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke(new Path2D(stationGlyph(type)));
+  ctx.restore();
+}
+
 function mbDrawStationBadge(ctx, x, y, station) {
   const size = 14;
   const assigned = Boolean(station.agentId);
@@ -10462,11 +10536,15 @@ function mbDrawStationBadge(ctx, x, y, station) {
   mbRoundRect(ctx, x, y, size, size, 4);
   ctx.fill();
   ctx.stroke();
+  mbDrawStationGlyph(ctx, station.type, x + size / 2 - 0.4, y + size / 2 - 0.4, size - 4.5, color);
   if (station.interactive !== false) {
     ctx.beginPath();
-    ctx.arc(x + size - 4, y + size - 4, 2, 0, Math.PI * 2);
+    ctx.arc(x + size - 2.4, y + size - 2.4, 2, 0, Math.PI * 2);
     ctx.fillStyle = color;
     ctx.fill();
+    ctx.strokeStyle = 'rgba(7,12,18,.85)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -12856,6 +12934,7 @@ function drawOfficeFigure(ctx, x, feet, look, options = {}) {
   const phase = options.phase || 0;
   const moving = Boolean(options.moving);
   const scale = options.scale || 1;
+  const workPose = typeof options.pose === 'string' ? options.pose : '';
   const skin = FIGURE_SKIN[look.skin] || FIGURE_SKIN[0];
   const swing = Math.sin(phase * Math.PI * 2);
   const bob = moving ? Math.abs(Math.cos(phase * Math.PI * 2)) * 0.9 : Math.sin(phase * Math.PI * 2) * 0.4;
@@ -12916,7 +12995,12 @@ function drawOfficeFigure(ctx, x, feet, look, options = {}) {
   const drawArm = (sideDir) => {
     ctx.save();
     ctx.translate(sideDir * (shoulder - 0.9), -27.4);
-    ctx.rotate(sideDir * (0.05 + armSwing * 0.03));
+    let armAngle = sideDir * (0.05 + armSwing * 0.03);
+    if (workPose && workPose !== 'idle') {
+      if (sideDir === 1) armAngle = -0.55;
+      else if (workPose === 'write' || workPose === 'operate' || workPose === 'sort') armAngle = 0.38;
+    }
+    ctx.rotate(armAngle);
     ctx.fillStyle = darkBody;
     figRound(ctx, -1.7, 0, 3.4, 10.4, 1.7);
     ctx.fill();
@@ -13049,17 +13133,148 @@ function drawOfficeFigure(ctx, x, feet, look, options = {}) {
     ctx.beginPath(); ctx.arc(-2, -23.6, 0.8, 0, Math.PI * 2); ctx.fill();
   }
 
+  if (workPose && workPose !== 'idle') drawWorkTool(ctx, workPose);
+
   ctx.restore();
   ctx.restore();
 }
 
-function officeFigureCanvas(agent, className, width, height) {
+/** The small hand tool that makes a station work pose read at HUD size. */
+function drawWorkTool(ctx, pose) {
+  ctx.save();
+  ctx.translate(8.4, -18.8);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  if (pose === 'write') {
+    ctx.save();
+    ctx.rotate(-0.12);
+    ctx.fillStyle = '#e8eef5';
+    ctx.strokeStyle = '#1b2532';
+    ctx.lineWidth = 0.7;
+    figRound(ctx, -3.4, -1.8, 5.8, 5, 0.9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#5d6b7c';
+    ctx.lineWidth = 0.55;
+    ctx.beginPath();
+    ctx.moveTo(-1.8, 0.2);
+    ctx.lineTo(1, 0.2);
+    ctx.moveTo(-1.8, 1.7);
+    ctx.lineTo(0.3, 1.7);
+    ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle = '#f2b23e';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(1.6, 2.4);
+    ctx.lineTo(4.4, -0.6);
+    ctx.stroke();
+  } else if (pose === 'serve') {
+    ctx.fillStyle = '#cfd8e3';
+    ctx.strokeStyle = '#1b2532';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.ellipse(0, 1.6, 5, 1.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#f2b23e';
+    figRound(ctx, -1.2, -2.8, 2.6, 3.6, 0.7);
+    ctx.fill();
+    ctx.stroke();
+  } else if (pose === 'operate') {
+    ctx.strokeStyle = '#bfd0e2';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.moveTo(-3.4, 3.4);
+    ctx.lineTo(2.2, -2.2);
+    ctx.stroke();
+    ctx.fillStyle = '#bfd0e2';
+    ctx.beginPath();
+    ctx.arc(3.1, -3.1, 2.1, 0.5, Math.PI * 1.8);
+    ctx.lineTo(2.3, -2.3);
+    ctx.closePath();
+    ctx.fill();
+  } else if (pose === 'hammer') {
+    ctx.strokeStyle = '#c79a62';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-2.6, 4.2);
+    ctx.lineTo(1.5, -1.1);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(1.7, -1.9);
+    ctx.rotate(0.75);
+    ctx.fillStyle = '#aebccb';
+    ctx.strokeStyle = '#1b2532';
+    ctx.lineWidth = 0.6;
+    figRound(ctx, -2.8, -1.5, 5.6, 3, 0.8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (pose === 'sort') {
+    ctx.fillStyle = '#c9975f';
+    ctx.strokeStyle = '#1b2532';
+    ctx.lineWidth = 0.7;
+    figRound(ctx, -2.8, -2.6, 5.6, 5.2, 0.8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#7d5a34';
+    ctx.lineWidth = 0.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -2.6);
+    ctx.lineTo(0, 2.6);
+    ctx.moveTo(-2.8, -0.2);
+    ctx.lineTo(2.8, -0.2);
+    ctx.stroke();
+  } else if (pose === 'play') {
+    ctx.fillStyle = '#8fa3b8';
+    ctx.strokeStyle = '#1b2532';
+    ctx.lineWidth = 0.6;
+    figRound(ctx, -2.8, 2.4, 5.6, 1.8, 0.8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#8fa3b8';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(0, 3);
+    ctx.lineTo(0, -1.6);
+    ctx.stroke();
+    ctx.fillStyle = '#e2574c';
+    ctx.strokeStyle = '#1b2532';
+    ctx.lineWidth = 0.6;
+    ctx.beginPath();
+    ctx.arc(0, -2.8, 1.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (pose === 'tend') {
+    ctx.fillStyle = '#4fb477';
+    ctx.strokeStyle = '#1b2532';
+    ctx.lineWidth = 0.7;
+    figRound(ctx, -2.6, -1.6, 4.6, 4, 0.9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#4fb477';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(1.8, 0);
+    ctx.lineTo(4.2, -1.8);
+    ctx.stroke();
+    ctx.fillStyle = '#7ee0a0';
+    ctx.beginPath();
+    ctx.arc(4.6, 0.8, 1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function officeFigureCanvas(agent, className, width, height, pose = '') {
   if (agent.avatar && agent.avatar !== 'auto') {
     if (!mb.catalogue) void mbCatalogue().then(() => { renderAgents(); renderOffice(true); }).catch(() => {});
     const piece = mbPiece(agent.avatar);
     if (piece?.character && piece.src) return `<img class="${className}" src="/office/${esc(piece.src)}" style="width:${width}px;height:${height}px" alt="" />`;
   }
-  return `<canvas class="${className}" data-figure="${esc(agent.id)}" data-fw="${width}" data-fh="${height}" width="${width}" height="${height}" aria-hidden="true"></canvas>`;
+  const poseAttr = pose ? ` data-pose="${esc(pose)}"` : '';
+  return `<canvas class="${className}" data-figure="${esc(agent.id)}"${poseAttr} data-fw="${width}" data-fh="${height}" width="${width}" height="${height}" aria-hidden="true"></canvas>`;
 }
 
 /** Paint every figure canvas under `root`, once per render, not per frame. */
@@ -13081,7 +13296,8 @@ function paintOfficeFigures(root = document) {
     ctx.clearRect(0, 0, w, h);
     const look = officeFigureLook(agent);
     const scale = Math.min(w / 22, h / 42);
-    drawOfficeFigure(ctx, w / 2, h - 1.5, look, { facing: 's', phase: 0.2, moving: false, scale });
+    const pose = canvas.dataset.pose || '';
+    drawOfficeFigure(ctx, w / 2, h - 1.5, look, { facing: 's', phase: 0.2, moving: false, scale, pose });
   });
 }
 

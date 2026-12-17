@@ -382,3 +382,99 @@ test('stationClaimForAgent makes no claim for absent, malformed, other-agent or 
   const missingId = { items: [{ station: { type: 'desk', agentId: 'agent_1' } }] };
   assert.equal(stationClaimForAgent(missingId, 'office_a', 'agent_1', 't'), null, 'an item without an id cannot be claimed');
 });
+
+function loadStationPoseBlock() {
+  const html = fs.readFileSync(new URL('./ui.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const start = html.indexOf('const MB_STATION_TYPES =');
+  const end = html.indexOf('\nfunction mbStation(', start);
+  assert.ok(start >= 0, 'ui.html defines MB_STATION_TYPES');
+  assert.ok(end > start, 'ui.html defines mbStation after the station pose block');
+  return {
+    html,
+    ...new Function(`${html.slice(start, end)}\nreturn { MB_STATION_TYPES, STATION_GLYPHS, STATION_POSES, stationGlyph, stationPose, hudStationWorkPose };`)(),
+  };
+}
+
+test('station badge glyphs and pose map cover all eight types', () => {
+  const { MB_STATION_TYPES: types, STATION_GLYPHS: glyphs, STATION_POSES: poses } = loadStationPoseBlock();
+  assert.deepEqual(types, ['desk', 'counter', 'machine', 'forge', 'shelf', 'arcade', 'plant', 'generic']);
+  assert.deepEqual(Object.keys(glyphs).sort(), [...types].sort(), 'one glyph per station type');
+  assert.deepEqual(Object.keys(poses).sort(), [...types].sort(), 'one pose per station type');
+  for (const type of types) {
+    assert.equal(typeof glyphs[type], 'string');
+    assert.ok(glyphs[type].length > 8, `${type} glyph has path data`);
+    assert.match(glyphs[type], /^[Mm]/, `${type} glyph is an SVG path`);
+    const pose = poses[type];
+    assert.ok(pose && typeof pose.pose === 'string' && pose.pose, `${type} has a pose key`);
+    assert.ok(pose && typeof pose.label === 'string' && pose.label, `${type} has a pose label`);
+    assert.match(pose.anim, /^hud-[a-z]+$/, `${type} has an animation name`);
+    assert.match(pose.duration, /^\d+(\.\d+)?s$/, `${type} has an animation duration`);
+  }
+  assert.equal(new Set(types.map((type) => glyphs[type])).size, 8, 'each type has its own glyph');
+  assert.equal(new Set(types.map((type) => poses[type].pose)).size, 8, 'each type has its own pose key');
+  assert.equal(new Set(types.map((type) => poses[type].anim)).size, 8, 'each type has its own animation name');
+  assert.deepEqual(Object.fromEntries(types.map((type) => [type, poses[type].label])), {
+    desk: 'sit and write',
+    counter: 'stand and serve',
+    machine: 'operate',
+    forge: 'hammer',
+    shelf: 'sort stock',
+    arcade: 'play',
+    plant: 'tend',
+    generic: 'idle at the piece',
+  });
+});
+
+test('stationGlyph and stationPose fall back to generic for unknown or bad types', () => {
+  const { STATION_GLYPHS: glyphs, STATION_POSES: poses, stationGlyph, stationPose } = loadStationPoseBlock();
+  assert.equal(stationGlyph('forge'), glyphs.forge);
+  assert.equal(stationGlyph('unknown'), glyphs.generic);
+  assert.equal(stationGlyph(null), glyphs.generic);
+  assert.equal(stationGlyph({}), glyphs.generic);
+  assert.equal(stationGlyph('__proto__'), glyphs.generic, 'prototype keys are not glyphs');
+  assert.equal(stationPose('plant').pose, 'tend');
+  assert.equal(stationPose('unknown'), poses.generic);
+  assert.equal(stationPose(undefined), poses.generic);
+  assert.equal(stationPose('toString'), poses.generic, 'prototype keys are not poses');
+});
+
+test('hudStationWorkPose loops only for a running interactive station', () => {
+  const { STATION_POSES: poses, hudStationWorkPose } = loadStationPoseBlock();
+  assert.deepEqual(hudStationWorkPose({ type: 'counter', interactive: true }, 'running'), { pose: 'serve', loop: true, anim: 'hud-serve', duration: '1.2s' });
+  assert.deepEqual(hudStationWorkPose({ type: 'counter' }, 'running'), { pose: 'serve', loop: true, anim: 'hud-serve', duration: '1.2s' }, 'missing interactive defaults to true');
+  for (const status of ['queued', 'waiting_approval', 'awaiting_input', 'idle', 'bench', 'offline', 'completed', 'failed']) {
+    assert.deepEqual(hudStationWorkPose({ type: 'forge', interactive: true }, status), { pose: 'hammer', loop: false, anim: 'hud-hammer', duration: '0.8s' }, `${status} shows the static pose`);
+  }
+  for (const type of Object.keys(poses)) {
+    const expected = poses[type];
+    assert.deepEqual(hudStationWorkPose({ type, interactive: true }, 'running'), {
+      pose: expected.pose, loop: true, anim: expected.anim, duration: expected.duration,
+    }, `${type} running uses its mapped animation`);
+  }
+  assert.equal(hudStationWorkPose({ type: 'counter', interactive: false }, 'running'), null, 'non-interactive stands still');
+  assert.equal(hudStationWorkPose(null, 'running'), null);
+  assert.equal(hudStationWorkPose(undefined, 'running'), null);
+  assert.equal(hudStationWorkPose([], 'running'), null);
+  assert.deepEqual(hudStationWorkPose({ type: 'spaceship' }, 'running'), {
+    pose: 'idle', loop: true, anim: 'hud-idle', duration: '1.8s',
+  });
+});
+
+test('HUD and builder wire the station glyphs, poses and reduced-motion rule', () => {
+  const { html, STATION_POSES: poses } = loadStationPoseBlock();
+  assert.ok(html.includes('hud-map-badge-glyph'), 'HUD badge has a glyph element');
+  assert.ok(html.includes('data-station-type='), 'station badge and token carry their type');
+  assert.ok(html.includes('function mbDrawStationGlyph('), 'builder draws a type glyph');
+  assert.ok(html.includes('mbDrawStationGlyph(ctx, station.type,'), 'builder badge calls the glyph drawer');
+  assert.ok(html.includes('hudStationWorkPose(station, status)'), 'HUD token uses the work pose rule');
+  assert.ok(html.includes('data-pose="${work ? work.pose : \'still\'}"'), 'HUD token exposes its pose');
+  assert.ok(html.includes('--hud-work-anim:${work.anim};--hud-work-dur:${work.duration};'), 'token passes the mapped animation from the pose map');
+  assert.ok(html.includes('.hud-map-token.working .hud-map-avatar{animation-name:var(--hud-work-anim,hud-idle);'), 'one working rule reads the pose animation');
+  assert.ok(html.includes('@media (prefers-reduced-motion: reduce){.hud-map-token.working .hud-map-avatar{animation:none !important}}'), 'reduced motion stops the work loop');
+  assert.ok(html.includes("['pose', station.interactive === false ? 'stands still' : esc(stationPose(station.type).label)]"), 'station panel shows the pose label');
+  assert.ok(html.includes('function drawWorkTool('), 'figure draws the work tool');
+  assert.ok(html.includes('drawOfficeFigure(ctx, w / 2, h - 1.5, look, { facing: \'s\', phase: 0.2, moving: false, scale, pose })'), 'token canvas passes its pose to the figure');
+  for (const type of Object.keys(poses)) {
+    assert.ok(html.includes(`@keyframes ${poses[type].anim}{`), `${type} animation keyframes exist for ${poses[type].anim}`);
+  }
+});
