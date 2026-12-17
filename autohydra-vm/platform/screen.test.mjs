@@ -141,7 +141,7 @@ test('screen: the platform executor scales clicks, carries the image off the rec
         record({ type: 'tool', tool, args, result, screenshot: result.screenshot });
       }
       fs.writeFileSync(process.env.SCREEN_TEST_OUT, JSON.stringify(out));
-      return { output: 'done', usage: null };
+      return { output: 'done\\nVERDICT: done - stub', usage: null };
     }
     import fs from 'node:fs';
   `;

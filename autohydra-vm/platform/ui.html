@@ -397,6 +397,13 @@
   .pill.queued{color:#b9c6ff;background:#151a2b;border-color:#2d3858}
   .pill.cancelled{color:#c3c8d4;background:#1a1e27}
   .pill.capped{color:#d3c3ff;background:#1c1730;border-color:#3f3266}
+  .pill.verdict{text-transform:none}
+  .pill.verdict.done{color:#9ff0c0;border-color:#1e4533}
+  .pill.verdict.partly{color:#ffe0a3;border-color:#4a3d1c}
+  .pill.verdict.couldnt{color:#ffb3b3;border-color:#4a2a31}
+  .verdict-line{font-size:12.5px;color:var(--muted);margin:8px 0}
+  .review-box{margin:8px 0}
+  .review-box .inline{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
   .empty{padding:22px 14px;color:var(--dim);text-align:center}
   .detail{padding:16px}
   .detail .head{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
@@ -2633,7 +2640,7 @@ function renderStudioLogs() {
   $('sl-older').disabled = to >= studioLog.total;
   list.innerHTML = entries.length ? entries.map((run) => `
     <div class="run" style="border-top:1px solid var(--line)">
-      <span class="pill ${esc(run.status || 'cancelled')}">${esc(run.status || 'ended')}</span>
+      <span class="pill ${esc(run.status || 'cancelled')}">${esc(run.status || 'ended')}</span>${verdictBadge(run)}
       <div class="title">
         <div>${esc(run.taskName || run.goal || 'run')}</div>
         <div class="sub">${esc(run.agentName || 'machine-wide')}${run.steps ? ` · ${run.steps} step${run.steps === 1 ? '' : 's'}` : ''}${run.error ? ' · ' + esc(run.error) : ''}</div>
@@ -3493,7 +3500,7 @@ function renderTasks() {
   if (chain) {
     const picked = chain.value;
     chain.innerHTML = '<option value="">— nothing —</option>' + tasks.map((t) =>
-      '<option value="' + esc(t.id) + '">' + esc(t.name)
+      '<option value="' + esc(t.id) + '">' + esc(t.title || t.name)
         + (editingTaskId && t.id === editingTaskId ? ' — this task (repeats)' : '') + '</option>').join('');
     chain.value = tasks.some((t) => t.id === picked) ? picked : '';
   }
@@ -3521,7 +3528,7 @@ function renderTasks() {
     return head + `
     <div class="task${t.enabled ? ' on' : ''}" data-id="${esc(t.id)}">
       <div class="top">
-        <span class="name" title="${esc(t.name)}">${esc(t.name)}</span>
+        <span class="name" title="${esc(t.title || t.name)}">${esc(t.title || t.name)}</span>
         <label class="tiny muted" title="run it on the schedule"><input type="checkbox" data-act="toggle" ${t.enabled ? 'checked' : ''} style="width:auto;margin-right:4px" />auto</label>
       </div>
       <div class="goal">${esc(t.goal)}</div>
@@ -3529,7 +3536,7 @@ function renderTasks() {
         <span class="tag">${esc(modelLabel)}</span>
         <span class="tag">${t.maxSteps || 'agent'} steps</span>
         <span class="tag">${t.everyMinutes ? `every ${t.everyMinutes}m` : 'manual'}</span>
-        ${t.nextTaskId ? `<span class="tag">then → ${t.nextTaskId === t.id ? 'itself' : esc((tasks.find((x) => x.id === t.nextTaskId) || {}).name || 'deleted task')}</span>` : ''}
+        ${t.nextTaskId ? `<span class="tag">then → ${t.nextTaskId === t.id ? 'itself' : esc(((next) => next?.title || next?.name || 'deleted task')(tasks.find((x) => x.id === t.nextTaskId)))}</span>` : ''}
         <span class="tag">${esc(lastRunLabel(t.lastRunAt))}</span>
         ${machine ? '<span class="tag">machine-wide</span>' : ''}
         ${!machine && taskStudioId(t) ? `<span class="tag">${esc(studioName(taskStudioId(t)))}</span>` : ''}
@@ -3653,7 +3660,7 @@ function renderRuns() {
   $('done-note').textContent = done.length ? `${done.length} finished` : '';
   $('done-runs').innerHTML = done.map((r) => `
     <div class="run${r.id === selected ? ' on' : ''}" data-id="${esc(r.id)}">
-      <span class="pill ${esc(r.status)}">${esc(r.status)}</span>
+      <span class="pill ${esc(r.status)}">${esc(r.status)}</span>${verdictBadge(r)}
       <span class="title">${esc(r.taskName)}</span>
       <span class="when">${esc(lastRunLabel(r.endedAt || r.startedAt).replace(/^ran /, ''))}</span>
       <span class="tiny muted">${r.stepCount} step${r.stepCount === 1 ? '' : 's'}</span>
@@ -4018,13 +4025,100 @@ function outputHtml(run, steps) {
     + (run.output ? `<div class="step"><div class="ico">✓</div><div><div class="stitle">result</div><div class="muted" style="white-space:pre-wrap">${esc(run.output)}</div></div></div>` : '');
 }
 
+/* ----------------------- verdict and independent review ------------------ */
+
+const VERDICTS = {
+  done: ['done', 'The agent says it did the job.'],
+  partly: ['partly', 'The agent says it did only part of the job.'],
+  couldnt: ['couldn\'t', 'The agent says it could not do the job.'],
+};
+
+// The agent's own verdict on a finished run. An unknown one draws nothing.
+function verdictBadge(run) {
+  const known = VERDICTS[run.verdict?.result];
+  if (!known) return '';
+  return `<span class="pill verdict ${esc(run.verdict.result)}" title="${esc(run.verdict.reason || known[1])}">${esc(known[0])}</span>`;
+}
+
+function verdictLine(run) {
+  if (!run.verdict || RUN_LIVE.includes(run.status)) return '';
+  const known = VERDICTS[run.verdict.result];
+  if (!known) return '<div class="verdict-line">Self-check: the agent gave no verdict on this run.</div>';
+  return `<div class="verdict-line">Self-check: ${esc(known[1])}${run.verdict.reason ? ' ' + esc(run.verdict.reason) : ''}</div>`;
+}
+
+let reviewOpen = '';
+
+function reviewerAgents() {
+  return (state?.agents || []).filter((agent) => /review/i.test(agent.name || ''));
+}
+
+function reviewBlock(run) {
+  if (RUN_LIVE.includes(run.status)) return '';
+  if (reviewOpen !== run.id) return `<div class="review-box"><button class="ghost tiny" data-review-open>Get an independent review</button></div>`;
+  const reviewers = reviewerAgents();
+  if (reviewers.length) {
+    return `<div class="review-box">
+      <div class="hint">A second agent checks the work instead of taking this one's word for it. This fills in a new task; nothing runs until you create it and press Run.</div>
+      <div class="inline">${reviewers.map((agent) => `<button class="primary tiny" data-review-agent="${esc(agent.id)}">Review with ${esc(agent.name)}</button>`).join('')}</div>
+    </div>`;
+  }
+  const builtin = (state?.profiles || []).some((p) => p.id === 'independent-reviewer');
+  return `<div class="review-box">
+    <div class="hint">You have no reviewer agent yet. ${builtin ? 'Add the built-in Independent Reviewer profile' : 'Add an Independent Reviewer profile'} (more are under Acquire → Agent profiles). Nothing is created until you press Save.</div>
+    <div class="inline">${builtin ? '<button class="primary tiny" data-review-add>Add Independent Reviewer</button>' : ''}<button class="ghost tiny" data-review-browse>Browse agent profiles</button></div>
+  </div>`;
+}
+
+function reviewGoal(run) {
+  const clip = (value, max) => { const text = String(value || ''); return text.length > max ? text.slice(0, max) + ' …' : text; };
+  const steps = (run.steps || []).filter((step) => step.type === 'tool');
+  const lines = steps.slice(-25).map((step) => `- ${step.tool} ${clip(JSON.stringify(step.args || {}), 140)} -> ${step.result && step.result.ok === false ? 'failed' : 'ok'}`);
+  const shots = steps.filter((step) => step.screenshot).slice(-10).map((step) => `- /api/files/${run.id}/${step.screenshot}`);
+  const files = (run.outbox || []).map((file) => `- ${file.name}${file.note ? ' (' + clip(file.note, 120) + ')' : ''}: /api/files/${run.id}/outbox/${file.file}`);
+  const own = VERDICTS[run.verdict?.result];
+  return [
+    'Verify independently whether the job below was really done. Another agent did it; do not take its report or its self-check as proof. Check the actual result yourself wherever you can, do not redo or change the work, and report what you confirmed, what is wrong or missing, and what you could not check.',
+    'Original goal:\n' + clip(run.goal, 3500),
+    `That run: ${run.agentName || run.provider || 'agent'}, status ${run.status}${own ? `, its own verdict: ${own[0]}${run.verdict.reason ? ' - ' + run.verdict.reason : ''}` : ''}${run.error ? ', error: ' + clip(run.error, 500) : ''}`,
+    'Its output:\n' + (clip(run.output, 2500) || '(none)'),
+    steps.length ? `Steps it took (${steps.length}${steps.length > 25 ? ', last 25 shown' : ''}):\n${lines.join('\n')}` : 'It used no tools.',
+    shots.length ? `Screenshots from that run (files in AutoHydra's data folder under runs/${run.id}/):\n${shots.join('\n')}` : '',
+    files.length ? `Files it delivered to its outbox:\n${files.join('\n')}` : '',
+  ].filter(Boolean).join('\n\n').slice(0, 11900);
+}
+
+function wireReview(run) {
+  const root = $('detail');
+  const repaint = () => { detailSignature = ''; renderDetail(); };
+  root.querySelector('[data-review-open]')?.addEventListener('click', () => { reviewOpen = run.id; repaint(); });
+  root.querySelector('[data-review-browse]')?.addEventListener('click', () => setView('profiles'));
+  root.querySelector('[data-review-add]')?.addEventListener('click', () => {
+    setView('agents');
+    openModal('agent', null, 'independent-reviewer');
+  });
+  root.querySelectorAll('[data-review-agent]').forEach((button) => button.addEventListener('click', () => {
+    if ($('f-goal').value.trim() && !confirm('Replace what is in the task form with this review?')) return;
+    endTaskEdit();
+    setView('tasks');
+    $('f-agent').value = button.dataset.reviewAgent;
+    $('f-agent').dispatchEvent(new Event('change', { bubbles: true }));
+    $('f-name').value = ('Review: ' + (run.taskName || 'run')).slice(0, 60);
+    $('f-goal').value = reviewGoal(run);
+    $('f-goal').scrollIntoView({ block: 'center' });
+    reviewOpen = '';
+    repaint();
+    toast('Check the review task, then press Create task.');
+  }));
+}
+
 function renderDetail() {
   const card = $('detail-card');
   if (!selected || !detail) { card.hidden = true; detailSignature = ''; return; }
   const run = detail.run || {};
   // Nothing new since the last poll and the same view chosen: leave the card
   // alone. The answer draft, the caret and every scroll offset stay as they are.
-  const signature = JSON.stringify(run) + '|' + outputView;
+  const signature = JSON.stringify(run) + '|' + outputView + '|' + reviewOpen;
   if (!card.hidden && signature === detailSignature) return;
   detailSignature = signature;
   const offsets = scrollSnapshot($('detail'));
@@ -4041,6 +4135,7 @@ function renderDetail() {
       <button class="ghost" id="back">←</button>
       <h3>${esc(run.taskName || 'run')}</h3>
       <span class="pill ${esc(run.status)}">${esc(run.status)}</span>
+      ${verdictBadge(run)}
       ${scope}
       <span class="spacer"></span>
       <span class="tiny muted">${esc(run.agentName || run.provider)}${run.model ? ' · ' + esc(run.model) : ''}${effortTag(run.effort)}${run.workspaceName ? ' · ' + esc(run.workspaceName) : ''} · ${fmtTime(run.startedAt)}</span>
@@ -4049,10 +4144,12 @@ function renderDetail() {
     <div class="goal">${esc(run.goal || '')}</div>
     ${run.status === 'queued' ? '<div class="hint">Queued — it will start when the run limit has room.</div>' : ''}
     ${leashLine(run)}
+    ${verdictLine(run)}
     ${approvalBlock(run)}
     ${questionBlock(run)}
     ${outboxBlock(run)}
     ${['running', 'queued', 'waiting_approval', 'awaiting_input'].includes(run.status) ? '' : rateRow(run.agentId, 'run:' + run.id, 'rate this run')}
+    ${reviewBlock(run)}
     ${usage}
     ${run.error ? `<div class="step error"><div class="ico">!</div><div><div class="stitle">failed</div><pre>${esc(run.error)}</pre></div></div>` : ''}
     <div class="outbar">
@@ -4080,6 +4177,7 @@ function renderDetail() {
       if (term) term.scrollTop = term.scrollHeight;
     };
   }
+  wireReview(run);
   $('back').onclick = () => { selected = null; detail = null; runsSignature = ''; renderRuns(); renderDetail(); };
   const stopRunButton = $('stop-run');
   if (stopRunButton) stopRunButton.onclick = () => { void stopRun(run.id); };
@@ -7657,11 +7755,11 @@ function hudPanelHtml(view) {
       </div>
       <div class="hud-sect">
         <div class="hud-sect-head">task${tasks.length === 1 ? '' : 's'}</div>
-        ${tasks.length ? tasks.map((task) => `<div class="hud-row"><span>${esc(task.name)}</span><span class="hud-when">${Number(task.everyMinutes) > 0 ? 'every ' + Number(task.everyMinutes) + 'm' : 'manual'}</span></div>`).join('') : '<div class="hud-quiet">No task. This agent is on the bench.</div>'}
+        ${tasks.length ? tasks.map((task) => `<div class="hud-row"><span>${esc(task.title || task.name)}</span><span class="hud-when">${Number(task.everyMinutes) > 0 ? 'every ' + Number(task.everyMinutes) + 'm' : 'manual'}</span></div>`).join('') : '<div class="hud-quiet">No task. This agent is on the bench.</div>'}
       </div>
       <div class="hud-sect">
         <div class="hud-sect-head">last runs</div>
-        ${runs.length ? runs.map((run) => `<div class="hud-row"><span class="pill ${esc(run.status)}">${esc(run.status)}</span><span class="hud-when">${esc(hudWhen(run.startedAt || run.createdAt))}</span></div>`).join('') : '<div class="hud-quiet">No run yet.</div>'}
+        ${runs.length ? runs.map((run) => `<div class="hud-row"><span class="pill ${esc(run.status)}">${esc(run.status)}</span>${verdictBadge(run)}<span class="hud-when">${esc(hudWhen(run.startedAt || run.createdAt))}</span></div>`).join('') : '<div class="hud-quiet">No run yet.</div>'}
       </div>`;
   }
   if (hudSel.kind === 'studio') {
