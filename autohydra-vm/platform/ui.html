@@ -687,6 +687,13 @@
     .mb-layers{order:3}
     .mb-item{position:static;transform:none;order:4;max-width:none;border-radius:0}
   }
+.mem-head{margin:10px 0 4px;font-size:11px;opacity:.6}
+.mem-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding:3px 0;font-size:12px}
+.mem-row .mem-name{font-weight:600;overflow-wrap:anywhere}
+.mem-row .mem-size{font-variant-numeric:tabular-nums}
+.mem-row .progress{flex-basis:100%;margin:0}
+.loc-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 0;font-size:12px}
+.loc-row code{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -1227,6 +1234,10 @@
     <h2>Model browser <span class="spacer"></span><span class="tiny muted" id="adv-updated"></span><button class="ghost tiny" id="adv-refresh">Refresh models</button></h2>
     <div class="body">
       <div class="hw-grid" id="adv-hw"><div class="tiny muted">reading this machine…</div></div>
+      <div class="adv-group">Memory in use <span class="spacer"></span><span class="tiny muted" id="adv-mem-summary"></span></div>
+      <div id="adv-mem"><div class="tiny muted">measuring…</div></div>
+      <div class="adv-group">Models on this computer <span class="spacer"></span><span class="tiny muted" id="adv-loc-summary"></span></div>
+      <div id="adv-locs"><div class="tiny muted">looking for model folders…</div></div>
       <div id="adv-rec"></div>
       <div class="adv-group">Installed <span class="spacer"></span><span class="tiny muted" id="adv-installed-count"></span></div>
       <div class="model-grid" id="adv-installed"></div>
@@ -5546,6 +5557,55 @@ function renderAdvisor() {
     : 'not reachable';
   renderPull();
 }
+
+// What is holding this computer's memory, and every folder models were found in.
+function renderMemoryUsage(data) {
+  const used = Math.max(0, data.totalBytes - data.freeBytes);
+  const share = (bytes) => `${Math.min(100, (bytes / (data.totalBytes || 1)) * 100).toFixed(1)}%`;
+  const row = (name, detail, bytes) => `
+    <div class="mem-row"><span class="mem-name" title="${esc(name)}">${esc(name)}</span><span class="tiny muted">${esc(detail)}</span><span class="spacer"></span><span class="mem-size">${fmtGB(bytes)}</span><div class="progress"><i style="width:${share(bytes)}"></i></div></div>`;
+  $('adv-mem-summary').textContent = `${fmtGB(used)} of ${fmtGB(data.totalBytes)} used · ${fmtGB(data.freeBytes)} free`;
+  const models = (data.models || []).map((model) => row(model.name, [
+    model.agents.length ? `used by ${model.agents.join(', ')}` : 'loaded, no agent using it',
+    model.vramBytes ? `${fmtGB(model.vramBytes)} of it on the GPU` : '',
+  ].filter(Boolean).join(' · '), Math.max(0, model.bytes - model.vramBytes))).join('');
+  const agents = (data.agents || []).map((item) => `
+    <div class="mem-row"><span class="mem-name">${esc(item.agent)}</span><span class="tiny muted">${esc([item.task, item.model || item.provider, item.provider === 'local' ? 'runs on this computer' : 'model runs in the cloud'].filter(Boolean).join(' · '))}</span></div>`).join('');
+  $('adv-mem').innerHTML = `
+    <div class="mem-head">loaded models</div>${models || '<div class="tiny muted">No local model is loaded.</div>'}
+    <div class="mem-head">agents running</div>${agents || '<div class="tiny muted">No agent is running. An idle agent uses no memory.</div>'}
+    <div class="mem-head">biggest apps</div>${(data.apps || []).map((app) => row(app.name, '', app.bytes)).join('') || '<div class="tiny muted">Could not read the app list.</div>'}
+    <div class="tiny muted" style="margin-top:6px">App sizes are approximate: apps share some memory with each other.</div>`;
+}
+
+function renderModelLocations(locations) {
+  $('adv-loc-summary').textContent = locations.length
+    ? `${locations.length} folder${locations.length === 1 ? '' : 's'} · ${fmtGB(locations.reduce((sum, item) => sum + item.bytes, 0))}`
+    : '';
+  $('adv-locs').innerHTML = locations.length ? locations.map((item) => `
+    <div class="loc-row"><code title="${esc(item.path)}">${esc(item.path)}</code>${item.active ? '<span class="tag">Ollama is using this</span>' : ''}<span class="spacer"></span><span class="tiny muted">${item.kind === 'ollama' ? `${item.models} Ollama model${item.models === 1 ? '' : 's'}` : `${item.models} GGUF file${item.models === 1 ? '' : 's'}`} · ${fmtGB(item.bytes)}</span></div>`).join('')
+    : '<div class="tiny muted">No model files found in the usual places.</div>';
+}
+
+let machineBusy = false;
+let machineLocationsAt = 0;
+async function refreshMachineUsage() {
+  if (machineBusy || document.hidden || !$('adv-mem')?.offsetParent) return;
+  machineBusy = true;
+  try {
+    if (Date.now() - machineLocationsAt > 60000) {
+      machineLocationsAt = Date.now();
+      api('/api/machine/models').then((data) => renderModelLocations(data.locations || []))
+        .catch(() => { machineLocationsAt = 0; });
+    }
+    renderMemoryUsage(await api('/api/machine/memory'));
+  } catch {
+    /* platform restarting: the next tick tries again */
+  } finally {
+    machineBusy = false;
+  }
+}
+setInterval(refreshMachineUsage, 3000);
 
 function pullStatusHtml(pull) {
   if (!pull) return '';

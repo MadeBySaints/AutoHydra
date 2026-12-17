@@ -67,6 +67,7 @@ import { runOpencode } from './opencode.mjs';
 import * as WS from './workspaces.mjs';
 import { createVault } from './vault.mjs';
 import { createConnectorManager, queryPostgres } from './connectors.mjs';
+import { memoryUsage, modelLocations } from './machine-usage.mjs';
 import { pickVisionModel, visionHint, describeImage, imageMediaType, seesImages } from './vision.mjs';
 import { SHOT, SHOT_IMAGE, toScreen } from './screen.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
@@ -4378,6 +4379,21 @@ async function handle(req, res) {
     } catch (error) {
       sendJson(res, 500, { ok: false, error: error.message });
     }
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/machine/models') {
+    const locations = await modelLocations({
+      activeDir: ollama.currentModelsDir(),
+      refresh: url.searchParams.get('refresh') === '1',
+    });
+    sendJson(res, 200, { ok: true, locations });
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/machine/memory') {
+    const runs = [...activeRuns.values()].map((entry) => entry.run);
+    sendJson(res, 200, { ok: true, ...(await memoryUsage({ runs })) });
     return;
   }
 
