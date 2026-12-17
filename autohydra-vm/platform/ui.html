@@ -28,6 +28,15 @@
   header{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(10,12,17,.94);backdrop-filter:blur(6px);z-index:10;flex-wrap:wrap}
   .brand{font-weight:650;letter-spacing:.3px}
   .brand span{color:var(--dim);font-weight:450;margin-left:6px}
+  /* Six tabs and every control on one row down to 1280px. */
+  @media (max-width:1680px){
+    header{gap:6px;padding:10px 12px}
+    .brand span,.hdr-long{display:none}
+    header .chip{padding:4px 7px;gap:5px}
+    header .tab{padding:4px 7px}
+    header .office-switch select,header .studio-switch select{max-width:112px;text-overflow:ellipsis}
+    header button.tiny{padding:5px 8px}
+  }
   .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);font-size:12px;background:var(--panel)}
   .chip label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
   .chip input{width:auto;margin:0}
@@ -40,7 +49,10 @@
   .tab{border:0;background:transparent;color:var(--muted);padding:4px 11px;border-radius:6px}
   .tab:hover{color:var(--text);border-color:transparent}
   .tab.active{background:var(--panel2);color:var(--text)}
-  .acquire-subnav{margin:0 0 14px}
+  /* One sub-nav for every tab that has sub-views; Browse reuses it for its own row. */
+  .subnav-row{display:flex;gap:2px;flex-wrap:wrap;width:fit-content;max-width:calc(100% - 32px);margin:12px auto 0;padding:2px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+  .subnav-row .tab{font-size:12px}
+  .acquire-subnav{margin:0 auto 14px}
   .acquire-pane{margin-top:14px}
   .skill.off{opacity:.55}
   main{display:grid;grid-template-columns:410px minmax(0,1fr);gap:16px;padding:16px;align-items:start;max-width:1560px;margin:0 auto}
@@ -134,6 +146,10 @@
   main.wide{max-width:1200px}
   .dash-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
   #auto-card{max-width:720px}
+  #view-options .dash-grid{grid-template-columns:minmax(0,1fr)}
+  #view-options #profiler-card{grid-column:auto}
+  #projects-card{margin-top:14px}
+  .screen-off{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;aspect-ratio:16/10;background:#05070a;color:var(--muted)}
   #runtime-card,#profiler-card{grid-column:1/-1}
   .proj-list{display:flex;flex-direction:column;gap:8px}
   .proj{display:flex;align-items:center;gap:10px;min-width:0;background:#0d1017;border:1px solid var(--line);border-radius:9px;padding:9px 11px;color:var(--text);text-decoration:none}
@@ -711,23 +727,18 @@
   <span class="chip auto-switch" title="Scheduled runs. Stop cancels active and queued work."><label for="header-auto">auto</label><select id="header-auto" aria-label="Scheduled runs"><option value="1">on</option><option value="0">off</option></select></span>
   <nav class="tabbar" aria-label="Main views">
     <button class="tab active" type="button" data-view="office">Office</button>
-    <button class="tab" type="button" data-view="watch">Watch</button>
-    <button class="tab" type="button" data-view="tasks">Tasks</button>
-    <button class="tab" type="button" data-view="runs">Runs</button>
-    <button class="tab" type="button" data-view="summary">Summary</button>
-    <button class="tab" type="button" data-view="machine">Machine</button>
     <button class="tab" type="button" data-view="agents">Agents</button>
-    <button class="tab" type="button" data-view="acquire">Acquire</button>
+    <button class="tab" type="button" data-view="tasks">Tasks</button>
+    <button class="tab" type="button" data-view="activity">Activity</button>
     <button class="tab" type="button" data-view="models">Models</button>
-    <button class="tab" type="button" data-view="options">Options</button>
-    <button class="tab" type="button" data-view="connectors">Connectors</button>
+    <button class="tab" type="button" data-view="settings">Settings</button>
   </nav>
   <span class="chip"><span class="dot" id="vm-dot"></span><span id="vm-text">VM…</span></span>
   <span class="chip"><span class="dot" id="run-dot"></span><span id="run-text">idle</span></span>
   <span class="spacer"></span>
   <button class="ghost tiny danger" id="header-stop" title="Emergency stop: cancel every active and queued run. Press again to reset when stopped.">stop</button>
   <button class="ghost tiny" id="guide-open" title="Open the guided tour">guide</button>
-  <a class="muted tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">open desktop ↗</a>
+  <a class="muted tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer" title="Open the agents' desktop"><span class="hdr-long">open </span>desktop ↗</a>
 </header>
 
 <section class="card" id="store-warn" hidden style="margin:14px 18px 0">
@@ -735,17 +746,19 @@
   <div class="body" id="store-warn-text"></div>
 </section>
 
+<nav class="subnav-row" id="subnav" aria-label="Sub-views" hidden></nav>
+
 <main id="view-watch" class="options wide" hidden>
   <section class="card">
     <h2>Watch <span class="spacer"></span><span class="tiny muted" id="watch-office-name"></span></h2>
     <div class="body">
-      <div class="hint">Summon an existing office agent and place it on the map. Agents are set up on the Agents tab, including the 3D character they wear here. Place an agent in front of a register or table to work there during a real running task. Status and task names come from real runs. Watch cannot start work or change an agent's scope.</div>
+      <div class="hint">Place an agent on the map to watch its real runs.</div>
       <section class="watch-life-panel" id="watch-life-panel" aria-labelledby="watch-life-title">
         <div class="watch-life-head">
           <label class="watch-life-toggle" id="watch-life-title"><input type="checkbox" id="watch-life-enabled"> Allow Agent Life brainstorming</label>
           <div class="inline"><button class="ghost tiny" id="watch-ideas-refresh" type="button">refresh ideas</button><button class="ghost tiny" id="watch-ideas-clear" type="button">clear ideas</button></div>
         </div>
-        <div class="tiny muted" style="margin-top:5px">When enabled, placed agents can exchange project ideas from their work context. The existing global concurrency limit still applies. Review proposals here; accepting one does not start a run.</div>
+        <div class="tiny muted" style="margin-top:5px">Placed agents trade project ideas. Accepting one does not start a run.</div>
         <div class="tiny muted" id="watch-life-message" aria-live="polite"></div>
         <div class="watch-ideas" id="watch-ideas-list" aria-live="polite"><div class="tiny muted">Choose an office to see its ideas.</div></div>
       </section>
@@ -849,20 +862,15 @@
     <h2>Machine <span class="spacer"></span><span class="tiny muted">the Linux desktop the agents work in</span><a class="tiny muted" id="machine-link" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">open full screen ↗</a></h2>
     <div class="screenwrap">
       <img class="screen" id="screen" alt="desktop preview" />
-      <a class="open tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">view</a>
+      <a class="open tiny" id="screen-open" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">view</a>
+      <div class="screen-off" id="screen-off" hidden><span>The VM is off</span><button class="primary" type="button" id="screen-start">Start</button></div>
     </div>
-    <div class="body"><div class="hint">A GUI step draws its screenshot into the run it belongs to. This is the live desktop, refreshed while the VM is up.</div></div>
   </section>
 </main>
 
 <main id="view-office" class="options wide" hidden>
   <section class="card">
     <h2>Office <span class="spacer"></span><span class="tiny muted" id="office-note"></span>
-      <span class="seg" id="office-modes" role="group" aria-label="Office view">
-        <button class="ghost tiny" data-office-mode="hud" aria-pressed="true">hud</button>
-        <button class="ghost tiny" data-office-mode="build" aria-pressed="false">build</button>
-        <button class="ghost tiny" data-office-mode="setup" aria-pressed="false">setup</button>
-      </span>
       <span id="office-create">
         <button class="ghost tiny" id="new-office">+ office</button>
         <button class="ghost tiny" id="new-workspace">+ studio</button>
@@ -871,9 +879,9 @@
       </span>
     </h2>
     <div class="body" style="padding-bottom:0">
-      <div class="hint" id="office-hud-hint">The floor is live: a green dot is a run in progress, amber waits for you, and a dashed token is on the bench. Select an agent for its panel; <b>set up agent</b> opens it on the Agents tab, where you also choose its 3D character. Select a studio, a crew or an agent for its panel. <b>Setup</b> edits the records; the header filters still narrow every tab.</div>
-      <div class="hint" id="office-build-hint" hidden>One map per office. Pick a backdrop and size, choose a piece, then click to place it or use freehand, line or filled box drawing. With <b>place on top</b> on, a piece placed on an occupied cell stacks on what is there. Drag a placed piece to move it; right-click to delete. Every other office map waits on disk; only this one is loaded.</div>
-      <div class="hint" id="office-setup-hint" hidden>An office is the top level. It holds studios; a studio holds departments; a department holds crews; a crew holds agents. <b>Set as active</b> is a filter: the Tasks, Runs and Agents tabs show that office only, and every studio keeps its schedule. The tree edits the record you select; it never moves work by itself.</div>
+      <div class="hint" id="office-hud-hint">Select an agent, crew or studio for its panel.</div>
+      <div class="hint" id="office-build-hint" hidden>One map per office. Drag a piece to move it; right-click to delete.</div>
+      <div class="hint" id="office-setup-hint" hidden>Offices hold studios, studios hold departments, departments hold crews.</div>
     </div>
     <div id="office-hud">
       <div class="hud-scene" id="hud-scene"><div class="hud-empty">loading…</div></div>
@@ -1009,7 +1017,7 @@
 <main id="view-agents" class="options" hidden>
   <section class="card" id="unemployed-card" hidden>
     <h2>Bench <span class="spacer"></span><span class="tiny muted" id="unemployed-note"></span></h2>
-    <div class="body" style="padding-bottom:0"><div class="hint">An agent with no studio, or with no task card at all, is on the bench. A manual task still counts as work: an agent that waits for your Run holds its seat. Staff a bench agent into the active studio, or put it in a crew — it already has a model, a skillset and a history.</div></div>
+    <div class="body" style="padding-bottom:0"><div class="hint">Agents with no studio or no task card.</div></div>
     <div class="bench-grid" id="unemployed"></div>
   </section>
 
@@ -1021,7 +1029,7 @@
 </main>
 
 <main id="view-acquire" class="options wide" hidden>
-  <nav class="tabbar acquire-subnav" aria-label="Acquire views">
+  <nav class="subnav-row acquire-subnav" aria-label="Browse views">
     <button class="tab subtab active" type="button" data-view="prefabs">Office prefabs</button>
     <button class="tab subtab" type="button" data-view="profiles">Agent profiles</button>
     <button class="tab subtab" type="button" data-view="skills">Skills</button>
@@ -1032,7 +1040,7 @@
     <section class="card">
       <h2>Office prefabs <span class="spacer"></span><span class="tiny muted" id="prefab-note"></span></h2>
       <div class="body">
-        <div class="hint">A prefab builds out a ready-made slice of an office in one step — its studios, departments and crews — into a new office or an existing one. Applying one only adds what it defines; it never deletes or rearranges anything already there.</div>
+        <div class="hint">Applying a prefab only adds; it never deletes anything.</div>
       </div>
 
       <h3 class="scr-sub">Built-in</h3>
@@ -1042,7 +1050,7 @@
       <div class="body" style="padding-top:0">
         <div class="lib-cats" id="prefab-lib-cats"></div>
       </div>
-      <div class="skill-cards" id="prefab-lib-grid"><div class="empty">open the Office prefabs tab once to load the library</div></div>
+      <div class="skill-cards" id="prefab-lib-grid"><div class="empty">open Office prefabs once to load the library</div></div>
 
       <h3 class="scr-sub">User library <span class="spacer"></span><span class="tiny muted" id="prefab-user-note"></span></h3>
       <div class="skill-cards" id="prefab-user-cards"><div class="empty">loading…</div></div>
@@ -1077,7 +1085,7 @@
   <section class="card" style="margin-top:14px">
     <h2>Import from StarNet <span class="spacer"></span><span class="tiny muted">agent setup backup</span></h2>
     <div class="body">
-      <div class="hint">Paste a StarNet <strong>station backup</strong> (<code>starnet-station-*.json</code>) or an agent roster file, or choose it below. AutoHydra reads its agents and prefills the New agent form; nothing is saved until you press Save, or <strong>Import all</strong> to save every agent it found at once as machine-scope agents. StarNet leaves system prompts out of a station backup, so those agents arrive with their role only.</div>
+      <div class="hint">Paste or choose a StarNet backup. Nothing is saved until you press Save or <strong>Import all</strong>.</div>
       <textarea id="sn-json" rows="4" spellcheck="false" placeholder='{ "agents": [ { "name": "…", "instructions": "…" } ] }'></textarea>
       <div class="inline" style="margin-top:8px">
         <button id="sn-read">Read agents</button>
@@ -1091,7 +1099,7 @@
   <section class="card" style="margin-top:14px">
     <h2>Agent backup <span class="spacer"></span><span class="tiny muted">export, then import on any install</span></h2>
     <div class="body">
-      <div class="hint">A backup holds every field an agent needs: <code>name, instructions, route, model, scope, workspace, effort, contextTokens, maxSteps, memory</code>, plus its endpoint, station list and Office look when they are set. It holds no keys and no secrets. <strong>Export</strong> writes one for every agent here and saves it as a file. <strong>Read backup</strong> refuses a file that leaves a field out, and names the agent and the field. Nothing is saved until you press <strong>Import all</strong>.</div>
+      <div class="hint">No keys or secrets. Nothing is saved until you press <strong>Import all</strong>.</div>
       <div class="inline" style="margin-bottom:8px">
         <button class="ghost tiny" id="bk-export">Export all agents</button>
         <button class="ghost tiny" id="bk-copy">copy JSON</button>
@@ -1112,7 +1120,7 @@
     <h2>Skills <span class="spacer"></span><span class="tiny muted" id="sk-note"></span></h2>
     <div class="body">
       <div class="field"><label for="sk-agent">Agent</label><select id="sk-agent"></select></div>
-      <div class="hint">Each skill is a station that hands one agent a set of tools: a terminal, files, the web, git, the desktop, memory and so on. Switch one off and its tools are not given to the model — and if it calls one anyway, the call is refused. Agents start with every skill on. The <b>Desktop VM</b> station is never switched off: an agent with nothing else can still work on the VM without touching your own files.</div>
+      <div class="hint">Switch a skill off and the agent loses its tools. <b>Desktop VM</b> is always on.</div>
     </div>
     <div class="skill-cards" id="sk-cards"><div class="empty">loading…</div></div>
   </section>
@@ -1125,7 +1133,7 @@
         <option value="workspace">workspace — sandboxed to its workspace</option>
         <option value="vm">vm — the desktop VM only</option>
       </select></div>
-      <div class="hint">These switches apply to <b>every agent in that environment</b>: a station switched off here is off for all of them, whatever their own list says. An agent's own switch above narrows it further, never widens it.</div>
+      <div class="hint">Off here is off for every agent in that environment.</div>
     </div>
     <div id="sk-scope-list"><div class="empty">loading…</div></div>
   </section>
@@ -1138,7 +1146,7 @@
         <span class="spacer" style="flex:1"></span>
         <select id="studio-skills-studio" aria-label="Studio" style="max-width:240px"></select>
       </div>
-      <div class="hint">Off by default. When it is on, a studio's own list only narrows what its agents already have: a station switched off here is off for every agent in that studio, and one switched on here never adds a station that an agent or an environment turned off.</div>
+      <div class="hint">A studio's list can only narrow what its agents already have.</div>
     </div>
     <div id="studio-skills-list"><div class="empty">turn it on to choose a studio's stations</div></div>
   </section>
@@ -1146,7 +1154,7 @@
   <section class="card" style="margin-top:14px">
     <h2>Skill library <span class="spacer"></span><span class="tiny muted">three tiers</span></h2>
     <div class="body" style="padding-bottom:4px">
-      <div class="hint" style="margin:0">A skill is a named set of tools this app already has. A bundle adds no code and no new tool, so it needs no warning to install or switch on — new capability is a Script. The grids above are what one agent, one environment and one studio get; these sections are where a bundle comes from.</div>
+      <div class="hint" style="margin:0">A skill is a named set of existing tools. It adds no code.</div>
     </div>
 
     <h3 class="scr-sub">Built-in <span class="spacer"></span><span class="tiny muted">ships with AutoHydra</span></h3>
@@ -1167,7 +1175,7 @@
     <h2>Database <span class="spacer"></span><span class="tiny muted" id="db-note">no URL saved</span></h2>
     <div class="body">
       <div class="field"><label for="db-url">Postgres URL</label><input id="db-url" type="password" autocomplete="off" spellcheck="false" placeholder="postgres://user:pass@127.0.0.1:5432/mydb"></div>
-      <div class="hint">The <b>Database</b> station runs one read-only statement at a time through this URL: SELECT, WITH, SHOW, EXPLAIN, TABLE or VALUES, in a transaction that is always rolled back. It never writes. The URL is kept in <code>secrets.json</code>, never shown back and never logged — saving again replaces it, and the host above is all the dashboard reads.</div>
+      <div class="hint">Read-only queries only. The URL is stored as a secret and never shown again.</div>
       <div class="inline" style="margin-top:8px"><button class="primary tiny" id="db-save">save</button><button class="ghost tiny" id="db-clear">clear</button></div>
     </div>
   </section>
@@ -1177,7 +1185,7 @@
   <section class="card">
     <h2>Scripts <span class="spacer"></span><span class="tiny muted" id="scr-note"></span></h2>
     <div class="body">
-      <div class="hint">A script is a small program an agent — or you — can run on demand, with whatever machine, workspace or VM access it declares. Turning one on gives it that access every time it is called, with no further prompt, so review what a script declares before switching it on.</div>
+      <div class="hint">An enabled script gets the access it declares with no further prompt. Review it first.</div>
     </div>
 
     <h3 class="scr-sub">Built-in</h3>
@@ -1187,7 +1195,7 @@
     <div class="body" style="padding-top:0">
       <div class="lib-cats" id="scr-lib-cats"></div>
     </div>
-    <div class="skill-cards" id="scr-lib-grid"><div class="empty">open the Scripts tab once to load the library</div></div>
+    <div class="skill-cards" id="scr-lib-grid"><div class="empty">open Scripts once to load the library</div></div>
 
     <h3 class="scr-sub">User scripts <span class="spacer"></span><button class="ghost tiny" id="scr-add">Add script</button></h3>
     <input type="file" id="scr-add-file" accept=".js,.mjs,.sh,.cmd,.bat" hidden />
@@ -1228,7 +1236,7 @@
     <div class="body">
       <div class="hw-grid" id="fl-hw"><div class="tiny muted">looking for the router…</div></div>
       <div class="pmeta" id="fl-addr" style="margin-top:8px">—</div>
-      <div class="hint">One endpoint for every OpenAI-compatible router: the URL and key live in the OpenAI-compatible card above. <button class="ghost tiny" id="fl-edit">edit it there</button></div>
+      <div class="hint">URL and key live in the OpenAI-compatible card. <button class="ghost tiny" id="fl-edit">edit it there</button></div>
       <div class="inline" style="margin:8px 0 0">
         <input id="fl-search" placeholder="Filter its models — provider or model name…" spellcheck="false" autocomplete="off" />
       </div>
@@ -1264,7 +1272,6 @@
         <button id="adv-tag-pull">Download tag</button>
       </div>
       <div id="adv-pull"></div>
-      <div class="hint" style="margin:8px 0 0">Ollama library tags come from ollama.com; HuggingFace results are GGUF repositories Ollama pulls straight from that site. Both land in the folder below, and an agent can use a model once it is installed.</div>
       <div class="hint" id="adv-note" style="margin:8px 0 0"></div>
     </div>
   </section>
@@ -1290,14 +1297,14 @@
         <button id="adv-restart">Restart Ollama</button>
         <span class="tiny muted" id="adv-runtime"></span>
       </div>
-      <div class="hint" style="margin:8px 0 0">A restart stops the Ollama server for a few seconds and starts it with this folder and context. Models downloaded there stay in that folder; switching folders changes the model list. AutoHydra starts its own <code>ollama serve</code>, so the Ollama tray app may close. Agents still request their own context per run.</div>
+      <div class="hint" style="margin:8px 0 0">A restart stops Ollama for a few seconds and may close its tray app.</div>
     </div>
   </section>
 
   <section class="card">
     <h2>Default model</h2>
     <div class="body">
-      <div class="hint">New agents and custom tasks inherit this route, model and effort. Existing agents keep their pinned choice.</div>
+      <div class="hint">Existing agents keep their own choice.</div>
       <div class="row">
         <div class="field"><label for="o-route">Route</label>
           <select id="o-route">
@@ -1330,8 +1337,14 @@
   </section>
 </main>
 
+<main id="view-runtime" class="options wide" hidden>
+    <section class="card" id="runtime-card">
+      <h2>Runtime <span class="spacer"></span><span class="tiny muted" id="rt-note"></span><button class="ghost tiny collapse" data-collapse aria-expanded="true" title="Collapse this card">▾</button></h2>
+      <div class="body" id="runtime"><div class="empty">checking docker and ollama…</div></div>
+    </section>
+</main>
+
 <main id="view-options" class="options" hidden>
-  <div class="hint" style="padding:0 2px 10px">The Dashboard is retired. Its live cards now sit here: automation, runtime and the profiler are app settings, not a separate view.</div>
   <div class="dash-grid">
     <section class="card" id="auto-card">
       <h2>Automation <span class="spacer"></span><span class="tiny muted" id="auto-state">…</span></h2>
@@ -1356,31 +1369,6 @@
       </div>
     </section>
 
-    <section class="card" id="projects-card">
-      <h2>Other projects <span class="spacer"></span><span class="tiny muted">by the Hydra team</span></h2>
-      <div class="body">
-        <div class="proj-list">
-          <a class="proj" href="https://github.com/MadeBySaints/GameHydra" target="_blank" rel="noreferrer" title="GameHydra on GitHub">
-            <div class="proj-text"><div class="name">GameHydra</div><div class="where">no-code 2D game engine · GitHub</div></div>
-            <span class="go">↗</span>
-          </a>
-          <a class="proj" href="https://boardhydra.com" target="_blank" rel="noreferrer" title="BoardHydra on boardhydra.com">
-            <div class="proj-text"><div class="name">BoardHydra</div><div class="where">kanban boards · boardhydra.com</div></div>
-            <span class="go">↗</span>
-          </a>
-          <a class="proj" href="https://github.com/MadeBySaints/githydra" target="_blank" rel="noreferrer" title="GitHydra on GitHub">
-            <div class="proj-text"><div class="name">GitHydra</div><div class="where">local-first git client · GitHub</div></div>
-            <span class="go">↗</span>
-          </a>
-        </div>
-      </div>
-    </section>
-
-    <section class="card" id="runtime-card">
-      <h2>Runtime <span class="spacer"></span><span class="tiny muted" id="rt-note"></span><button class="ghost tiny collapse" data-collapse aria-expanded="true" title="Collapse this card">▾</button></h2>
-      <div class="body" id="runtime"><div class="empty">checking docker and ollama…</div></div>
-    </section>
-
     <section class="card" id="profiler-card">
       <h2>Profiler <span class="spacer"></span><span class="tiny muted" id="prof-note">off · nothing sampled</span><button class="ghost tiny collapse" data-collapse aria-expanded="true" title="Collapse this card">▾</button></h2>
       <div class="body">
@@ -1401,7 +1389,7 @@
         <div class="field" style="margin-top:8px"><label for="shell-notify">Windows notifications</label>
           <select id="shell-notify"><option value="1">on</option><option value="0">off</option></select>
         </div>
-        <div class="hint">Scheduled tasks only run while AutoHydra is running. Notifications tell you when an agent needs an approval or an answer, or a background run fails.</div>
+        <div class="hint">Scheduled tasks only run while AutoHydra is running.</div>
       </div>
     </section>
   </div>
@@ -1409,7 +1397,7 @@
   <section class="card" style="margin-top:14px">
     <h2>Telegram <span class="spacer"></span><span class="tiny muted" id="tg-state"></span></h2>
     <div class="body">
-      <div class="hint">Bring your own bot: create one with <strong>@BotFather</strong>, paste its token here, then send <code>/start</code> to the bot from your phone. AutoHydra polls Telegram from this computer, so no new port is opened. Approvals and briefs are pushed to the paired chat.</div>
+      <div class="hint">Create a bot with <strong>@BotFather</strong>, paste its token, then send it <code>/start</code>.</div>
       <div class="field"><label for="tg-token">Bot token</label>
         <div class="inline">
           <input id="tg-token" type="password" autocomplete="off" placeholder="123456789:ABC…" />
@@ -1426,7 +1414,7 @@
   <section class="card" style="margin-top:14px">
     <h2>Platform export <span class="spacer"></span><span class="tiny muted">everything on this machine, in one file</span></h2>
     <div class="body">
-      <div class="hint">Every office, studio, department, crew, agent and task on this machine — no keys, no secrets. This is a one-way export; there is no import for it here.</div>
+      <div class="hint">One file, no keys or secrets. Export only.</div>
       <div class="inline" style="margin-top:8px">
         <button class="ghost tiny" id="plat-export">Export entire platform</button>
       </div>
@@ -1438,16 +1426,36 @@
     <div class="body">
       <div class="provider"><div class="prow"><span class="pname">New agents</span></div><div class="pmeta">Start with this route, model and effort. You can still override them per agent.</div></div>
       <div class="provider"><div class="prow"><span class="pname">Custom tasks</span></div><div class="pmeta">Tasks without an agent use these defaults. Tasks assigned to an agent use that agent’s model.</div></div>
-      <div class="provider"><div class="prow"><span class="pname">Effort</span></div><div class="pmeta">Auto sends no effort field. Low, medium and high map to Ollama think levels, Claude output effort and Codex model_reasoning_effort. If a model rejects effort, the run retries at its default and records a note.</div></div>
+      <div class="provider"><div class="prow"><span class="pname">Effort</span></div><div class="pmeta">Auto uses the model's default. A model that rejects an effort level retries at its default.</div></div>
     </div>
   </section>
+
+    <section class="card" id="projects-card">
+      <h2>Other projects <span class="spacer"></span><span class="tiny muted">by the Hydra team</span></h2>
+      <div class="body">
+        <div class="proj-list">
+          <a class="proj" href="https://github.com/MadeBySaints/GameHydra" target="_blank" rel="noreferrer" title="GameHydra on GitHub">
+            <div class="proj-text"><div class="name">GameHydra</div><div class="where">no-code 2D game engine · GitHub</div></div>
+            <span class="go">↗</span>
+          </a>
+          <a class="proj" href="https://boardhydra.com" target="_blank" rel="noreferrer" title="BoardHydra on boardhydra.com">
+            <div class="proj-text"><div class="name">BoardHydra</div><div class="where">kanban boards · boardhydra.com</div></div>
+            <span class="go">↗</span>
+          </a>
+          <a class="proj" href="https://github.com/MadeBySaints/githydra" target="_blank" rel="noreferrer" title="GitHydra on GitHub">
+            <div class="proj-text"><div class="name">GitHydra</div><div class="where">local-first git client · GitHub</div></div>
+            <span class="go">↗</span>
+          </a>
+        </div>
+      </div>
+    </section>
 </main>
 
 <main id="view-connectors" class="options" hidden>
   <section class="card">
     <h2>Add a connection</h2>
     <div class="body">
-      <div class="hint">Bring your own key, token or OAuth app. Credentials are encrypted on this computer and offered to agents as tools. Read calls run directly; a call that changes data asks for your approval. Nothing is sent anywhere except the service you connect.</div>
+      <div class="hint">Credentials are encrypted on this computer. Calls that change data ask first.</div>
       <div class="row">
         <div class="field"><label for="c-type">Connector</label><select id="c-type"></select></div>
         <div class="field"><label for="c-name">Name</label><input id="c-name" placeholder="e.g. Work GitHub" autocomplete="off" /></div>
@@ -1831,6 +1839,7 @@ function renderHeader() {
     ? `${running} running${queued ? ` · ${queued} queued` : ''}`
     : (queued ? `${queued} queued` : 'idle');
   $('queue-label').textContent = queued ? `${queued} queued` : '';
+  syncMachineOff();
   const auto = state?.automation || automationData || {};
   const stop = $('header-stop');
   if (stop) {
@@ -2484,7 +2493,7 @@ function renderOfficeExportModal() {
   const cancelBtn = $('office-export-cancel');
   if (officeExportState.result) {
     body.innerHTML = `
-      <div class="hint" style="margin:0 0 10px">Exported — find it under <b>Acquire → Office prefabs → User library</b>.</div>
+      <div class="hint" style="margin:0 0 10px">Exported — find it under <b>Agents → Browse → Office prefabs → User library</b>.</div>
       <button class="ghost tiny" id="office-export-goto">Go to Office prefabs</button>`;
     if (submitBtn) submitBtn.hidden = true;
     if (cancelBtn) cancelBtn.textContent = 'Close';
@@ -3680,7 +3689,7 @@ function renderSummary() {
   const measured = withUsage.filter((row) => row.total > 0);
   const totals = measured.reduce((sum, row) => ({ input: sum.input + row.input, output: sum.output + row.output, total: sum.total + row.total }), { input: 0, output: 0, total: 0 });
   $('summary-scope').textContent = `${runs.length} of ${state?.runs?.length || 0} retained runs`;
-  $('summary-note').textContent = 'Usage is shown when a provider reports token counts. History retains the latest 50 runs; model speed is estimated as output tokens ÷ end-to-end run time, including tool work.';
+  $('summary-note').textContent = 'Latest 50 runs; token counts as reported by the provider.';
 
   const days = [];
   const today = new Date();
@@ -4065,7 +4074,7 @@ function reviewBlock(run) {
   }
   const builtin = (state?.profiles || []).some((p) => p.id === 'independent-reviewer');
   return `<div class="review-box">
-    <div class="hint">You have no reviewer agent yet. ${builtin ? 'Add the built-in Independent Reviewer profile' : 'Add an Independent Reviewer profile'} (more are under Acquire → Agent profiles). Nothing is created until you press Save.</div>
+    <div class="hint">You have no reviewer agent yet. ${builtin ? 'Add the built-in Independent Reviewer profile' : 'Add an Independent Reviewer profile'} (more are under Agents → Browse → Agent profiles). Nothing is created until you press Save.</div>
     <div class="inline">${builtin ? '<button class="primary tiny" data-review-add>Add Independent Reviewer</button>' : ''}<button class="ghost tiny" data-review-browse>Browse agent profiles</button></div>
   </div>`;
 }
@@ -7228,11 +7237,9 @@ async function submitPrefabApply() {
   renderPrefabApplyModal();
 }
 
-// Profiles, Skills, Scripts and the new Office prefabs all live inside one
-// top-level "Acquire" tab now, switched by a second row of pill-buttons. A
-// caller can still ask for any of the four by their own name (the guided
-// tour and "open this agent's skills" link both do) — that just resolves to
-// the Acquire tab with that sub-view selected, same as before the merge.
+// Profiles, Skills, Scripts and Office prefabs live inside Agents → Browse,
+// switched by a second sub-nav row. A caller can ask for any of the four by
+// name (the guided tour and "open this agent's skills" both do).
 const ACQUIRE_SUBVIEWS = ['prefabs', 'profiles', 'skills', 'scripts'];
 let acquireSub = 'prefabs';
 
@@ -7245,34 +7252,80 @@ function setAcquireSub(sub) {
   $('view-scripts').hidden = sub !== 'scripts';
 }
 
+// Six tabs; each owns one or more sub-views. A sub-view is a <main id="view-…">,
+// except hud, build and setup, which are the three modes of #view-office.
+const NAV = {
+  office: [['hud', 'HUD'], ['watch', 'Watch'], ['build', 'Build'], ['setup', 'Setup']],
+  agents: [['agents', 'Agents'], ['acquire', 'Browse']],
+  tasks: [['tasks', 'Tasks']],
+  activity: [['runs', 'Runs'], ['summary', 'Summary'], ['machine', 'Machine']],
+  models: [['models', 'Models'], ['runtime', 'Runtime']],
+  settings: [['options', 'General'], ['connectors', 'Connectors']],
+};
+const OFFICE_MODES = ['hud', 'build', 'setup'];
+const SUBVIEW_KEY = 'autohydra.subviews';
+const lastSub = (() => {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(SUBVIEW_KEY) || '{}') || {}; } catch { /* storage may be off */ }
+  return Object.fromEntries(Object.entries(NAV).map(([tab, subs]) =>
+    [tab, subs.some(([id]) => id === saved[tab]) ? saved[tab] : subs[0][0]]));
+})();
+const tabOf = (sub) => Object.keys(NAV).find((tab) => NAV[tab].some(([id]) => id === sub));
+
+function rememberSub(tab, sub) {
+  lastSub[tab] = sub;
+  try { localStorage.setItem(SUBVIEW_KEY, JSON.stringify(lastSub)); } catch { /* storage may be off */ }
+}
+
+let activeTab = 'office';
 let activeView = 'office';
+
+function renderSubnav() {
+  const subs = NAV[activeTab];
+  const current = activeView === 'office' ? officeMode : activeView;
+  const nav = $('subnav');
+  nav.hidden = subs.length < 2;
+  nav.innerHTML = subs.map(([id, label]) =>
+    `<button type="button" class="tab${id === current ? ' active' : ''}" data-sub="${id}"${id === current ? ' aria-current="page"' : ''}>${label}</button>`).join('');
+}
+$('subnav').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-sub]');
+  if (button) setView(button.dataset.sub);
+});
+
+/** A top-level tab opens on the sub-view it was last left on. */
+const openTab = (tab) => setView(lastSub[tab]);
+
+// Takes a sub-view id (runs, watch, setup, skills, …). A tab id that is not also
+// a sub-view (office, activity, settings) resolves to that tab's last sub-view.
 function setView(view) {
-  const isAcquireSub = ACQUIRE_SUBVIEWS.includes(view);
-  const topView = isAcquireSub ? 'acquire' : view;
-  if (isAcquireSub) acquireSub = view;
-  activeView = topView;
-  document.querySelectorAll('nav[aria-label="Main views"] > .tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === topView));
-  $('view-office').hidden = topView !== 'office';
-  $('view-watch').hidden = topView !== 'watch';
-  $('view-tasks').hidden = topView !== 'tasks';
-  $('view-runs').hidden = topView !== 'runs';
-  $('view-summary').hidden = topView !== 'summary';
-  $('view-machine').hidden = topView !== 'machine';
-  $('view-agents').hidden = topView !== 'agents';
-  $('view-models').hidden = topView !== 'models';
-  $('view-options').hidden = topView !== 'options';
-  $('view-connectors').hidden = topView !== 'connectors';
-  $('view-acquire').hidden = topView !== 'acquire';
-  if (topView === 'office') renderOffice();
-  if (topView === 'watch') void watchOpenOffice(activeOfficeId() || offices()[0]?.id || '');
-  if (topView === 'tasks') renderTasks();
-  if (topView === 'runs') { renderRuns(); if (selected) void refreshDetail(); }
-  if (topView === 'summary') renderSummary();
-  if (topView === 'agents') renderAgents();
-  if (topView === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
-  if (topView === 'options') { refreshRuntime(); if (!providers) refreshProviders(); }
-  if (topView === 'connectors') refreshConnectors();
-  if (topView === 'acquire') {
+  if (NAV[view] && !tabOf(view)) view = lastSub[view];
+  if (ACQUIRE_SUBVIEWS.includes(view)) { acquireSub = view; view = 'acquire'; }
+  const tab = tabOf(view);
+  if (!tab) return;
+  if (OFFICE_MODES.includes(view)) { officeMode = view; view = 'office'; }
+  activeTab = tab;
+  activeView = view;
+  rememberSub(tab, view === 'office' ? officeMode : view);
+  renderSubnav();
+  document.querySelectorAll('nav[aria-label="Main views"] > .tab').forEach((button) => button.classList.toggle('active', button.dataset.view === tab));
+  for (const subs of Object.values(NAV)) {
+    for (const [id] of subs) {
+      const section = OFFICE_MODES.includes(id) ? 'office' : id;
+      $(`view-${section}`).hidden = section !== view;
+    }
+  }
+  if (view === 'office') renderOffice();
+  if (view === 'watch') void watchOpenOffice(activeOfficeId() || offices()[0]?.id || '');
+  if (view === 'tasks') renderTasks();
+  if (view === 'runs') { renderRuns(); if (selected) void refreshDetail(); }
+  if (view === 'summary') renderSummary();
+  if (view === 'machine') syncMachineOff();
+  if (view === 'agents') renderAgents();
+  if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
+  if (view === 'runtime') { refreshRuntime(); if (!providers) refreshProviders(); }
+  if (view === 'connectors') refreshConnectors();
+  if (view === 'acquire') {
     setAcquireSub(acquireSub);
     if (acquireSub === 'prefabs') {
       if (!prefabsData.loaded) void loadPrefabs(); else renderPrefabs();
@@ -7518,6 +7571,7 @@ function hudNodeExists(view, sel) {
 
 function setOfficeMode(mode) {
   officeMode = mode === 'setup' ? 'setup' : mode === 'build' ? 'build' : 'hud';
+  if (activeView === 'office') { rememberSub('office', officeMode); renderSubnav(); }
   renderOffice(true);
 }
 
@@ -7536,11 +7590,6 @@ function renderOffice(force = false) {
   $('office-setup-hint').hidden = !isSetup;
   $('office-build-hint').hidden = !isBuild;
   $('office-create').hidden = !isSetup;
-  document.querySelectorAll('[data-office-mode]').forEach((button) => {
-    const on = button.dataset.officeMode === officeMode;
-    button.classList.toggle('primary', on);
-    button.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
   const note = $('office-note');
   if (note) note.textContent = `${offices().length} office${offices().length === 1 ? '' : 's'} · ${studios().length} studio${studios().length === 1 ? '' : 's'}`;
   renderStudioSwitcher();
@@ -7886,10 +7935,6 @@ $('office-hud').addEventListener('click', (event) => {
     return;
   }
   if (hudSel) { hudSel = null; renderOfficeHud(true); }
-});
-
-document.querySelectorAll('[data-office-mode]').forEach((button) => {
-  button.addEventListener('click', () => setOfficeMode(button.dataset.officeMode));
 });
 
 document.addEventListener('keydown', (event) => {
@@ -11931,13 +11976,13 @@ function closeModal() {
 const TOUR_STEPS = [
   {
     title: 'Welcome to AutoHydra',
-    body: 'A real Linux desktop in Docker, plus agents that drive it: they click, type, run commands, and every action lands in a run. The old Dashboard is retired: Office is the home, and the live automation and runtime cards now sit in Options. Every job has a tab of its own. <b>skip</b> ends the tour, <b>✕</b> closes it, and <b>guide</b> in the header reopens it any time.',
+    body: 'A real Linux desktop in Docker, plus agents that drive it: they click, type, run commands, and every action lands in a run. Six tabs: Office, Agents, Tasks, Activity, Models and Settings; a tab with more than one job shows its sub-views under the header. <b>skip</b> ends the tour, <b>✕</b> closes it, and <b>guide</b> in the header reopens it any time.',
   },
   {
     title: '1 · The office floor',
-    view: 'office',
+    view: 'hud',
     target: '#office-hud',
-    body: 'The <b>HUD</b> is the office floor: each studio is a room, each department a zone, each crew a desk row. A token is a real agent and its ring is its real status — green is running, amber waits for you, dashed is the bench. Select a room, a crew or an agent for its panel. <b>setup</b> switches to the tree, where <b>+ office</b>, <b>+ studio</b>, <b>+ department</b> and <b>+ crew</b> edit the records.',
+    body: 'The <b>HUD</b> is the office floor: each studio is a room, each department a zone, each crew a desk row. A token is a real agent and its ring is its real status — green is running, amber waits for you, dashed is the bench. Select a room, a crew or an agent for its panel. <b>Setup</b> switches to the tree, where <b>+ office</b>, <b>+ studio</b>, <b>+ department</b> and <b>+ crew</b> edit the records.',
   },
   {
     title: '2 · A filter, not a move',
@@ -11961,7 +12006,7 @@ const TOUR_STEPS = [
     title: '5 · The machine',
     view: 'machine',
     target: '#screen',
-    body: 'The <b>Machine</b> tab is the live Linux desktop the agents work in. A GUI step saves its own screenshot into the run, so you can always see what the agent saw. <b>open full screen</b> gives the desktop its own window, where you can use it yourself.',
+    body: '<b>Activity → Machine</b> is the live Linux desktop the agents work in. A GUI step saves its own screenshot into the run, so you can always see what the agent saw. <b>open full screen</b> gives the desktop its own window, where you can use it yourself.',
   },
   {
     title: '6 · Agents and the bench',
@@ -11979,31 +12024,31 @@ const TOUR_STEPS = [
     title: '8 · Profiles and models',
     view: 'models',
     target: '#providers',
-    body: '<b>Profiles</b> prefills the New agent form from a built-in or a downloaded profile, and downloading never creates an agent. <b>Models</b> holds every route: Ollama and llama.cpp on this machine, Claude with your own key, OpenRouter and any OpenAI-compatible gateway. FreeLLMAPI reads that app’s own key for you — nothing to paste.',
+    body: '<b>Agents → Browse → Agent profiles</b> prefills the New agent form from a built-in or a downloaded profile, and downloading never creates an agent. <b>Models</b> holds every route: Ollama and llama.cpp on this machine, Claude with your own key, OpenRouter and any OpenAI-compatible gateway. FreeLLMAPI reads that app’s own key for you — nothing to paste.',
   },
   {
-    title: '9 · Options: automation and runtime',
+    title: '9 · Settings: automation',
     view: 'options',
     target: '#auto-card',
     body: '<b>Automation</b> decides whether anything runs on its own. <b>Scheduled runs</b> is the switch, <b>Emergency stop</b> is the brake, and <b>Reset stop</b> is a separate press. A manual <b>Run</b> still works while stopped. The header <b>stop</b> button does the same job from any tab.',
   },
   {
     title: '10 · Runtime',
-    view: 'options',
+    view: 'runtime',
     target: '#runtime-card',
-    body: 'The <b>Runtime</b> card is one row per tool: Docker first, the local models under <b>Local LLM</b>, and <b>Frontier models</b> apart from them. <b>Set up</b> installs, <b>Update</b> shows only when a newer build is known, and every job draws one progress bar with a clock. Codex and OpenCode are delegates: they are the agent, signed in with their own account.',
+    body: '<b>Models → Runtime</b> is one card per tool: Docker first, the local models under <b>Local LLM</b>, and <b>Frontier models</b> apart from them. <b>Set up</b> installs, <b>Update</b> shows only when a newer build is known, and every job draws one progress bar with a clock. Codex and OpenCode are delegates: they are the agent, signed in with their own account.',
   },
   {
     title: '11 · Connectors',
     view: 'connectors',
     target: '#connections',
-    body: 'Bring your own key, token or OAuth app. Credentials are encrypted on this computer and offered to agents as tools. Read calls run directly; a call that changes data asks for your approval. Every connection lists which agents can use it, and nothing is sent anywhere except the service you connect.',
+    body: '<b>Settings → Connectors</b>: bring your own key, token or OAuth app. Credentials are encrypted on this computer and offered to agents as tools. Read calls run directly; a call that changes data asks for your approval. Every connection lists which agents can use it, and nothing is sent anywhere except the service you connect.',
   },
   {
     title: '12 · Departments and crews',
-    view: 'office',
-    target: '#office-modes',
-    body: 'Press <b>setup</b> for the tree. A <b>department</b> is a named team inside one studio; its <b>crews</b> hold the agents. <b>filter tasks</b> narrows Tasks and Runs to that department, <b>staff open seats</b> asks the hiring manager to fill it, and <b>+ crew</b> makes a crew. Deleting a department first needs its crews gone; then it ungroups its tasks — no agent and no task is lost.',
+    view: 'hud',
+    target: '#subnav',
+    body: 'Press <b>Setup</b> for the tree. A <b>department</b> is a named team inside one studio; its <b>crews</b> hold the agents. <b>filter tasks</b> narrows Tasks and Runs to that department, <b>staff open seats</b> asks the hiring manager to fill it, and <b>+ crew</b> makes a crew. Deleting a department first needs its crews gone; then it ungroups its tasks — no agent and no task is lost.',
   },
   {
     title: '13 · The one-shot run',
@@ -12992,7 +13037,10 @@ document.addEventListener('change', (e) => {
   }
   if (e.target.id === 'a-scope') syncAgentForm();
 });
-document.querySelectorAll('.tab').forEach((tab) => {
+document.querySelectorAll('nav[aria-label="Main views"] > .tab').forEach((tab) => {
+  tab.addEventListener('click', () => openTab(tab.dataset.view));
+});
+document.querySelectorAll('#view-acquire .subtab').forEach((tab) => {
   tab.addEventListener('click', () => setView(tab.dataset.view));
 });
 $('o-route').addEventListener('change', () => { optionsDirty = true; syncOptionsModels(true); });
@@ -13090,6 +13138,27 @@ $('adv-dir').addEventListener('input', () => { advisorDirTouched = true; });
 $('adv-ctx').addEventListener('change', () => { advisorCtxTouched = true; });
 
 // Desktop thumbnail (the VM control API is a separate process).
+let screenFailed = false;
+function syncMachineOff() {
+  const off = screenFailed || (state ? !state.vm?.container_running : false);
+  $('screen-off').hidden = !off;
+  $('screen').hidden = off;
+  $('screen-open').hidden = off;
+}
+$('screen').addEventListener('error', () => { screenFailed = true; syncMachineOff(); });
+$('screen').addEventListener('load', () => { screenFailed = false; syncMachineOff(); });
+$('screen-start').addEventListener('click', async () => {
+  const button = $('screen-start');
+  button.disabled = true;
+  try {
+    await api('/api/runtime/docker/launch', { method: 'POST' });
+    toast('Docker is starting. The preview appears when the VM is up.');
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
 setInterval(() => {
   if (document.hidden) return;
   const img = $('screen');
