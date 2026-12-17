@@ -350,6 +350,18 @@ if (canvas) {
       const scale = (1 / (Number(piece.cellUnits) || 1)) * (Number(itemScale) || 1);
       return Math.max(0, (model.box.max.y - model.box.min.y) * scale);
     },
+    // Which cell edges a model reaches, as N1 E2 S4 W8. Autotiling uses it to
+    // tell which way a corner or end piece faces before any rotation.
+    pieceEdges: (asset) => {
+      const piece = pieceById.get(asset);
+      const model = piece && models.get(piece.id);
+      if (!model) return null;
+      const unit = 1 / (Number(piece.cellUnits) || 1);
+      const { min, max } = model.box;
+      const edge = 0.44;
+      return (min.z * unit <= -edge ? 1 : 0) | (max.x * unit >= edge ? 2 : 0)
+        | (max.z * unit >= edge ? 4 : 0) | (min.x * unit <= -edge ? 8 : 0);
+    },
     stats: () => ({ models: models.size, placed: group.children.length, ghost: Boolean(ghost) }),
   };
   window.dispatchEvent(new Event('mb3d-ready'));
