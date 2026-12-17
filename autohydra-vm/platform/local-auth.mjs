@@ -47,9 +47,8 @@ export function writeSecretFile(file, text) {
   fs.renameSync(temp, file);
 }
 
-function readLineFromStdin() {
+function readLineFromStdin(lines) {
   return new Promise((resolve, reject) => {
-    const lines = readline.createInterface({ input: process.stdin });
     lines.once('line', resolve);
     lines.once('close', () => reject(new Error('stdin closed before the launch secrets arrived')));
   });
@@ -64,8 +63,9 @@ export async function loadLaunchSecrets(dataDir, { rotate = false } = {}) {
   if (process.env.AUTOHYDRA_SECRETS_STDIN === '1') {
     delete process.env.AUTOHYDRA_SECRETS_STDIN;
     let given;
+    const lines = readline.createInterface({ input: process.stdin });
     try {
-      given = JSON.parse(await readLineFromStdin());
+      given = JSON.parse(await readLineFromStdin(lines));
     } catch {
       // Never let a parse error carry the line itself into a log.
       throw new Error('the launch secrets could not be read');
@@ -74,7 +74,17 @@ export async function loadLaunchSecrets(dataDir, { rotate = false } = {}) {
     // The pipe stays open for as long as the app lives. Do not outlive it.
     process.stdin.on('end', () => process.exit(0));
     process.stdin.resume();
-    return { managed: true, vaultKey: String(given.vaultKey || ''), get: () => given };
+    // Later lines on the same private pipe are messages from the app.
+    const onMessage = (handler) => lines.on('line', (line) => {
+      let message = null;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (message && typeof message === 'object') handler(message);
+    });
+    return { managed: true, vaultKey: String(given.vaultKey || ''), get: () => given, onMessage };
   }
 
   const pinned = process.env.AUTOHYDRA_AUTH_FILE;

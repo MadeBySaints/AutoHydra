@@ -1,9 +1,10 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeTheme, safeStorage, session, shell } from 'electron';
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { closeAction, flushPlatform, normalizeSettings, notificationsFor } from './shell-logic.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD = path.join(here, 'preload.cjs');
@@ -145,6 +146,7 @@ function startService(name, script, secrets) {
   child.stdout.on('data', watch);
   child.stderr.on('data', watch);
 
+  service.child = child;
   children.push(child);
   child.stdout.pipe(out, { end: false });
   child.stderr.pipe(out, { end: false });
@@ -158,6 +160,7 @@ function startService(name, script, secrets) {
     out.write(`\n--- ${new Date().toISOString()} exited code=${code} signal=${signal} ---\n`);
     out.end();
     log(`${name}: exited code=${code} signal=${signal}`);
+    if (name === 'platform' && service.ready) platformStopped();
   });
 
   log(`${name}: started pid ${child.pid}`);
@@ -187,7 +190,12 @@ function installTokenHeader() {
   });
 }
 
-function stopServices() {
+function stopServices(flushTimeoutMs = 1500) {
+  // A forced kill skips the platform's exit handler, so its pending saves go first.
+  const platform = services.get('platform');
+  if (platform?.ready && !platform.exited && children.includes(platform.child)) {
+    if (!flushPlatform(platform.child, DATA_DIR, flushTimeoutMs)) log('platform did not confirm its saves; stopping it anyway');
+  }
   for (const child of children.splice(0)) {
     if (!child.pid || child.exitCode !== null) continue;
     try {
@@ -276,6 +284,7 @@ function attachWindow(window) {
     if (/^https?:/i.test(url)) void shell.openExternal(url).catch((error) => log(`open external failed: ${error.message}`));
   });
 
+  contents.on('will-prevent-unload', (event) => handlePreventedUnload(event, window));
   contents.on('did-create-window', (child) => attachWindow(child));
   contents.on('did-fail-load', (_event, code, description, url) => {
     if (code !== -3) log(`load failed (${code} ${description}) ${url}`);
@@ -332,6 +341,200 @@ const LOADING_HTML = `<!doctype html>
 <body><div class="box"><div class="mark"></div><h1>AutoHydra</h1><p class="dots">Starting local services</p></div></body></html>`;
 
 let mainWindow = null;
+let dashboardLoaded = false;
+let quitting = false;
+let tray = null;
+let closeRequested = false;
+let forceUnload = false;
+let unloadBusy = false;
+
+/**
+ * The dashboard holds its page while the map builder has unsaved changes. Give the
+ * autosave its chance, then carry on with what was asked (quit, close or reload).
+ * preventDefault() here means "unload anyway".
+ */
+function handlePreventedUnload(event, window) {
+  if (window !== mainWindow || !dashboardLoaded || forceUnload) {
+    event.preventDefault();
+    return;
+  }
+  const closing = closeRequested;
+  closeRequested = false;
+  if (unloadBusy) return;
+  unloadBusy = true;
+  void (async () => {
+    let timer = null;
+    const saved = await Promise.race([
+      window.webContents.executeJavaScript('mbFlush().then(() => !mb.doc || !mb.dirty)').catch(() => false),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(false), 5000); }),
+    ]);
+    clearTimeout(timer);
+    if (window.isDestroyed() || forceUnload) return;
+    if (!saved) {
+      log('the map autosave did not finish before unload');
+      showMainWindow();
+      const leave = quitting ? 'Quit anyway' : closing ? 'Close anyway' : 'Reload anyway';
+      const result = await dialog.showMessageBox(window, {
+        type: 'warning',
+        title: 'AutoHydra',
+        message: 'Your latest map changes could not be saved.',
+        detail: 'You can keep AutoHydra open and try again, or continue and lose those changes.',
+        buttons: ['Keep open', leave],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (window.isDestroyed()) return;
+      if (result.response !== 1) {
+        quitting = false;
+        return;
+      }
+      forceUnload = true;
+    }
+    if (quitting) app.quit();
+    else if (closing) window.close();
+    else window.webContents.reload();
+  })()
+    .catch((error) => log(`unload handling failed: ${error.message}`))
+    .finally(() => { unloadBusy = false; });
+}
+
+function platformStopped() {
+  if (quitting || !tray) return;
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) return;
+  log('notification: platform stopped');
+  notifyUser(
+    'AutoHydra stopped working in the background',
+    'Scheduled tasks have stopped. Quit AutoHydra from the tray icon and open it again to restart them.',
+    showMainWindow,
+  );
+}
+
+/* ---- tray and notifications ---- */
+
+// The shell's own preferences. They belong to this window, not to the platform store.
+const SETTINGS_FILE = path.join(app.getPath('userData'), 'shell-settings.json');
+let shellSettings = normalizeSettings(null);
+try {
+  shellSettings = normalizeSettings(JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')));
+} catch {
+  /* first launch, or an unreadable file: the defaults */
+}
+
+function saveShellSettings(change) {
+  shellSettings = normalizeSettings({ ...shellSettings, ...change });
+  try {
+    fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
+    fs.writeFileSync(`${SETTINGS_FILE}.tmp`, JSON.stringify(shellSettings));
+    fs.renameSync(`${SETTINGS_FILE}.tmp`, SETTINGS_FILE);
+  } catch (error) {
+    log(`could not save shell settings: ${error.message}`);
+  }
+}
+
+function showMainWindow() {
+  const window = mainWindow || BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+  if (!window || window.isDestroyed()) return null;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+  return window;
+}
+
+function syncTray() {
+  if (!shellSettings.closeToTray) {
+    tray?.destroy();
+    tray = null;
+    return;
+  }
+  if (tray) return;
+  try {
+    tray = new Tray(app.isPackaged ? path.join(process.resourcesPath, 'icon.ico') : path.join(here, 'build', 'icon.ico'));
+    tray.setToolTip('AutoHydra');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open AutoHydra', click: showMainWindow },
+      { type: 'separator' },
+      { label: 'Quit AutoHydra', click: () => app.quit() },
+    ]));
+    tray.on('click', showMainWindow);
+    tray.on('double-click', showMainWindow);
+  } catch (error) {
+    // Without an icon to come back through, closing the window must keep quitting.
+    log(`tray unavailable: ${error.message}`);
+    tray = null;
+  }
+}
+
+// Held until dismissed: a collected Notification loses its click handler.
+const liveNotifications = new Set();
+
+function notifyUser(title, body, onClick) {
+  if (!Notification.isSupported()) return;
+  const notification = new Notification({ title, body });
+  liveNotifications.add(notification);
+  if (liveNotifications.size > 50) liveNotifications.delete(liveNotifications.values().next().value);
+  notification.on('click', () => {
+    liveNotifications.delete(notification);
+    onClick();
+  });
+  notification.on('failed', (_event, error) => log(`notification failed: ${error}`));
+  notification.show();
+}
+
+function openRun(runId) {
+  const window = showMainWindow();
+  if (!window || window !== mainWindow || !dashboardLoaded) return;
+  window.webContents
+    .executeJavaScript(`window.openRunFromShell?.(${JSON.stringify(String(runId))})`)
+    .catch((error) => log(`could not open run: ${error.message}`));
+}
+
+let seenRunEvents = null;
+const failureNoticeAt = new Map();
+
+async function pollRuns() {
+  const service = services.get('platform');
+  // The token only goes to a port our own child holds.
+  if (service?.ready && !service.exited) {
+    try {
+      const response = await fetch(`${PLATFORM_ORIGIN}/api/state`, {
+        headers: { [TOKEN_HEADER]: launchTokens.ui },
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      });
+      if (response.ok) {
+        const windowVisible = !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized();
+        const { seen, notices } = notificationsFor(seenRunEvents, (await response.json()).runs, { windowVisible, throttle: failureNoticeAt });
+        seenRunEvents = seen;
+        if (shellSettings.notifications && !quitting) {
+          for (const notice of notices) {
+            log(`notification: ${notice.key}`);
+            notifyUser(notice.title, notice.body, () => openRun(notice.runId));
+          }
+        }
+      }
+    } catch {
+      /* the next poll tries again */
+    }
+  }
+  setTimeout(pollRuns, 3000);
+}
+
+function fromDashboard(event) {
+  return !!mainWindow && event.sender === mainWindow.webContents && event.senderFrame?.origin === PLATFORM_ORIGIN;
+}
+
+ipcMain.handle('autohydra:shell-settings', (event, change) => {
+  if (!fromDashboard(event)) return null;
+  if (change && typeof change === 'object') {
+    saveShellSettings({
+      closeToTray: change.closeToTray ?? shellSettings.closeToTray,
+      notifications: change.notifications ?? shellSettings.notifications,
+    });
+    syncTray();
+  }
+  return { closeToTray: shellSettings.closeToTray, notifications: shellSettings.notifications };
+});
 
 async function createMainWindow() {
   const window = new BrowserWindow({
@@ -348,6 +551,30 @@ async function createMainWindow() {
   mainWindow = window;
   window.on('closed', () => {
     if (mainWindow === window) mainWindow = null;
+  });
+  window.on('close', (event) => {
+    if (closeAction({ quitting, closeToTray: shellSettings.closeToTray, trayReady: !!tray, dashboardLoaded }) !== 'hide') {
+      closeRequested = !quitting;
+      return;
+    }
+    event.preventDefault();
+    window.hide();
+    log('window hidden to the tray');
+    if (shellSettings.trayHintShown) return;
+    saveShellSettings({ trayHintShown: true });
+    notifyUser(
+      'AutoHydra is still running',
+      'It moved to the system tray, so scheduled tasks keep running. Right-click the icon to quit, or change this in Options.',
+      showMainWindow,
+    );
+  });
+  // Windows is logging off or shutting down. Nothing here may hold that up.
+  window.on('session-end', () => {
+    log('windows session ending');
+    quitting = true;
+    forceUnload = true;
+    stopServices(400);
+    app.quit();
   });
   attachWindow(window);
   await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(LOADING_HTML)}`);
@@ -373,6 +600,9 @@ async function run() {
       // loadURL also resolves for an error page, so ask the page itself.
       const status = await window.webContents.executeJavaScript("fetch('/api/state').then((r) => r.status)");
       if (status !== 200) throw new Error(`The dashboard opened but its API answered ${status}.`);
+      dashboardLoaded = true;
+      syncTray();
+      void pollRuns();
       log('dashboard loaded');
       return;
     } catch (error) {
@@ -399,21 +629,32 @@ async function run() {
   }
 }
 
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
+// `AutoHydra.exe --quit` asks the running copy to quit properly (closing its window only hides it).
+const quitRequested = process.argv.includes('--quit');
+const gotLock = app.requestSingleInstanceLock({ quit: quitRequested });
+if (!gotLock || quitRequested) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    const window = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
-    if (!window) return;
-    if (window.isMinimized()) window.restore();
-    window.focus();
+  app.on('second-instance', (_event, _argv, _cwd, data) => {
+    if (data?.quit) {
+      log('quit requested by --quit');
+      app.quit();
+      return;
+    }
+    showMainWindow();
   });
 
   app.on('window-all-closed', () => app.quit());
+  // Services stop in will-quit: until then a window may still refuse to close,
+  // and it needs the platform to save what it holds.
   app.on('before-quit', () => {
+    quitting = true;
+  });
+  app.on('will-quit', () => {
     log('quitting; stopping services this app started');
     stopServices();
+    tray?.destroy();
+    tray = null;
   });
 
   app.whenReady().then(run).catch((error) => {

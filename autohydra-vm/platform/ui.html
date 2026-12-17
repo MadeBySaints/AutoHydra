@@ -28,11 +28,20 @@
   header{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(10,12,17,.94);backdrop-filter:blur(6px);z-index:10;flex-wrap:wrap}
   .brand{font-weight:650;letter-spacing:.3px}
   .brand span{color:var(--dim);font-weight:450;margin-left:6px}
+  /* Six tabs and every control on one row down to 1280px. */
+  @media (max-width:1680px){
+    header{gap:6px;padding:10px 12px}
+    .brand span,.hdr-long{display:none}
+    header .chip{padding:4px 7px;gap:5px}
+    header .tab{padding:4px 7px}
+    header .office-switch select,header .studio-switch select{max-width:112px;text-overflow:ellipsis}
+    header button.tiny{padding:5px 8px}
+  }
   .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);font-size:12px;background:var(--panel)}
   .chip label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
   .chip input{width:auto;margin:0}
   /* The office and studio switches are part of the header: selects that read as chips. */
-  .office-switch select,.studio-switch select,.auto-switch select{background:transparent;border:0;padding:0 2px;width:auto;max-width:190px;font-size:12px;color:var(--text)}
+  .office-switch select,.studio-switch select{background:transparent;border:0;padding:0 2px;width:auto;max-width:190px;font-size:12px;color:var(--text)}
   .dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}
   .dot.on{background:var(--green)} .dot.warn{background:var(--amber)} .dot.off{background:#5b6274}
   .spacer{flex:1}
@@ -40,7 +49,10 @@
   .tab{border:0;background:transparent;color:var(--muted);padding:4px 11px;border-radius:6px}
   .tab:hover{color:var(--text);border-color:transparent}
   .tab.active{background:var(--panel2);color:var(--text)}
-  .acquire-subnav{margin:0 0 14px}
+  /* One sub-nav for every tab that has sub-views; Browse reuses it for its own row. */
+  .subnav-row{display:flex;gap:2px;flex-wrap:wrap;width:fit-content;max-width:calc(100% - 32px);margin:12px auto 0;padding:2px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+  .subnav-row .tab{font-size:12px}
+  .acquire-subnav{margin:0 auto 14px}
   .acquire-pane{margin-top:14px}
   .skill.off{opacity:.55}
   main{display:grid;grid-template-columns:410px minmax(0,1fr);gap:16px;padding:16px;align-items:start;max-width:1560px;margin:0 auto}
@@ -134,6 +146,10 @@
   main.wide{max-width:1200px}
   .dash-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
   #auto-card{max-width:720px}
+  #view-options .dash-grid{grid-template-columns:minmax(0,1fr)}
+  #view-options #profiler-card{grid-column:auto}
+  #projects-card{margin-top:14px}
+  .screen-off{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;aspect-ratio:16/10;background:#05070a;color:var(--muted)}
   #runtime-card,#profiler-card{grid-column:1/-1}
   .proj-list{display:flex;flex-direction:column;gap:8px}
   .proj{display:flex;align-items:center;gap:10px;min-width:0;background:#0d1017;border:1px solid var(--line);border-radius:9px;padding:9px 11px;color:var(--text);text-decoration:none}
@@ -397,6 +413,13 @@
   .pill.queued{color:#b9c6ff;background:#151a2b;border-color:#2d3858}
   .pill.cancelled{color:#c3c8d4;background:#1a1e27}
   .pill.capped{color:#d3c3ff;background:#1c1730;border-color:#3f3266}
+  .pill.verdict{text-transform:none}
+  .pill.verdict.done{color:#9ff0c0;border-color:#1e4533}
+  .pill.verdict.partly{color:#ffe0a3;border-color:#4a3d1c}
+  .pill.verdict.couldnt{color:#ffb3b3;border-color:#4a2a31}
+  .verdict-line{font-size:12.5px;color:var(--muted);margin:8px 0}
+  .review-box{margin:8px 0}
+  .review-box .inline{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
   .empty{padding:22px 14px;color:var(--dim);text-align:center}
   .detail{padding:16px}
   .detail .head{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
@@ -427,6 +450,7 @@
   .muted{color:var(--muted)} .tiny{font-size:11px}
   .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#241418;border:1px solid #4a2a31;color:#ffc9c9;padding:9px 14px;border-radius:9px;max-width:70vw;opacity:0;pointer-events:none;transition:opacity .18s;z-index:80}
   .toast.show{opacity:1}
+  .toast.ok{background:#11201a;border-color:#2b4a3a;color:#bfe8d2}
   .usage{display:flex;gap:14px;color:var(--muted);font-size:12px;margin:0 0 12px;flex-wrap:wrap}
   .modal{position:fixed;inset:0;background:rgba(3,5,9,.72);display:grid;place-items:center;padding:20px;z-index:60}
   .modal[hidden]{display:none}
@@ -694,6 +718,54 @@
 .mem-row .progress{flex-basis:100%;margin:0}
 .loc-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 0;font-size:12px}
 .loc-row code{overflow-wrap:anywhere}
+button.tag{cursor:pointer;font-family:inherit;line-height:inherit}
+button.tag:hover{color:var(--text)}
+.hint.scope-hiding{margin:8px 12px 0;padding:7px 10px !important;border:1px solid #5c4a1f;border-radius:8px;background:#2a2210;color:#ffcf7a}
+body.simple-office :is(.office-switch,.studio-switch,#unemployed-card,#f-department-field,[data-office-mode="setup"],#office-create,#office-note,#studio-skills-card,.full-only){display:none !important}
+body:not(.simple-office) .simple-only{display:none !important}
+  /* first run: one screen for a store with nothing in it yet */
+  .fr{position:fixed;inset:0;z-index:50;background:radial-gradient(900px 420px at 50% -80px,rgba(122,162,255,.13),transparent 70%),var(--bg);overflow:auto;display:flex;flex-direction:column}
+  .fr[hidden],.fr-return[hidden]{display:none}
+  .fr-top{display:flex;align-items:center;justify-content:space-between;padding:14px 20px}
+  .fr-link{background:transparent;border:0;color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+  .fr-link:hover{color:var(--text)}
+  .fr-body{width:min(680px,calc(100% - 32px));margin:auto;padding:12px 0 72px;display:flex;flex-direction:column;gap:14px}
+  .fr h1{margin:0;font-size:30px;font-weight:600;text-align:center;letter-spacing:-.01em}
+  .fr-sub{margin:0 0 8px;text-align:center;color:var(--muted);font-size:14px}
+  .fr-box{background:var(--panel);border:1px solid #2f3a50;border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px}
+  .fr-box:focus-within{border-color:var(--accent)}
+  .fr-box textarea{border:0;background:transparent;resize:none;font-size:15px;min-height:84px;outline:none;box-shadow:none}
+  .fr-bar{display:flex;align-items:center;gap:10px}
+  .fr-model{display:flex;align-items:center;gap:7px;min-width:0;flex:1;font-size:11px;color:var(--muted)}
+  .fr-model select{width:auto;min-width:0;max-width:100%;font-size:11px;padding:4px 6px}
+  .fr-bar .primary{padding:8px 22px;font-size:14px}
+  .fr-examples{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+  .fr-examples button{border-radius:999px;font-size:12px;color:var(--muted)}
+  .fr-examples button:hover{color:var(--text)}
+  .fr-options{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .fr-option{display:flex;flex-direction:column;gap:7px;text-align:left;padding:16px;border-radius:12px;background:var(--panel);border:1px solid #2f3a50;color:var(--text)}
+  .fr-option:hover{border-color:var(--accent)}
+  .fr-option span{color:var(--muted);font-size:12px;line-height:1.5}
+  .fr-goal{color:var(--muted);text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;max-height:88px;overflow:auto}
+  .fr-steps{display:flex;flex-direction:column;gap:6px;max-height:34vh;overflow:auto}
+  .fr-step{display:flex;gap:9px;align-items:baseline;padding:7px 10px;border-radius:9px;background:var(--panel);border:1px solid var(--line);font-size:12px;overflow-wrap:anywhere}
+  .fr-step b{font-weight:600;flex:none}
+  .fr-step span{color:var(--muted);min-width:0;white-space:pre-wrap}
+  .fr-step.bad{border-color:#4a2a31}
+  .fr-now{display:flex;gap:10px;align-items:center;justify-content:center;color:var(--muted);font-size:12px;padding:6px}
+  .fr-now i{width:9px;height:9px;border-radius:50%;background:var(--accent);animation:fr-pulse 1.1s ease-in-out infinite}
+  @keyframes fr-pulse{50%{opacity:.25}}
+  .fr-answer{background:var(--panel);border:1px solid #2f3a50;border-radius:12px;padding:14px 16px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.55;max-height:46vh;overflow-y:auto}
+  .fr-head{display:flex;gap:10px;align-items:center;justify-content:center}
+  .fr-head strong{font-size:17px}
+  .fr-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .fr-problem{background:#1d1215;border:1px solid #4a2a31;border-radius:12px;padding:13px 15px;line-height:1.5}
+  .fr-problem details{margin-top:7px;color:var(--muted);font-size:11px}
+  .fr-problem pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
+  .fr-ask{background:#1b1710;border:1px solid #4a3d1c;border-radius:12px;padding:13px 15px;display:flex;flex-direction:column;gap:10px}
+  .fr-return{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:50;border-radius:999px;box-shadow:0 8px 28px rgba(0,0,0,.5)}
+  @media (max-width:620px){.fr-options{grid-template-columns:1fr}.fr h1{font-size:23px}}
+  @media (prefers-reduced-motion: reduce){.fr-now i{animation:none}}
 </style>
 </head>
 <body>
@@ -701,26 +773,21 @@
   <span class="brand">AutoHydra<span>agent platform</span></span>
   <span class="chip office-switch" title="The office is the top level. Choosing one filters the dashboard; it never moves a studio, an agent or a task."><span class="dot" id="office-dot"></span><select id="office-switch" aria-label="Active office"></select></span>
   <span class="chip studio-switch" title="The studio decides which agents, tasks and skillsets you see. It is a filter: every studio keeps working."><span class="dot" id="studio-dot"></span><select id="studio-switch" aria-label="Active studio"></select></span>
-  <span class="chip auto-switch" title="Scheduled runs. Stop cancels active and queued work."><label for="header-auto">auto</label><select id="header-auto" aria-label="Scheduled runs"><option value="1">on</option><option value="0">off</option></select></span>
+  <button class="chip auto-switch" type="button" id="header-auto" data-auto-switch title="One switch for every scheduled task and chain. Manual Run still works; stop cancels active and queued work.">pause all scheduled tasks</button>
   <nav class="tabbar" aria-label="Main views">
     <button class="tab active" type="button" data-view="office">Office</button>
-    <button class="tab" type="button" data-view="watch">Watch</button>
-    <button class="tab" type="button" data-view="tasks">Tasks</button>
-    <button class="tab" type="button" data-view="runs">Runs</button>
-    <button class="tab" type="button" data-view="summary">Summary</button>
-    <button class="tab" type="button" data-view="machine">Machine</button>
     <button class="tab" type="button" data-view="agents">Agents</button>
-    <button class="tab" type="button" data-view="acquire">Acquire</button>
+    <button class="tab" type="button" data-view="tasks">Tasks</button>
+    <button class="tab" type="button" data-view="activity">Activity</button>
     <button class="tab" type="button" data-view="models">Models</button>
-    <button class="tab" type="button" data-view="options">Options</button>
-    <button class="tab" type="button" data-view="connectors">Connectors</button>
+    <button class="tab" type="button" data-view="settings">Settings</button>
   </nav>
   <span class="chip"><span class="dot" id="vm-dot"></span><span id="vm-text">VM…</span></span>
   <span class="chip"><span class="dot" id="run-dot"></span><span id="run-text">idle</span></span>
   <span class="spacer"></span>
   <button class="ghost tiny danger" id="header-stop" title="Emergency stop: cancel every active and queued run. Press again to reset when stopped.">stop</button>
   <button class="ghost tiny" id="guide-open" title="Open the guided tour">guide</button>
-  <a class="muted tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">open desktop ↗</a>
+  <a class="muted tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer" title="Open the agents' desktop"><span class="hdr-long">open </span>desktop ↗</a>
 </header>
 
 <section class="card" id="store-warn" hidden style="margin:14px 18px 0">
@@ -728,17 +795,19 @@
   <div class="body" id="store-warn-text"></div>
 </section>
 
+<nav class="subnav-row" id="subnav" aria-label="Sub-views" hidden></nav>
+
 <main id="view-watch" class="options wide" hidden>
   <section class="card">
     <h2>Watch <span class="spacer"></span><span class="tiny muted" id="watch-office-name"></span></h2>
     <div class="body">
-      <div class="hint">Summon an existing office agent and place it on the map. Agents are set up on the Agents tab, including the 3D character they wear here. Place an agent in front of a register or table to work there during a real running task. Status and task names come from real runs. Watch cannot start work or change an agent's scope.</div>
+      <div class="hint">Place an agent on the map to watch its real runs.</div>
       <section class="watch-life-panel" id="watch-life-panel" aria-labelledby="watch-life-title">
         <div class="watch-life-head">
           <label class="watch-life-toggle" id="watch-life-title"><input type="checkbox" id="watch-life-enabled"> Allow Agent Life brainstorming</label>
           <div class="inline"><button class="ghost tiny" id="watch-ideas-refresh" type="button">refresh ideas</button><button class="ghost tiny" id="watch-ideas-clear" type="button">clear ideas</button></div>
         </div>
-        <div class="tiny muted" style="margin-top:5px">When enabled, placed agents can exchange project ideas from their work context. The existing global concurrency limit still applies. Review proposals here; accepting one does not start a run.</div>
+        <div class="tiny muted" style="margin-top:5px">Placed agents trade project ideas. Accepting one does not start a run.</div>
         <div class="tiny muted" id="watch-life-message" aria-live="polite"></div>
         <div class="watch-ideas" id="watch-ideas-list" aria-live="polite"><div class="tiny muted">Choose an office to see its ideas.</div></div>
       </section>
@@ -770,28 +839,32 @@
             </div>
             <div class="field"><label for="f-model">Model id</label><input id="f-model" list="model-options" placeholder="qwen3:4b" /><datalist id="model-options"></datalist></div>
           </div>
-          <div class="row">
-            <div class="field"><label for="f-name">Name</label><input id="f-name" placeholder="Optional — defaults to the goal" /></div>
-            <div class="field"><label for="f-department">Department</label>
-              <select id="f-department"><option value="">— none —</option></select>
+          <div class="field"><label for="f-goal">What you want done</label><textarea id="f-goal" rows="3" placeholder="e.g. Read the project docs and add a short summary to README.md"></textarea></div>
+          <details id="task-more" style="margin-bottom:10px">
+            <summary class="muted tiny" style="cursor:pointer;margin-bottom:8px">more options</summary>
+            <div class="row">
+              <div class="field"><label for="f-name">Name</label><input id="f-name" placeholder="Optional — defaults to the goal" /></div>
+              <div class="field" id="f-department-field"><label for="f-department">Department</label>
+                <select id="f-department"><option value="">— none —</option></select>
+              </div>
             </div>
-          </div>
-          <div class="field"><label for="f-goal">Goal</label><textarea id="f-goal" rows="3" placeholder="e.g. Read the project docs and add a short summary to README.md"></textarea></div>
-          <div class="row">
-            <div class="field"><label for="f-every">Repeat every (min, 0 = manual)</label><input id="f-every" type="number" min="0" max="1440" value="0" /></div>
-            <div class="field"><label for="f-enabled">Scheduled</label>
-              <select id="f-enabled"><option value="0">off</option><option value="1">on</option></select>
+            <div class="row">
+              <div class="field"><label for="f-enabled">Schedule</label>
+                <select id="f-enabled"><option value="0">off</option><option value="1">repeat every…</option></select>
+              </div>
+              <div class="field" id="f-every-field" hidden><label for="f-every">Minutes (1–1440)</label><input id="f-every" type="number" min="1" max="1440" step="any" /></div>
             </div>
-          </div>
-          <div class="row">
-            <div class="field"><label for="f-next">Then run (chain)</label>
-              <select id="f-next"><option value="">— nothing —</option></select>
+            <div class="row">
+              <div class="field"><label for="f-next">Then run (chain)</label>
+                <select id="f-next"><option value="">— nothing —</option></select>
+              </div>
+              <div class="field"><label for="f-steps">Tool steps (1–1000)</label><input id="f-steps" type="number" min="1" max="1000" placeholder="the agent's own" /></div>
             </div>
-            <div class="field"><label for="f-steps">Tool steps (1–1000)</label><input id="f-steps" type="number" min="1" max="1000" placeholder="the agent's own" /></div>
-          </div>
-          <div class="hint" style="margin:-2px 0 10px">Picking the same task (or a loop) repeats it: the chain keeps starting again until automation is stopped. Save a new task first, then Edit it to pick itself.</div>
+            <div class="hint">Picking the same task (or a loop) repeats it: the chain keeps starting again until automation is stopped. Save a new task first, then Edit it to pick itself.</div>
+          </details>
           <div class="inline">
-            <button class="primary" type="submit" id="task-save" style="flex:1">Create task</button>
+            <button class="primary" type="button" id="task-run" style="flex:1">Run</button>
+            <button class="ghost" type="submit" id="task-save" style="flex:1">Save</button>
             <button class="ghost" type="button" id="task-cancel" hidden>cancel edit</button>
           </div>
         </form>
@@ -842,20 +915,15 @@
     <h2>Machine <span class="spacer"></span><span class="tiny muted">the Linux desktop the agents work in</span><a class="tiny muted" id="machine-link" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">open full screen ↗</a></h2>
     <div class="screenwrap">
       <img class="screen" id="screen" alt="desktop preview" />
-      <a class="open tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">view</a>
+      <a class="open tiny" id="screen-open" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer">view</a>
+      <div class="screen-off" id="screen-off" hidden><span>The VM is off</span><button class="primary" type="button" id="screen-start">Start</button></div>
     </div>
-    <div class="body"><div class="hint">A GUI step draws its screenshot into the run it belongs to. This is the live desktop, refreshed while the VM is up.</div></div>
   </section>
 </main>
 
 <main id="view-office" class="options wide" hidden>
   <section class="card">
     <h2>Office <span class="spacer"></span><span class="tiny muted" id="office-note"></span>
-      <span class="seg" id="office-modes" role="group" aria-label="Office view">
-        <button class="ghost tiny" data-office-mode="hud" aria-pressed="true">hud</button>
-        <button class="ghost tiny" data-office-mode="build" aria-pressed="false">build</button>
-        <button class="ghost tiny" data-office-mode="setup" aria-pressed="false">setup</button>
-      </span>
       <span id="office-create">
         <button class="ghost tiny" id="new-office">+ office</button>
         <button class="ghost tiny" id="new-workspace">+ studio</button>
@@ -864,9 +932,10 @@
       </span>
     </h2>
     <div class="body" style="padding-bottom:0">
-      <div class="hint" id="office-hud-hint">The floor is live: a green dot is a run in progress, amber waits for you, and a dashed token is on the bench. Select an agent for its panel; <b>set up agent</b> opens it on the Agents tab, where you also choose its 3D character. Select a studio, a crew or an agent for its panel. <b>Setup</b> edits the records; the header filters still narrow every tab.</div>
-      <div class="hint" id="office-build-hint" hidden>One map per office. Pick a backdrop and size, choose a piece, then click to place it or use freehand, line or filled box drawing. With <b>place on top</b> on, a piece placed on an occupied cell stacks on what is there. Drag a placed piece to move it; right-click to delete. Every other office map waits on disk; only this one is loaded.</div>
-      <div class="hint" id="office-setup-hint" hidden>An office is the top level. It holds studios; a studio holds departments; a department holds crews; a crew holds agents. <b>Set as active</b> is a filter: the Tasks, Runs and Agents tabs show that office only, and every studio keeps its schedule. The tree edits the record you select; it never moves work by itself.</div>
+      <div class="hint simple-only" style="margin-bottom:10px">Your agents, live. Want teams? <button class="ghost tiny" type="button" data-organise>organise agents into offices</button></div>
+      <div class="hint full-only" id="office-hud-hint">Select an agent, crew or studio for its panel.</div>
+      <div class="hint" id="office-build-hint" hidden>One map per office. Drag a piece to move it; right-click to delete.</div>
+      <div class="hint" id="office-setup-hint" hidden>Offices hold studios, studios hold departments, departments hold crews.</div>
     </div>
     <div id="office-hud">
       <div class="hud-scene" id="hud-scene"><div class="hud-empty">loading…</div></div>
@@ -1002,7 +1071,7 @@
 <main id="view-agents" class="options" hidden>
   <section class="card" id="unemployed-card" hidden>
     <h2>Bench <span class="spacer"></span><span class="tiny muted" id="unemployed-note"></span></h2>
-    <div class="body" style="padding-bottom:0"><div class="hint">An agent with no studio, or with no task card at all, is on the bench. A manual task still counts as work: an agent that waits for your Run holds its seat. Staff a bench agent into the active studio, or put it in a crew — it already has a model, a skillset and a history.</div></div>
+    <div class="body" style="padding-bottom:0"><div class="hint">Agents with no studio or no task card.</div></div>
     <div class="bench-grid" id="unemployed"></div>
   </section>
 
@@ -1011,10 +1080,11 @@
     <div class="hint" id="agents-scope" hidden style="padding:8px 14px 0"></div>
     <div id="agents"><div class="empty">no agents yet</div></div>
   </section>
+  <div class="hint simple-only" style="padding:10px 2px">Lots of agents? <button class="ghost tiny" type="button" data-organise>organise agents into offices</button></div>
 </main>
 
 <main id="view-acquire" class="options wide" hidden>
-  <nav class="tabbar acquire-subnav" aria-label="Acquire views">
+  <nav class="subnav-row acquire-subnav" aria-label="Browse views">
     <button class="tab subtab active" type="button" data-view="prefabs">Office prefabs</button>
     <button class="tab subtab" type="button" data-view="profiles">Agent profiles</button>
     <button class="tab subtab" type="button" data-view="skills">Skills</button>
@@ -1025,7 +1095,7 @@
     <section class="card">
       <h2>Office prefabs <span class="spacer"></span><span class="tiny muted" id="prefab-note"></span></h2>
       <div class="body">
-        <div class="hint">A prefab builds out a ready-made slice of an office in one step — its studios, departments and crews — into a new office or an existing one. Applying one only adds what it defines; it never deletes or rearranges anything already there.</div>
+        <div class="hint">Applying a prefab only adds; it never deletes anything.</div>
       </div>
 
       <h3 class="scr-sub">Built-in</h3>
@@ -1035,7 +1105,7 @@
       <div class="body" style="padding-top:0">
         <div class="lib-cats" id="prefab-lib-cats"></div>
       </div>
-      <div class="skill-cards" id="prefab-lib-grid"><div class="empty">open the Office prefabs tab once to load the library</div></div>
+      <div class="skill-cards" id="prefab-lib-grid"><div class="empty">open Office prefabs once to load the library</div></div>
 
       <h3 class="scr-sub">User library <span class="spacer"></span><span class="tiny muted" id="prefab-user-note"></span></h3>
       <div class="skill-cards" id="prefab-user-cards"><div class="empty">loading…</div></div>
@@ -1070,7 +1140,7 @@
   <section class="card" style="margin-top:14px">
     <h2>Import from StarNet <span class="spacer"></span><span class="tiny muted">agent setup backup</span></h2>
     <div class="body">
-      <div class="hint">Paste a StarNet <strong>station backup</strong> (<code>starnet-station-*.json</code>) or an agent roster file, or choose it below. AutoHydra reads its agents and prefills the New agent form; nothing is saved until you press Save, or <strong>Import all</strong> to save every agent it found at once as machine-scope agents. StarNet leaves system prompts out of a station backup, so those agents arrive with their role only.</div>
+      <div class="hint">Paste or choose a StarNet backup. Nothing is saved until you press Save or <strong>Import all</strong>.</div>
       <textarea id="sn-json" rows="4" spellcheck="false" placeholder='{ "agents": [ { "name": "…", "instructions": "…" } ] }'></textarea>
       <div class="inline" style="margin-top:8px">
         <button id="sn-read">Read agents</button>
@@ -1084,7 +1154,7 @@
   <section class="card" style="margin-top:14px">
     <h2>Agent backup <span class="spacer"></span><span class="tiny muted">export, then import on any install</span></h2>
     <div class="body">
-      <div class="hint">A backup holds every field an agent needs: <code>name, instructions, route, model, scope, workspace, effort, contextTokens, maxSteps, memory</code>, plus its endpoint, station list and Office look when they are set. It holds no keys and no secrets. <strong>Export</strong> writes one for every agent here and saves it as a file. <strong>Read backup</strong> refuses a file that leaves a field out, and names the agent and the field. Nothing is saved until you press <strong>Import all</strong>.</div>
+      <div class="hint">No keys or secrets. Nothing is saved until you press <strong>Import all</strong>.</div>
       <div class="inline" style="margin-bottom:8px">
         <button class="ghost tiny" id="bk-export">Export all agents</button>
         <button class="ghost tiny" id="bk-copy">copy JSON</button>
@@ -1105,7 +1175,7 @@
     <h2>Skills <span class="spacer"></span><span class="tiny muted" id="sk-note"></span></h2>
     <div class="body">
       <div class="field"><label for="sk-agent">Agent</label><select id="sk-agent"></select></div>
-      <div class="hint">Each skill is a station that hands one agent a set of tools: a terminal, files, the web, git, the desktop, memory and so on. Switch one off and its tools are not given to the model — and if it calls one anyway, the call is refused. Agents start with every skill on. The <b>Desktop VM</b> station is never switched off: an agent with nothing else can still work on the VM without touching your own files.</div>
+      <div class="hint">Switch a skill off and the agent loses its tools. <b>Desktop VM</b> is always on.</div>
     </div>
     <div class="skill-cards" id="sk-cards"><div class="empty">loading…</div></div>
   </section>
@@ -1118,7 +1188,7 @@
         <option value="workspace">workspace — sandboxed to its workspace</option>
         <option value="vm">vm — the desktop VM only</option>
       </select></div>
-      <div class="hint">These switches apply to <b>every agent in that environment</b>: a station switched off here is off for all of them, whatever their own list says. An agent's own switch above narrows it further, never widens it.</div>
+      <div class="hint">Off here is off for every agent in that environment.</div>
     </div>
     <div id="sk-scope-list"><div class="empty">loading…</div></div>
   </section>
@@ -1131,7 +1201,7 @@
         <span class="spacer" style="flex:1"></span>
         <select id="studio-skills-studio" aria-label="Studio" style="max-width:240px"></select>
       </div>
-      <div class="hint">Off by default. When it is on, a studio's own list only narrows what its agents already have: a station switched off here is off for every agent in that studio, and one switched on here never adds a station that an agent or an environment turned off.</div>
+      <div class="hint">A studio's list can only narrow what its agents already have.</div>
     </div>
     <div id="studio-skills-list"><div class="empty">turn it on to choose a studio's stations</div></div>
   </section>
@@ -1139,7 +1209,7 @@
   <section class="card" style="margin-top:14px">
     <h2>Skill library <span class="spacer"></span><span class="tiny muted">three tiers</span></h2>
     <div class="body" style="padding-bottom:4px">
-      <div class="hint" style="margin:0">A skill is a named set of tools this app already has. A bundle adds no code and no new tool, so it needs no warning to install or switch on — new capability is a Script. The grids above are what one agent, one environment and one studio get; these sections are where a bundle comes from.</div>
+      <div class="hint" style="margin:0">A skill is a named set of existing tools. It adds no code.</div>
     </div>
 
     <h3 class="scr-sub">Built-in <span class="spacer"></span><span class="tiny muted">ships with AutoHydra</span></h3>
@@ -1160,7 +1230,7 @@
     <h2>Database <span class="spacer"></span><span class="tiny muted" id="db-note">no URL saved</span></h2>
     <div class="body">
       <div class="field"><label for="db-url">Postgres URL</label><input id="db-url" type="password" autocomplete="off" spellcheck="false" placeholder="postgres://user:pass@127.0.0.1:5432/mydb"></div>
-      <div class="hint">The <b>Database</b> station runs one read-only statement at a time through this URL: SELECT, WITH, SHOW, EXPLAIN, TABLE or VALUES, in a transaction that is always rolled back. It never writes. The URL is kept in <code>secrets.json</code>, never shown back and never logged — saving again replaces it, and the host above is all the dashboard reads.</div>
+      <div class="hint">Read-only queries only. The URL is stored as a secret and never shown again.</div>
       <div class="inline" style="margin-top:8px"><button class="primary tiny" id="db-save">save</button><button class="ghost tiny" id="db-clear">clear</button></div>
     </div>
   </section>
@@ -1170,7 +1240,7 @@
   <section class="card">
     <h2>Scripts <span class="spacer"></span><span class="tiny muted" id="scr-note"></span></h2>
     <div class="body">
-      <div class="hint">A script is a small program an agent — or you — can run on demand, with whatever machine, workspace or VM access it declares. Turning one on gives it that access every time it is called, with no further prompt, so review what a script declares before switching it on.</div>
+      <div class="hint">An enabled script gets the access it declares with no further prompt. Review it first.</div>
     </div>
 
     <h3 class="scr-sub">Built-in</h3>
@@ -1180,7 +1250,7 @@
     <div class="body" style="padding-top:0">
       <div class="lib-cats" id="scr-lib-cats"></div>
     </div>
-    <div class="skill-cards" id="scr-lib-grid"><div class="empty">open the Scripts tab once to load the library</div></div>
+    <div class="skill-cards" id="scr-lib-grid"><div class="empty">open Scripts once to load the library</div></div>
 
     <h3 class="scr-sub">User scripts <span class="spacer"></span><button class="ghost tiny" id="scr-add">Add script</button></h3>
     <input type="file" id="scr-add-file" accept=".js,.mjs,.sh,.cmd,.bat" hidden />
@@ -1221,7 +1291,7 @@
     <div class="body">
       <div class="hw-grid" id="fl-hw"><div class="tiny muted">looking for the router…</div></div>
       <div class="pmeta" id="fl-addr" style="margin-top:8px">—</div>
-      <div class="hint">One endpoint for every OpenAI-compatible router: the URL and key live in the OpenAI-compatible card above. <button class="ghost tiny" id="fl-edit">edit it there</button></div>
+      <div class="hint">URL and key live in the OpenAI-compatible card. <button class="ghost tiny" id="fl-edit">edit it there</button></div>
       <div class="inline" style="margin:8px 0 0">
         <input id="fl-search" placeholder="Filter its models — provider or model name…" spellcheck="false" autocomplete="off" />
       </div>
@@ -1257,7 +1327,6 @@
         <button id="adv-tag-pull">Download tag</button>
       </div>
       <div id="adv-pull"></div>
-      <div class="hint" style="margin:8px 0 0">Ollama library tags come from ollama.com; HuggingFace results are GGUF repositories Ollama pulls straight from that site. Both land in the folder below, and an agent can use a model once it is installed.</div>
       <div class="hint" id="adv-note" style="margin:8px 0 0"></div>
     </div>
   </section>
@@ -1283,14 +1352,14 @@
         <button id="adv-restart">Restart Ollama</button>
         <span class="tiny muted" id="adv-runtime"></span>
       </div>
-      <div class="hint" style="margin:8px 0 0">A restart stops the Ollama server for a few seconds and starts it with this folder and context. Models downloaded there stay in that folder; switching folders changes the model list. AutoHydra starts its own <code>ollama serve</code>, so the Ollama tray app may close. Agents still request their own context per run.</div>
+      <div class="hint" style="margin:8px 0 0">A restart stops Ollama for a few seconds and may close its tray app.</div>
     </div>
   </section>
 
   <section class="card">
     <h2>Default model</h2>
     <div class="body">
-      <div class="hint">New agents and custom tasks inherit this route, model and effort. Existing agents keep their pinned choice.</div>
+      <div class="hint">Existing agents keep their own choice.</div>
       <div class="row">
         <div class="field"><label for="o-route">Route</label>
           <select id="o-route">
@@ -1323,16 +1392,20 @@
   </section>
 </main>
 
+<main id="view-runtime" class="options wide" hidden>
+    <section class="card" id="runtime-card">
+      <h2>Runtime <span class="spacer"></span><span class="tiny muted" id="rt-note"></span><button class="ghost tiny collapse" data-collapse aria-expanded="true" title="Collapse this card">▾</button></h2>
+      <div class="body" id="runtime"><div class="empty">checking docker and ollama…</div></div>
+    </section>
+</main>
+
 <main id="view-options" class="options" hidden>
-  <div class="hint" style="padding:0 2px 10px">The Dashboard is retired. Its live cards now sit here: automation, runtime and the profiler are app settings, not a separate view.</div>
   <div class="dash-grid">
     <section class="card" id="auto-card">
       <h2>Automation <span class="spacer"></span><span class="tiny muted" id="auto-state">…</span></h2>
       <div class="body">
         <div class="row">
-          <div class="field"><label for="auto-enabled">Scheduled runs</label>
-            <select id="auto-enabled"><option value="1">on</option><option value="0">off</option></select>
-          </div>
+          <div class="field"><label>&nbsp;</label><button class="ghost" type="button" id="auto-switch" data-auto-switch style="width:100%">pause all scheduled tasks</button></div>
           <div class="field"><label>&nbsp;</label><button class="danger" id="auto-stop" style="width:100%">Emergency stop</button></div>
           <div class="field"><label>&nbsp;</label><button class="ghost" id="auto-resume" style="width:100%">Reset stop</button></div>
         </div>
@@ -1348,6 +1421,67 @@
         <div class="hint" id="auto-next"></div>
       </div>
     </section>
+
+    <section class="card" id="profiler-card">
+      <h2>Profiler <span class="spacer"></span><span class="tiny muted" id="prof-note">off · nothing sampled</span><button class="ghost tiny collapse" data-collapse aria-expanded="true" title="Collapse this card">▾</button></h2>
+      <div class="body">
+        <div class="inline" style="align-items:center;gap:8px">
+          <button id="prof-toggle">Enable profiler</button>
+          <span class="tiny muted" id="prof-hint">The profiler is off. Nothing is sampled until you turn it on.</span>
+        </div>
+        <div class="prof-grid" id="prof-grid"><div class="empty">no samples yet</div></div>
+      </div>
+    </section>
+
+    <section class="card" id="shell-card" hidden>
+      <h2>Desktop app</h2>
+      <div class="body">
+        <div class="field"><label for="shell-close">When I close the window</label>
+          <select id="shell-close"><option value="tray">Keep running in the tray (default)</option><option value="quit">Shut down</option></select>
+        </div>
+        <div class="field" style="margin-top:8px"><label for="shell-notify">Windows notifications</label>
+          <select id="shell-notify"><option value="1">on</option><option value="0">off</option></select>
+        </div>
+        <div class="hint">Scheduled tasks only run while AutoHydra is running.</div>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Telegram <span class="spacer"></span><span class="tiny muted" id="tg-state"></span></h2>
+    <div class="body">
+      <div class="hint">Create a bot with <strong>@BotFather</strong>, paste its token, then send it <code>/start</code>.</div>
+      <div class="field"><label for="tg-token">Bot token</label>
+        <div class="inline">
+          <input id="tg-token" type="password" autocomplete="off" placeholder="123456789:ABC…" />
+          <button id="tg-save">Save</button>
+          <button id="tg-enable">Enable</button>
+          <button id="tg-test">Send test</button>
+        </div>
+      </div>
+      <div class="field"><label for="tg-chats">Paired chat ids <span class="tiny muted">(comma separated; leave empty and the first /start pairs)</span></label><input id="tg-chats" spellcheck="false" placeholder="e.g. 123456789" /></div>
+      <div class="hint" id="tg-note"></div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Platform export <span class="spacer"></span><span class="tiny muted">everything on this machine, in one file</span></h2>
+    <div class="body">
+      <div class="hint">One file, no keys or secrets. Export only.</div>
+      <div class="inline" style="margin-top:8px">
+        <button class="ghost tiny" id="plat-export">Export entire platform</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>How defaults apply</h2>
+    <div class="body">
+      <div class="provider"><div class="prow"><span class="pname">New agents</span></div><div class="pmeta">Start with this route, model and effort. You can still override them per agent.</div></div>
+      <div class="provider"><div class="prow"><span class="pname">Custom tasks</span></div><div class="pmeta">Tasks without an agent use these defaults. Tasks assigned to an agent use that agent’s model.</div></div>
+      <div class="provider"><div class="prow"><span class="pname">Effort</span></div><div class="pmeta">Auto uses the model's default. A model that rejects an effort level retries at its default.</div></div>
+    </div>
+  </section>
 
     <section class="card" id="projects-card">
       <h2>Other projects <span class="spacer"></span><span class="tiny muted">by the Hydra team</span></h2>
@@ -1368,66 +1502,13 @@
         </div>
       </div>
     </section>
-
-    <section class="card" id="runtime-card">
-      <h2>Runtime <span class="spacer"></span><span class="tiny muted" id="rt-note"></span><button class="ghost tiny collapse" data-collapse aria-expanded="true" title="Collapse this card">▾</button></h2>
-      <div class="body" id="runtime"><div class="empty">checking docker and ollama…</div></div>
-    </section>
-
-    <section class="card" id="profiler-card">
-      <h2>Profiler <span class="spacer"></span><span class="tiny muted" id="prof-note">off · nothing sampled</span><button class="ghost tiny collapse" data-collapse aria-expanded="true" title="Collapse this card">▾</button></h2>
-      <div class="body">
-        <div class="inline" style="align-items:center;gap:8px">
-          <button id="prof-toggle">Enable profiler</button>
-          <span class="tiny muted" id="prof-hint">The profiler is off. Nothing is sampled until you turn it on.</span>
-        </div>
-        <div class="prof-grid" id="prof-grid"><div class="empty">no samples yet</div></div>
-      </div>
-    </section>
-  </div>
-
-  <section class="card" style="margin-top:14px">
-    <h2>Telegram <span class="spacer"></span><span class="tiny muted" id="tg-state"></span></h2>
-    <div class="body">
-      <div class="hint">Bring your own bot: create one with <strong>@BotFather</strong>, paste its token here, then send <code>/start</code> to the bot from your phone. AutoHydra polls Telegram from this computer, so no new port is opened. Approvals and briefs are pushed to the paired chat.</div>
-      <div class="field"><label for="tg-token">Bot token</label>
-        <div class="inline">
-          <input id="tg-token" type="password" autocomplete="off" placeholder="123456789:ABC…" />
-          <button id="tg-save">Save</button>
-          <button id="tg-enable">Enable</button>
-          <button id="tg-test">Send test</button>
-        </div>
-      </div>
-      <div class="field"><label for="tg-chats">Paired chat ids <span class="tiny muted">(comma separated; leave empty and the first /start pairs)</span></label><input id="tg-chats" spellcheck="false" placeholder="e.g. 123456789" /></div>
-      <div class="hint" id="tg-note"></div>
-    </div>
-  </section>
-
-  <section class="card" style="margin-top:14px">
-    <h2>Platform export <span class="spacer"></span><span class="tiny muted">everything on this machine, in one file</span></h2>
-    <div class="body">
-      <div class="hint">Every office, studio, department, crew, agent and task on this machine — no keys, no secrets. This is a one-way export; there is no import for it here.</div>
-      <div class="inline" style="margin-top:8px">
-        <button class="ghost tiny" id="plat-export">Export entire platform</button>
-      </div>
-    </div>
-  </section>
-
-  <section class="card" style="margin-top:14px">
-    <h2>How defaults apply</h2>
-    <div class="body">
-      <div class="provider"><div class="prow"><span class="pname">New agents</span></div><div class="pmeta">Start with this route, model and effort. You can still override them per agent.</div></div>
-      <div class="provider"><div class="prow"><span class="pname">Custom tasks</span></div><div class="pmeta">Tasks without an agent use these defaults. Tasks assigned to an agent use that agent’s model.</div></div>
-      <div class="provider"><div class="prow"><span class="pname">Effort</span></div><div class="pmeta">Auto sends no effort field. Low, medium and high map to Ollama think levels, Claude output effort and Codex model_reasoning_effort. If a model rejects effort, the run retries at its default and records a note.</div></div>
-    </div>
-  </section>
 </main>
 
 <main id="view-connectors" class="options" hidden>
   <section class="card">
     <h2>Add a connection</h2>
     <div class="body">
-      <div class="hint">Bring your own key, token or OAuth app. Credentials are encrypted on this computer and offered to agents as tools. Read calls run directly; a call that changes data asks for your approval. Nothing is sent anywhere except the service you connect.</div>
+      <div class="hint">Credentials are encrypted on this computer. Calls that change data ask first.</div>
       <div class="row">
         <div class="field"><label for="c-type">Connector</label><select id="c-type"></select></div>
         <div class="field"><label for="c-name">Name</label><input id="c-name" placeholder="e.g. Work GitHub" autocomplete="off" /></div>
@@ -1605,6 +1686,33 @@
   </div>
 </div>
 
+<section class="fr" id="first-run" hidden aria-label="Your first task">
+  <div class="fr-top"><span class="brand">AutoHydra</span><button class="fr-link" type="button" data-fr="skip" id="fr-skip">I'll do this later</button></div>
+  <div class="fr-body">
+    <div id="fr-compose" style="display:contents">
+      <h1>What would you like done?</h1>
+      <p class="fr-sub">Say what you need in plain words. Watch it work, step by step, in a safe space.</p>
+      <form class="fr-box" id="fr-form">
+        <textarea id="fr-goal" placeholder="Describe what you want done" aria-label="Describe what you want done"></textarea>
+        <div class="fr-bar">
+          <label class="fr-model"><span id="fr-model-note">checking for an AI model…</span><select id="fr-model" hidden aria-label="AI model to use"></select></label>
+          <button class="primary" type="submit" id="fr-start" disabled>Start</button>
+        </div>
+      </form>
+      <div class="fr-examples" id="fr-examples"></div>
+    </div>
+    <div id="fr-nomodel" style="display:contents" hidden>
+      <h1>Your helper needs an AI model before it can start.</h1>
+      <div class="fr-options">
+        <button class="fr-option" type="button" data-fr="local"><strong>Use a free model on this computer</strong><span>Runs here with no account and no payment. It downloads once. It can be slower on older machines.</span></button>
+        <button class="fr-option" type="button" data-fr="key"><strong>Paste an API key</strong><span>Paste a key from your AI provider's website. Replies are usually faster, and the provider bills you for what you use.</span></button>
+      </div>
+    </div>
+    <div id="fr-run" style="display:contents" hidden></div>
+  </div>
+</section>
+<button class="primary fr-return" type="button" id="fr-return" hidden>Back to your first task</button>
+
 <div class="tour" id="tour" hidden>
   <div class="tour-ring" id="tour-ring" hidden></div>
   <div class="tour-card" id="tour-card" role="dialog" aria-labelledby="tour-title">
@@ -1670,9 +1778,13 @@ let modalId = null;
 let modalProfile = null;
 let profileModalId = null;
 
+// Most toasts are errors; only a message that plainly reports success loses the red border.
+const TOAST_OK = /\b(created|saved|deleted|copied|cleared|added|removed|updated|imported|installed|connected|approved|sent)\b|\bis open\.|^Showing every|^(Denied|Approved)\./i;
+const TOAST_BAD = /\b(not|no|cannot|could|couldn't|can't|didn't|isn't|failed|error|first|but|already|never|must|unable|refused)\b/i;
 function toast(message) {
   const el = $('toast');
   el.textContent = message;
+  el.classList.toggle('ok', TOAST_OK.test(String(message)) && !TOAST_BAD.test(String(message)));
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 4200);
@@ -1754,6 +1866,49 @@ function modelChips(models, selected = '') {
   return models.map((m) => `<button type="button" class="model-chip${m === selected ? ' active' : ''}" data-pick-model="${esc(m)}" title="Use ${esc(m)}">${esc(m)}</button>`).join('');
 }
 
+// A route can list hundreds of models, so each list draws the first 20 behind a
+// filter. The chosen filter and "show all" live here, so a re-render keeps them.
+const MODEL_LIST_CAP = 20;
+const modelListUi = {};
+function modelListState(key) {
+  return (modelListUi[key] ||= { filter: '', all: false });
+}
+
+/** The rows to draw: the matches (capped unless opened), plus any pinned model they left out. */
+function modelListSlice(key, items, pinned, idOf = (item) => item, textOf = idOf) {
+  const { filter, all } = modelListState(key);
+  const needle = filter.trim().toLowerCase();
+  const matches = needle ? items.filter((item) => textOf(item).toLowerCase().includes(needle)) : items;
+  const shown = all ? [...matches] : matches.slice(0, MODEL_LIST_CAP);
+  const drawn = new Set(shown.map(idOf));
+  shown.unshift(...items.filter((item) => pinned.includes(idOf(item)) && !drawn.has(idOf(item))));
+  const more = matches.length > MODEL_LIST_CAP
+    ? `<button type="button" class="ghost tiny" data-model-more="${esc(key)}">${all ? 'show fewer' : `show all (${matches.length})`}</button>`
+    : '';
+  return { matches, shown, more };
+}
+
+function pinnedModels(route) {
+  const settings = state?.settings || {};
+  return [providers?.defaults?.[route]?.model, settings.defaultRoute === route ? settings.defaultModel : '']
+    .filter(Boolean);
+}
+
+function modelListBody(route) {
+  const models = providers?.providers?.[route]?.models || [];
+  const { matches, shown, more } = modelListSlice(route, models, pinnedModels(route));
+  return more + modelChips(shown, providers?.defaults?.[route]?.model || '')
+    + (models.length && !matches.length ? '<span class="tiny muted">no model matches that filter</span>' : '');
+}
+
+function modelList(route, label = '') {
+  const models = providers?.providers?.[route]?.models || [];
+  const search = models.length > MODEL_LIST_CAP
+    ? `<input type="search" data-model-filter="${esc(route)}" value="${esc(modelListState(route).filter)}" placeholder="filter models…" aria-label="Filter models" spellcheck="false" autocomplete="off" />`
+    : '';
+  return `${search}<div class="model-list" data-model-list="${esc(route)}"${label ? ` aria-label="${esc(label)}"` : ''}>${modelListBody(route)}</div>`;
+}
+
 function renderHeader() {
   const notice = state?.storeNotice || '';
   $('store-warn').hidden = !notice;
@@ -1768,6 +1923,7 @@ function renderHeader() {
     ? `${running} running${queued ? ` · ${queued} queued` : ''}`
     : (queued ? `${queued} queued` : 'idle');
   $('queue-label').textContent = queued ? `${queued} queued` : '';
+  syncMachineOff();
   const auto = state?.automation || automationData || {};
   const stop = $('header-stop');
   if (stop) {
@@ -1899,10 +2055,12 @@ function visibleRuns() {
 /** `studio: Nightly · 3 of 12 tasks · show all` — click it to drop the filter. */
 function scopeLine(el, shown, total, label, extra = '') {
   if (!el) return;
+  el.classList.toggle('scope-hiding', shown < total);
   const studio = activeStudio();
   if (studio) {
     el.hidden = false;
     el.innerHTML = `studio: <b>${esc(studio.name)}</b> · ${shown} of ${total} ${esc(label)}`
+      + (shown < total ? ` · <b>${total - shown} hidden by this filter</b>` : '')
       + ` · <button class="ghost tiny" data-studio-all>show all</button>${extra}`;
     return;
   }
@@ -1910,11 +2068,43 @@ function scopeLine(el, shown, total, label, extra = '') {
   if (office) {
     el.hidden = false;
     el.innerHTML = `office: <b>${esc(office.name)}</b> · ${shown} of ${total} ${esc(label)}`
+      + (shown < total ? ` · <b>${total - shown} hidden by this filter</b>` : '')
       + ` · <button class="ghost tiny" data-office-all>show all</button>${extra}`;
     return;
   }
   el.hidden = true;
   el.innerHTML = '';
+}
+
+/** Offices, studios, departments or crews the owner made (or renamed) themselves. */
+function officeConceptsInUse(data) {
+  const list = data?.offices || [];
+  return list.length > 1
+    || list.some((office) => office.id !== 'office_default' || office.name !== 'Office')
+    // The folder the first-run helper works in is not the owner organising anything.
+    || (data?.workspaces || []).some((w) => w.id !== data?.settings?.firstRun?.workspaceId)
+    || ['departments', 'crews'].some((key) => (data?.[key] || []).length > 0);
+}
+
+// A new owner sees agents and tasks only, until they ask for the rest or make one.
+let organiseAsked = false;
+try { organiseAsked = localStorage.getItem('autohydra.organise') === '1'; } catch { /* private mode */ }
+const simpleOffice = () => Boolean(state) && !organiseAsked && !officeConceptsInUse(state);
+
+function applyOfficeVisibility() {
+  document.body.classList.toggle('simple-office', simpleOffice());
+  if (simpleOffice() && officeMode === 'setup') officeMode = 'hud';
+}
+
+function revealOfficeConcepts() {
+  organiseAsked = true;
+  try { localStorage.setItem('autohydra.organise', '1'); } catch { /* this session only */ }
+  applyOfficeVisibility();
+  $('f-agent').dataset.key = '';
+  populateAgents();
+  renderAgents();
+  setView('office');
+  setOfficeMode('setup');
 }
 
 /** The agents on the bench, with the reason the server gave for each. */
@@ -1991,6 +2181,12 @@ async function activateStudio(id) {
     await refreshState();
     toast(res.activeWorkspaceId ? `${studioName(res.activeWorkspaceId) || 'Studio'} is open.` : 'Showing every studio.');
   } catch (error) { toast(error.message); }
+}
+
+/** One "show all" drops whichever of the two header filters are on. */
+async function clearScopeFilters() {
+  if (activeStudioId()) await activateStudio('');
+  if (activeOfficeId()) await activateOffice('');
 }
 
 /* ------------------------------ office setup ----------------------------- */
@@ -2421,7 +2617,7 @@ function renderOfficeExportModal() {
   const cancelBtn = $('office-export-cancel');
   if (officeExportState.result) {
     body.innerHTML = `
-      <div class="hint" style="margin:0 0 10px">Exported — find it under <b>Acquire → Office prefabs → User library</b>.</div>
+      <div class="hint" style="margin:0 0 10px">Exported — find it under <b>Agents → Browse → Office prefabs → User library</b>.</div>
       <button class="ghost tiny" id="office-export-goto">Go to Office prefabs</button>`;
     if (submitBtn) submitBtn.hidden = true;
     if (cancelBtn) cancelBtn.textContent = 'Close';
@@ -2492,6 +2688,7 @@ function departmentScopeLine(el, shown, label) {
   const department = activeDepartment();
   if (!department) { el.hidden = true; el.innerHTML = ''; return; }
   el.hidden = false;
+  el.classList.add('scope-hiding');
   el.innerHTML = `department: <b>${esc(department.name)}</b> · ${shown} ${esc(label)}`
     + ` · <button class="ghost tiny" data-dept-all>show all</button>`;
 }
@@ -2577,7 +2774,7 @@ function renderStudioLogs() {
   $('sl-older').disabled = to >= studioLog.total;
   list.innerHTML = entries.length ? entries.map((run) => `
     <div class="run" style="border-top:1px solid var(--line)">
-      <span class="pill ${esc(run.status || 'cancelled')}">${esc(run.status || 'ended')}</span>
+      <span class="pill ${esc(run.status || 'cancelled')}">${esc(run.status || 'ended')}</span>${verdictBadge(run)}
       <div class="title">
         <div>${esc(run.taskName || run.goal || 'run')}</div>
         <div class="sub">${esc(run.agentName || 'machine-wide')}${run.steps ? ` · ${run.steps} step${run.steps === 1 ? '' : 's'}` : ''}${run.error ? ' · ' + esc(run.error) : ''}</div>
@@ -2633,7 +2830,7 @@ function useAgentInTask(agentId) {
   populateDepartments();
   syncTaskModelFields();
   $('f-goal').focus();
-  toast('Write the goal, then press Create task.');
+  toast('Write the goal, then press Run or Save.');
 }
 
 function benchInitials(name) {
@@ -3265,7 +3462,7 @@ function renderAgents() {
   renderUnemployed();
   const scopeName = activeStudio() ? 'studio' : (activeOffice() ? 'office' : 'studio');
   scopeLine($('agents-scope'), list.length, all.length, 'agents', list.length < all.length ? ` · <span class="tiny muted">the rest work in another ${scopeName}</span>` : '');
-  if (!all.length) { $('agents').innerHTML = '<div class="empty">no agents yet — make a studio, then staff it</div>'; return; }
+  if (!all.length) { $('agents').innerHTML = '<div class="empty">no agents yet — press + new</div>'; return; }
   if (!list.length) { $('agents').innerHTML = '<div class="empty">no agent in this studio yet — press add an agent on its card</div>'; return; }
   $('agents').innerHTML = `<div class="agent-groups">${agentGroups(list).map(({ key, agents }) => `
     <section class="agent-group">
@@ -3292,7 +3489,7 @@ function populateAgents() {
   const sel = $('f-agent');
   const visible = new Set(visibleAgents().map(({ agent }) => agent.id));
   const list = (state?.agents || []).filter((a) => visible.has(a.id));
-  const bench = new Set(unemployedAgents().filter(({ agent }) => visible.has(agent.id)).map(({ agent }) => agent.id));
+  const bench = new Set(simpleOffice() ? [] : unemployedAgents().filter(({ agent }) => visible.has(agent.id)).map(({ agent }) => agent.id));
   const studio = activeStudio();
   const key = list.map((a) => `${a.id}:${a.name}:${a.provider}:${a.model}:${a.scope}:${a.workspaceId}`).join('|')
     + `#${activeOfficeId()}#${activeStudioId()}#${[...bench].join(',')}`;
@@ -3331,10 +3528,12 @@ function renderAutomation(data) {
   if (card) card.style.borderColor = a.stopped ? '#4a2a31' : '';
   $('auto-state').textContent = a.stopped
     ? 'STOPPED · ' + fmtTime(a.stoppedAt)
-    : (a.enabled ? 'scheduled runs on' : 'scheduled runs off');
+    : (a.enabled ? 'scheduled tasks on' : 'scheduled tasks paused');
   $('auto-state').style.color = a.stopped ? '#ffb3b3' : '';
-  $('auto-enabled').value = a.enabled ? '1' : '0';
-  $('header-auto').value = a.enabled ? '1' : '0';
+  document.querySelectorAll('[data-auto-switch]').forEach((button) => {
+    button.textContent = a.enabled ? 'pause all scheduled tasks' : 'scheduled tasks paused · resume';
+    button.style.color = a.enabled ? '' : '#ffcf7a';
+  });
   $('auto-resume').disabled = !a.stopped;
   // The run limit lives in settings, not in the automation payload: 0 means no limit.
   const limit = Number(state?.settings?.maxConcurrentRuns);
@@ -3355,14 +3554,15 @@ function renderAutomation(data) {
       ? a.scheduled + ' scheduled task' + (a.scheduled === 1 ? '' : 's')
         + ' · ' + a.active + ' running · ' + a.queued + ' queued'
         + (next && next.dueAt ? ' · next due ' + new Date(next.dueAt).toLocaleTimeString() + ' (' + next.name + ')' : '')
-              : 'No task is scheduled: set Repeat every and tick auto on a task card on the Tasks tab.';
+              : 'No task is scheduled: edit a task and set Schedule under more options.';
 }
 
 async function setAutomation(enabled) {
   try {
     const res = await api('/api/automation', { method: 'POST', body: JSON.stringify({ enabled }) });
     renderAutomation(res.automation);
-    toast(enabled ? 'Scheduled runs on.' : 'Scheduled runs off.');
+    toast(enabled ? 'Scheduled tasks resumed.' : 'All scheduled tasks paused.');
+    await refreshState();
   } catch (e) { toast(e.message); }
 }
 
@@ -3386,8 +3586,9 @@ async function resumeAutomation() {
   } catch (e) { toast(e.message); }
 }
 
-$('auto-enabled').addEventListener('change', () => setAutomation($('auto-enabled').value === '1'));
-$('header-auto').addEventListener('change', () => setAutomation($('header-auto').value === '1'));
+document.querySelectorAll('[data-auto-switch]').forEach((button) => button.addEventListener('click', () => {
+  if (automationData) void setAutomation(!automationData.enabled);
+}));
 $('auto-stop').addEventListener('click', stopAutomation);
 $('auto-resume').addEventListener('click', resumeAutomation);
 
@@ -3412,6 +3613,24 @@ async function saveRunLimit() {
 $('auto-limit')?.addEventListener('change', () => { void saveRunLimit(); });
 $('auto-unlimited')?.addEventListener('change', () => { void saveRunLimit(); });
 
+// The chain picker lists the tasks in view, including the one being edited: a task
+// may link to itself and repeat until automation is stopped. A link to a task
+// outside the view is listed too, or saving the form would clear it.
+function fillChainPicker(picked) {
+  const chain = $('f-next');
+  if (!chain) return;
+  const all = state?.tasks || [];
+  const listed = visibleTasks().map((row) => row.task);
+  for (const id of [all.find((t) => t.id === editingTaskId)?.nextTaskId, picked]) {
+    const outside = !listed.some((t) => t.id === id) && all.find((t) => t.id === id);
+    if (outside) listed.push(outside);
+  }
+  chain.innerHTML = '<option value="">— nothing —</option>' + listed.map((t) =>
+    '<option value="' + esc(t.id) + '">' + esc(t.title || t.name)
+      + (editingTaskId && t.id === editingTaskId ? ' — this task (repeats)' : '') + '</option>').join('');
+  chain.value = listed.some((t) => t.id === picked) ? picked : '';
+}
+
 function renderTasks() {
   const all = state?.tasks || [];
   const rows = visibleTasks();
@@ -3431,16 +3650,7 @@ function renderTasks() {
   // The form's department picker follows the open studio and the chosen agent, so
   // a task cannot be created with a group from another studio.
   populateDepartments();
-  // The chain picker lists every task, including the one being edited: a task
-  // may link to itself and repeat until automation is stopped.
-  const chain = $('f-next');
-  if (chain) {
-    const picked = chain.value;
-    chain.innerHTML = '<option value="">— nothing —</option>' + tasks.map((t) =>
-      '<option value="' + esc(t.id) + '">' + esc(t.name)
-        + (editingTaskId && t.id === editingTaskId ? ' — this task (repeats)' : '') + '</option>').join('');
-    chain.value = tasks.some((t) => t.id === picked) ? picked : '';
-  }
+  fillChainPicker($('f-next')?.value || '');
   if (!tasks.length) {
     $('tasks').innerHTML = all.length
       ? `<div class="empty">no task in this ${activeStudio() ? 'studio' : 'office'} — press show all, or open another one</div>`
@@ -3463,17 +3673,16 @@ function renderTasks() {
       }
     }
     return head + `
-    <div class="task${t.enabled ? ' on' : ''}" data-id="${esc(t.id)}">
+    <div class="task${taskScheduled(t) ? ' on' : ''}" data-id="${esc(t.id)}">
       <div class="top">
-        <span class="name" title="${esc(t.name)}">${esc(t.name)}</span>
-        <label class="tiny muted" title="run it on the schedule"><input type="checkbox" data-act="toggle" ${t.enabled ? 'checked' : ''} style="width:auto;margin-right:4px" />auto</label>
+        <span class="name" title="${esc(t.title || t.name)}">${esc(t.title || t.name)}</span>
       </div>
       <div class="goal">${esc(t.goal)}</div>
       <div class="chips">
         <span class="tag">${esc(modelLabel)}</span>
         <span class="tag">${t.maxSteps || 'agent'} steps</span>
-        <span class="tag">${t.everyMinutes ? `every ${t.everyMinutes}m` : 'manual'}</span>
-        ${t.nextTaskId ? `<span class="tag">then → ${t.nextTaskId === t.id ? 'itself' : esc((tasks.find((x) => x.id === t.nextTaskId) || {}).name || 'deleted task')}</span>` : ''}
+        <button class="tag" data-act="schedule" title="change the schedule">${taskScheduled(t) ? `every ${esc(t.everyMinutes)}m${state.automation?.enabled === false ? ' · paused' : ''}` : 'schedule off'}</button>
+        ${t.nextTaskId ? `<span class="tag">then → ${t.nextTaskId === t.id ? 'itself' : esc(((next) => next?.title || next?.name || 'deleted task')(tasks.find((x) => x.id === t.nextTaskId)))}</span>` : ''}
         <span class="tag">${esc(lastRunLabel(t.lastRunAt))}</span>
         ${machine ? '<span class="tag">machine-wide</span>' : ''}
         ${!machine && taskStudioId(t) ? `<span class="tag">${esc(studioName(taskStudioId(t)))}</span>` : ''}
@@ -3597,7 +3806,7 @@ function renderRuns() {
   $('done-note').textContent = done.length ? `${done.length} finished` : '';
   $('done-runs').innerHTML = done.map((r) => `
     <div class="run${r.id === selected ? ' on' : ''}" data-id="${esc(r.id)}">
-      <span class="pill ${esc(r.status)}">${esc(r.status)}</span>
+      <span class="pill ${esc(r.status)}">${esc(r.status)}</span>${verdictBadge(r)}
       <span class="title">${esc(r.taskName)}</span>
       <span class="when">${esc(lastRunLabel(r.endedAt || r.startedAt).replace(/^ran /, ''))}</span>
       <span class="tiny muted">${r.stepCount} step${r.stepCount === 1 ? '' : 's'}</span>
@@ -3617,7 +3826,7 @@ function renderSummary() {
   const measured = withUsage.filter((row) => row.total > 0);
   const totals = measured.reduce((sum, row) => ({ input: sum.input + row.input, output: sum.output + row.output, total: sum.total + row.total }), { input: 0, output: 0, total: 0 });
   $('summary-scope').textContent = `${runs.length} of ${state?.runs?.length || 0} retained runs`;
-  $('summary-note').textContent = 'Usage is shown when a provider reports token counts. History retains the latest 50 runs; model speed is estimated as output tokens ÷ end-to-end run time, including tool work.';
+  $('summary-note').textContent = 'Latest 50 runs; token counts as reported by the provider.';
 
   const days = [];
   const today = new Date();
@@ -3692,7 +3901,7 @@ function renderProviders() {
         ${fact('key', '<span class="state off">no key needed</span>')}
         ${fact('context', endpointContext('local', ctxOf('local')))}
       </div>
-      ${local.ok ? `<div class="model-list" aria-label="Ollama models">${modelChips(local.models || [], d.local?.model || '')}</div>` : `<div class="meta bad">${esc(local.error || 'not reachable')}</div>`}
+      ${local.ok ? `${modelList('local', 'Ollama models')}` : `<div class="meta bad">${esc(local.error || 'not reachable')}</div>`}
     </div>
     <div class="ep-card">
       ${head(llamacpp.ok ? 'on' : 'off', 'llama.cpp', 'tool loop', 'llamacpp')}
@@ -3710,7 +3919,7 @@ function renderProviders() {
         <button class="ghost tiny" data-act="clear-llamacpp-base" title="Forget the saved URL and detect a running llama.cpp server">auto</button>
       </div>
       <div class="meta">Auto-detects local llama.cpp servers; models stay on your machine.</div>
-      ${(llamacpp.models || []).length ? `<div class="model-list">${modelChips(llamacpp.models, d.llamacpp?.model || '')}</div>` : ''}
+      ${(llamacpp.models || []).length ? `${modelList('llamacpp')}` : ''}
     </div>
     <div class="ep-card">
       ${head(anthropic.hasKey ? 'on' : 'off', 'Claude', 'tool loop', 'anthropic')}
@@ -3740,7 +3949,7 @@ function renderProviders() {
         <input id="openrouter-key" type="password" placeholder="${openrouter.hasKey ? 'replace key…' : 'sk-or-v1-…'}" autocomplete="off" />
         <button data-act="save-openrouter-key">Save</button>
       </div>
-      ${(openrouter.models || []).length ? `<div class="model-list">${modelChips(openrouter.models, d.openrouter?.model || '')}</div>` : ''}
+      ${(openrouter.models || []).length ? `${modelList('openrouter')}` : ''}
       ${openrouter.error ? `<div class="meta bad">${esc(openrouter.error)}</div>` : ''}
     </div>
     <div class="ep-card">
@@ -3763,7 +3972,7 @@ function renderProviders() {
         <button data-act="save-compatible-key">Save</button>
       </div>
       <div class="meta">FreeLLMAPI, LM Studio, vLLM or anything that speaks <code>/v1</code>. No URL saved means the port search picks <code>127.0.0.1:31415</code>, then <code>:3001</code>.</div>
-      ${(compatible.models || []).length ? `<div class="model-list">${modelChips(compatible.models, d.compatible?.model || '')}</div>` : ''}
+      ${(compatible.models || []).length ? `${modelList('compatible')}` : ''}
     </div>
     <div class="ep-card">
       ${head(codex.installed && codex.loggedIn ? 'on' : (codex.installed ? 'warn' : 'off'), 'Codex', 'delegate', 'codex')}
@@ -3962,13 +4171,101 @@ function outputHtml(run, steps) {
     + (run.output ? `<div class="step"><div class="ico">✓</div><div><div class="stitle">result</div><div class="muted" style="white-space:pre-wrap">${esc(run.output)}</div></div></div>` : '');
 }
 
+/* ----------------------- verdict and independent review ------------------ */
+
+const VERDICTS = {
+  done: ['done', 'The agent says it did the job.'],
+  partly: ['partly', 'The agent says it did only part of the job.'],
+  couldnt: ['couldn\'t', 'The agent says it could not do the job.'],
+};
+
+// The agent's own verdict on a finished run. An unknown one draws nothing.
+function verdictBadge(run) {
+  const known = VERDICTS[run.verdict?.result];
+  if (!known) return '';
+  return `<span class="pill verdict ${esc(run.verdict.result)}" title="${esc(run.verdict.reason || known[1])}">${esc(known[0])}</span>`;
+}
+
+function verdictLine(run) {
+  if (!run.verdict || RUN_LIVE.includes(run.status)) return '';
+  const known = VERDICTS[run.verdict.result];
+  if (!known) return '<div class="verdict-line">Self-check: the agent gave no verdict on this run.</div>';
+  return `<div class="verdict-line">Self-check: ${esc(known[1])}${run.verdict.reason ? ' ' + esc(run.verdict.reason) : ''}</div>`;
+}
+
+let reviewOpen = '';
+
+function reviewerAgents() {
+  return (state?.agents || []).filter((agent) => /review/i.test(agent.name || ''));
+}
+
+function reviewBlock(run) {
+  if (RUN_LIVE.includes(run.status)) return '';
+  if (reviewOpen !== run.id) return `<div class="review-box"><button class="ghost tiny" data-review-open>Get an independent review</button></div>`;
+  const reviewers = reviewerAgents();
+  if (reviewers.length) {
+    return `<div class="review-box">
+      <div class="hint">A second agent checks the work instead of taking this one's word for it. This fills in a new task; nothing runs until you create it and press Run.</div>
+      <div class="inline">${reviewers.map((agent) => `<button class="primary tiny" data-review-agent="${esc(agent.id)}">Review with ${esc(agent.name)}</button>`).join('')}</div>
+    </div>`;
+  }
+  const builtin = (state?.profiles || []).some((p) => p.id === 'independent-reviewer');
+  return `<div class="review-box">
+    <div class="hint">You have no reviewer agent yet. ${builtin ? 'Add the built-in Independent Reviewer profile' : 'Add an Independent Reviewer profile'} (more are under Agents → Browse → Agent profiles). Nothing is created until you press Save.</div>
+    <div class="inline">${builtin ? '<button class="primary tiny" data-review-add>Add Independent Reviewer</button>' : ''}<button class="ghost tiny" data-review-browse>Browse agent profiles</button></div>
+  </div>`;
+}
+
+function reviewGoal(run) {
+  const clip = (value, max) => { const text = String(value || ''); return text.length > max ? text.slice(0, max) + ' …' : text; };
+  const steps = (run.steps || []).filter((step) => step.type === 'tool');
+  const lines = steps.slice(-25).map((step) => `- ${step.tool} ${clip(JSON.stringify(step.args || {}), 140)} -> ${step.result && step.result.ok === false ? 'failed' : 'ok'}`);
+  const shots = steps.filter((step) => step.screenshot).slice(-10).map((step) => `- /api/files/${run.id}/${step.screenshot}`);
+  const files = (run.outbox || []).map((file) => `- ${file.name}${file.note ? ' (' + clip(file.note, 120) + ')' : ''}: /api/files/${run.id}/outbox/${file.file}`);
+  const own = VERDICTS[run.verdict?.result];
+  return [
+    'Verify independently whether the job below was really done. Another agent did it; do not take its report or its self-check as proof. Check the actual result yourself wherever you can, do not redo or change the work, and report what you confirmed, what is wrong or missing, and what you could not check.',
+    'Original goal:\n' + clip(run.goal, 3500),
+    `That run: ${run.agentName || run.provider || 'agent'}, status ${run.status}${own ? `, its own verdict: ${own[0]}${run.verdict.reason ? ' - ' + run.verdict.reason : ''}` : ''}${run.error ? ', error: ' + clip(run.error, 500) : ''}`,
+    'Its output:\n' + (clip(run.output, 2500) || '(none)'),
+    steps.length ? `Steps it took (${steps.length}${steps.length > 25 ? ', last 25 shown' : ''}):\n${lines.join('\n')}` : 'It used no tools.',
+    shots.length ? `Screenshots from that run (files in AutoHydra's data folder under runs/${run.id}/):\n${shots.join('\n')}` : '',
+    files.length ? `Files it delivered to its outbox:\n${files.join('\n')}` : '',
+  ].filter(Boolean).join('\n\n').slice(0, 11900);
+}
+
+function wireReview(run) {
+  const root = $('detail');
+  const repaint = () => { detailSignature = ''; renderDetail(); };
+  root.querySelector('[data-review-open]')?.addEventListener('click', () => { reviewOpen = run.id; repaint(); });
+  root.querySelector('[data-review-browse]')?.addEventListener('click', () => setView('profiles'));
+  root.querySelector('[data-review-add]')?.addEventListener('click', () => {
+    setView('agents');
+    openModal('agent', null, 'independent-reviewer');
+  });
+  root.querySelectorAll('[data-review-agent]').forEach((button) => button.addEventListener('click', () => {
+    if ($('f-goal').value.trim() && !confirm('Replace what is in the task form with this review?')) return;
+    endTaskEdit();
+    setView('tasks');
+    $('f-agent').value = button.dataset.reviewAgent;
+    $('f-agent').dispatchEvent(new Event('change', { bubbles: true }));
+    $('f-name').value = ('Review: ' + (run.taskName || 'run')).slice(0, 60);
+    $('f-goal').value = reviewGoal(run);
+    $('f-goal').scrollIntoView({ block: 'center' });
+    reviewOpen = '';
+    repaint();
+    toast('Check the review task, then press Run or Save.');
+  }));
+}
+
 function renderDetail() {
   const card = $('detail-card');
   if (!selected || !detail) { card.hidden = true; detailSignature = ''; return; }
   const run = detail.run || {};
   // Nothing new since the last poll and the same view chosen: leave the card
   // alone. The answer draft, the caret and every scroll offset stay as they are.
-  const signature = JSON.stringify(run) + '|' + outputView;
+  const signature = JSON.stringify(run) + '|' + outputView + '|' + reviewOpen
+    + (reviewOpen ? '|' + JSON.stringify(reviewerAgents().map((agent) => [agent.id, agent.name])) : '');
   if (!card.hidden && signature === detailSignature) return;
   detailSignature = signature;
   const offsets = scrollSnapshot($('detail'));
@@ -3985,6 +4282,7 @@ function renderDetail() {
       <button class="ghost" id="back">←</button>
       <h3>${esc(run.taskName || 'run')}</h3>
       <span class="pill ${esc(run.status)}">${esc(run.status)}</span>
+      ${verdictBadge(run)}
       ${scope}
       <span class="spacer"></span>
       <span class="tiny muted">${esc(run.agentName || run.provider)}${run.model ? ' · ' + esc(run.model) : ''}${effortTag(run.effort)}${run.workspaceName ? ' · ' + esc(run.workspaceName) : ''} · ${fmtTime(run.startedAt)}</span>
@@ -3993,10 +4291,12 @@ function renderDetail() {
     <div class="goal">${esc(run.goal || '')}</div>
     ${run.status === 'queued' ? '<div class="hint">Queued — it will start when the run limit has room.</div>' : ''}
     ${leashLine(run)}
+    ${verdictLine(run)}
     ${approvalBlock(run)}
     ${questionBlock(run)}
     ${outboxBlock(run)}
     ${['running', 'queued', 'waiting_approval', 'awaiting_input'].includes(run.status) ? '' : rateRow(run.agentId, 'run:' + run.id, 'rate this run')}
+    ${reviewBlock(run)}
     ${usage}
     ${run.error ? `<div class="step error"><div class="ico">!</div><div><div class="stitle">failed</div><pre>${esc(run.error)}</pre></div></div>` : ''}
     <div class="outbar">
@@ -4024,6 +4324,7 @@ function renderDetail() {
       if (term) term.scrollTop = term.scrollHeight;
     };
   }
+  wireReview(run);
   $('back').onclick = () => { selected = null; detail = null; runsSignature = ''; renderRuns(); renderDetail(); };
   const stopRunButton = $('stop-run');
   if (stopRunButton) stopRunButton.onclick = () => { void stopRun(run.id); };
@@ -4062,12 +4363,49 @@ async function decideApproval(approved) {
   } catch (e) { toast(e.message); }
 }
 
-async function refreshState() {
+// The 2 s poll is conditional: unchanged state comes back as a 304 with no body,
+// and the profile catalog is only downloaded again when its tag changes.
+let stateTag = '';
+let stateProfiles = null;
+let stateProfilesTag = '';
+let statePaintedAt = 0;
+let stateTouched = false;
+for (const type of ['pointerdown', 'keydown', 'input', 'change', 'focusout']) {
+  document.addEventListener(type, () => { stateTouched = true; }, true);
+}
+
+/** Loads /api/state into `state`. False when a conditional request found nothing new. */
+async function loadState(conditional) {
+  const res = await fetch('/api/state' + (stateProfiles ? '?profiles=' + encodeURIComponent(stateProfilesTag) : ''), {
+    cache: 'no-store',
+    headers: conditional && stateTag ? { 'if-none-match': stateTag } : {},
+  });
+  if (res.status === 304) return false;
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.ok === false) throw new Error(json.error || `HTTP ${res.status}`);
+  if (json.profiles) { stateProfiles = json.profiles; stateProfilesTag = json.profilesTag || ''; }
+  else json.profiles = stateProfiles;
+  stateTag = res.headers.get('etag') || '';
+  state = json;
+  return true;
+}
+
+async function refreshState(poll) {
   try {
-    state = await api('/api/state');
+    // Nothing new: repaint only for a live run's clock, after the user touched
+    // the page (a render may have waited for a field), or once in a while.
+    if (!await loadState(poll === true)) {
+      const live = state?.activeRunIds?.length || state?.queueCount;
+      if (!live && !stateTouched && Date.now() - statePaintedAt < 15000) return;
+    }
+    statePaintedAt = Date.now();
+    stateTouched = false;
     normalizeDepartmentFilter();
-    // First use only: the tour starts itself until it is finished or skipped.
-    if (!tourWasShown && state?.settings?.onboarding?.done !== true) {
+    applyOfficeVisibility();
+    firstRunSync();
+    // First use only: the tour starts itself until it is finished or skipped. A
+    // session that showed the first-run screen leaves it for the guide button.
+    if (!tourWasShown && !fr.seen && state?.settings?.onboarding?.done !== true) {
       tourWasShown = true;
       openTour(Number(state?.settings?.onboarding?.step) || 0);
     }
@@ -4076,9 +4414,26 @@ async function refreshState() {
     renderAutomation(state?.automation);
     if (tourOpen()) placeTour();
   } catch (e) {
+    stateTag = ''; // the next answer must repaint over this
     $('vm-text').textContent = 'platform unreachable';
     $('vm-dot').className = 'dot off';
   }
+}
+
+/* ------------------------- desktop shell (tray) -------------------------- */
+
+window.openRunFromShell = (id) => { selected = id; detail = null; runsSignature = ''; setView('runs'); };
+if (window.autohydra?.shellSettings) {
+  const show = (s) => {
+    if (!s) return;
+    $('shell-card').hidden = false;
+    $('shell-close').value = s.closeToTray ? 'tray' : 'quit';
+    $('shell-notify').value = s.notifications ? '1' : '0';
+  };
+  const save = (change) => window.autohydra.shellSettings(change).then(show).catch((e) => toast(e.message));
+  $('shell-close').onchange = () => save({ closeToTray: $('shell-close').value === 'tray' });
+  $('shell-notify').onchange = () => save({ notifications: $('shell-notify').value === '1' });
+  void save(null);
 }
 
 /* ---------------------------------- chat --------------------------------- */
@@ -4447,51 +4802,95 @@ async function refreshDetail() {
   try { detail = await api(`/api/runs/${selected}`); renderDetail(); } catch { /* pruned */ }
 }
 
-// The same form makes a task and edits one. `editingTaskId` is the only state:
-// a blank id means the submit creates, anything else PATCHes that task.
+// The same form makes a task and edits one. `editingTaskId` says which: a
+// blank id means the submit creates, anything else PATCHes that task.
 let editingTaskId = '';
+let editingTaskWas = null;
+
+/** A task repeats on its own only with both halves: switched on and a cadence. */
+function taskScheduled(task) {
+  return Boolean(task && task.enabled && Number(task.everyMinutes) > 0);
+}
+
+/**
+ * The schedule fields a save sends. An edit that did not touch the schedule
+ * sends none, so saving a task can never start or stop it by itself, and
+ * switching it off keeps the old cadence for next time.
+ */
+function taskScheduleFields(was, on, minutes) {
+  if (!was) return { enabled: on, everyMinutes: on ? minutes : 0 };
+  const scheduled = taskScheduled(was);
+  if (!on) return scheduled ? { enabled: false } : {};
+  if (scheduled && minutes === Number(was.everyMinutes)) return {};
+  return { enabled: true, everyMinutes: minutes };
+}
+
+/** True when a task uses anything that lives under "more options". */
+function taskUsesMoreOptions(task, agent) {
+  const name = String(task.name || '').replace(/…$/, '').toLowerCase();
+  const custom = Boolean(name) && !task.autoName && !String(task.goal || '').toLowerCase().startsWith(name);
+  return Boolean(custom || task.departmentId || task.nextTaskId || task.enabled || Number(task.everyMinutes) > 0
+    || (task.maxSteps && Number(task.maxSteps) !== (Number(agent?.maxSteps) || 12)));
+}
+
+function syncTaskSchedule() {
+  const on = $('f-enabled').value === '1';
+  $('f-every-field').hidden = !on;
+  if (on && !(Number($('f-every').value) > 0)) $('f-every').value = 60;
+}
 
 function startTaskEdit(task) {
   editingTaskId = task.id;
+  editingTaskWas = { enabled: task.enabled, everyMinutes: task.everyMinutes };
   $('task-form-title').textContent = 'Edit task';
-  $('task-save').textContent = 'Save task';
   $('task-cancel').hidden = false;
   $('f-name').value = task.name || '';
   $('f-goal').value = task.goal || '';
   $('f-agent').value = task.agentId || '';
+  syncTaskModelFields();
   populateDepartments();
   $('f-department').value = task.departmentId || '';
-  $('f-every').value = Number(task.everyMinutes) || 0;
-  $('f-enabled').value = task.enabled ? '1' : '0';
-  $('f-next').value = task.nextTaskId || '';
+  $('f-every').value = Number(task.everyMinutes) || '';
+  $('f-enabled').value = taskScheduled(task) ? '1' : '0';
+  syncTaskSchedule();
+  fillChainPicker(task.nextTaskId || '');
   $('f-steps').value = Number(task.maxSteps) || '';
+  $('task-more').open = taskUsesMoreOptions(task, agentOf(task.agentId));
   $('f-goal').scrollIntoView({ block: 'center' });
   $('f-goal').focus();
 }
 
 function endTaskEdit() {
   editingTaskId = '';
+  editingTaskWas = null;
   $('task-form-title').textContent = 'New task';
-  $('task-save').textContent = 'Create task';
   $('task-cancel').hidden = true;
   $('new-task').reset();
   $('f-next').value = '';
   $('f-department').value = '';
   $('f-steps').value = '';
+  $('task-more').open = false;
+  syncTaskSchedule();
 }
 
-async function createTask(event) {
+async function createTask(event, andRun = false) {
   event.preventDefault();
+  if ($('task-save').disabled) return;
   const goal = $('f-goal').value.trim();
   if (!goal) return toast('A goal is required.');
   const agentId = $('f-agent').value;
   const steps = Number($('f-steps').value) || 0;
+  const on = $('f-enabled').value === '1';
+  const minutes = Number($('f-every').value) || 0;
+  if (on && !(minutes > 0 && minutes <= 1440)) {
+    $('task-more').open = true;
+    return toast('A schedule needs a number of minutes, 1 to 1440.');
+  }
   const body = {
     name: $('f-name').value.trim(),
     goal,
     agentId,
-    everyMinutes: Number($('f-every').value) || 0,
-    enabled: $('f-enabled').value === '1',
+    ...taskScheduleFields(editingTaskWas, on, minutes),
     nextTaskId: $('f-next').value,
     departmentId: $('f-department').value,
   };
@@ -4503,20 +4902,32 @@ async function createTask(event) {
     body.model = $('f-model').value.trim();
   }
   const editing = editingTaskId;
+  $('task-save').disabled = $('task-run').disabled = true;
   try {
-    if (editing) {
-      await api(`/api/tasks/${editing}`, { method: 'PATCH', body: JSON.stringify(body) });
-      toast('Task saved.');
-    } else {
-      await api('/api/tasks', { method: 'POST', body: JSON.stringify(body) });
-      toast('Task created.');
-    }
+    const saved = editing
+      ? await api(`/api/tasks/${editing}`, { method: 'PATCH', body: JSON.stringify(body) })
+      : await api('/api/tasks', { method: 'POST', body: JSON.stringify(body) });
     endTaskEdit();
     $('f-agent').dataset.key = '';
     populateAgents();
     applyProviderDefaults();
-    await refreshState();
+    if (andRun) {
+      try {
+        const res = await api(`/api/tasks/${saved.task.id}/run`, { method: 'POST' });
+        selected = res.run_id;
+        await refreshState();
+        setView('runs');
+        await refreshDetail();
+      } catch (e) {
+        toast('Task saved, but it did not start: ' + e.message);
+        await refreshState();
+      }
+    } else {
+      toast('Task saved.');
+      await refreshState();
+    }
   } catch (e) { toast(e.message); }
+  finally { $('task-save').disabled = $('task-run').disabled = false; }
 }
 
 async function taskAction(event) {
@@ -4545,6 +4956,9 @@ async function taskAction(event) {
     } else if (btn.dataset.act === 'edit') {
       const task = (state?.tasks || []).find((t) => t.id === id);
       if (task) startTaskEdit(task);
+    } else if (btn.dataset.act === 'schedule') {
+      const task = (state?.tasks || []).find((t) => t.id === id);
+      if (task) { startTaskEdit(task); $('task-more').open = true; $('f-enabled').focus(); }
     } else if (btn.dataset.act === 'delete') {
       if (!confirm('Delete this task?')) return;
       await api(`/api/tasks/${id}`, { method: 'DELETE' });
@@ -4703,21 +5117,24 @@ function renderFreeLLMAPI() {
   const needle = freellmapiFilter.trim().toLowerCase();
   const models = (d.models || []).filter((m) => !needle || `${m.id} ${m.owner}`.toLowerCase().includes(needle));
   const groups = new Map();
-  for (const model of models) {
+  modelListState('freellmapi').filter = freellmapiFilter;
+  const { shown, more } = modelListSlice('freellmapi', d.models || [], pinnedModels('compatible'),
+    (m) => m.id, (m) => `${m.id} ${m.owner}`);
+  for (const model of shown) {
     const owner = model.owner || 'other';
     if (!groups.has(owner)) groups.set(owner, []);
     groups.get(owner).push(model);
   }
   const rows = [...groups.entries()].map(([owner, list]) => `
-    <div class="adv-group">${esc(owner)} · ${list.length}</div>
+    <div class="adv-group">${esc(owner)} · ${models.filter((m) => (m.owner || 'other') === owner).length || list.length}</div>
     ${list.map((model) => `
     <div class="cand">
       <span class="m">${esc(model.id)}</span>
       <span class="spacer"></span>
       <button class="ghost tiny" data-fl-use="${esc(model.id)}">use</button>
     </div>`).join('')}`).join('');
-  $('fl-list').innerHTML = models.length
-    ? `<div style="max-height:340px;overflow:auto">${rows}</div>`
+  $('fl-list').innerHTML = shown.length
+    ? `<div style="max-height:340px;overflow:auto">${rows}</div>${more}`
     : `<div class="tiny muted" style="padding:6px 0">${d.error ? esc(d.error) : (needle ? 'no model matches that filter' : 'the router listed no models')}</div>`;
   $('fl-note').textContent = d.ok
     ? `${Number(d.count).toLocaleString()} models from ${target} · use sets the OpenAI-compatible route's default · ${(d.detectUrls || []).length} addresses searched when no URL is saved`
@@ -5921,10 +6338,27 @@ function renderProfiler() {
     : '<div class="empty">no samples yet</div>';
 }
 
+let profilerInView = false;
+const profilerOnScreen = () => profilerInView && !document.hidden;
+
+// The graphs are polled only while they can be seen, and re-read the moment they can.
+function watchProfiler() {
+  new IntersectionObserver((entries) => {
+    const was = profilerInView;
+    profilerInView = entries[entries.length - 1].isIntersecting;
+    if (profilerInView && !was && !document.hidden) void loadProfiler();
+    else if (!profilerInView) scheduleProfilerPoll();
+  }).observe($('prof-grid'));
+  document.addEventListener('visibilitychange', () => {
+    if (profilerOnScreen()) void loadProfiler();
+    else scheduleProfilerPoll();
+  });
+}
+
 function scheduleProfilerPoll() {
   if (profilerTimer) clearTimeout(profilerTimer);
   profilerTimer = null;
-  if (!profilerData || !profilerData.enabled) return;
+  if (!profilerData || !profilerData.enabled || !profilerOnScreen()) return;
   profilerTimer = setTimeout(() => { void loadProfiler(); }, 2500);
 }
 
@@ -7003,11 +7437,9 @@ async function submitPrefabApply() {
   renderPrefabApplyModal();
 }
 
-// Profiles, Skills, Scripts and the new Office prefabs all live inside one
-// top-level "Acquire" tab now, switched by a second row of pill-buttons. A
-// caller can still ask for any of the four by their own name (the guided
-// tour and "open this agent's skills" link both do) — that just resolves to
-// the Acquire tab with that sub-view selected, same as before the merge.
+// Profiles, Skills, Scripts and Office prefabs live inside Agents → Browse,
+// switched by a second sub-nav row. A caller can ask for any of the four by
+// name (the guided tour and "open this agent's skills" both do).
 const ACQUIRE_SUBVIEWS = ['prefabs', 'profiles', 'skills', 'scripts'];
 let acquireSub = 'prefabs';
 
@@ -7020,34 +7452,82 @@ function setAcquireSub(sub) {
   $('view-scripts').hidden = sub !== 'scripts';
 }
 
+// Six tabs; each owns one or more sub-views. A sub-view is a <main id="view-…">,
+// except hud, build and setup, which are the three modes of #view-office.
+const NAV = {
+  office: [['hud', 'HUD'], ['watch', 'Watch'], ['build', 'Build'], ['setup', 'Setup']],
+  agents: [['agents', 'Agents'], ['acquire', 'Browse']],
+  tasks: [['tasks', 'Tasks']],
+  activity: [['runs', 'Runs'], ['summary', 'Summary'], ['machine', 'Machine']],
+  models: [['models', 'Models'], ['runtime', 'Runtime']],
+  settings: [['options', 'General'], ['connectors', 'Connectors']],
+};
+const OFFICE_MODES = ['hud', 'build', 'setup'];
+const SUBVIEW_KEY = 'autohydra.subviews';
+const lastSub = (() => {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(SUBVIEW_KEY) || '{}') || {}; } catch { /* storage may be off */ }
+  return Object.fromEntries(Object.entries(NAV).map(([tab, subs]) =>
+    [tab, subs.some(([id]) => id === saved[tab]) ? saved[tab] : subs[0][0]]));
+})();
+const tabOf = (sub) => Object.keys(NAV).find((tab) => NAV[tab].some(([id]) => id === sub));
+
+function rememberSub(tab, sub) {
+  lastSub[tab] = sub;
+  try { localStorage.setItem(SUBVIEW_KEY, JSON.stringify(lastSub)); } catch { /* storage may be off */ }
+}
+
+let activeTab = 'office';
 let activeView = 'office';
+
+function renderSubnav() {
+  const subs = NAV[activeTab];
+  const current = activeView === 'office' ? officeMode : activeView;
+  const nav = $('subnav');
+  nav.hidden = subs.length < 2;
+  nav.innerHTML = subs.map(([id, label]) =>
+    `<button type="button" class="tab${id === current ? ' active' : ''}" data-sub="${id}"${id === current ? ' aria-current="page"' : ''}>${label}</button>`).join('');
+}
+$('subnav').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-sub]');
+  if (!button) return;
+  if (button.dataset.sub === 'setup' && simpleOffice()) revealOfficeConcepts();
+  else setView(button.dataset.sub);
+});
+
+/** A top-level tab opens on the sub-view it was last left on. */
+const openTab = (tab) => setView(lastSub[tab]);
+
+// Takes a sub-view id (runs, watch, setup, skills, …). A tab id that is not also
+// a sub-view (office, activity, settings) resolves to that tab's last sub-view.
 function setView(view) {
-  const isAcquireSub = ACQUIRE_SUBVIEWS.includes(view);
-  const topView = isAcquireSub ? 'acquire' : view;
-  if (isAcquireSub) acquireSub = view;
-  activeView = topView;
-  document.querySelectorAll('nav[aria-label="Main views"] > .tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === topView));
-  $('view-office').hidden = topView !== 'office';
-  $('view-watch').hidden = topView !== 'watch';
-  $('view-tasks').hidden = topView !== 'tasks';
-  $('view-runs').hidden = topView !== 'runs';
-  $('view-summary').hidden = topView !== 'summary';
-  $('view-machine').hidden = topView !== 'machine';
-  $('view-agents').hidden = topView !== 'agents';
-  $('view-models').hidden = topView !== 'models';
-  $('view-options').hidden = topView !== 'options';
-  $('view-connectors').hidden = topView !== 'connectors';
-  $('view-acquire').hidden = topView !== 'acquire';
-  if (topView === 'office') renderOffice();
-  if (topView === 'watch') void watchOpenOffice(activeOfficeId() || offices()[0]?.id || '');
-  if (topView === 'tasks') renderTasks();
-  if (topView === 'runs') { renderRuns(); if (selected) void refreshDetail(); }
-  if (topView === 'summary') renderSummary();
-  if (topView === 'agents') renderAgents();
-  if (topView === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
-  if (topView === 'options') { refreshRuntime(); if (!providers) refreshProviders(); }
-  if (topView === 'connectors') refreshConnectors();
-  if (topView === 'acquire') {
+  if (NAV[view] && !tabOf(view)) view = lastSub[view];
+  if (ACQUIRE_SUBVIEWS.includes(view)) { acquireSub = view; view = 'acquire'; }
+  const tab = tabOf(view);
+  if (!tab) return;
+  if (OFFICE_MODES.includes(view)) { officeMode = view; view = 'office'; }
+  activeTab = tab;
+  activeView = view;
+  rememberSub(tab, view === 'office' ? officeMode : view);
+  renderSubnav();
+  document.querySelectorAll('nav[aria-label="Main views"] > .tab').forEach((button) => button.classList.toggle('active', button.dataset.view === tab));
+  for (const subs of Object.values(NAV)) {
+    for (const [id] of subs) {
+      const section = OFFICE_MODES.includes(id) ? 'office' : id;
+      $(`view-${section}`).hidden = section !== view;
+    }
+  }
+  if (view === 'office') renderOffice();
+  if (view === 'watch') void watchOpenOffice(activeOfficeId() || offices()[0]?.id || '');
+  if (view === 'tasks') renderTasks();
+  if (view === 'runs') { renderRuns(); if (selected) void refreshDetail(); }
+  if (view === 'summary') renderSummary();
+  if (view === 'machine') syncMachineOff();
+  if (view === 'agents') renderAgents();
+  if (view === 'models') { syncOptionsModels(); refreshOllama(); refreshFreeLLMAPI(); refreshProviders(); }
+  if (view === 'runtime') { refreshRuntime(); if (!providers) refreshProviders(); }
+  if (view === 'connectors') refreshConnectors();
+  if (view === 'acquire') {
     setAcquireSub(acquireSub);
     if (acquireSub === 'prefabs') {
       if (!prefabsData.loaded) void loadPrefabs(); else renderPrefabs();
@@ -7259,10 +7739,11 @@ function hudView() {
   const allAgents = state?.agents || [];
   // One bench selector for the floor and the Agents tab. An agent with no task
   // card sits in the lounge, so it is drawn there and not at a desk as well.
-  const bench = unemployedAgents().filter(({ agent }) => !agent.workspaceId || studioIds.has(agent.workspaceId));
+  const bench = simpleOffice() ? [] : unemployedAgents().filter(({ agent }) => !agent.workspaceId || studioIds.has(agent.workspaceId));
   const benchIds = new Set(bench.map(({ agent }) => agent.id));
-  const agentList = allAgents.filter((agent) => agent.workspaceId && studioIds.has(agent.workspaceId) && !benchIds.has(agent.id));
-  const machine = allAgents.filter((agent) => !agent.workspaceId && !benchIds.has(agent.id));
+  // Before the owner organises anything there are no rooms: every agent is on the one floor.
+  const agentList = simpleOffice() ? [] : allAgents.filter((agent) => agent.workspaceId && studioIds.has(agent.workspaceId) && !benchIds.has(agent.id));
+  const machine = simpleOffice() ? allAgents : allAgents.filter((agent) => !agent.workspaceId && !benchIds.has(agent.id));
   const status = {};
   for (const agent of [...agentList, ...machine]) {
     const live = (state?.runs || []).find((run) => run.agentId === agent.id && HUD_LIVE.includes(run.status));
@@ -7270,6 +7751,7 @@ function hudView() {
   }
   return {
     office,
+    simple: simpleOffice(),
     studios: studioList,
     departments: deptList,
     crews: crewList,
@@ -7293,6 +7775,7 @@ function hudNodeExists(view, sel) {
 
 function setOfficeMode(mode) {
   officeMode = mode === 'setup' ? 'setup' : mode === 'build' ? 'build' : 'hud';
+  if (activeView === 'office') { rememberSub('office', officeMode); renderSubnav(); }
   renderOffice(true);
 }
 
@@ -7311,11 +7794,6 @@ function renderOffice(force = false) {
   $('office-setup-hint').hidden = !isSetup;
   $('office-build-hint').hidden = !isBuild;
   $('office-create').hidden = !isSetup;
-  document.querySelectorAll('[data-office-mode]').forEach((button) => {
-    const on = button.dataset.officeMode === officeMode;
-    button.classList.toggle('primary', on);
-    button.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
   const note = $('office-note');
   if (note) note.textContent = `${offices().length} office${offices().length === 1 ? '' : 's'} · ${studios().length} studio${studios().length === 1 ? '' : 's'}`;
   renderStudioSwitcher();
@@ -7336,6 +7814,7 @@ function hudSignature(view) {
     bench: view.bench.map(({ agent, reason }) => [agent.id, reason, agent.avatar]),
     runs: (state?.runs || []).map((run) => [run.agentId, run.status, run.startedAt || '']),
     status: view.status,
+    simple: view.simple,
     list: hudList,
     zoom: hudZoom,
     sel: hudSel,
@@ -7369,6 +7848,11 @@ function renderOfficeHud(force = false) {
 
 function hudFloorHtml(view) {
   const office = view.office;
+  if (view.simple) {
+    return `<div class="hud-floor" style="zoom:${hudZoom}"><div class="hud-lounge"><div class="hud-lounge-desks">${view.machine.length
+      ? view.machine.map((agent) => hudDeskHtml(agent, view.status[agent.id])).join('')
+      : '<span class="hud-quiet">no agents yet — make one on the Agents tab</span>'}</div></div></div>`;
+  }
   const studioRooms = view.studios.map((studio) => hudRoomHtml(studio, view)).join('');
   const floaters = view.machine.length
     ? `<section class="hud-floaters"><span class="hud-quiet">works everywhere</span>${view.machine.map((agent) => hudDeskHtml(agent, view.status[agent.id])).join('')}</section>`
@@ -7398,6 +7882,8 @@ function hudRoomHtml(studio, view) {
   const depts = view.departments.filter((dept) => dept.workspaceId === studio.id);
   const agents = view.agents.filter((agent) => agent.workspaceId === studio.id);
   const open = activeStudioId() === studio.id;
+  const crewed = new Set(view.crews.filter((crew) => depts.some((dept) => dept.id === crew.departmentId)).flatMap((crew) => crew.agentIds || []));
+  const loose = agents.filter((agent) => !crewed.has(agent.id) && !depts.some((dept) => (dept.agentIds || []).includes(agent.id)));
   return `
     <section class="hud-room${open ? ' open' : ''}">
       <button class="hud-room-head" data-hud-kind="studio" data-hud-id="${esc(studio.id)}" title="Open ${esc(studio.name)} in the panel">
@@ -7408,7 +7894,14 @@ function hudRoomHtml(studio, view) {
       <div class="hud-zones">
         ${depts.map((dept) => hudZoneHtml(dept, studio, view)).join('') || '<div class="hud-quiet">no department yet</div>'}
       </div>
+      ${loose.length ? `<div class="hud-desks">${loose.map((agent) => hudDeskHtml(agent, view.status[agent.id])).join('')}</div>` : ''}
     </section>`;
+}
+
+/** A crew's members, wherever the floor draws them: at a desk, on the bench or machine-wide. */
+function hudCrewMembers(crew, view) {
+  return [...view.agents, ...view.machine, ...view.bench.map(({ agent }) => agent)]
+    .filter((agent) => (crew.agentIds || []).includes(agent.id));
 }
 
 function hudZoneHtml(dept, studio, view) {
@@ -7424,10 +7917,15 @@ function hudZoneHtml(dept, studio, view) {
       </button>
       <div class="hud-crews">
         ${zoneCrews.map((crew) => {
-          const members = view.agents.filter((agent) => (crew.agentIds || []).includes(agent.id));
+          // One token per agent: a member drawn on the bench or among the
+          // machine-wide agents is named here instead of getting a second desk.
+          const members = hudCrewMembers(crew, view);
+          const desk = (agent) => view.agents.includes(agent)
+            ? hudDeskHtml(agent, view.status[agent.id])
+            : `<button class="ghost tiny" data-hud-kind="agent" data-hud-id="${esc(agent.id)}">${esc(agent.name)} · ${view.benchIds.has(agent.id) ? 'on the bench' : 'works everywhere'}</button>`;
           return `<div class="hud-crew">
             <button class="hud-crew-head" data-hud-kind="crew" data-hud-id="${esc(crew.id)}">${esc(crew.name)}</button>
-            <div class="hud-desks">${members.length ? members.map((agent) => hudDeskHtml(agent, view.status[agent.id])).join('') : '<span class="hud-quiet">empty crew</span>'}</div>
+            <div class="hud-desks">${members.length ? members.map(desk).join('') : '<span class="hud-quiet">empty crew</span>'}</div>
           </div>`;
         }).join('')}
         ${uncrewed.length ? `<div class="hud-crew"><span class="hud-quiet">no crew</span><div class="hud-desks">${uncrewed.map((agent) => hudDeskHtml(agent, view.status[agent.id])).join('')}</div></div>` : ''}
@@ -7455,7 +7953,9 @@ function hudListHtml(view) {
       rows.push({ studio, dept, crew, agent, status: view.status[agent.id] });
     }
   }
-  const bench = view.bench.map(({ agent }) => ({ agent, status: 'bench' }));
+  const bench = view.simple
+    ? view.machine.map((agent) => ({ agent, status: view.status[agent.id] }))
+    : view.bench.map(({ agent }) => ({ agent, status: 'bench' }));
   return `
     <div class="hud-list">
       <table class="hud-table">
@@ -7469,9 +7969,9 @@ function hudListHtml(view) {
             <td>${esc(agent.provider)}${agent.model ? ' · ' + esc(agent.model) : ''}</td>
           </tr>`).join('')}
           ${bench.map(({ agent, status }) => `<tr>
-            <td>bench</td>
+            <td>${view.simple ? '—' : 'bench'}</td>
             <td>${hudDeskHtml(agent, status)}</td>
-            <td>—</td>
+            <td>${esc(view.crews.find((row) => (row.agentIds || []).includes(agent.id))?.name || '—')}</td>
             <td>${esc(HUD_STATUS[status] || status)}</td>
             <td>${esc(agent.provider)}${agent.model ? ' · ' + esc(agent.model) : ''}</td>
           </tr>`).join('')}
@@ -7519,8 +8019,8 @@ function hudPanelHtml(view) {
         </div>
       </div>
       ${hudFacts([
-        ['place', studio ? esc(studio.name) + (dept ? ' · ' + esc(dept.name) : '') : '<span class="muted">works everywhere</span>'],
-        ['crew', crew ? esc(crew.name) : '<span class="muted">no crew</span>'],
+        !view.simple && ['place', studio ? esc(studio.name) + (dept ? ' · ' + esc(dept.name) : '') : '<span class="muted">works everywhere</span>'],
+        !view.simple && ['crew', crew ? esc(crew.name) : '<span class="muted">no crew</span>'],
         ['character', agent.avatar && agent.avatar !== 'auto' ? esc(mbPiece(agent.avatar)?.label || agent.avatar) : '<span class="muted">automatic</span>'],
         ['level', 'lv ' + level],
       ])}
@@ -7530,11 +8030,11 @@ function hudPanelHtml(view) {
       </div>
       <div class="hud-sect">
         <div class="hud-sect-head">task${tasks.length === 1 ? '' : 's'}</div>
-        ${tasks.length ? tasks.map((task) => `<div class="hud-row"><span>${esc(task.name)}</span><span class="hud-when">${Number(task.everyMinutes) > 0 ? 'every ' + Number(task.everyMinutes) + 'm' : 'manual'}</span></div>`).join('') : '<div class="hud-quiet">No task. This agent is on the bench.</div>'}
+        ${tasks.length ? tasks.map((task) => `<div class="hud-row"><span>${esc(task.title || task.name)}</span><span class="hud-when">${taskScheduled(task) ? 'every ' + Number(task.everyMinutes) + 'm' : 'manual'}</span></div>`).join('') : `<div class="hud-quiet">${view.benchIds.has(agent.id) ? 'No task. This agent is on the bench.' : 'No task yet.'}</div>`}
       </div>
       <div class="hud-sect">
         <div class="hud-sect-head">last runs</div>
-        ${runs.length ? runs.map((run) => `<div class="hud-row"><span class="pill ${esc(run.status)}">${esc(run.status)}</span><span class="hud-when">${esc(hudWhen(run.startedAt || run.createdAt))}</span></div>`).join('') : '<div class="hud-quiet">No run yet.</div>'}
+        ${runs.length ? runs.map((run) => `<div class="hud-row"><span class="pill ${esc(run.status)}">${esc(run.status)}</span>${verdictBadge(run)}<span class="hud-when">${esc(hudWhen(run.startedAt || run.createdAt))}</span></div>`).join('') : '<div class="hud-quiet">No run yet.</div>'}
       </div>`;
   }
   if (hudSel.kind === 'studio') {
@@ -7562,8 +8062,10 @@ function hudPanelHtml(view) {
     const dept = view.departments.find((row) => row.id === hudSel.id);
     if (!dept) return '';
     const deptCrews = view.crews.filter((crew) => crew.departmentId === dept.id);
-    const agents = view.agents.filter((agent) => (dept.agentIds || []).includes(agent.id)
-      || deptCrews.some((crew) => (crew.agentIds || []).includes(agent.id)));
+    const agents = [...new Set([
+      ...view.agents.filter((agent) => (dept.agentIds || []).includes(agent.id)),
+      ...deptCrews.flatMap((crew) => hudCrewMembers(crew, view)),
+    ])];
     const tasks = view.tasks.filter((task) => task.departmentId === dept.id);
     return `
       <div class="office-eyebrow">department</div>
@@ -7582,14 +8084,14 @@ function hudPanelHtml(view) {
   if (hudSel.kind === 'crew') {
     const crew = view.crews.find((row) => row.id === hudSel.id);
     if (!crew) return '';
-    const members = view.agents.filter((agent) => (crew.agentIds || []).includes(agent.id));
+    const members = hudCrewMembers(crew, view);
     const lead = members.find((agent) => agent.id === crew.leadAgentId);
     return `
       <div class="office-eyebrow">crew</div>
       <h3>${esc(crew.name)}</h3>
       <p class="office-sub">${lead ? 'Lead: ' + esc(lead.name) : 'No lead set.'}</p>
       ${hudFacts([['agents', String(members.length)]]
-        .concat(members.map((agent) => [HUD_STATUS[view.status[agent.id]] || 'idle', hudDeskHtml(agent, view.status[agent.id])])))}
+        .concat(members.map((agent) => [HUD_STATUS[view.benchIds.has(agent.id) ? 'bench' : view.status[agent.id]] || 'idle', hudDeskHtml(agent, view.benchIds.has(agent.id) ? 'bench' : view.status[agent.id])])))}
       <div class="office-actions">
         <button class="ghost tiny" data-hud-act="setup" data-hud-kind="crew" data-hud-id="${esc(crew.id)}">open setup</button>
       </div>`;
@@ -7661,10 +8163,6 @@ $('office-hud').addEventListener('click', (event) => {
     return;
   }
   if (hudSel) { hudSel = null; renderOfficeHud(true); }
-});
-
-document.querySelectorAll('[data-office-mode]').forEach((button) => {
-  button.addEventListener('click', () => setOfficeMode(button.dataset.officeMode));
 });
 
 document.addEventListener('keydown', (event) => {
@@ -11706,13 +12204,13 @@ function closeModal() {
 const TOUR_STEPS = [
   {
     title: 'Welcome to AutoHydra',
-    body: 'A real Linux desktop in Docker, plus agents that drive it: they click, type, run commands, and every action lands in a run. The old Dashboard is retired: Office is the home, and the live automation and runtime cards now sit in Options. Every job has a tab of its own. <b>skip</b> ends the tour, <b>✕</b> closes it, and <b>guide</b> in the header reopens it any time.',
+    body: 'A real Linux desktop in Docker, plus agents that drive it: they click, type, run commands, and every action lands in a run. Six tabs: Office, Agents, Tasks, Activity, Models and Settings; a tab with more than one job shows its sub-views under the header. <b>skip</b> ends the tour, <b>✕</b> closes it, and <b>guide</b> in the header reopens it any time.',
   },
   {
     title: '1 · The office floor',
-    view: 'office',
+    view: 'hud',
     target: '#office-hud',
-    body: 'The <b>HUD</b> is the office floor: each studio is a room, each department a zone, each crew a desk row. A token is a real agent and its ring is its real status — green is running, amber waits for you, dashed is the bench. Select a room, a crew or an agent for its panel. <b>setup</b> switches to the tree, where <b>+ office</b>, <b>+ studio</b>, <b>+ department</b> and <b>+ crew</b> edit the records.',
+    body: 'The <b>HUD</b> is the office floor: each studio is a room, each department a zone, each crew a desk row. A token is a real agent and its ring is its real status — green is running, amber waits for you, dashed is the bench. Select a room, a crew or an agent for its panel. <b>Setup</b> switches to the tree, where <b>+ office</b>, <b>+ studio</b>, <b>+ department</b> and <b>+ crew</b> edit the records.',
   },
   {
     title: '2 · A filter, not a move',
@@ -11724,7 +12222,7 @@ const TOUR_STEPS = [
     title: '3 · Tasks',
     view: 'tasks',
     target: '#new-task',
-    body: 'Write the goal on the left, pick a department or a crew, and press <b>Create task</b>. One card on the right is one task: <b>Edit</b> loads it back, <b>Run</b> starts it, and <b>every N minutes</b> repeats it on the scheduler.',
+    body: 'Pick an agent, write what you want done and press <b>Run</b>, or <b>Save</b> it for later. One card on the right is one task: <b>Edit</b> loads it back. <b>more options</b> holds the name, the schedule (repeat every N minutes) and chaining.',
   },
   {
     title: '4 · Runs',
@@ -11736,7 +12234,7 @@ const TOUR_STEPS = [
     title: '5 · The machine',
     view: 'machine',
     target: '#screen',
-    body: 'The <b>Machine</b> tab is the live Linux desktop the agents work in. A GUI step saves its own screenshot into the run, so you can always see what the agent saw. <b>open full screen</b> gives the desktop its own window, where you can use it yourself.',
+    body: '<b>Activity → Machine</b> is the live Linux desktop the agents work in. A GUI step saves its own screenshot into the run, so you can always see what the agent saw. <b>open full screen</b> gives the desktop its own window, where you can use it yourself.',
   },
   {
     title: '6 · Agents and the bench',
@@ -11754,31 +12252,31 @@ const TOUR_STEPS = [
     title: '8 · Profiles and models',
     view: 'models',
     target: '#providers',
-    body: '<b>Profiles</b> prefills the New agent form from a built-in or a downloaded profile, and downloading never creates an agent. <b>Models</b> holds every route: Ollama and llama.cpp on this machine, Claude with your own key, OpenRouter and any OpenAI-compatible gateway. FreeLLMAPI reads that app’s own key for you — nothing to paste.',
+    body: '<b>Agents → Browse → Agent profiles</b> prefills the New agent form from a built-in or a downloaded profile, and downloading never creates an agent. <b>Models</b> holds every route: Ollama and llama.cpp on this machine, Claude with your own key, OpenRouter and any OpenAI-compatible gateway. FreeLLMAPI reads that app’s own key for you — nothing to paste.',
   },
   {
-    title: '9 · Options: automation and runtime',
+    title: '9 · Settings: automation',
     view: 'options',
     target: '#auto-card',
-    body: '<b>Automation</b> decides whether anything runs on its own. <b>Scheduled runs</b> is the switch, <b>Emergency stop</b> is the brake, and <b>Reset stop</b> is a separate press. A manual <b>Run</b> still works while stopped. The header <b>stop</b> button does the same job from any tab.',
+    body: '<b>Automation</b> decides whether anything runs on its own. <b>pause all scheduled tasks</b> is the switch (also in the header), <b>Emergency stop</b> is the brake, and <b>Reset stop</b> is a separate press. A manual <b>Run</b> still works while stopped. The header <b>stop</b> button does the same job from any tab.',
   },
   {
     title: '10 · Runtime',
-    view: 'options',
+    view: 'runtime',
     target: '#runtime-card',
-    body: 'The <b>Runtime</b> card is one row per tool: Docker first, the local models under <b>Local LLM</b>, and <b>Frontier models</b> apart from them. <b>Set up</b> installs, <b>Update</b> shows only when a newer build is known, and every job draws one progress bar with a clock. Codex and OpenCode are delegates: they are the agent, signed in with their own account.',
+    body: '<b>Models → Runtime</b> is one card per tool: Docker first, the local models under <b>Local LLM</b>, and <b>Frontier models</b> apart from them. <b>Set up</b> installs, <b>Update</b> shows only when a newer build is known, and every job draws one progress bar with a clock. Codex and OpenCode are delegates: they are the agent, signed in with their own account.',
   },
   {
     title: '11 · Connectors',
     view: 'connectors',
     target: '#connections',
-    body: 'Bring your own key, token or OAuth app. Credentials are encrypted on this computer and offered to agents as tools. Read calls run directly; a call that changes data asks for your approval. Every connection lists which agents can use it, and nothing is sent anywhere except the service you connect.',
+    body: '<b>Settings → Connectors</b>: bring your own key, token or OAuth app. Credentials are encrypted on this computer and offered to agents as tools. Read calls run directly; a call that changes data asks for your approval. Every connection lists which agents can use it, and nothing is sent anywhere except the service you connect.',
   },
   {
     title: '12 · Departments and crews',
-    view: 'office',
-    target: '#office-modes',
-    body: 'Press <b>setup</b> for the tree. A <b>department</b> is a named team inside one studio; its <b>crews</b> hold the agents. <b>filter tasks</b> narrows Tasks and Runs to that department, <b>staff open seats</b> asks the hiring manager to fill it, and <b>+ crew</b> makes a crew. Deleting a department first needs its crews gone; then it ungroups its tasks — no agent and no task is lost.',
+    view: 'hud',
+    target: '#subnav',
+    body: 'Press <b>Setup</b> for the tree. A <b>department</b> is a named team inside one studio; its <b>crews</b> hold the agents. <b>filter tasks</b> narrows Tasks and Runs to that department, <b>staff open seats</b> asks the hiring manager to fill it, and <b>+ crew</b> makes a crew. Deleting a department first needs its crews gone; then it ungroups its tasks — no agent and no task is lost.',
   },
   {
     title: '13 · The one-shot run',
@@ -11796,7 +12294,10 @@ const tourOpen = () => tourStep >= 0;
 
 function tourTarget(step) {
   if (!step || !step.target) return null;
-  try { return document.querySelector(step.target); } catch { return null; }
+  try {
+    const el = document.querySelector(step.target);
+    return el?.getClientRects().length ? el : null;
+  } catch { return null; }
 }
 
 function saveTour(patch) {
@@ -11981,7 +12482,7 @@ function renderAgentForm(id) {
   const a = (state?.agents || []).find((x) => x.id === id) || {
     name: profile?.name || '', instructions: profile?.instructions || '', provider: profile?.provider || defaultRoute, model: profile?.model || defaultModel,
     effort: profile?.effort || settings.defaultEffort || 'auto',
-    scope: profile?.scope || 'workspace', workspaceId: newAgentWorkspaceId || (state?.workspaces || [])[0]?.id || '',
+    scope: profile?.scope || 'workspace', workspaceId: newAgentWorkspaceId || activeStudioId() || visibleStudios()[0]?.id || (state?.workspaces || [])[0]?.id || '',
     contextTokens: profile?.contextTokens || routeContextOf(profile?.provider || defaultRoute), maxSteps: profile?.maxSteps || 12,
     memory: '', dailyTokens: 0, style: 'normal', category: '',
   };
@@ -12234,6 +12735,7 @@ function renderDepartmentForm(id) {
 }
 
 async function saveModal() {
+  let createdAgentId = '';
   try {
     if (modalKind === 'agent') {
       const body = {
@@ -12253,7 +12755,7 @@ async function saveModal() {
         avatar: avatarDraft.value,
       };
       if (modalId) await api(`/api/agents/${modalId}`, { method: 'PATCH', body: JSON.stringify(body) });
-      else await api('/api/agents', { method: 'POST', body: JSON.stringify(body) });
+      else createdAgentId = (await api('/api/agents', { method: 'POST', body: JSON.stringify(body) })).agent?.id || '';
       toast(modalId ? 'Agent saved.' : 'Agent created.');
     } else if (modalKind === 'department') {
       const body = {
@@ -12282,6 +12784,10 @@ async function saveModal() {
     }
     closeModal();
     await refreshState();
+    if (createdAgentId && !visibleAgents().some(({ agent }) => agent.id === createdAgentId)) {
+      await clearScopeFilters();
+      toast('Agent created. It works in another studio, so the filter was cleared.');
+    }
   } catch (e) { toast(e.message); }
 }
 
@@ -12445,7 +12951,7 @@ document.addEventListener('click', (event) => {
   const agentBtn = event.target.closest('[data-agent-act]');
   if (agentBtn) {
     const id = agentBtn.closest('[data-id]').dataset.id;
-    if (agentBtn.dataset.agentAct === 'chat') openChat(id);
+    if (agentBtn.dataset.agentAct === 'chat') window.openDockChat(id);
     else if (agentBtn.dataset.agentAct === 'skills') { skillsAgentId = id; setView('skills'); renderSkills(); }
     else if (agentBtn.dataset.agentAct === 'stats') {
       if (statsOpen.has(id)) statsOpen.delete(id);
@@ -12482,8 +12988,8 @@ $('header-stop').addEventListener('click', () => {
   else void stopAutomation();
 });
 document.addEventListener('click', (event) => {
-  if (event.target.closest('[data-office-all]')) { void activateOffice(''); return; }
-  if (event.target.closest('[data-studio-all]')) { void activateStudio(''); return; }
+  if (event.target.closest('[data-organise]')) { revealOfficeConcepts(); return; }
+  if (event.target.closest('[data-office-all], [data-studio-all]')) { void clearScopeFilters(); return; }
   if (event.target.closest('[data-dept-all]')) { toggleDepartment(''); return; }
   const log = event.target.closest('[data-studio-log]');
   if (log) void openStudioLogs(log.dataset.studioLog);
@@ -12515,18 +13021,21 @@ $('studio-skills-list').addEventListener('click', (event) => {
 });
 
 $('tasks').addEventListener('click', taskAction);
-$('tasks').addEventListener('change', async (e) => {
-  if (!e.target.matches('[data-act="toggle"]')) return;
-  const card = e.target.closest('.task');
-  try {
-    await api(`/api/tasks/${card.dataset.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: e.target.checked }) });
-    await refreshState();
-  } catch (err) {
-    e.target.checked = !e.target.checked;
-    toast(err.message);
-  }
-});
 $('providers').addEventListener('click', providerAction);
+$('providers').addEventListener('input', (event) => {
+  const route = event.target.dataset?.modelFilter;
+  if (!route) return;
+  modelListState(route).filter = event.target.value;
+  $('providers').querySelector(`[data-model-list="${route}"]`).innerHTML = modelListBody(route);
+});
+document.addEventListener('click', (event) => {
+  const key = event.target.closest?.('[data-model-more]')?.dataset.modelMore;
+  if (!key) return;
+  const view = modelListState(key);
+  view.all = !view.all;
+  if (key === 'freellmapi') renderFreeLLMAPI();
+  else $('providers').querySelector(`[data-model-list="${key}"]`).innerHTML = modelListBody(key);
+});
 
 // The context selector on an endpoint card saves one number for that route.
 $('providers').addEventListener('change', async (event) => {
@@ -12546,6 +13055,8 @@ $('providers').addEventListener('change', async (event) => {
   }
 });
 $('new-task').addEventListener('submit', createTask);
+$('task-run').addEventListener('click', (event) => { void createTask(event, true); });
+$('f-enabled').addEventListener('change', syncTaskSchedule);
 $('task-cancel').addEventListener('click', () => { endTaskEdit(); $('f-agent').dataset.key = ''; populateAgents(); applyProviderDefaults(); });
 $('f-agent').addEventListener('change', () => { populateDepartments(); syncTaskModelFields(); });
 $('f-provider').addEventListener('change', applyProviderDefaults);
@@ -12753,7 +13264,10 @@ document.addEventListener('change', (e) => {
   }
   if (e.target.id === 'a-scope') syncAgentForm();
 });
-document.querySelectorAll('.tab').forEach((tab) => {
+document.querySelectorAll('nav[aria-label="Main views"] > .tab').forEach((tab) => {
+  tab.addEventListener('click', () => openTab(tab.dataset.view));
+});
+document.querySelectorAll('#view-acquire .subtab').forEach((tab) => {
   tab.addEventListener('click', () => setView(tab.dataset.view));
 });
 $('o-route').addEventListener('change', () => { optionsDirty = true; syncOptionsModels(true); });
@@ -12851,6 +13365,27 @@ $('adv-dir').addEventListener('input', () => { advisorDirTouched = true; });
 $('adv-ctx').addEventListener('change', () => { advisorCtxTouched = true; });
 
 // Desktop thumbnail (the VM control API is a separate process).
+let screenFailed = false;
+function syncMachineOff() {
+  const off = screenFailed || (state ? !state.vm?.container_running : false);
+  $('screen-off').hidden = !off;
+  $('screen').hidden = off;
+  $('screen-open').hidden = off;
+}
+$('screen').addEventListener('error', () => { screenFailed = true; syncMachineOff(); });
+$('screen').addEventListener('load', () => { screenFailed = false; syncMachineOff(); });
+$('screen-start').addEventListener('click', async () => {
+  const button = $('screen-start');
+  button.disabled = true;
+  try {
+    await api('/api/runtime/docker/launch', { method: 'POST' });
+    toast('Docker is starting. The preview appears when the VM is up.');
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
 setInterval(() => {
   if (document.hidden) return;
   const img = $('screen');
@@ -12887,20 +13422,973 @@ document.addEventListener('keydown', (event) => {
   else if (event.key === 'Escape') { event.preventDefault(); closeTour(); }
 });
 
+/* ------------------------------- first run ------------------------------ */
+
+// One screen for a store with nothing in it: type a task, press Start, watch it
+// run. Pressing Start is the owner's Save and Run in one press; nothing is
+// created before it, and the helper is workspace scope, never machine.
+const FIRST_RUN_EXAMPLES = [
+  ['Summarize a web page', 'Open the Wikipedia page for the Moon and list five facts with a one-line explanation of each.'],
+  ['Plan a picnic', 'Make a packing checklist for a day picnic for four people, and save it as a text file.'],
+  ['Sort a list of names', 'Sort these names alphabetically and group them by first letter: Maya, Owen, Priya, Liam, Chloe, Diego, Amara, Noah, Ella, Kenji.'],
+  ['Scale a recipe', 'Scale this cookie recipe for 30 people and show the new amounts: 2 cups flour, 1 cup sugar, 2 eggs, 1 cup butter.'],
+  ['Build a study plan', 'Make a seven-day plan for learning basic Spanish at 20 minutes a day, laid out as a simple table.'],
+  ['Look up facts about a city', 'Look up three facts about Lisbon on Wikipedia and list each one with the web page it came from.'],
+];
+// The desktop VM and the shell need Docker, so the helper is steered to the
+// tools that work on a fresh install: fetch_url and the workspace files.
+const FIRST_RUN_AGENT = {
+  name: 'Helper',
+  scope: 'workspace',
+  skills: ['files', 'web', 'ask', 'deliver'],
+  instructions: [
+    'You are the user\'s first helper. They are new, so do the task in as few steps as you can.',
+    '- If the task names a web page or asks you to look something up, call fetch_url first (for example https://en.wikipedia.org/wiki/Moon) and answer from what it returns. Do not use the desktop or browser tools unless the task needs clicking on a website.',
+    '- Otherwise, if you can answer from what you know, answer straight away without any tool.',
+    '- If they ask for a file, write it under /workspace with write_file, then call deliver with its path.',
+    '- Do not ask a question when a sensible assumption will do. Make it and say what you assumed.',
+    '- Your final reply is all they will read. Write the answer itself there (the facts, the list, the table), in plain words, above the VERDICT line. Never reply with only a description of what you did.',
+  ].join('\n'),
+};
+const fr = { open: false, away: false, seen: false, busy: false, choices: null, agentId: '', taskId: '', runId: '', run: null, goal: '', timer: null, awayTimer: null, sig: '', draft: '' };
+
+/** Only a store that has never held anything, and only until it is skipped or used. */
+function firstRunShouldShow(data) {
+  return data?.settings?.firstRun?.done === false
+    && ['agents', 'tasks', 'runs'].every((key) => !(data[key] || []).length);
+}
+
+/** What can run a task right now, best first. `ollamaModels` is /api/ollama's list, for tool support and size. */
+function firstRunChoices(payload, ollamaModels) {
+  const p = payload?.providers || {};
+  const d = payload?.defaults || {};
+  const out = [];
+  const add = (provider, model, label) => { if (model) out.push({ provider, model, label }); };
+  const preferred = (provider) => {
+    const list = p[provider].models || [];
+    return list.includes(d[provider]?.model) ? d[provider].model : list[0];
+  };
+  if (p.anthropic?.ok && p.anthropic.hasKey) add('anthropic', preferred('anthropic'), 'Claude, with your key');
+  if (p.openrouter?.ok && p.openrouter.hasKey) add('openrouter', preferred('openrouter'), 'OpenRouter, with your key');
+  if (p.local?.ok) {
+    const info = new Map((ollamaModels || []).map((m) => [m.name, m]));
+    const usable = (p.local.models || []).filter((name) => {
+      if (/embed|[:-]cloud/i.test(name)) return false;
+      const caps = info.get(name)?.capabilities || [];
+      return !caps.length || caps.includes('tools');
+    });
+    // The smallest model that is still big enough to use tools answers soonest.
+    const rank = (name) => {
+      const size = Number(info.get(name)?.sizeBytes) || Infinity;
+      return size >= 2e9 ? size : 1e15 - Math.min(size, 2e9);
+    };
+    usable.sort((a, b) => rank(a) - rank(b));
+    for (const name of usable) add('local', name, name + ', on this computer');
+  }
+  if (p.llamacpp?.ok) add('llamacpp', preferred('llamacpp'), 'llama.cpp, on this computer');
+  if (p.compatible?.ok && (p.compatible.models || []).length) add('compatible', preferred('compatible'), 'your OpenAI-compatible server');
+  return out;
+}
+
+/** A failed run in plain words. `action` names the one button that can help. */
+function firstRunProblem(run) {
+  const steps = run.steps || [];
+  const failedVm = steps.some((s) => s.type === 'tool' && /^(vm_|open_url|click|type_text|key$|screenshot)/.test(s.tool || '') && s.result && s.result.ok === false);
+  const text = String(run.error || '');
+  const unfinished = run.status !== 'completed' || (run.verdict && run.verdict.result !== 'done');
+  if (unfinished && (failedVm || /docker|desktop VM|control API/i.test(text))) {
+    return { text: 'This one needs the AutoHydra desktop (it runs in Docker), and that is not running yet. Start it, give it a minute, then try again.', action: 'docker' };
+  }
+  if (run.status === 'completed') return null;
+  if (run.status === 'cancelled') return { text: 'Stopped. Nothing else will happen with this one.', action: '' };
+  if (/does not support tools/i.test(text)) return { text: 'This AI model can\'t use tools, so it can\'t do tasks. Pick another model and try again.', action: 'model' };
+  if (/memory/i.test(text) && /requires|out of|not enough/i.test(text)) return { text: 'This AI model is too big for the free memory on this computer. Close some apps or pick a smaller model.', action: 'model' };
+  if (/Cannot reach the model|ECONNREFUSED|fetch failed/i.test(text)) return { text: 'AutoHydra could not reach the AI model. If it runs on this computer, check that Ollama is open, then try again.', action: 'model' };
+  if (/\b40[13]\b|API key/i.test(text)) return { text: 'Your AI provider did not accept the key. Check that the whole key was pasted and that it is still active.', action: 'key' };
+  if (/\b429\b|rate-limited/i.test(text)) return { text: 'Your AI provider is busy or you have hit its limit. Wait a moment and try again.', action: '' };
+  if (/\b404\b/.test(text)) return { text: 'That AI model is not available any more. Pick another one and try again.', action: 'model' };
+  if (/tool steps without finishing/i.test(text)) return { text: 'This took more steps than a first task is allowed. Try asking for something smaller.', action: '' };
+  return { text: 'Something went wrong before the task was finished. Trying again often works.', action: 'model' };
+}
+
+function firstRunStepLine(step) {
+  if (step.type === 'thought') return { label: 'Thinking', text: String(step.text || '').slice(0, 400) };
+  if (step.type === 'notice') return { label: 'Note', text: String(step.text || '') };
+  if (step.type !== 'tool') return null;
+  const args = step.args || {};
+  const file = String(args.path || '').replace(/^\/workspace\//, '');
+  const known = {
+    fetch_url: ['Reading a web page', String(args.url || '')],
+    write_file: ['Writing a file', file],
+    replace_in_file: ['Editing a file', file],
+    read_file: ['Reading a file', file],
+    list_files: ['Looking at its files', ''],
+    deliver: ['Handing you the file', file],
+    ask_user: ['Asked you', String(args.question || '')],
+  };
+  const [label, what] = known[step.tool] || ['Using ' + String(step.tool || 'a tool'), ''];
+  const failed = step.result && step.result.ok === false;
+  return { label, text: failed ? (what ? what + ' — ' : '') + 'that did not work: ' + String(step.result.error || '').slice(0, 240) : what, bad: failed };
+}
+
+function firstRunShowPane(pane) {
+  for (const id of ['compose', 'nomodel', 'run']) $('fr-' + id).hidden = id !== pane;
+  $('fr-skip').textContent = pane === 'run' ? 'open AutoHydra' : "I'll do this later";
+}
+
+function firstRunOpen() {
+  fr.open = fr.seen = true;
+  fr.away = false;
+  clearInterval(fr.awayTimer);
+  $('fr-return').hidden = true;
+  $('first-run').hidden = false;
+  if (tourOpen()) closeTour();
+  if (fr.runId) { firstRunShowPane('run'); return; }
+  firstRunShowPane(fr.choices && !fr.choices.length ? 'nomodel' : 'compose');
+  void firstRunCheckModels();
+  if (!$('fr-compose').hidden) $('fr-goal').focus({ preventScroll: true });
+}
+
+function firstRunHide() {
+  fr.open = fr.away = false;
+  clearInterval(fr.awayTimer);
+  $('first-run').hidden = true;
+  $('fr-return').hidden = true;
+}
+
+function firstRunSave(patch) {
+  return api('/api/settings', { method: 'PATCH', body: JSON.stringify({ firstRun: patch }) })
+    .then((res) => { if (state) state.settings = res.settings; });
+}
+
+// Called on every state load, before the tour decides whether to open itself.
+function firstRunSync() {
+  const show = firstRunShouldShow(state);
+  if (show && !fr.seen) firstRunOpen();
+  // Work made some other way (another window, the CLI) ends the offer.
+  else if (!show && !fr.busy && !fr.agentId && (fr.open || fr.away)) firstRunHide();
+}
+
+async function firstRunCheckModels() {
+  try {
+    const [payload, ollamaInfo] = await Promise.all([api('/api/providers'), api('/api/ollama').catch(() => null)]);
+    fr.choices = firstRunChoices(payload, ollamaInfo?.models);
+  } catch { if (!fr.choices) return false; }
+  const select = $('fr-model');
+  const was = select.value;
+  select.innerHTML = fr.choices.map((c) => '<option value="' + esc(c.provider + '|' + c.model) + '">' + esc(c.label) + '</option>').join('');
+  if ([...select.options].some((o) => o.value === was)) select.value = was;
+  select.hidden = !fr.choices.length;
+  $('fr-model-note').textContent = fr.choices.length ? 'using' : 'no AI model yet';
+  $('fr-start').disabled = fr.busy || !fr.choices.length;
+  if (fr.open && !fr.runId) {
+    const wasCompose = !$('fr-compose').hidden;
+    firstRunShowPane(fr.choices.length ? 'compose' : 'nomodel');
+    if (!wasCompose && fr.choices.length) $('fr-goal').focus({ preventScroll: true });
+  }
+  return fr.choices.length > 0;
+}
+
+// Setting a model up happens on the existing pages; this waits and brings them back.
+function firstRunGoSetUp(kind) {
+  fr.open = false;
+  fr.away = true;
+  $('first-run').hidden = true;
+  $('fr-return').hidden = false;
+  if (kind === 'key') {
+    setView('models');
+    let tries = 0;
+    const find = setInterval(() => {
+      const input = $('claude-key');
+      if (input) { input.scrollIntoView({ block: 'center' }); input.focus(); }
+      if (input || ++tries > 40) clearInterval(find);
+    }, 250);
+  } else {
+    void api('/api/ollama').then((info) => !info.error, () => false).then((running) => {
+      if (!fr.away) return;
+      setView(running ? 'models' : 'runtime');
+      if (running) setTimeout(() => $('adv-rec')?.scrollIntoView({ block: 'start' }), 400);
+    });
+  }
+  clearInterval(fr.awayTimer);
+  fr.awayTimer = setInterval(async () => {
+    if (!fr.away || !await firstRunCheckModels() || !fr.away) return;
+    firstRunOpen();
+    toast('Your AI model is ready.');
+  }, 4000);
+}
+
+async function firstRunSubmit() {
+  const goal = $('fr-goal').value.trim();
+  const choice = (fr.choices || []).find((c) => c.provider + '|' + c.model === $('fr-model').value);
+  if (fr.busy || !choice) return;
+  if (!goal) { $('fr-goal').focus(); return; }
+  // Taken before the first await, so a second press finds it set.
+  fr.busy = true;
+  $('fr-start').disabled = true;
+  const post = (path, body, method = 'POST') => api(path, { method, body: JSON.stringify(body) });
+  try {
+    if (!fr.agentId) {
+      let workspaceId = state?.settings?.firstRun?.workspaceId || '';
+      if (!(state?.workspaces || []).some((w) => w.id === workspaceId)) {
+        workspaceId = (await post('/api/workspaces', { name: 'My first tasks' })).workspace.id;
+        await firstRunSave({ workspaceId });
+      }
+      fr.agentId = (await post('/api/agents', { ...FIRST_RUN_AGENT, workspaceId, provider: choice.provider, model: choice.model })).agent.id;
+    } else {
+      await post('/api/agents/' + fr.agentId, { provider: choice.provider, model: choice.model }, 'PATCH');
+    }
+    if (!fr.taskId || fr.goal !== goal) {
+      fr.taskId = (await post('/api/tasks', { agentId: fr.agentId, goal, enabled: false, everyMinutes: 0 })).task.id;
+      fr.goal = goal;
+    }
+    fr.runId = (await post('/api/tasks/' + fr.taskId + '/run', {})).run_id;
+    void firstRunSave({ done: true }).catch(() => {});
+    fr.run = null;
+    fr.sig = '';
+    firstRunShowPane('run');
+    firstRunRenderRun();
+    clearInterval(fr.timer);
+    fr.timer = setInterval(firstRunPoll, 1000);
+    void firstRunPoll();
+    void refreshState();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    fr.busy = false;
+    $('fr-start').disabled = !(fr.choices || []).length;
+  }
+}
+
+async function firstRunPoll() {
+  const id = fr.runId;
+  if (!id) return;
+  try {
+    const res = await api('/api/runs/' + id);
+    if (fr.runId !== id) return;
+    fr.run = res.run;
+  } catch { return; }
+  if (!RUN_LIVE.includes(fr.run.status)) clearInterval(fr.timer);
+  firstRunRenderRun();
+}
+
+function firstRunRenderRun() {
+  const el = $('fr-run');
+  const run = fr.run || { status: 'running', steps: [], goal: fr.goal };
+  const live = RUN_LIVE.includes(run.status);
+  const seconds = run.startedAt ? Math.max(0, Math.round(((run.endedAt ? new Date(run.endedAt) : Date.now()) - new Date(run.startedAt)) / 1000)) : 0;
+  const sig = [run.id, run.status, (run.steps || []).length, run.pendingApproval?.id || !!run.pendingApproval, run.pendingQuestion?.id || '', run.verdict?.result || ''].join('|');
+  if (sig === fr.sig) {
+    const clock = el.querySelector('[data-fr-clock]');
+    if (clock) clock.textContent = seconds + ' s';
+    return;
+  }
+  fr.sig = sig;
+  const steps = (run.steps || []).map(firstRunStepLine).filter(Boolean)
+    .map((line) => '<div class="fr-step' + (line.bad ? ' bad' : '') + '"><b>' + esc(line.label) + '</b><span>' + esc(line.text) + '</span></div>').join('');
+  let ask = '';
+  if (run.status === 'waiting_approval' && run.pendingApproval) ask = approvalBlock(run);
+  else if (run.status === 'awaiting_input' && run.pendingQuestion) {
+    ask = '<div class="fr-ask"><strong>' + esc(run.pendingQuestion.question || 'Your helper has a question.') + '</strong>'
+      + '<div class="fr-actions">' + (run.pendingQuestion.options || []).map((o) => '<button type="button" data-fr-answer="' + esc(o) + '">' + esc(o) + '</button>').join('') + '</div>'
+      + '<div class="inline"><input data-fr-draft placeholder="or type your answer" value="' + esc(fr.draft) + '" /><button class="primary" type="button" data-fr="answer">Send</button></div></div>';
+  }
+  const problem = live ? null : firstRunProblem(run);
+  const button = (act, label, primary) => '<button type="button"' + (primary ? ' class="primary"' : '') + ' data-fr="' + act + '">' + label + '</button>';
+  let html = '';
+  if (live) {
+    html = '<h1>' + (ask ? 'Your helper needs you' : 'On it') + '</h1>'
+      + '<div class="fr-goal">' + esc(run.goal) + '</div>'
+      + '<div class="fr-steps">' + steps + '</div>' + ask
+      + (ask ? '' : '<div class="fr-now"><i></i><span>' + (run.status === 'queued' ? 'Waiting to start' : (run.steps || []).length ? 'Working' : 'Thinking') + '… <span data-fr-clock>' + seconds + ' s</span></span></div>')
+      + '<div class="fr-actions">' + button('stop', 'Stop', false) + '</div>';
+  } else {
+    html = '<div class="fr-head"><strong>' + (run.status === 'completed' ? 'Here it is' : run.status === 'cancelled' ? 'Stopped' : 'That did not work') + '</strong>' + verdictBadge(run) + '<span class="tiny muted">' + seconds + ' s</span></div>'
+      + '<div class="fr-goal">' + esc(run.goal) + '</div>'
+      + (run.output ? '<div class="fr-answer">' + esc(run.output) + '</div>' : '')
+      + (run.status === 'completed' && run.output !== run.verdict?.reason ? verdictLine(run) : '')
+      + outboxBlock(run)
+      + (problem ? '<div class="fr-problem">' + esc(problem.text) + (run.error ? '<details><summary>technical details</summary><pre>' + esc(run.error) + '</pre></details>' : '') + '</div>' : '')
+      + (steps ? '<details><summary class="tiny muted">what it did</summary><div class="fr-steps" style="margin-top:8px">' + steps + '</div></details>' : '')
+      + '<div class="fr-actions">'
+      + (problem?.action === 'docker' ? button('docker', 'Start the desktop', true) : '')
+      + (problem?.action === 'key' ? button('key', 'Check the key', true) : '')
+      + (problem?.action === 'model' ? button('again', 'Pick another model', false) : '')
+      + (problem ? button('retry', 'Try again', !problem.action || problem.action === 'model') : '')
+      + button('again', 'Do another', !problem) + button('open', 'Open AutoHydra', false)
+      + '</div>';
+  }
+  el.innerHTML = html;
+}
+
+async function firstRunClick(event) {
+  const example = event.target.closest('[data-fr-example]');
+  if (example) {
+    $('fr-goal').value = FIRST_RUN_EXAMPLES[Number(example.dataset.frExample)][1];
+    $('fr-goal').focus();
+    return;
+  }
+  const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body) });
+  const answer = async (text) => {
+    if (!String(text || '').trim()) { toast('Type an answer first.'); return; }
+    await post('/api/runs/' + fr.runId + '/answer', { answer: text });
+    fr.draft = '';
+  };
+  const target = event.target.closest('button');
+  if (!target || target.disabled) return;
+  const act = target.dataset.fr;
+  try {
+    if (target.dataset.frAnswer !== undefined) await answer(target.dataset.frAnswer);
+    else if (target.id === 'approve' || target.id === 'deny') {
+      await post('/api/runs/' + fr.runId + '/approval', { approve: target.id === 'approve', all: !!$('first-run').querySelector('#approve-all')?.checked });
+    } else if (act === 'answer') await answer(fr.draft);
+    else if (act === 'stop') await post('/api/runs/' + fr.runId + '/cancel', {});
+    else if (act === 'local' || act === 'key') {
+      // From a failed run, the run screen is done with; setup returns to the task box.
+      fr.runId = '';
+      clearInterval(fr.timer);
+      firstRunGoSetUp(act);
+    } else if (act === 'docker') {
+      target.disabled = true;
+      await post('/api/runtime/docker/launch', {});
+      toast('Starting the desktop. Give it a minute, then press Try again.');
+    } else if (act === 'retry') {
+      if (fr.busy) return;
+      fr.busy = true;
+      try {
+        fr.runId = (await post('/api/tasks/' + fr.taskId + '/run', {})).run_id;
+      } finally { fr.busy = false; }
+      fr.run = null;
+      fr.sig = '';
+      firstRunRenderRun();
+      clearInterval(fr.timer);
+      fr.timer = setInterval(firstRunPoll, 1000);
+    } else if (act === 'again') {
+      const failed = fr.run && fr.run.status !== 'completed';
+      $('fr-goal').value = failed ? fr.goal : '';
+      fr.taskId = '';
+      fr.runId = '';
+      fr.run = null;
+      clearInterval(fr.timer);
+      firstRunShowPane('compose');
+      void firstRunCheckModels();
+      $('fr-goal').focus();
+    } else if (act === 'open' || (act === 'skip' && fr.runId)) {
+      const id = fr.runId;
+      clearInterval(fr.timer);
+      firstRunHide();
+      fr.runId = '';
+      window.openRunFromShell(id);
+    } else if (act === 'skip') {
+      if (fr.busy) return;
+      firstRunHide();
+      await firstRunSave({ done: true });
+    }
+  } catch (error) { toast(error.message); }
+}
+
+$('first-run').addEventListener('click', firstRunClick);
+$('first-run').addEventListener('input', (event) => { if (event.target.matches('[data-fr-draft]')) fr.draft = event.target.value; });
+$('first-run').addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  if (event.target.id === 'fr-goal') { event.preventDefault(); void firstRunSubmit(); }
+  else if (event.target.matches('[data-fr-draft]')) { event.preventDefault(); $('first-run').querySelector('[data-fr="answer"]')?.click(); }
+});
+$('fr-form').addEventListener('submit', (event) => { event.preventDefault(); void firstRunSubmit(); });
+$('fr-return').addEventListener('click', () => firstRunOpen());
+$('fr-examples').innerHTML = FIRST_RUN_EXAMPLES.map(([label], i) => '<button type="button" data-fr-example="' + i + '">' + esc(label) + '</button>').join('');
+
 restoreCards();
-loadProfiler();
+watchProfiler();
 setView('office');
 refreshState(); refreshProviders(); refreshOllama(); refreshFreeLLMAPI(); refreshRuntime();
 refreshConnectors();
 window.addEventListener('focus', () => { if (!$('view-connectors').hidden) refreshConnectors(); });
 $('screen').src = `${vmBase}/screenshot.png?width=1100&t=${Date.now()}`;
-setInterval(refreshState, 2000);
+setInterval(() => refreshState(true), 2000);
 setInterval(refreshProviders, 15000);
 setInterval(refreshRuntime, 15000);
 setInterval(refreshDetail, 1500);
 window.addEventListener('mb3d-ready', mbRefresh3DView);
 window.addEventListener('mb3d-update', mbRefresh3DView);
 window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open) mbRenderAutotileOrientation(); });
+</script>
+<!-- chat dock: self-contained (markup, CSS, JS). Uses $, esc, api, toast, state and approvalBlock from the script above. -->
+<style>
+  #chat-dock{position:fixed;top:0;right:0;bottom:0;z-index:40;display:flex;background:var(--panel);border-left:1px solid var(--line);width:36px}
+  #chat-dock.open{width:var(--dock-w,320px)}
+  #chat-dock.open.overlay{box-shadow:-18px 0 40px rgba(0,0,0,.55)}
+  #chat-dock .dock-rail{display:flex;flex-direction:column;align-items:center;gap:8px;width:100%;padding:10px 0;border:0;border-radius:0;background:transparent;color:var(--muted)}
+  #chat-dock .dock-rail:hover{color:var(--text);background:var(--panel2)}
+  #chat-dock .dock-rail span.dock-rail-label{writing-mode:vertical-rl;letter-spacing:.12em;font-size:11px}
+  #chat-dock .dock-badge{min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--amber);color:#14100a;font-size:11px;font-weight:650;line-height:20px;text-align:center}
+  #chat-dock.open .dock-rail,#chat-dock:not(.open) .dock-panel{display:none}
+  #chat-dock .dock-panel{position:relative;display:flex;flex-direction:column;width:100%;min-width:0}
+  #chat-dock .dock-resize{position:absolute;left:-3px;top:0;bottom:0;width:7px;cursor:ew-resize;z-index:2;touch-action:none}
+  #chat-dock .dock-resize:hover,#chat-dock .dock-resize.drag{background:rgba(122,162,255,.25)}
+  #chat-dock .dock-head{display:flex;align-items:center;gap:6px;padding:10px;border-bottom:1px solid var(--line)}
+  #chat-dock .dock-head strong{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);font-weight:600}
+  #chat-dock button.tiny{font-size:11px;padding:3px 8px}
+  #chat-dock .dock-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:7px 8px;border-bottom:1px solid var(--line);max-height:100px;overflow:auto}
+  #chat-dock .dock-tab{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line);border-radius:7px;background:#0d1017;color:var(--muted)}
+  #chat-dock .dock-tab.active{background:var(--panel2);color:var(--text);border-color:#3a4b73}
+  #chat-dock .dock-tab button{border:0;background:transparent;padding:4px 7px;min-width:0;font-size:12px}
+  #chat-dock .dock-tab button[data-dock-tab]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px;padding-right:3px}
+  #chat-dock .dock-tab button[data-dock-close]{color:var(--dim);padding-left:4px}
+  #chat-dock .dock-tab i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--amber);margin-right:5px;vertical-align:1px}
+  #chat-dock .dock-needs{display:flex;flex-direction:column;gap:8px;padding:8px;border-bottom:1px solid var(--line);max-height:48%;overflow:auto;flex:0 1 auto}
+  #chat-dock .dock-needs .dock-need{border:1px solid #4a3d1c;background:#1b1710;border-radius:10px;padding:9px}
+  #chat-dock .dock-needs .approval{margin:0;border:0;padding:0;background:transparent}
+  #chat-dock .dock-needs .approval .head{display:flex;align-items:center;gap:6px}
+  #chat-dock .dock-needs pre{max-height:170px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;margin:6px 0}
+  #chat-dock .dock-q{white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0;max-height:200px;overflow:auto}
+  #chat-dock .dock-opts{display:flex;flex-direction:column;gap:5px;margin-top:7px}
+  #chat-dock .dock-opts button{text-align:left;overflow-wrap:anywhere}
+  #chat-dock .dock-act{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px}
+  #chat-dock .dock-act input[type=text]{flex:1;min-width:0}
+  #chat-dock .dock-form{display:flex;flex-direction:column;gap:8px;padding:10px;border-bottom:1px solid var(--line);max-height:55%;overflow:auto}
+  #chat-dock .dock-conv{display:flex;flex-direction:column;flex:1;min-height:120px}
+  #chat-dock .dock-conv-head{display:flex;align-items:center;gap:4px;padding:6px 10px;border-bottom:1px solid var(--line)}
+  #chat-dock .dock-conv-head .dock-meta{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--muted)}
+  #chat-dock .dock-conv-head input{flex:1;min-width:0;padding:4px 7px}
+  #chat-dock .dock-log{flex:1;min-height:0;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:9px;background:#0a0d13}
+  #chat-dock .dock-msg{max-width:94%;border:1px solid var(--line);border-radius:10px;padding:7px 9px;background:var(--panel);align-self:flex-start}
+  #chat-dock .dock-msg.user{align-self:flex-end;background:#182338;border-color:#33456f}
+  #chat-dock .dock-msg .dock-role{font-size:10px;color:var(--dim);margin-bottom:3px}
+  #chat-dock .dock-msg .dock-text{white-space:pre-wrap;overflow-wrap:anywhere}
+  #chat-dock .dock-compose{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line);align-items:flex-end}
+  #chat-dock .dock-compose textarea{flex:1;min-width:0;min-height:52px;max-height:220px;resize:vertical}
+  #chat-dock .dock-empty{padding:16px 12px;color:var(--muted);font-size:12px;flex:1}
+  @media (max-width:760px){.hud-panel{right:44px}}
+</style>
+<aside id="chat-dock" aria-label="Chat dock">
+  <button class="dock-rail" type="button" id="dock-open" title="open chat">
+    <span class="dock-badge" id="dock-badge" hidden></span>
+    <span class="dock-rail-label">chat</span>
+  </button>
+  <div class="dock-panel">
+    <div class="dock-resize" id="dock-resize" title="drag to resize"></div>
+    <div class="dock-head">
+      <strong>chat</strong>
+      <span class="spacer"></span>
+      <button class="tiny" type="button" id="dock-new">+ new chat</button>
+      <button class="ghost tiny" type="button" id="dock-collapse" title="collapse">hide</button>
+    </div>
+    <div class="dock-needs" id="dock-needs" hidden></div>
+    <div class="dock-tabs" id="dock-tabs" hidden></div>
+    <div class="dock-form" id="dock-form" hidden>
+      <div class="field" style="margin:0"><label for="dock-agent">agent</label><select id="dock-agent"></select></div>
+      <div class="field" style="margin:0"><label for="dock-title">name (optional)</label><input id="dock-title" maxlength="80" placeholder="the agent's name" /></div>
+      <div class="hint" style="margin:0">talk only: a chat has no tools and never starts a run.</div>
+      <div class="dock-act" style="margin:0"><button class="primary tiny" type="button" id="dock-create">start chat</button><button class="ghost tiny" type="button" id="dock-cancel">cancel</button></div>
+      <div id="dock-earlier" class="dock-opts" style="margin:0"></div>
+    </div>
+    <div class="dock-empty" id="dock-empty">no chat open. press <b>+ new chat</b> and pick an agent.</div>
+    <div class="dock-conv" id="dock-conv" hidden>
+      <div class="dock-conv-head" id="dock-conv-head">
+        <span class="dock-meta" id="dock-meta"></span>
+        <button class="ghost tiny" type="button" id="dock-rename">rename</button>
+        <button class="ghost tiny danger" type="button" id="dock-delete"></button>
+      </div>
+      <div class="dock-conv-head" id="dock-rename-row" hidden>
+        <input id="dock-rename-input" maxlength="80" aria-label="Chat name" />
+        <button class="primary tiny" type="button" id="dock-rename-save">save</button>
+        <button class="ghost tiny" type="button" id="dock-rename-cancel">cancel</button>
+      </div>
+      <div class="dock-log" id="dock-log"></div>
+      <div class="dock-compose">
+        <textarea id="dock-input" rows="2" placeholder="message… (Enter sends)" aria-label="Message"></textarea>
+        <button class="primary" type="button" id="dock-send">send</button>
+      </div>
+    </div>
+  </div>
+</aside>
+<script>
+(() => {
+  const KEY = 'autohydra.dock';
+  const RAIL = 36;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { /* storage off or bad */ }
+  const ui = {
+    open: typeof saved.open === 'boolean' ? saved.open : window.innerWidth - 320 >= 900,
+    width: Number(saved.width) || 320,
+    // A conversation key is d:<chat id> for a dock chat, a:<agent id> for an agent's own chat.
+    active: String(saved.active || ''),
+    mains: Array.isArray(saved.mains) ? saved.mains.map(String) : [],
+  };
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(ui)); } catch { /* storage off */ } };
+
+  let chats = [];            // dock chat summaries from the server
+  let agentChats = [];       // agents whose own chat has messages
+  let loaded = false;
+  const messages = new Map();  // key -> messages
+  const drafts = new Map();    // key -> unsent text
+  const sending = new Map();   // key -> message in flight
+  const unread = new Set();    // keys with a reply not seen yet
+  const answers = new Map();   // question id -> unsent answer
+  const settled = new Set();   // approval/question ids answered here, until the poll catches up
+  const approveAll = new Set();
+  let needsSig = '';
+
+  const agentOf = (id) => (state?.agents || []).find((a) => a.id === id);
+  const chattable = (agent) => agent && !['codex', 'opencode'].includes(agent.provider);
+  const chatOf = (key) => (key.startsWith('d:') ? chats.find((c) => 'd:' + c.id === key) : null);
+  const exists = (key) => (key.startsWith('d:') ? !!chatOf(key) : key.startsWith('a:') && (!state || !!agentOf(key.slice(2))));
+  const titleOf = (key) => (key.startsWith('d:') ? chatOf(key)?.title || 'chat' : agentOf(key.slice(2))?.name || 'agent');
+  const agentIdOf = (key) => (key.startsWith('d:') ? chatOf(key)?.agentId || '' : key.slice(2));
+  const url = (key) => (key.startsWith('d:')
+    ? '/api/dock/chats/' + encodeURIComponent(key.slice(2))
+    : '/api/agents/' + encodeURIComponent(key.slice(2)) + '/chat');
+  const keys = () => [...chats.map((c) => 'd:' + c.id), ...ui.mains.map((id) => 'a:' + id)].filter(exists);
+  const seeing = (key) => ui.open && ui.active === key && $('dock-form').hidden;
+
+  /** A reply may end with a ```choices block. Anything that is not a clean one stays plain text. */
+  function parseChoices(text) {
+    const match = /(^|\n)```choices[ \t]*\r?\n([\s\S]*?)\r?\n```\s*$/.exec(String(text || ''));
+    if (!match || match[2].includes('```')) return null;
+    const options = match[2].split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (options.length < 2 || options.length > 6) return null;
+    if (options.some((o) => o.length > 120) || new Set(options).size !== options.length) return null;
+    return { text: text.slice(0, match.index).trimEnd(), options };
+  }
+
+  function layout() {
+    const width = Math.round(Math.max(260, Math.min(560, ui.width, window.innerWidth - 48)));
+    const overlay = window.innerWidth - width < 900;
+    const space = (ui.open && !overlay ? width : RAIL) + 'px';
+    const dock = $('chat-dock');
+    // The dock starts under the header, which keeps the full width: Stop and the tabs stay reachable.
+    const header = document.querySelector('header');
+    header.style.marginRight = '-' + space;
+    dock.style.top = header.offsetHeight + 'px';
+    dock.style.setProperty('--dock-w', width + 'px');
+    dock.classList.toggle('open', ui.open);
+    dock.classList.toggle('overlay', overlay);
+    if (document.body.style.paddingRight === space) return;
+    document.body.style.paddingRight = space;
+    // The map builder and Watch size their canvases on resize.
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  }
+
+  function renderBadge() {
+    const count = pendingRuns().length + unread.size;
+    const badge = $('dock-badge');
+    badge.hidden = !count;
+    badge.textContent = count > 99 ? '99+' : String(count);
+    $('dock-open').title = count ? 'open chat (' + count + ' waiting for you)' : 'open chat';
+  }
+
+  function renderTabs() {
+    const list = keys();
+    const el = $('dock-tabs');
+    el.hidden = !list.length;
+    const html = list.map((key) => `<span class="dock-tab${key === ui.active ? ' active' : ''}">`
+      + `<button type="button" data-dock-tab="${esc(key)}" title="${esc(titleOf(key) + ' · ' + (agentOf(agentIdOf(key))?.name || ''))}">${unread.has(key) ? '<i></i>' : ''}${esc(titleOf(key))}</button>`
+      + `<button type="button" data-dock-close="${esc(key)}" title="${key.startsWith('d:') ? 'delete this chat' : 'close (history is kept)'}" aria-label="close">×</button></span>`).join('');
+    if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+  }
+
+  function renderLog() {
+    const key = ui.active;
+    const list = messages.get(key);
+    const log = $('dock-log');
+    const pending = sending.get(key) ?? (chatOf(key)?.busy ? '' : null);
+    const name = agentOf(agentIdOf(key))?.name || 'agent';
+    let html = '';
+    if (!list) html = '<div class="tiny muted">loading…</div>';
+    else {
+      html = list.map((m, i) => {
+        const user = m.role === 'user';
+        const choice = user ? null : parseChoices(m.content);
+        const live = choice && i === list.length - 1 && pending === null;
+        return `<div class="dock-msg${user ? ' user' : ''}"><div class="dock-role">${user ? 'you' : esc(name)}</div>`
+          + `<div class="dock-text">${esc(choice ? choice.text : m.content)}</div>`
+          + (choice ? `<div class="dock-opts">${choice.options.map((o) => `<button type="button" class="primary tiny" data-dock-choice="${esc(o)}"${live ? '' : ' disabled'}>${esc(o)}</button>`).join('')}</div>` : '')
+          + '</div>';
+      }).join('');
+      if (pending) html += `<div class="dock-msg user"><div class="dock-role">you</div><div class="dock-text">${esc(pending)}</div></div>`;
+      if (pending !== null) html += `<div class="tiny muted">${esc(name)} is answering…</div>`;
+      if (!html) html = '<div class="tiny muted">no messages yet. say something.</div>';
+    }
+    if (log.dataset.html === html) return;
+    log.dataset.html = html;
+    log.innerHTML = html;
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function renderConv() {
+    const key = ui.active;
+    const show = !!key && exists(key) && $('dock-form').hidden;
+    $('dock-conv').hidden = !show;
+    $('dock-empty').hidden = show || !$('dock-form').hidden;
+    if (!show) return;
+    const agent = agentOf(agentIdOf(key));
+    $('dock-meta').textContent = agent ? agent.name + (agent.model ? ' · ' + agent.model : '') : '';
+    $('dock-rename').hidden = !key.startsWith('d:');
+    $('dock-delete').textContent = key.startsWith('d:') ? 'delete' : 'clear';
+    $('dock-send').disabled = sending.has(key) || !!chatOf(key)?.busy;
+    renderLog();
+  }
+
+  function renderAll() { renderTabs(); renderConv(); renderBadge(); }
+
+  async function load(key) {
+    if (!key || sending.has(key)) return;
+    const before = messages.get(key);
+    try {
+      const res = await api(url(key));
+      // A send that started or finished meanwhile has the newer transcript.
+      if (sending.has(key) || messages.get(key) !== before) return;
+      messages.set(key, res.chat?.messages || []);
+    } catch (e) {
+      if (!messages.has(key)) messages.set(key, []);
+      toast(e.message);
+    }
+    if (ui.active === key) renderConv();
+  }
+
+  function activate(key) {
+    if (ui.active) drafts.set(ui.active, $('dock-input').value);
+    ui.active = key;
+    $('dock-input').value = drafts.get(key) || '';
+    $('dock-form').hidden = true;
+    $('dock-rename-row').hidden = true;
+    $('dock-conv-head').hidden = false;
+    unread.delete(key);
+    persist();
+    renderAll();
+    void load(key);
+  }
+
+  async function refreshList() {
+    try {
+      const res = await api('/api/dock/chats');
+      const wasBusy = chats.filter((c) => c.busy).map((c) => c.id);
+      chats = res.chats || [];
+      agentChats = res.agentChats || [];
+      for (const id of wasBusy) {
+        const now = chats.find((c) => c.id === id);
+        if (now && !now.busy) {
+          if (!sending.has('d:' + id) && !seeing('d:' + id)) unread.add('d:' + id);
+          void load('d:' + id);
+        }
+      }
+    } catch { return; }
+    const first = !loaded;
+    loaded = true;
+    if (!ui.active || !exists(ui.active)) ui.active = keys()[0] || '';
+    if (first && ui.active) { $('dock-input').value = drafts.get(ui.active) || ''; void load(ui.active); }
+    renderAll();
+  }
+
+  async function send(key, text) {
+    const message = String(text || '').trim();
+    if (!key || !message || sending.has(key) || chatOf(key)?.busy) return false;
+    sending.set(key, message);
+    renderAll();
+    try {
+      const res = await api(url(key) + (key.startsWith('d:') ? '/messages' : ''), { method: 'POST', body: JSON.stringify({ message }) });
+      messages.set(key, res.chat?.messages || []);
+      if (!seeing(key)) unread.add(key);
+    } catch (e) {
+      // Give the text back to the chat it was typed in, unless something newer is there.
+      const current = ui.active === key ? $('dock-input').value : drafts.get(key) || '';
+      if (!current.trim()) {
+        drafts.set(key, message);
+        if (ui.active === key) $('dock-input').value = message;
+      }
+      toast(e.message);
+    }
+    sending.delete(key);
+    renderAll();
+    return true;
+  }
+
+  function sendDraft() {
+    const key = ui.active;
+    const input = $('dock-input');
+    if (!input.value.trim() || sending.has(key) || chatOf(key)?.busy) return;
+    const text = input.value;
+    input.value = '';
+    drafts.delete(key);
+    void send(key, text);
+  }
+
+  async function closeKey(key, fromTab) {
+    if (key.startsWith('a:')) {
+      if (fromTab) {
+        ui.mains = ui.mains.filter((id) => id !== key.slice(2));
+      } else {
+        if (!confirm('Clear this conversation? The agent starts fresh; nothing else is deleted.')) return;
+        try { await api(url(key), { method: 'DELETE' }); } catch (e) { toast(e.message); return; }
+        messages.set(key, []);
+        renderAll();
+        return;
+      }
+    } else {
+      if (!confirm('Delete the chat "' + titleOf(key) + '"? Its messages are removed.')) return;
+      try { await api(url(key), { method: 'DELETE' }); } catch (e) { toast(e.message); return; }
+      chats = chats.filter((c) => 'd:' + c.id !== key);
+      messages.delete(key);
+      drafts.delete(key);
+    }
+    unread.delete(key);
+    if (ui.active === key) { ui.active = ''; activate(keys()[0] || ''); return; }
+    persist();
+    renderAll();
+  }
+
+  function openForm() {
+    const agents = state?.agents || [];
+    const select = $('dock-agent');
+    select.innerHTML = agents.length
+      ? agents.map((a) => `<option value="${esc(a.id)}"${chattable(a) ? '' : ' disabled'}>${esc(a.name)}${chattable(a) ? '' : ' (no chat: runs through its own CLI)'}</option>`).join('')
+      : '<option value="">no agents yet: add one on the Agents tab</option>';
+    const current = agents.find((a) => a.id === agentIdOf(ui.active || 'a:') && chattable(a)) || agents.find(chattable);
+    if (current) select.value = current.id;
+    $('dock-create').disabled = !current;
+    renderEarlier();
+    $('dock-title').value = '';
+    $('dock-form').hidden = false;
+    renderConv();
+  }
+
+  function renderEarlier() {
+    const earlier = agentChats.filter((entry) => agentOf(entry.agentId) && !ui.mains.includes(entry.agentId));
+    $('dock-earlier').innerHTML = earlier.length
+      ? '<div class="tiny muted">earlier agent chats</div>' + earlier.map((entry) =>
+        `<button type="button" class="ghost tiny" data-dock-main="${esc(entry.agentId)}">${esc(agentOf(entry.agentId).name)} · ${Number(entry.count) || 0} messages</button>`).join('')
+      : '';
+  }
+
+  async function createChat() {
+    const agentId = $('dock-agent').value;
+    if (!agentId) return;
+    try {
+      const res = await api('/api/dock/chats', { method: 'POST', body: JSON.stringify({ agentId, title: $('dock-title').value.trim() }) });
+      chats.push(res.chat);
+      messages.set('d:' + res.chat.id, []);
+      activate('d:' + res.chat.id);
+      $('dock-input').focus();
+    } catch (e) { toast(e.message); }
+  }
+
+  async function saveName() {
+    const key = ui.active;
+    const chat = chatOf(key);
+    if (!chat) return;
+    try {
+      const res = await api(url(key), { method: 'PATCH', body: JSON.stringify({ title: $('dock-rename-input').value }) });
+      chat.title = res.chat.title;
+      $('dock-rename-row').hidden = true;
+      $('dock-conv-head').hidden = false;
+      renderTabs();
+    } catch (e) { toast(e.message); }
+  }
+
+  /* ---- what running agents are waiting on: ask_user questions and approvals ---- */
+
+  function pendingRuns() {
+    return (state?.runs || []).filter((run) => {
+      const p = run.status === 'awaiting_input' ? run.pendingQuestion : run.status === 'waiting_approval' ? run.pendingApproval : null;
+      return p && !settled.has(p.id);
+    });
+  }
+
+  function needHtml(run) {
+    const who = `<div class="tiny muted">${esc(run.agentName || run.provider || 'agent')} · ${esc(run.taskName || 'run')}</div>`;
+    if (run.status === 'waiting_approval') {
+      // The same block the run view shows, risk label included; only the buttons are the dock's own.
+      const box = document.createElement('template');
+      box.innerHTML = approvalBlock(run);
+      box.content.querySelector('.actions')?.remove();
+      const id = run.pendingApproval.id;
+      return `<div class="dock-need" data-run="${esc(run.id)}" data-pending="${esc(id)}">${who}${box.innerHTML}`
+        + '<div class="dock-act"><button type="button" class="primary tiny" data-dock-approve="1">Approve</button><button type="button" class="danger tiny" data-dock-approve="0">Deny</button>'
+        + `<label class="tiny muted"><input type="checkbox" data-dock-all style="width:auto;margin-right:4px"${approveAll.has(id) ? ' checked' : ''} /> approve all for this run</label>`
+        + '<button type="button" class="ghost tiny" data-dock-run>open run</button></div></div>';
+    }
+    const q = run.pendingQuestion;
+    return `<div class="dock-need" data-run="${esc(run.id)}" data-pending="${esc(q.id)}">${who}`
+      + `<div class="dock-q">${esc(q.question)}</div>`
+      + `<div class="dock-opts">${(q.options || []).map((option) => `<button type="button" class="primary tiny" data-dock-answer="${esc(option)}">${esc(option)}</button>`).join('')}</div>`
+      + (q.allowFreeText === false ? '' : `<div class="dock-act"><input type="text" data-dock-free placeholder="type an answer…" value="${esc(answers.get(q.id) || '')}" /><button type="button" class="tiny" data-dock-answer-send>send</button></div>`)
+      + '<div class="dock-act"><button type="button" class="ghost tiny" data-dock-run>open run</button></div></div>';
+  }
+
+  function renderNeeds() {
+    const runs = pendingRuns();
+    const sig = JSON.stringify(runs.map((r) => [r.id, r.status, r.pendingQuestion || r.pendingApproval, r.agentName, r.taskName]));
+    if (sig === needsSig) return;
+    needsSig = sig;
+    const el = $('dock-needs');
+    // A new item rebuilds the list; the answer being typed keeps its text and focus.
+    const focused = document.activeElement?.matches?.('#dock-needs [data-dock-free]')
+      ? document.activeElement.closest('[data-pending]').dataset.pending : '';
+    el.hidden = !runs.length;
+    el.innerHTML = runs.map(needHtml).join('');
+    if (focused) {
+      const input = [...el.querySelectorAll('[data-pending]')].find((n) => n.dataset.pending === focused)?.querySelector('[data-dock-free]');
+      if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+    }
+  }
+
+  async function settle(card, path, field, body, done) {
+    const { run: runId, pending } = card.dataset;
+    const buttons = [...card.querySelectorAll('button')];
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      // The poll is up to 2 s old: never answer a newer prompt than the one on screen.
+      const res = await api('/api/runs/' + encodeURIComponent(runId));
+      if (res.run?.[field]?.id !== pending) throw new Error('That is no longer waiting for you.');
+      await api('/api/runs/' + encodeURIComponent(runId) + path, { method: 'POST', body: JSON.stringify(body) });
+      settled.add(pending);
+      answers.delete(pending);
+      approveAll.delete(pending);
+      toast(done);
+      renderNeeds();
+      renderBadge();
+      void refreshState();
+    } catch (e) {
+      toast(e.message);
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  }
+
+  function answer(card, value) {
+    const text = String(value || '').trim();
+    if (!text) { toast('Type an answer first.'); return; }
+    void settle(card, '/answer', 'pendingQuestion', { answer: text }, 'Answer sent.');
+  }
+
+  $('dock-needs').addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    const card = event.target.closest('[data-pending]');
+    if (!button || !card) return;
+    if (button.dataset.dockAnswer !== undefined) answer(card, button.dataset.dockAnswer);
+    else if (button.matches('[data-dock-answer-send]')) answer(card, card.querySelector('[data-dock-free]').value);
+    else if (button.dataset.dockApprove !== undefined) {
+      const approve = button.dataset.dockApprove === '1';
+      void settle(card, '/approval', 'pendingApproval', { approve, all: !!card.querySelector('[data-dock-all]')?.checked }, approve ? 'Approved.' : 'Denied.');
+    } else if (button.matches('[data-dock-run]')) {
+      selected = card.dataset.run;
+      detail = null;
+      setView('runs');
+    }
+  });
+  $('dock-needs').addEventListener('input', (event) => {
+    const card = event.target.closest('[data-pending]');
+    if (!card) return;
+    if (event.target.matches('[data-dock-free]')) answers.set(card.dataset.pending, event.target.value);
+    if (event.target.matches('[data-dock-all]')) approveAll[event.target.checked ? 'add' : 'delete'](card.dataset.pending);
+  });
+  $('dock-needs').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing || !event.target.matches('[data-dock-free]')) return;
+    event.preventDefault();
+    answer(event.target.closest('[data-pending]'), event.target.value);
+  });
+
+  window.openDockChat = (agentId) => {
+    const agent = agentOf(agentId);
+    if (!agent) return;
+    if (!chattable(agent)) { toast(agent.name + ' runs through its own CLI and has no chat.'); return; }
+    if (!ui.mains.includes(agentId)) ui.mains.push(agentId);
+    ui.open = true;
+    activate('a:' + agentId);
+    layout();
+    $('dock-input').focus();
+  };
+
+  function setOpen(open) {
+    ui.open = open;
+    if (open) unread.delete(ui.active);
+    persist();
+    layout();
+    renderAll();
+    if (open && ui.active) void load(ui.active);
+  }
+
+  $('dock-open').addEventListener('click', () => setOpen(true));
+  $('dock-collapse').addEventListener('click', () => setOpen(false));
+  $('dock-new').addEventListener('click', () => { openForm(); void refreshList().then(renderEarlier); });
+  $('dock-cancel').addEventListener('click', () => { $('dock-form').hidden = true; renderAll(); });
+  $('dock-create').addEventListener('click', createChat);
+  $('dock-title').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); void createChat(); } });
+  $('dock-earlier').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-dock-main]');
+    if (!button) return;
+    const id = button.dataset.dockMain;
+    if (!ui.mains.includes(id)) ui.mains.push(id);
+    activate('a:' + id);
+  });
+  $('dock-tabs').addEventListener('click', (event) => {
+    const close = event.target.closest('[data-dock-close]');
+    if (close) { void closeKey(close.dataset.dockClose, true); return; }
+    const tab = event.target.closest('[data-dock-tab]');
+    if (tab) activate(tab.dataset.dockTab);
+  });
+  $('dock-delete').addEventListener('click', () => { if (ui.active) void closeKey(ui.active, false); });
+  $('dock-rename').addEventListener('click', () => {
+    $('dock-rename-input').value = titleOf(ui.active);
+    $('dock-conv-head').hidden = true;
+    $('dock-rename-row').hidden = false;
+    $('dock-rename-input').select();
+  });
+  $('dock-rename-save').addEventListener('click', saveName);
+  $('dock-rename-cancel').addEventListener('click', () => { $('dock-rename-row').hidden = true; $('dock-conv-head').hidden = false; });
+  $('dock-rename-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); void saveName(); }
+    else if (event.key === 'Escape') $('dock-rename-cancel').click();
+  });
+  $('dock-input').addEventListener('input', () => { drafts.set(ui.active, $('dock-input').value); });
+  $('dock-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendDraft(); }
+  });
+  $('dock-send').addEventListener('click', sendDraft);
+  $('dock-log').addEventListener('click', (event) => {
+    const choice = event.target.closest('[data-dock-choice]');
+    if (choice && !choice.disabled) void send(ui.active, choice.dataset.dockChoice);
+  });
+  // Typing or pressing keys in the dock must not reach the page's shortcuts (map builder delete, undo…).
+  $('chat-dock').addEventListener('keydown', (event) => { if (event.key !== 'Escape') event.stopPropagation(); });
+
+  $('dock-resize').addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add('drag');
+    const move = (e) => {
+      ui.width = Math.round(Math.max(260, Math.min(560, window.innerWidth - e.clientX)));
+      layout();
+    };
+    const up = () => {
+      handle.classList.remove('drag');
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointercancel', up);
+      persist();
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
+  });
+  window.addEventListener('resize', layout);
+  new ResizeObserver(() => requestAnimationFrame(layout)).observe(document.querySelector('header'));
+
+  let ticks = 0;
+  setInterval(() => {
+    renderNeeds();
+    renderBadge();
+    if (!state) return;
+    ui.mains = ui.mains.filter((id) => agentOf(id));
+    ticks += 1;
+    if (!loaded || chats.some((c) => c.busy) ? ticks % 2 === 0 : ticks % 15 === 0) void refreshList();
+    renderTabs();
+  }, 1000);
+
+  layout();
+  void refreshList();
+})();
 </script>
 <script type="importmap">
 {"imports":{"three":"/office/vendor/three.module.js"}}

@@ -890,7 +890,7 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
       return;
     }
     res.end(JSON.stringify({
-      choices: [{ message: { role: 'assistant', content: 'Done locally.' } }],
+      choices: [{ message: { role: 'assistant', content: 'Done locally.\nVERDICT: done - echoed hi' } }],
       usage: { prompt_tokens: 20, completion_tokens: 6 },
     }));
   });
@@ -5476,8 +5476,10 @@ test('the tour points at things that exist', () => {
       assert.ok(ui.includes('id="' + id + '"') || ui.includes("'" + id + "'"), 'tour target is missing from the page: ' + target);
     }
   }
+  // The office modes share one <main>; every other stop names its own section.
   for (const view of views) {
-    assert.ok(ui.includes('id="view-' + view + '"'), 'tour stop switches to a tab that does not exist: ' + view);
+    const section = ['hud', 'build', 'setup'].includes(view) ? 'office' : view;
+    assert.ok(ui.includes('id="view-' + section + '"'), 'tour stop switches to a sub-view that does not exist: ' + view);
   }
   assert.ok(ui.includes('id="tour-card"') && ui.includes('id="tour-ring"'), 'the tour layer and its spotlight');
   assert.ok(!block.includes('Deleting a department removes its crews'), 'the tour does not promise a delete that answers 409');
@@ -5769,7 +5771,7 @@ test('platform: the six new stations run, and the profiler samples only when it 
     const next = script[turns];
     if (!next) {
       res.end(JSON.stringify({
-        choices: [{ message: { role: 'assistant', content: 'Every station checked.' } }],
+        choices: [{ message: { role: 'assistant', content: 'Every station checked.\nVERDICT: done - all stations ran' } }],
         usage: { prompt_tokens: 20, completion_tokens: 6 },
       }));
       return;
@@ -6126,7 +6128,7 @@ async function bootStudio(t, { seed = null } = {}) {
       return;
     }
     modelBodies.push(JSON.parse(await body(req)));
-    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'studio ok' } }], usage: { prompt_tokens: 2, completion_tokens: 1 } }));
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'studio ok\nVERDICT: done - ok' } }], usage: { prompt_tokens: 2, completion_tokens: 1 } }));
   });
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {

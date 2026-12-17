@@ -1,6 +1,6 @@
 {
   "name": "autohydra-desktop",
-  "version": "0.49.1",
+  "version": "0.50.0",
   "private": true,
   "description": "AutoHydra desktop shell: starts the local platform and VM services and opens the dashboard in a native window.",
   "type": "module",
@@ -24,9 +24,14 @@
     "files": [
       "main.mjs",
       "preload.cjs",
+      "shell-logic.mjs",
       "package.json"
     ],
     "extraResources": [
+      {
+        "from": "build/icon.ico",
+        "to": "icon.ico"
+      },
       {
         "from": "../platform",
         "to": "platform",
