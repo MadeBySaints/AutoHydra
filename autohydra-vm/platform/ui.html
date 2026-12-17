@@ -12902,6 +12902,567 @@ window.addEventListener('mb3d-ready', mbRefresh3DView);
 window.addEventListener('mb3d-update', mbRefresh3DView);
 window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open) mbRenderAutotileOrientation(); });
 </script>
+<!-- chat dock: self-contained (markup, CSS, JS). Uses $, esc, api, toast, state and approvalBlock from the script above. -->
+<style>
+  #chat-dock{position:fixed;top:0;right:0;bottom:0;z-index:40;display:flex;background:var(--panel);border-left:1px solid var(--line);width:36px}
+  #chat-dock.open{width:var(--dock-w,320px)}
+  #chat-dock.open.overlay{box-shadow:-18px 0 40px rgba(0,0,0,.55)}
+  #chat-dock .dock-rail{display:flex;flex-direction:column;align-items:center;gap:8px;width:100%;padding:10px 0;border:0;border-radius:0;background:transparent;color:var(--muted)}
+  #chat-dock .dock-rail:hover{color:var(--text);background:var(--panel2)}
+  #chat-dock .dock-rail span.dock-rail-label{writing-mode:vertical-rl;letter-spacing:.12em;font-size:11px}
+  #chat-dock .dock-badge{min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--amber);color:#14100a;font-size:11px;font-weight:650;line-height:20px;text-align:center}
+  #chat-dock.open .dock-rail,#chat-dock:not(.open) .dock-panel{display:none}
+  #chat-dock .dock-panel{position:relative;display:flex;flex-direction:column;width:100%;min-width:0}
+  #chat-dock .dock-resize{position:absolute;left:-3px;top:0;bottom:0;width:7px;cursor:ew-resize;z-index:2;touch-action:none}
+  #chat-dock .dock-resize:hover,#chat-dock .dock-resize.drag{background:rgba(122,162,255,.25)}
+  #chat-dock .dock-head{display:flex;align-items:center;gap:6px;padding:10px;border-bottom:1px solid var(--line)}
+  #chat-dock .dock-head strong{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);font-weight:600}
+  #chat-dock button.tiny{font-size:11px;padding:3px 8px}
+  #chat-dock .dock-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:7px 8px;border-bottom:1px solid var(--line);max-height:100px;overflow:auto}
+  #chat-dock .dock-tab{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line);border-radius:7px;background:#0d1017;color:var(--muted)}
+  #chat-dock .dock-tab.active{background:var(--panel2);color:var(--text);border-color:#3a4b73}
+  #chat-dock .dock-tab button{border:0;background:transparent;padding:4px 7px;min-width:0;font-size:12px}
+  #chat-dock .dock-tab button[data-dock-tab]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px;padding-right:3px}
+  #chat-dock .dock-tab button[data-dock-close]{color:var(--dim);padding-left:4px}
+  #chat-dock .dock-tab i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--amber);margin-right:5px;vertical-align:1px}
+  #chat-dock .dock-needs{display:flex;flex-direction:column;gap:8px;padding:8px;border-bottom:1px solid var(--line);max-height:48%;overflow:auto;flex:0 1 auto}
+  #chat-dock .dock-needs .dock-need{border:1px solid #4a3d1c;background:#1b1710;border-radius:10px;padding:9px}
+  #chat-dock .dock-needs .approval{margin:0;border:0;padding:0;background:transparent}
+  #chat-dock .dock-needs .approval .head{display:flex;align-items:center;gap:6px}
+  #chat-dock .dock-needs pre{max-height:170px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;margin:6px 0}
+  #chat-dock .dock-q{white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0;max-height:200px;overflow:auto}
+  #chat-dock .dock-opts{display:flex;flex-direction:column;gap:5px;margin-top:7px}
+  #chat-dock .dock-opts button{text-align:left;overflow-wrap:anywhere}
+  #chat-dock .dock-act{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px}
+  #chat-dock .dock-act input[type=text]{flex:1;min-width:0}
+  #chat-dock .dock-form{display:flex;flex-direction:column;gap:8px;padding:10px;border-bottom:1px solid var(--line);max-height:55%;overflow:auto}
+  #chat-dock .dock-conv{display:flex;flex-direction:column;flex:1;min-height:120px}
+  #chat-dock .dock-conv-head{display:flex;align-items:center;gap:4px;padding:6px 10px;border-bottom:1px solid var(--line)}
+  #chat-dock .dock-conv-head .dock-meta{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--muted)}
+  #chat-dock .dock-conv-head input{flex:1;min-width:0;padding:4px 7px}
+  #chat-dock .dock-log{flex:1;min-height:0;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:9px;background:#0a0d13}
+  #chat-dock .dock-msg{max-width:94%;border:1px solid var(--line);border-radius:10px;padding:7px 9px;background:var(--panel);align-self:flex-start}
+  #chat-dock .dock-msg.user{align-self:flex-end;background:#182338;border-color:#33456f}
+  #chat-dock .dock-msg .dock-role{font-size:10px;color:var(--dim);margin-bottom:3px}
+  #chat-dock .dock-msg .dock-text{white-space:pre-wrap;overflow-wrap:anywhere}
+  #chat-dock .dock-compose{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line);align-items:flex-end}
+  #chat-dock .dock-compose textarea{flex:1;min-width:0;min-height:52px;max-height:220px;resize:vertical}
+  #chat-dock .dock-empty{padding:16px 12px;color:var(--muted);font-size:12px;flex:1}
+  @media (max-width:760px){.hud-panel{right:44px}}
+</style>
+<aside id="chat-dock" aria-label="Chat dock">
+  <button class="dock-rail" type="button" id="dock-open" title="open chat">
+    <span class="dock-badge" id="dock-badge" hidden></span>
+    <span class="dock-rail-label">chat</span>
+  </button>
+  <div class="dock-panel">
+    <div class="dock-resize" id="dock-resize" title="drag to resize"></div>
+    <div class="dock-head">
+      <strong>chat</strong>
+      <span class="spacer"></span>
+      <button class="tiny" type="button" id="dock-new">+ new chat</button>
+      <button class="ghost tiny" type="button" id="dock-collapse" title="collapse">hide</button>
+    </div>
+    <div class="dock-needs" id="dock-needs" hidden></div>
+    <div class="dock-tabs" id="dock-tabs" hidden></div>
+    <div class="dock-form" id="dock-form" hidden>
+      <div class="field" style="margin:0"><label for="dock-agent">agent</label><select id="dock-agent"></select></div>
+      <div class="field" style="margin:0"><label for="dock-title">name (optional)</label><input id="dock-title" maxlength="80" placeholder="the agent's name" /></div>
+      <div class="hint" style="margin:0">talk only: a chat has no tools and never starts a run.</div>
+      <div class="dock-act" style="margin:0"><button class="primary tiny" type="button" id="dock-create">start chat</button><button class="ghost tiny" type="button" id="dock-cancel">cancel</button></div>
+      <div id="dock-earlier" class="dock-opts" style="margin:0"></div>
+    </div>
+    <div class="dock-empty" id="dock-empty">no chat open. press <b>+ new chat</b> and pick an agent.</div>
+    <div class="dock-conv" id="dock-conv" hidden>
+      <div class="dock-conv-head" id="dock-conv-head">
+        <span class="dock-meta" id="dock-meta"></span>
+        <button class="ghost tiny" type="button" id="dock-rename">rename</button>
+        <button class="ghost tiny danger" type="button" id="dock-delete"></button>
+      </div>
+      <div class="dock-conv-head" id="dock-rename-row" hidden>
+        <input id="dock-rename-input" maxlength="80" aria-label="Chat name" />
+        <button class="primary tiny" type="button" id="dock-rename-save">save</button>
+        <button class="ghost tiny" type="button" id="dock-rename-cancel">cancel</button>
+      </div>
+      <div class="dock-log" id="dock-log"></div>
+      <div class="dock-compose">
+        <textarea id="dock-input" rows="2" placeholder="message… (Enter sends)" aria-label="Message"></textarea>
+        <button class="primary" type="button" id="dock-send">send</button>
+      </div>
+    </div>
+  </div>
+</aside>
+<script>
+(() => {
+  const KEY = 'autohydra.dock';
+  const RAIL = 36;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { /* storage off or bad */ }
+  const ui = {
+    open: typeof saved.open === 'boolean' ? saved.open : window.innerWidth - 320 >= 900,
+    width: Number(saved.width) || 320,
+    // A conversation key is d:<chat id> for a dock chat, a:<agent id> for an agent's own chat.
+    active: String(saved.active || ''),
+    mains: Array.isArray(saved.mains) ? saved.mains.map(String) : [],
+  };
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(ui)); } catch { /* storage off */ } };
+
+  let chats = [];            // dock chat summaries from the server
+  let agentChats = [];       // agents whose own chat has messages
+  let loaded = false;
+  const messages = new Map();  // key -> messages
+  const drafts = new Map();    // key -> unsent text
+  const sending = new Map();   // key -> message in flight
+  const unread = new Set();    // keys with a reply not seen yet
+  const answers = new Map();   // question id -> unsent answer
+  const settled = new Set();   // approval/question ids answered here, until the poll catches up
+  const approveAll = new Set();
+  let needsSig = '';
+
+  const agentOf = (id) => (state?.agents || []).find((a) => a.id === id);
+  const chattable = (agent) => agent && !['codex', 'opencode'].includes(agent.provider);
+  const chatOf = (key) => (key.startsWith('d:') ? chats.find((c) => 'd:' + c.id === key) : null);
+  const exists = (key) => (key.startsWith('d:') ? !!chatOf(key) : key.startsWith('a:') && (!state || !!agentOf(key.slice(2))));
+  const titleOf = (key) => (key.startsWith('d:') ? chatOf(key)?.title || 'chat' : agentOf(key.slice(2))?.name || 'agent');
+  const agentIdOf = (key) => (key.startsWith('d:') ? chatOf(key)?.agentId || '' : key.slice(2));
+  const url = (key) => (key.startsWith('d:')
+    ? '/api/dock/chats/' + encodeURIComponent(key.slice(2))
+    : '/api/agents/' + encodeURIComponent(key.slice(2)) + '/chat');
+  const keys = () => [...chats.map((c) => 'd:' + c.id), ...ui.mains.map((id) => 'a:' + id)].filter(exists);
+  const seeing = (key) => ui.open && ui.active === key && $('dock-form').hidden;
+
+  /** A reply may end with a ```choices block. Anything that is not a clean one stays plain text. */
+  function parseChoices(text) {
+    const match = /(^|\n)```choices[ \t]*\r?\n([\s\S]*?)\r?\n```\s*$/.exec(String(text || ''));
+    if (!match || match[2].includes('```')) return null;
+    const options = match[2].split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (options.length < 2 || options.length > 6) return null;
+    if (options.some((o) => o.length > 120) || new Set(options).size !== options.length) return null;
+    return { text: text.slice(0, match.index).trimEnd(), options };
+  }
+
+  function layout() {
+    const width = Math.round(Math.max(260, Math.min(560, ui.width, window.innerWidth - 48)));
+    const overlay = window.innerWidth - width < 900;
+    const space = (ui.open && !overlay ? width : RAIL) + 'px';
+    const dock = $('chat-dock');
+    dock.style.setProperty('--dock-w', width + 'px');
+    dock.classList.toggle('open', ui.open);
+    dock.classList.toggle('overlay', overlay);
+    if (document.body.style.paddingRight === space) return;
+    document.body.style.paddingRight = space;
+    // The map builder and Watch size their canvases on resize.
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  }
+
+  function renderBadge() {
+    const count = pendingRuns().length + unread.size;
+    const badge = $('dock-badge');
+    badge.hidden = !count;
+    badge.textContent = count > 99 ? '99+' : String(count);
+    $('dock-open').title = count ? 'open chat (' + count + ' waiting for you)' : 'open chat';
+  }
+
+  function renderTabs() {
+    const list = keys();
+    const el = $('dock-tabs');
+    el.hidden = !list.length;
+    const html = list.map((key) => `<span class="dock-tab${key === ui.active ? ' active' : ''}">`
+      + `<button type="button" data-dock-tab="${esc(key)}" title="${esc(titleOf(key) + ' · ' + (agentOf(agentIdOf(key))?.name || ''))}">${unread.has(key) ? '<i></i>' : ''}${esc(titleOf(key))}</button>`
+      + `<button type="button" data-dock-close="${esc(key)}" title="${key.startsWith('d:') ? 'delete this chat' : 'close (history is kept)'}" aria-label="close">×</button></span>`).join('');
+    if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+  }
+
+  function renderLog() {
+    const key = ui.active;
+    const list = messages.get(key);
+    const log = $('dock-log');
+    const pending = sending.get(key) ?? (chatOf(key)?.busy ? '' : null);
+    const name = agentOf(agentIdOf(key))?.name || 'agent';
+    let html = '';
+    if (!list) html = '<div class="tiny muted">loading…</div>';
+    else {
+      html = list.map((m, i) => {
+        const user = m.role === 'user';
+        const choice = user ? null : parseChoices(m.content);
+        const live = choice && i === list.length - 1 && pending === null;
+        return `<div class="dock-msg${user ? ' user' : ''}"><div class="dock-role">${user ? 'you' : esc(name)}</div>`
+          + `<div class="dock-text">${esc(choice ? choice.text : m.content)}</div>`
+          + (choice ? `<div class="dock-opts">${choice.options.map((o) => `<button type="button" class="primary tiny" data-dock-choice="${esc(o)}"${live ? '' : ' disabled'}>${esc(o)}</button>`).join('')}</div>` : '')
+          + '</div>';
+      }).join('');
+      if (pending) html += `<div class="dock-msg user"><div class="dock-role">you</div><div class="dock-text">${esc(pending)}</div></div>`;
+      if (pending !== null) html += `<div class="tiny muted">${esc(name)} is answering…</div>`;
+      if (!html) html = '<div class="tiny muted">no messages yet. say something.</div>';
+    }
+    if (log.dataset.html === html) return;
+    log.dataset.html = html;
+    log.innerHTML = html;
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function renderConv() {
+    const key = ui.active;
+    const show = !!key && exists(key) && $('dock-form').hidden;
+    $('dock-conv').hidden = !show;
+    $('dock-empty').hidden = show || !$('dock-form').hidden;
+    if (!show) return;
+    const agent = agentOf(agentIdOf(key));
+    $('dock-meta').textContent = agent ? agent.name + (agent.model ? ' · ' + agent.model : '') : '';
+    $('dock-rename').hidden = !key.startsWith('d:');
+    $('dock-delete').textContent = key.startsWith('d:') ? 'delete' : 'clear';
+    $('dock-send').disabled = sending.has(key) || !!chatOf(key)?.busy;
+    renderLog();
+  }
+
+  function renderAll() { renderTabs(); renderConv(); renderBadge(); }
+
+  async function load(key) {
+    if (!key || sending.has(key)) return;
+    const before = messages.get(key);
+    try {
+      const res = await api(url(key));
+      // A send that started or finished meanwhile has the newer transcript.
+      if (sending.has(key) || messages.get(key) !== before) return;
+      messages.set(key, res.chat?.messages || []);
+    } catch (e) {
+      if (!messages.has(key)) messages.set(key, []);
+      toast(e.message);
+    }
+    if (ui.active === key) renderConv();
+  }
+
+  function activate(key) {
+    if (ui.active) drafts.set(ui.active, $('dock-input').value);
+    ui.active = key;
+    $('dock-input').value = drafts.get(key) || '';
+    $('dock-form').hidden = true;
+    $('dock-rename-row').hidden = true;
+    $('dock-conv-head').hidden = false;
+    unread.delete(key);
+    persist();
+    renderAll();
+    void load(key);
+  }
+
+  async function refreshList() {
+    try {
+      const res = await api('/api/dock/chats');
+      const wasBusy = chats.filter((c) => c.busy).map((c) => c.id);
+      chats = res.chats || [];
+      agentChats = res.agentChats || [];
+      for (const id of wasBusy) {
+        const now = chats.find((c) => c.id === id);
+        if (now && !now.busy) {
+          if (!sending.has('d:' + id) && !seeing('d:' + id)) unread.add('d:' + id);
+          void load('d:' + id);
+        }
+      }
+    } catch { return; }
+    const first = !loaded;
+    loaded = true;
+    if (!ui.active || !exists(ui.active)) ui.active = keys()[0] || '';
+    if (first && ui.active) { $('dock-input').value = drafts.get(ui.active) || ''; void load(ui.active); }
+    renderAll();
+  }
+
+  async function send(key, text) {
+    const message = String(text || '').trim();
+    if (!key || !message || sending.has(key) || chatOf(key)?.busy) return false;
+    sending.set(key, message);
+    renderAll();
+    try {
+      const res = await api(url(key) + (key.startsWith('d:') ? '/messages' : ''), { method: 'POST', body: JSON.stringify({ message }) });
+      messages.set(key, res.chat?.messages || []);
+      if (!seeing(key)) unread.add(key);
+    } catch (e) {
+      // Give the text back to the chat it was typed in, unless something newer is there.
+      const current = ui.active === key ? $('dock-input').value : drafts.get(key) || '';
+      if (!current.trim()) {
+        drafts.set(key, message);
+        if (ui.active === key) $('dock-input').value = message;
+      }
+      toast(e.message);
+    }
+    sending.delete(key);
+    renderAll();
+    return true;
+  }
+
+  function sendDraft() {
+    const key = ui.active;
+    const input = $('dock-input');
+    if (!input.value.trim() || sending.has(key) || chatOf(key)?.busy) return;
+    const text = input.value;
+    input.value = '';
+    drafts.delete(key);
+    void send(key, text);
+  }
+
+  async function closeKey(key, fromTab) {
+    if (key.startsWith('a:')) {
+      if (fromTab) {
+        ui.mains = ui.mains.filter((id) => id !== key.slice(2));
+      } else {
+        if (!confirm('Clear this conversation? The agent starts fresh; nothing else is deleted.')) return;
+        try { await api(url(key), { method: 'DELETE' }); } catch (e) { toast(e.message); return; }
+        messages.set(key, []);
+        renderAll();
+        return;
+      }
+    } else {
+      if (!confirm('Delete the chat "' + titleOf(key) + '"? Its messages are removed.')) return;
+      try { await api(url(key), { method: 'DELETE' }); } catch (e) { toast(e.message); return; }
+      chats = chats.filter((c) => 'd:' + c.id !== key);
+      messages.delete(key);
+      drafts.delete(key);
+    }
+    unread.delete(key);
+    if (ui.active === key) { ui.active = ''; activate(keys()[0] || ''); return; }
+    persist();
+    renderAll();
+  }
+
+  function openForm() {
+    const agents = state?.agents || [];
+    const select = $('dock-agent');
+    select.innerHTML = agents.length
+      ? agents.map((a) => `<option value="${esc(a.id)}"${chattable(a) ? '' : ' disabled'}>${esc(a.name)}${chattable(a) ? '' : ' (no chat: runs through its own CLI)'}</option>`).join('')
+      : '<option value="">no agents yet: add one on the Agents tab</option>';
+    const current = agents.find((a) => a.id === agentIdOf(ui.active || 'a:') && chattable(a)) || agents.find(chattable);
+    if (current) select.value = current.id;
+    $('dock-create').disabled = !current;
+    renderEarlier();
+    $('dock-title').value = '';
+    $('dock-form').hidden = false;
+    renderConv();
+  }
+
+  function renderEarlier() {
+    const earlier = agentChats.filter((entry) => agentOf(entry.agentId) && !ui.mains.includes(entry.agentId));
+    $('dock-earlier').innerHTML = earlier.length
+      ? '<div class="tiny muted">earlier agent chats</div>' + earlier.map((entry) =>
+        `<button type="button" class="ghost tiny" data-dock-main="${esc(entry.agentId)}">${esc(agentOf(entry.agentId).name)} · ${Number(entry.count) || 0} messages</button>`).join('')
+      : '';
+  }
+
+  async function createChat() {
+    const agentId = $('dock-agent').value;
+    if (!agentId) return;
+    try {
+      const res = await api('/api/dock/chats', { method: 'POST', body: JSON.stringify({ agentId, title: $('dock-title').value.trim() }) });
+      chats.push(res.chat);
+      messages.set('d:' + res.chat.id, []);
+      activate('d:' + res.chat.id);
+      $('dock-input').focus();
+    } catch (e) { toast(e.message); }
+  }
+
+  async function saveName() {
+    const key = ui.active;
+    const chat = chatOf(key);
+    if (!chat) return;
+    try {
+      const res = await api(url(key), { method: 'PATCH', body: JSON.stringify({ title: $('dock-rename-input').value }) });
+      chat.title = res.chat.title;
+      $('dock-rename-row').hidden = true;
+      $('dock-conv-head').hidden = false;
+      renderTabs();
+    } catch (e) { toast(e.message); }
+  }
+
+  /* ---- what running agents are waiting on: ask_user questions and approvals ---- */
+
+  function pendingRuns() {
+    return (state?.runs || []).filter((run) => {
+      const p = run.status === 'awaiting_input' ? run.pendingQuestion : run.status === 'waiting_approval' ? run.pendingApproval : null;
+      return p && !settled.has(p.id);
+    });
+  }
+
+  function needHtml(run) {
+    const who = `<div class="tiny muted">${esc(run.agentName || run.provider || 'agent')} · ${esc(run.taskName || 'run')}</div>`;
+    if (run.status === 'waiting_approval') {
+      // The same block the run view shows, risk label included; only the buttons are the dock's own.
+      const box = document.createElement('template');
+      box.innerHTML = approvalBlock(run);
+      box.content.querySelector('.actions')?.remove();
+      const id = run.pendingApproval.id;
+      return `<div class="dock-need" data-run="${esc(run.id)}" data-pending="${esc(id)}">${who}${box.innerHTML}`
+        + '<div class="dock-act"><button type="button" class="primary tiny" data-dock-approve="1">Approve</button><button type="button" class="danger tiny" data-dock-approve="0">Deny</button>'
+        + `<label class="tiny muted"><input type="checkbox" data-dock-all style="width:auto;margin-right:4px"${approveAll.has(id) ? ' checked' : ''} /> approve all for this run</label>`
+        + '<button type="button" class="ghost tiny" data-dock-run>open run</button></div></div>';
+    }
+    const q = run.pendingQuestion;
+    return `<div class="dock-need" data-run="${esc(run.id)}" data-pending="${esc(q.id)}">${who}`
+      + `<div class="dock-q">${esc(q.question)}</div>`
+      + `<div class="dock-opts">${(q.options || []).map((option) => `<button type="button" class="primary tiny" data-dock-answer="${esc(option)}">${esc(option)}</button>`).join('')}</div>`
+      + (q.allowFreeText === false ? '' : `<div class="dock-act"><input type="text" data-dock-free placeholder="type an answer…" value="${esc(answers.get(q.id) || '')}" /><button type="button" class="tiny" data-dock-answer-send>send</button></div>`)
+      + '<div class="dock-act"><button type="button" class="ghost tiny" data-dock-run>open run</button></div></div>';
+  }
+
+  function renderNeeds() {
+    const runs = pendingRuns();
+    const sig = JSON.stringify(runs.map((r) => [r.id, r.status, r.pendingQuestion || r.pendingApproval, r.agentName, r.taskName]));
+    if (sig === needsSig) return;
+    needsSig = sig;
+    const el = $('dock-needs');
+    // A new item rebuilds the list; the answer being typed keeps its text and focus.
+    const focused = document.activeElement?.matches?.('#dock-needs [data-dock-free]')
+      ? document.activeElement.closest('[data-pending]').dataset.pending : '';
+    el.hidden = !runs.length;
+    el.innerHTML = runs.map(needHtml).join('');
+    if (focused) {
+      const input = [...el.querySelectorAll('[data-pending]')].find((n) => n.dataset.pending === focused)?.querySelector('[data-dock-free]');
+      if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+    }
+  }
+
+  async function settle(card, path, field, body, done) {
+    const { run: runId, pending } = card.dataset;
+    const buttons = [...card.querySelectorAll('button')];
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      // The poll is up to 2 s old: never answer a newer prompt than the one on screen.
+      const res = await api('/api/runs/' + encodeURIComponent(runId));
+      if (res.run?.[field]?.id !== pending) throw new Error('That is no longer waiting for you.');
+      await api('/api/runs/' + encodeURIComponent(runId) + path, { method: 'POST', body: JSON.stringify(body) });
+      settled.add(pending);
+      answers.delete(pending);
+      approveAll.delete(pending);
+      toast(done);
+      renderNeeds();
+      renderBadge();
+      void refreshState();
+    } catch (e) {
+      toast(e.message);
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  }
+
+  function answer(card, value) {
+    const text = String(value || '').trim();
+    if (!text) { toast('Type an answer first.'); return; }
+    void settle(card, '/answer', 'pendingQuestion', { answer: text }, 'Answer sent.');
+  }
+
+  $('dock-needs').addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    const card = event.target.closest('[data-pending]');
+    if (!button || !card) return;
+    if (button.dataset.dockAnswer !== undefined) answer(card, button.dataset.dockAnswer);
+    else if (button.matches('[data-dock-answer-send]')) answer(card, card.querySelector('[data-dock-free]').value);
+    else if (button.dataset.dockApprove !== undefined) {
+      const approve = button.dataset.dockApprove === '1';
+      void settle(card, '/approval', 'pendingApproval', { approve, all: !!card.querySelector('[data-dock-all]')?.checked }, approve ? 'Approved.' : 'Denied.');
+    } else if (button.matches('[data-dock-run]')) {
+      selected = card.dataset.run;
+      detail = null;
+      setView('runs');
+    }
+  });
+  $('dock-needs').addEventListener('input', (event) => {
+    const card = event.target.closest('[data-pending]');
+    if (!card) return;
+    if (event.target.matches('[data-dock-free]')) answers.set(card.dataset.pending, event.target.value);
+    if (event.target.matches('[data-dock-all]')) approveAll[event.target.checked ? 'add' : 'delete'](card.dataset.pending);
+  });
+  $('dock-needs').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing || !event.target.matches('[data-dock-free]')) return;
+    event.preventDefault();
+    answer(event.target.closest('[data-pending]'), event.target.value);
+  });
+
+  function setOpen(open) {
+    ui.open = open;
+    if (open) unread.delete(ui.active);
+    persist();
+    layout();
+    renderAll();
+    if (open && ui.active) void load(ui.active);
+  }
+
+  $('dock-open').addEventListener('click', () => setOpen(true));
+  $('dock-collapse').addEventListener('click', () => setOpen(false));
+  $('dock-new').addEventListener('click', () => { openForm(); void refreshList().then(renderEarlier); });
+  $('dock-cancel').addEventListener('click', () => { $('dock-form').hidden = true; renderAll(); });
+  $('dock-create').addEventListener('click', createChat);
+  $('dock-title').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); void createChat(); } });
+  $('dock-earlier').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-dock-main]');
+    if (!button) return;
+    const id = button.dataset.dockMain;
+    if (!ui.mains.includes(id)) ui.mains.push(id);
+    activate('a:' + id);
+  });
+  $('dock-tabs').addEventListener('click', (event) => {
+    const close = event.target.closest('[data-dock-close]');
+    if (close) { void closeKey(close.dataset.dockClose, true); return; }
+    const tab = event.target.closest('[data-dock-tab]');
+    if (tab) activate(tab.dataset.dockTab);
+  });
+  $('dock-delete').addEventListener('click', () => { if (ui.active) void closeKey(ui.active, false); });
+  $('dock-rename').addEventListener('click', () => {
+    $('dock-rename-input').value = titleOf(ui.active);
+    $('dock-conv-head').hidden = true;
+    $('dock-rename-row').hidden = false;
+    $('dock-rename-input').select();
+  });
+  $('dock-rename-save').addEventListener('click', saveName);
+  $('dock-rename-cancel').addEventListener('click', () => { $('dock-rename-row').hidden = true; $('dock-conv-head').hidden = false; });
+  $('dock-rename-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); void saveName(); }
+    else if (event.key === 'Escape') $('dock-rename-cancel').click();
+  });
+  $('dock-input').addEventListener('input', () => { drafts.set(ui.active, $('dock-input').value); });
+  $('dock-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendDraft(); }
+  });
+  $('dock-send').addEventListener('click', sendDraft);
+  $('dock-log').addEventListener('click', (event) => {
+    const choice = event.target.closest('[data-dock-choice]');
+    if (choice && !choice.disabled) void send(ui.active, choice.dataset.dockChoice);
+  });
+  // Typing or pressing keys in the dock must not reach the page's shortcuts (map builder delete, undo…).
+  $('chat-dock').addEventListener('keydown', (event) => { if (event.key !== 'Escape') event.stopPropagation(); });
+
+  $('dock-resize').addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add('drag');
+    const move = (e) => {
+      ui.width = Math.round(Math.max(260, Math.min(560, window.innerWidth - e.clientX)));
+      layout();
+    };
+    const up = () => {
+      handle.classList.remove('drag');
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointercancel', up);
+      persist();
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
+  });
+  window.addEventListener('resize', layout);
+
+  let ticks = 0;
+  setInterval(() => {
+    renderNeeds();
+    renderBadge();
+    if (!state) return;
+    ui.mains = ui.mains.filter((id) => agentOf(id));
+    ticks += 1;
+    if (!loaded || chats.some((c) => c.busy) ? ticks % 2 === 0 : ticks % 15 === 0) void refreshList();
+    renderTabs();
+  }, 1000);
+
+  layout();
+  void refreshList();
+})();
+</script>
 <script type="importmap">
 {"imports":{"three":"/office/vendor/three.module.js"}}
 </script>
