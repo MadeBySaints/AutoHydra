@@ -160,6 +160,7 @@ function startService(name, script, secrets) {
     out.write(`\n--- ${new Date().toISOString()} exited code=${code} signal=${signal} ---\n`);
     out.end();
     log(`${name}: exited code=${code} signal=${signal}`);
+    if (name === 'platform' && service.ready) platformStopped();
   });
 
   log(`${name}: started pid ${child.pid}`);
@@ -283,6 +284,7 @@ function attachWindow(window) {
     if (/^https?:/i.test(url)) void shell.openExternal(url).catch((error) => log(`open external failed: ${error.message}`));
   });
 
+  contents.on('will-prevent-unload', (event) => handlePreventedUnload(event, window));
   contents.on('did-create-window', (child) => attachWindow(child));
   contents.on('did-fail-load', (_event, code, description, url) => {
     if (code !== -3) log(`load failed (${code} ${description}) ${url}`);
@@ -342,6 +344,71 @@ let mainWindow = null;
 let dashboardLoaded = false;
 let quitting = false;
 let tray = null;
+let closeRequested = false;
+let forceUnload = false;
+let unloadBusy = false;
+
+/**
+ * The dashboard holds its page while the map builder has unsaved changes. Give the
+ * autosave its chance, then carry on with what was asked (quit, close or reload).
+ * preventDefault() here means "unload anyway".
+ */
+function handlePreventedUnload(event, window) {
+  if (window !== mainWindow || !dashboardLoaded || forceUnload) {
+    event.preventDefault();
+    return;
+  }
+  const closing = closeRequested;
+  closeRequested = false;
+  if (unloadBusy) return;
+  unloadBusy = true;
+  void (async () => {
+    let timer = null;
+    const saved = await Promise.race([
+      window.webContents.executeJavaScript('mbFlush().then(() => !mb.doc || !mb.dirty)').catch(() => false),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(false), 5000); }),
+    ]);
+    clearTimeout(timer);
+    if (window.isDestroyed() || forceUnload) return;
+    if (!saved) {
+      log('the map autosave did not finish before unload');
+      showMainWindow();
+      const leave = quitting ? 'Quit anyway' : closing ? 'Close anyway' : 'Reload anyway';
+      const result = await dialog.showMessageBox(window, {
+        type: 'warning',
+        title: 'AutoHydra',
+        message: 'Your latest map changes could not be saved.',
+        detail: 'You can keep AutoHydra open and try again, or continue and lose those changes.',
+        buttons: ['Keep open', leave],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (window.isDestroyed()) return;
+      if (result.response !== 1) {
+        quitting = false;
+        return;
+      }
+      forceUnload = true;
+    }
+    if (quitting) app.quit();
+    else if (closing) window.close();
+    else window.webContents.reload();
+  })()
+    .catch((error) => log(`unload handling failed: ${error.message}`))
+    .finally(() => { unloadBusy = false; });
+}
+
+function platformStopped() {
+  if (quitting || !tray) return;
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) return;
+  log('notification: platform stopped');
+  notifyUser(
+    'AutoHydra stopped working in the background',
+    'Scheduled tasks have stopped. Quit AutoHydra from the tray icon and open it again to restart them.',
+    showMainWindow,
+  );
+}
 
 /* ---- tray and notifications ---- */
 
@@ -423,6 +490,7 @@ function openRun(runId) {
 }
 
 let seenRunEvents = null;
+const failureNoticeAt = new Map();
 
 async function pollRuns() {
   const service = services.get('platform');
@@ -436,7 +504,7 @@ async function pollRuns() {
       });
       if (response.ok) {
         const windowVisible = !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized();
-        const { seen, notices } = notificationsFor(seenRunEvents, (await response.json()).runs, { windowVisible });
+        const { seen, notices } = notificationsFor(seenRunEvents, (await response.json()).runs, { windowVisible, throttle: failureNoticeAt });
         seenRunEvents = seen;
         if (shellSettings.notifications && !quitting) {
           for (const notice of notices) {
@@ -485,7 +553,10 @@ async function createMainWindow() {
     if (mainWindow === window) mainWindow = null;
   });
   window.on('close', (event) => {
-    if (closeAction({ quitting, closeToTray: shellSettings.closeToTray, trayReady: !!tray, dashboardLoaded }) !== 'hide') return;
+    if (closeAction({ quitting, closeToTray: shellSettings.closeToTray, trayReady: !!tray, dashboardLoaded }) !== 'hide') {
+      closeRequested = !quitting;
+      return;
+    }
     event.preventDefault();
     window.hide();
     log('window hidden to the tray');
@@ -501,6 +572,7 @@ async function createMainWindow() {
   window.on('session-end', () => {
     log('windows session ending');
     quitting = true;
+    forceUnload = true;
     stopServices(400);
     app.quit();
   });
@@ -573,12 +645,14 @@ if (!gotLock || quitRequested) {
   });
 
   app.on('window-all-closed', () => app.quit());
+  // Services stop in will-quit: until then a window may still refuse to close,
+  // and it needs the platform to save what it holds.
   app.on('before-quit', () => {
     quitting = true;
-    log('quitting; stopping services this app started');
-    stopServices();
   });
   app.on('will-quit', () => {
+    log('quitting; stopping services this app started');
+    stopServices();
     tray?.destroy();
     tray = null;
   });

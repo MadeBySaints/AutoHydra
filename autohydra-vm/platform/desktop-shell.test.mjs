@@ -63,6 +63,25 @@ test('failures are announced for background runs, not for history or a watched m
   assert.equal(notificationsFor(watched.seen, failed('manual'), hidden).notices.length, 0);
 });
 
+test('a task that keeps failing is announced once, then after an hour or after a success', () => {
+  const throttle = new Map();
+  const hour = 3600000;
+  const fail = (id) => ({ id, taskId: 't1', taskName: 'Nightly', status: 'failed', trigger: 'schedule' });
+  let seen = new Set();
+  const poll = (runs, now) => {
+    const result = notificationsFor(seen, runs, { ...hidden, throttle, now });
+    seen = result.seen;
+    return result.notices.length;
+  };
+  assert.equal(poll([fail('f1')], 1000), 1);
+  assert.equal(poll([fail('f2'), fail('f1')], 2000), 0);
+  assert.equal(poll([fail('f3'), fail('f2'), fail('f1')], 1000 + hour), 1);
+  const ok = { id: 'ok', taskId: 't1', status: 'completed', endedAt: new Date(2000 + hour).toISOString() };
+  assert.equal(poll([ok, fail('f3')], 3000 + hour), 0);
+  assert.equal(poll([fail('f4'), ok, fail('f3')], 4000 + hour), 1);
+  assert.equal(poll([{ ...fail('other'), taskId: 't2' }], 5000 + hour), 1);
+});
+
 test('the error text of a failed run is not shown', () => {
   const run = { id: 'f', taskName: 'Nightly', status: 'failed', trigger: 'schedule', error: '401 from api with hunter2' };
   assert.doesNotMatch(JSON.stringify(notificationsFor(new Set(), [run], hidden).notices), /hunter2/);
