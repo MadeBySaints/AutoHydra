@@ -6907,7 +6907,7 @@ test('platform: one office map per office, validated, served with its assets', a
   assert.equal(catalogue.json.pieces.length, 2810);
   assert.deepEqual(catalogue.json.layers, MAP_CORE_LAYERS);
   assert.equal(catalogue.json.cell.width, 64);
-  assert.equal(catalogue.json.categories.length, 35, 'the palette gets granular categories, including separate world and interface tiles');
+  assert.equal(catalogue.json.categories.length, 46, 'the palette gets granular categories, including separate world and interface tiles');
   assert.equal(catalogue.json.categories.reduce((total, category) => total + category.count, 0), 2810);
   const categoryIds = new Set(catalogue.json.categories.map((category) => category.id));
   assert.equal(catalogue.json.pieces.every((piece) => categoryIds.has(piece.category)), true, 'every piece has a listed category');

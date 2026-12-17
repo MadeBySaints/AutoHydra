@@ -1,0 +1,71 @@
+{
+  "mini-shop": {
+    "floors": ["floor", "floor-wood"],
+    "walls": ["wall", "wall-corner"],
+    "doors": ["wall-door-rotate", "fence-door-rotate"],
+    "windows": ["wall-window"],
+    "columns": ["column"],
+    "fences": ["fence"],
+    "tables": ["clothing-table"],
+    "storage": ["shopping-basket"],
+    "displays": ["clothing-rack", "display-bread", "display-cans", "display-flowers", "display-fruit", "display-small", "mannequin", "shelf-bags", "shelf-boxes", "shelf-end"],
+    "technology": ["cash-register", "cash-register-self"],
+    "machinery": ["bottle-return", "freezer", "freezers-standing"],
+    "toys": ["gacha-machine"],
+    "vehicles": ["hand-truck", "shopping-cart"],
+    "people": ["character-employee"]
+  },
+  "mini-characters": {
+    "people": ["character-alien", "character-female-a", "character-female-b", "character-female-c", "character-female-d", "character-female-e", "character-female-f", "character-knight", "character-male-a", "character-male-b", "character-male-c", "character-male-d", "character-male-e", "character-male-f", "character-male-g", "character-raider", "character-robot", "character-soldier", "character-worker", "character-zombie"],
+    "accessories": ["aid-cane", "aid-cane-blind", "aid-cane-low-vision", "aid-crutch", "aid-defibrillator-green", "aid-defibrillator-red", "aid-glasses", "aid-mask", "aid-sunglasses", "aid_hearing", "wheelchair", "wheelchair-deluxe", "wheelchair-power", "wheelchair-power-deluxe"],
+    "storage": ["item-luggage", "item-luggage-upright"],
+    "weapons": ["shield-rectangle", "shield-round", "weapon-arrow", "weapon-bow", "weapon-shooter", "weapon-spear", "weapon-sword"]
+  },
+  "mini-arcade": {
+    "floors": ["floor"],
+    "walls": ["wall", "wall-corner"],
+    "doors": ["wall-door-rotate"],
+    "windows": ["wall-window"],
+    "columns": ["column"],
+    "displays": ["prizes"],
+    "technology": ["cash-register"],
+    "machinery": ["ticket-machine", "vending-machine"],
+    "toys": ["air-hockey", "arcade-machine", "basketball-game", "claw-machine", "dance-machine", "gambling-machine", "pinball", "prize-wheel"],
+    "people": ["character-employee", "character-gamer"]
+  },
+  "survival-kit": {
+    "floors": ["floor", "floor-hole", "floor-old"],
+    "walls": ["metal-panel", "metal-panel-narrow", "metal-panel-screws", "metal-panel-screws-half", "metal-panel-screws-narrow"],
+    "doors": ["fence-doorway", "structure-metal-doorway"],
+    "roofs": ["structure-canvas", "structure-metal-roof", "structure-roof"],
+    "fences": ["fence", "fence-fortified"],
+    "frames": ["structure", "structure-metal", "structure-floor", "structure-metal-floor"],
+    "beds": ["bedroll", "bedroll-packed"],
+    "storage": ["barrel", "barrel-open", "box", "box-open", "box-large", "box-large-open", "bucket", "chest"],
+    "signage": ["signpost", "signpost-single"],
+    "camping": ["campfire-pit", "campfire-stand", "campfire-fishing-stand", "tent", "tent-canvas", "tent-canvas-half"],
+    "food": ["bottle", "bottle-large", "fish", "fish-large"],
+    "tools": ["tool-axe", "tool-axe-upgraded", "tool-hammer", "tool-hammer-upgraded", "tool-hoe", "tool-hoe-upgraded", "tool-pickaxe", "tool-pickaxe-upgraded", "tool-shovel", "tool-shovel-upgraded", "workbench", "workbench-anvil", "workbench-grind"],
+    "materials": ["resource-planks", "resource-stone", "resource-stone-large", "resource-wood"],
+    "nature": ["grass", "grass-large", "patch-grass", "patch-grass-large", "tree", "tree-tall", "tree-trunk", "tree-autumn", "tree-autumn-tall", "tree-autumn-trunk", "tree-log", "tree-log-small"],
+    "rocks": ["rock-a", "rock-b", "rock-c", "rock-flat", "rock-flat-grass", "rock-sand-a", "rock-sand-b", "rock-sand-c"],
+    "uncategorized": ["bedroll-frame", "structure-metal-wall"]
+  },
+  "space-station-kit": {
+    "floors": ["floor", "floor-corner", "floor-detail", "floor-panel", "floor-panel-corner", "floor-panel-end", "floor-panel-straight", "balcony-floor", "balcony-floor-center", "balcony-floor-corner"],
+    "walls": ["wall", "wall-banner", "wall-corner", "wall-corner-banner", "wall-corner-round", "wall-corner-round-banner", "wall-pillar", "wall-pillar-banner"],
+    "doors": ["door-single", "door-single-half", "door-single-closed", "door-double", "door-double-half", "door-double-closed", "wall-door", "wall-door-banner", "wall-door-edge", "wall-door-edge-banner", "wall-door-wide", "wall-door-wide-banner"],
+    "windows": ["wall-window", "wall-window-banner", "wall-window-frame", "wall-window-shutters"],
+    "stairs": ["stairs", "stairs-corner", "stairs-corner-inner", "stairs-ramp", "stairs-handrail", "stairs-handrail-single", "stairs-small-center", "stairs-small-corner", "stairs-small-corner-inner", "stairs-small-edge", "stairs-small-edge-handrail", "stairs-small-edges", "stairs-small-edges-handrail"],
+    "fences": ["balcony-rail", "balcony-rail-center", "balcony-rail-corner", "rail", "rail-narrow"],
+    "frames": ["structure"],
+    "beds": ["bed-single", "bed-single-cover", "bed-double", "bed-double-cover"],
+    "tables": ["table", "table-large", "table-inset", "table-inset-small", "table-display", "table-display-small", "table-display-planet"],
+    "seating": ["chair", "chair-armrest", "chair-armrest-headrest", "chair-cushion", "chair-cushion-headrest", "chair-headrest"],
+    "storage": ["container", "container-flat", "container-flat-open", "container-tall", "container-wide", "skip", "skip-rocks"],
+    "technology": ["computer", "computer-screen", "computer-system", "computer-wide", "wall-switch"],
+    "pipes": ["pipe", "pipe-bend", "pipe-bend-diagonal", "pipe-end", "pipe-end-colored", "pipe-ring", "pipe-ring-colored"],
+    "rocks": ["rocks"],
+    "uncategorized": ["display-wall", "display-wall-wide", "wall-door-center", "structure-panel", "structure-barrier", "structure-barrier-high", "wall-detail"]
+  }
+}

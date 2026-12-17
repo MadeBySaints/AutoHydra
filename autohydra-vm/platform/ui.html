@@ -644,6 +644,7 @@
   .mb-palette input{padding:5px 7px;font-size:11px}
   .mb-filters{display:grid;gap:5px}
   .mb-filters select,.mb-palette .mb-category{width:100%;min-width:0;font-size:10px;padding:4px 6px}
+  .mb-pieces-head{grid-column:1/-1;font-size:10px;opacity:.7;padding:6px 2px 1px}
   .mb-groups{display:flex;flex-wrap:wrap;gap:3px}
   .mb-groups button{font-size:9px;padding:2px 6px;border-radius:999px;color:var(--muted)}
   .mb-groups button.primary{color:#dbe6ff}
@@ -916,6 +917,7 @@
           <div class="mb-filters">
             <select id="mb-pack" aria-label="Filter by pack"><option value="">all packs</option></select>
             <select class="mb-category" id="mb-category" aria-label="Filter by category"><option value="">all categories</option></select>
+            <select id="mb-sort" aria-label="Sort pieces"><option value="category">sort by category</option><option value="pack">sort by asset pack</option></select>
           </div>
           <div class="mb-groups" id="mb-groups"></div>
           <img class="mb-banner" id="mb-pack-banner" alt="pack banner" hidden />
@@ -7631,7 +7633,7 @@ const MB_DEFAULT_LAYERS = [
   { id: 'overhead', name: 'overhead', role: 'overhead', locked: false, flat: false },
 ];
 const MB_ACTIVE_PACK = 'mini-shop';
-const MB_ISOMETRIC_PACKS = new Set(['mini-shop', 'mini-characters']);
+const MB_ISOMETRIC_PACKS = new Set(['mini-shop', 'mini-characters', 'mini-arcade', 'survival-kit', 'space-station-kit']);
 const MAP_ROLE_NAMES = MB_DEFAULT_LAYERS.map((layer) => layer.role);
 const MB_BACKDROP_NAMES = ['space', 'desert', 'forest', 'meadow', 'snow', 'city-night', 'dungeon', 'void'];
 const MB_SCALES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -7659,7 +7661,7 @@ const mb = {
   officeId: '', doc: null, exists: false, token: 0, loading: false, error: '',
   layer: '', hidden: new Set(), held: null, heldRot: 0, prefabHeld: '', eraseMode: false, eraseStroke: null, sel: null, hover: null, drawMode: false, drawTool: 'freehand', drawStroke: null,
   zoom: 0.45, panX: 0, panY: 0, fitted: false,
-  catalogue: null, catError: '', search: '', pack: '', category: '', group: '', shown: 60,
+  catalogue: null, catError: '', search: '', pack: '', category: '', group: '', sort: (() => { try { return localStorage.getItem('autohydra.mb.sort') === 'pack' ? 'pack' : 'category'; } catch { return 'category'; } })(), shown: 60,
   selectMode: false, selected: new Set(), clipboard: null, pasteHeld: false, templates: mbReadTemplates(),
   autotileSets: mbReadAutotiles(), autoSet: mbReadAutotiles()[0]?.id || '', autoSlot: 'center', autotileDraft: null, autotileEditingId: '', autoTilePaint: false,
   layerEdit: false, sizeCustom: false, preview: false, grid: true,
@@ -8445,7 +8447,7 @@ function mbCategories() {
   if (!Array.isArray(mb.catalogue?.categories)) return [];
   const counts = new Map();
   for (const piece of mb.catalogue.pieces || []) {
-    if (piece.pack !== mb.pack) continue;
+    if (!mbIsometricPiece(piece) || (mb.pack && piece.pack !== mb.pack)) continue;
     counts.set(piece.category, (counts.get(piece.category) || 0) + 1);
   }
   return mb.catalogue.categories
@@ -8479,23 +8481,24 @@ function mbFillPaletteOnce() {
   const packs = $('mb-pack');
   if (packs && mb.catalogue && packs.dataset.filled !== 'yes') {
     const rows = mb.catalogue.packs.filter((row) => MB_ISOMETRIC_PACKS.has(row.id));
-    packs.innerHTML = rows.map((pack) => `<option value="${esc(pack.id)}">${esc(pack.name)}</option>`).join('');
+    packs.innerHTML = '<option value="">all packs</option>' + rows.map((pack) => `<option value="${esc(pack.id)}">${esc(pack.name)}</option>`).join('');
     packs.dataset.filled = 'yes';
   }
   const category = $('mb-category');
-  if (category && mb.catalogue && category.dataset.filled !== 'yes') {
+  if (category && mb.catalogue && category.dataset.filled !== `pack:${mb.pack}`) {
     const groups = mbGroups();
     category.innerHTML = '<option value="">all categories</option>' + groups.map((group) => {
       const rows = mbCategories().filter((row) => row.group === group.id);
       return `<optgroup label="${esc(group.label)}">${rows.map((row) => `<option value="${esc(row.id)}">${esc(row.label)} (${row.count})</option>`).join('')}</optgroup>`;
     }).join('');
-    category.dataset.filled = 'yes';
+    category.dataset.filled = `pack:${mb.pack}`;
   }
   const groups = $('mb-groups');
-  if (groups && mb.catalogue && groups.dataset.filled !== 'yes') {
+  if (groups && mb.catalogue && groups.dataset.filled !== `pack:${mb.pack}`) {
+    if (mb.group && !mbGroups().some((group) => group.id === mb.group)) mb.group = '';
     groups.innerHTML = `<button class="ghost tiny" data-mb-group="" aria-pressed="true">all</button>`
       + mbGroups().map((group) => `<button class="ghost tiny" data-mb-group="${esc(group.id)}" title="${group.count} pieces" aria-pressed="false">${esc(group.label)}</button>`).join('');
-    groups.dataset.filled = 'yes';
+    groups.dataset.filled = `pack:${mb.pack}`;
   }
   if (category) {
     if (mb.category && !mbCategory(mb.category)) mb.category = '';
@@ -8509,6 +8512,8 @@ function mbFillPaletteOnce() {
     });
   }
   if (packs && packs.value !== mb.pack) packs.value = mb.pack;
+  const sort = $('mb-sort');
+  if (sort && sort.value !== mb.sort) sort.value = mb.sort;
   mbRenderPieceNote();
 }
 
@@ -8517,14 +8522,16 @@ function mbRenderPieceNote() {
   if (!note || !mb.catalogue) return;
   const found = mbFilteredPieces().length;
   const pack = mb.catalogue.packs.find((row) => row.id === mb.pack);
-  const total = mb.catalogue.pieces.filter((piece) => piece.pack === mb.pack).length;
-  note.textContent = found === total ? `${total} · ${pack?.name || mb.pack}` : `${found} of ${total} · ${pack?.name || mb.pack}`;
+  const total = mb.catalogue.pieces.filter((piece) => mbIsometricPiece(piece) && (!mb.pack || piece.pack === mb.pack)).length;
+  const name = mb.pack ? pack?.name || mb.pack : 'all packs';
+  note.textContent = found === total ? `${total} · ${name}` : `${found} of ${total} · ${name}`;
 }
 
 function mbFilteredPieces() {
-  const list = (mb.catalogue?.pieces || []).filter((piece) => mbIsometricPiece(piece) && piece.pack === mb.pack);
+  const list = (mb.catalogue?.pieces || []).filter((piece) => mbIsometricPiece(piece));
   const query = mb.search.trim().toLowerCase();
   const order = new Map(mbCategories().map((category, index) => [category.id, index]));
+  const packOrder = new Map((mb.catalogue?.packs || []).map((pack, index) => [pack.id, mb.sort === 'pack' ? index : 0]));
   return list.filter((piece) => {
     const category = mbCategory(piece.category);
     return (mb.pack ? piece.pack === mb.pack : true)
@@ -8532,7 +8539,8 @@ function mbFilteredPieces() {
       && (mb.group ? category?.group === mb.group : true)
       && (!query || [piece.id, piece.label, piece.name, piece.pack, category?.label]
         .filter(Boolean).join(' ').toLowerCase().includes(query));
-  }).sort((a, b) => (order.get(a.category) ?? 999) - (order.get(b.category) ?? 999)
+  }).sort((a, b) => (packOrder.get(a.pack) ?? 999) - (packOrder.get(b.pack) ?? 999)
+    || (order.get(a.category) ?? 999) - (order.get(b.category) ?? 999)
     || String(a.label || a.name).localeCompare(String(b.label || b.name))
     || a.pack.localeCompare(b.pack));
 }
@@ -8542,7 +8550,7 @@ function mbRenderPieces() {
   if (!box) return;
   // The 2 s state poll calls this again. A signature keeps the 60 buttons and
   // their focus intact unless the filter, the held piece or the catalogue changed.
-  const listKey = [mb.catalogue ? '1' : '0', mb.catError, mb.search, mb.pack, mb.category, mb.group, mb.shown, mb.held?.id || ''].join('|');
+  const listKey = [mb.catalogue ? '1' : '0', mb.catError, mb.search, mb.pack, mb.category, mb.group, mb.sort, mb.shown, mb.held?.id || ''].join('|');
   if (box.dataset.key === listKey && box.childElementCount) return;
   box.dataset.key = listKey;
   if (!mb.catalogue) {
@@ -8552,9 +8560,13 @@ function mbRenderPieces() {
   }
   const found = mbFilteredPieces();
   const shown = found.slice(0, mb.shown);
-  box.innerHTML = shown.map((piece) => {
+  const section = (piece) => (mb.sort === 'pack'
+    ? mb.catalogue.packs.find((row) => row.id === piece.pack)?.name || piece.pack
+    : mbCategory(piece.category)?.label || piece.category);
+  box.innerHTML = shown.map((piece, index) => {
     const category = mbCategory(piece.category);
-    return `<button class="mb-piece${mb.held?.id === piece.id ? ' on' : ''}" data-mb-piece="${esc(piece.id)}" title="${esc(piece.label || piece.name)} · ${esc(piece.pack)} · ${esc(category?.label || piece.category)}">
+    const head = !index || section(shown[index - 1]) !== section(piece) ? `<div class="mb-pieces-head">${esc(section(piece))}</div>` : '';
+    return `${head}<button class="mb-piece${mb.held?.id === piece.id ? ' on' : ''}" data-mb-piece="${esc(piece.id)}" title="${esc(piece.label || piece.name)} · ${esc(piece.pack)} · ${esc(category?.label || piece.category)}">
       <img src="/office/${esc(piece.src)}" alt="" loading="lazy" width="48" height="48" />
       <span>${esc(piece.label || piece.name)}</span>
     </button>`;
@@ -10241,6 +10253,14 @@ $('mb-search').addEventListener('input', (event) => {
 });
 $('mb-pack').addEventListener('change', (event) => {
   mb.pack = event.target.value;
+  if (mb.category && !mbCategory(mb.category)) { mb.category = ''; mb.group = ''; }
+  mb.shown = 60;
+  mbFillPaletteOnce();
+  mbRenderPieces();
+});
+$('mb-sort').addEventListener('change', (event) => {
+  mb.sort = event.target.value === 'pack' ? 'pack' : 'category';
+  try { localStorage.setItem('autohydra.mb.sort', mb.sort); } catch { /* the choice lasts this session */ }
   mb.shown = 60;
   mbRenderPieces();
 });
