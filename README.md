@@ -20,7 +20,12 @@ AutoHydra is two things in one window:
 
 It runs entirely on your machine, binds every service to `127.0.0.1`, and needs no account. Models
 come from local **Ollama**, your own **Claude** or **OpenRouter** key, any **OpenAI-compatible**
-endpoint (FreeLLMAPI, LM Studio, vLLM) or the **Codex** CLI.
+endpoint (FreeLLMAPI, LM Studio, vLLM), the **llama.cpp** server or the **Codex** and **OpenCode**
+CLIs.
+
+Six tabs — **Office**, **Agents**, **Tasks**, **Activity**, **Models** and **Settings** — keep each
+job in one place. A chat dock sits beside every tab, running agents can be checked or approved from
+it, and every finished run carries its own self-check verdict.
 
 ---
 
@@ -37,7 +42,7 @@ needed.
   *More info → Run anyway*. To check the file first, compare
   `Get-FileHash .\AutoHydra-Setup-<version>.exe` with `SHA256SUMS.txt` from the same release.
 - There is no auto-update. Install a newer release over the old one; your data stays.
-- Uninstall from **Settings → Apps**. Your data in `%APPDATA%\AutoHydra` is kept.
+- Uninstall from Windows **Settings → Apps**. Your data in `%APPDATA%\AutoHydra` is kept.
 
 ## Requirements
 
@@ -108,131 +113,174 @@ Turn it on in the VM host, with the VM shut down:
 Docker also lists running Docker Desktop in a VM or VDI as supported for Docker Business customers.
 
 Without nesting, **Set up Docker** runs and Docker Desktop never starts, with a WSL 2 or Hyper-V
-message that looks like an AutoHydra fault. The Runtime card checks the machine at start and says so
-in a line under the Docker row: *This Windows is itself a virtual machine (…) and no hypervisor runs
-inside it.* If you see that line, fix the host setting above. You can also run AutoHydra on the host
-instead.
-
-![The Runtime card inside a virtual machine with no nesting](docs/screenshots/vm-preflight.png)
+message that looks like an AutoHydra fault. The Runtime panel (**Models → Runtime**) checks the
+machine at start and says so in a line under the Docker row: *This Windows is itself a virtual
+machine (…) and no hypervisor runs inside it.* If you see that line, fix the host setting above.
+You can also run AutoHydra on the host instead.
 
 Two more things in a VM: the desktop has no graphics card, so it is slower, and the whole guest needs
 about 3 GB more RAM for the desktop image.
 
 ---
 
-## First run: the guided tour
+## First run: your first task, then the guided tour
 
-The first time the dashboard opens, a spotlight tour highlights the real controls: the **Office**
-floor and its Setup tree, **Tasks**, **Runs**, the **Machine**, the **bench** and the agent cards,
-the **Skills** stations and their environments, **Profiles** and **Models**, **Options** (automation
-and runtime), and **Connectors**. It points at each one instead of describing it, dims the rest, and
-moves on when you click the highlighted control or press *next*. Nothing is blocked: the page stays
-usable underneath.
+On a brand-new install with no agents, tasks or runs, AutoHydra opens a full-screen first task
+screen: **“What would you like done?”**. Type what you want in plain words, pick a model from the
+list of ones that are ready, and press **Start**. Six example chips (**Summarize a web page**,
+**Plan a picnic**, **Sort a list of names**, **Scale a recipe**, **Build a study plan**,
+**Look up facts about a city**) fill in a starter goal if you want one.
+
+AutoHydra creates a small `My first tasks` workspace and a helper agent with the files, web, ask
+and delivery stations, runs the task, and shows each step, any approval or question, and the
+finished answer with its self-check verdict. From there you can try again, do another task, or
+open it in the full dashboard. **I'll do this later** skips the screen. If no model is set up yet,
+it offers to use a free model on this computer or to paste an API key, then brings you back when
+the model is ready.
+
+![The first-run screen: “What would you like done?”, a goal box, model picker and example tasks](docs/screenshots/first-run.png)
+
+The **guided tour** is the other first-use helper. A spotlight highlights the real controls — the
+Office floor and its Setup tree, Tasks, Activity with Runs and the Machine, the bench and agent
+cards, the Skills stations, agent profiles and Models, Settings automation, Runtime, Connectors,
+departments and crews, and the one-shot CLI — instead of describing them. It points at each one,
+dims the rest, and moves on when you click the highlighted control or press *next*. Nothing is
+blocked: the page stays usable underneath.
 
 Fourteen stops, about two minutes. Finishing or skipping marks it done, so it never opens on its
 own again; closing it part way keeps your place. The **guide** button in the header replays it from
-the start whenever you want.
+the start whenever you want. A session that showed the first-run screen leaves the tour for that
+button.
 
 ---
 
 ## Using AutoHydra
 
-### The tabs
+### The six tabs
 
-Every job has a tab of its own, so no page turns into a long scroll.
+Every job has a tab of its own, and a tab with more than one job shows its views in a small row
+under the header.
 
-- **Office** is the landing tab, in three modes. **HUD** is the office floor: each studio is a room,
-  each department a zone, each crew a desk row, and each token is a real agent with its live status
-  (green running, amber waiting for you, dashed bench). Select a room, a crew or an agent for its
-  panel, or press **list view** for a table. **Setup** is the **office → studio → department → crew**
-  tree with an editor for the selected record. An office holds studios, a studio holds departments,
-  a department holds crews, and a crew holds agents. The **office** and **studio** switches in the
-  header are filters: they narrow Tasks, Runs and Agents without moving a record, so every studio
-  keeps its schedule. **Set as active** sets the office filter; the studio switch narrows it further.
-  **Build** is the map builder: one map per office, a backdrop, and top-down sprite pieces on five
-  permanent layers (ground, walls, props, character and overhead), with up to eight extra named
-  layers. Floors stay on **ground**; every other asset can use any layer. **Draw** paints tiles along
-  a click-and-drag path; rotate the held piece before placement with the rotate button or `R`. Layers
-  control draw order; placing on an occupied cell in the same layer replaces that piece. `R` rotates
-  every placed piece. The palette contains six top-down sprite packs; legacy GLB map records remain saved for
-  compatibility. Right-click deletes a piece.
-  **Watch** is a placeholder for the future summoned-agent scene; it does no work yet.
-  A map is 16–64 cells on each side, or a custom 8–96; large maps show a performance warning. The
-  palette filters 33 granular categories, and a piece placed on an occupied cell of the same layer
-  replaces the old one. Only the office you are editing is loaded.
+- **Office** is the landing tab, with four views: **HUD**, **Watch**, **Build** and **Setup**.
+  - **HUD** is the office floor: each studio is a room, each department a zone, each crew a desk
+    row, and each token is a real agent with its live status (green running, amber waiting for you,
+    dashed bench). Select a room, a crew or an agent for its panel, press **list view** for a
+    table, or zoom and fit the floor.
+  - **Watch** places agents on the office map as 3D figures. Pick an agent and press **summon**,
+    then place it on a cell; each figure wears the agent's chosen 3D character and shows its real
+    run status (idle, running, waiting for you). An agent placed at a matching Mini Shop
+    workstation plays its work pose while a task is really running. Drag to pan, use the wheel or
+    **−**/**+** to zoom, and **fit** to recenter. **Allow Agent Life brainstorming** lets placed
+    agents trade project ideas into a local backlog; accepting an idea does not start a run.
+  - **Build** is the isometric map builder: one map per office, a backdrop, and a grid from 16 to
+    64 cells (or a custom 8–96) filled with 3D models from the bundled isometric Kenney packs,
+    including **Mini Shop** and **Mini Characters**. Pieces live on five permanent layers
+    (**ground**, **walls**, **props**, **character**, **overhead**) plus any extra named layers;
+    floors stay on ground, and **place on top** stacks a piece over the cell instead of replacing
+    it. **Freehand**, **line**, **box** and **eraser** paint pieces; **select** moves, copies and
+    pastes tiles and saves room templates in the browser; **autotiles** authors 3×3 patterns with
+    alternating sprites (alts) and shape-aware variants. Right-click deletes, undo and redo cover
+    each edit, and only the office you are editing is loaded. Maps are files under
+    `platform/data/maps/`, never fields in the store.
+  - **Setup** is the **office → studio → department → crew** tree with an editor for the selected
+    record. An office holds studios, a studio holds departments, a department holds crews, and a
+    crew holds agents. The **office** and **studio** switches in the header are filters: they
+    narrow Tasks, Activity and Agents without moving a record, so every studio keeps its schedule.
+    **Set as active** sets the office filter; the studio switch narrows it further.
+
+  ![The Office Build view: an isometric bakery built from Mini Shop pieces, with the piece palette and layers](docs/screenshots/office.png)
+
+  ![Watch: named 3D agents around the bakery map, with pan and zoom controls and the agent roster](docs/screenshots/watch.png)
+
+- **Agents** has two views: **Agents** and **Browse**.
+  - **Agents** shows the **bench** first, one card per idle agent with a crew picker and **assign to
+    studio**, then one card per agent, grouped under a category you give it (your own word:
+    *Canon*, *Draft*, *Research* …). A card holds the agent's character, model, scope, level and
+    reply style, with **stats**, **chat**, **skills**, **edit** and **delete**. Agents with no
+    category sit last, under **uncategorised**.
+  - **Browse** holds four sub-tabs: **Office prefabs**, **Agent profiles**, **Skills** and
+    **Scripts**, described below.
+
+  ![The Agents tab: six agents grouped under two categories, with their characters, models, levels and daily token budgets](docs/screenshots/agents.png)
+
 - **Tasks**: the *New task* form on the left, one card per task on the right. A card holds the name,
   the goal, the agent and model, the tool-step budget, the cadence, when it ran last, and **Run**,
-  **Edit** and **Delete**. Cards flow into a grid, so a long list stays short on the page.
-- **Runs**: every run, with its live step log, screenshots, approvals and delivered files. Pressing
-  **Run** on a task brings you here.
-- **Machine**: the live Linux desktop at full size, with *open full screen* for the desktop's own
-  window.
-- **Agents**: the **bench** first, one card per idle agent with a crew picker and **assign to studio**,
-  then one card per agent, grouped under a category you give it (your own word: *Canon*, *Draft*,
-  *Research* …). A card holds the model, scope, level and reply style, with chat, skills, stats, edit
-  and delete. Agents with no category sit last, under **uncategorised**.
-- **Acquire**: where you get prebuilt stuff for AutoHydra — four sub-tabs under one roof: **Office
-  prefabs** (a whole office→studio→department→crew→agents structure, built in one step), **Agent
-  profiles** (the profile catalog), **Skills** (the tool stations and their environments) and
-  **Scripts** (small, documented, scope-gated programs an agent or you can run on demand). These used
-  to be separate top-level tabs; they're sub-tabs of Acquire now, unchanged otherwise.
-- **Models**, **Options**, **Connectors**: one card per model route with the model browser under it,
-  the defaults, and the outside apps.
+  **Edit** and **Delete**. Cards group by department and flow into a grid, so a long list stays
+  short on the page. **more options** in the form holds the name, department, repeat schedule,
+  chain link and tool-step budget.
 
-![The Office build mode: a 24×24 desert shop with named layers, category filters and a selected crew member](docs/screenshots/map-builder.png)
+  ![The Tasks tab: the New task form on the left and task cards grouped by department on the right](docs/screenshots/tasks.png)
 
-![The Tasks tab: the form on the left, one card per task](docs/screenshots/tasks.png)
+- **Activity** has three views: **Runs**, **Summary** and **Machine**.
+  - **Runs** shows the current run on top and finished runs as a compact scrolling list — click one
+    to read it. A run's detail shows its goal, self-check verdict, rating buttons, **Get an
+    independent review**, token counts, output view (list or terminal), every step with its
+    screenshots and approvals, and any files in its OUTBOX.
+  - **Summary** charts token use (input and output) over the last 14 days for the retained runs and
+    ranks models by estimated output tokens per second.
+  - **Machine** is the live Linux desktop at full size, with *open full screen* for the desktop's
+    own window. Every GUI step saves its own screenshot into the run.
 
-![The Runs tab: the run list and the selected run](docs/screenshots/runs.png)
+  ![Activity → Runs: completed runs with done and partly verdicts, and one opened run with its self-check and steps](docs/screenshots/activity.png)
 
-![The Machine tab: the live Linux desktop](docs/screenshots/machine.png)
+- **Models** has two views: **Models** and **Runtime**.
+  - **Models** holds the endpoint cards, the FreeLLMAPI card, the model browser, Ollama runtime and
+    default model (all described under [Choose a model](#choose-a-model)).
+  - **Runtime** is one card per tool: Docker first, the local tools under **Local LLM**, and
+    **Frontier models** apart from them. **Set up** installs, **Update** shows only when a newer
+    build is known, and every job draws one progress bar with a clock.
 
-![The Skills sub-tab under Acquire: the downloadable library and your own bundles, under the per-agent and per-environment grids](docs/screenshots/skills.png)
-
-*(The Profiles and Library screenshots in this README predate the Acquire tab and still show the
-old standalone nav — the cards themselves are unchanged, only their tab moved. Due for a reshoot.)*
+- **Settings** has two views: **General** and **Connectors**.
+  - **General** holds **Automation** (the scheduled-task switch, **Emergency stop**, a separate
+    **Reset stop**, and **Models at once**), the **Profiler**, the **Desktop app** card (tray close
+    behaviour and Windows notifications, in the packaged app), **Telegram**, **Platform export**
+    (one file with everything on this machine and no keys), other projects, and a note on how
+    defaults apply.
+  - **Connectors** holds every outside service connection (see [Connectors](#connectors)).
 
 ### Create an agent
 
-![Twenty built-in agent profiles](docs/screenshots/profiles.png)
+An agent is a **name**, **instructions**, a **model** and a **scope**. It also has:
 
-An agent is a **name**, **instructions**, a **model** and a **scope**. It also has a **reply style**:
-*normal* (full sentences), *brief* (answer first, fewer words) or *terse* (the shortest accurate
-wording). A shorter style adds a short rules block to the run's system prompt, so it saves output
-tokens without editing the agent's instructions. Every style keeps code, commands, paths, numbers
-and errors exact, and every negation stays. Chat replies are not changed. The agent card shows the
-style when it is not normal.
+- a **3D character** — how it looks on Watch; this only changes its appearance;
+- a **category** — a short word of your own that groups the agent cards (blank puts it under
+  **uncategorised**);
+- a **reply style** — *normal* (full sentences), *brief* (answer first, fewer words) or *terse*
+  (the shortest accurate wording). A shorter style adds a short rules block to the run's system
+  prompt, so it saves output tokens without editing the agent's instructions. Every style keeps
+  code, commands, paths, numbers, errors and negations exact. Chat replies are not changed;
+- **effort**, **context tokens** (4096–131072), **max tool steps** (1–1000), a **daily token budget**
+  (0 means no cap) and **memory** (durable facts carried into every run and appended by the
+  `remember` tool).
 
-A **category** is a short word of your own that groups the agent cards. Type it in the agent form, or
-pick one you already used; leave it blank and the agent sits under **uncategorised**.
-
-The **Profiles** tab ships
-twenty ready-made agents — inbox organizer, video game developer, QA tester, DevOps engineer, data
-analyst, technical writer, code reviewer, release manager and more. Click one to see its details and
-*use* it to fill the New agent form; nothing is saved until you press **Save**.
+The **Agent profiles** sub-tab under **Agents → Browse** ships twenty-two built-in profiles — inbox
+organizer, executive assistant, video game developer, QA tester, DevOps engineer, data analyst,
+technical writer, code reviewer, release manager, security auditor, **Independent Reviewer** and
+more. Click one to see its details and *use* it to fill the New agent form; nothing is saved until
+you press **Save**.
 
 Scopes:
 
 | Scope | What the agent can touch |
 | --- | --- |
 | **Workspace** | File tools and shell inside one folder you choose, plus read-only context folders |
-| **Machine** | Your host. Shell commands and writes outside the workspace pause the run for Approve/Deny |
+| **Machine** | Your host. Shell commands and writes outside the workspace pause the run for Approve/Deny; after reading outside content, more actions ask |
 | **Legacy VM** | Tasks without an agent: the desktop VM only |
 
 ### Export and import agents
 
-The **Profiles** tab's **Agent backup** card writes one JSON file for every agent: its name,
-instructions, route, model, scope, workspace, effort, context tokens, max tool steps and memory,
-plus its own endpoint and station list when it has them. The file holds no keys. **Read backup**
-refuses a file that leaves a field out and names the agent and the field; **Import all** then saves
-each agent through the same route the New agent form uses, so a backup from one install rebuilds
-the same agents on another. A StarNet export still goes through the separate **Import from StarNet**
-card, which can only recover what StarNet wrote.
+The **Agent backup** card under **Agents → Browse → Agent profiles** writes one JSON file for every
+agent: its name, instructions, route, model, scope, workspace, effort, context tokens, max tool
+steps and memory, plus its endpoint, skill list, reply style, category and character when they are
+set. The file holds no keys. **Read backup** refuses a file that leaves a field out and names the
+agent and the field; **Import all** then saves each agent through the same route the New agent form
+uses, so a backup from one install rebuilds the same agents on another. A StarNet export still goes
+through the separate **Import from StarNet** card, which can only recover what StarNet wrote.
 
 ### Skills: choose what each agent can do
 
-The **Skills** tab gives every agent its own set of stations. Each skill hands the agent one kind of
-power for its runs, and you switch each one on or off per agent:
+The **Skills** sub-tab under **Agents → Browse** gives every agent its own set of stations. Each
+skill hands the agent one kind of power for its runs, and you switch each one on or off per agent:
 
 | Skill | What the agent gets |
 | --- | --- |
@@ -249,6 +297,7 @@ power for its runs, and you switch each one on or off per agent:
 | **Memory** | Keep durable notes it reads at the start of every run |
 | **Runs** | Read its own earlier runs — goal, status, steps, error — and audit itself. Read-only |
 | **Task cards** | Read the task cards in its workspace, with cadence and last run. Read-only |
+| **Studio log** | Read the studio's permanent run log, with search by task, agent, status, error or output. Read-only |
 | **Plan** | Write the run's plan first, so you see the steps before the work |
 | **Notes** | Keep a workspace notepad: one dated line at a time in `notes.md` |
 | **Budget** | Read its own tokens today, the daily cap and the steps it has left |
@@ -260,37 +309,38 @@ The tab is one card per station. A card dims when the station is off, and the le
 (**M**, **W**, **V**) say whether the machine, workspace or VM environment allows it.
 
 A skill that is off is not offered to the model, and a call to one of its tools is refused mid-run,
-so switching a station off really removes the power. A new agent starts with every skill on; an
-agent made before a station existed keeps its saved list, so switch the new stations on for it. An
-agent with none can still think and answer. The **skills** button on an agent card jumps straight to it.
+so switching a station off really removes the power. A new agent starts with every built-in skill
+on; an agent made before a station existed keeps its saved list, so switch the new stations on for
+it. An agent with none can still think and answer. The **skills** button on an agent card jumps
+straight to it.
 
 The tab also has a library, and a place to build your own. **Built-in** lists the stations above.
-**Skill library** downloads bundles from the same addons catalog as profiles, scripts and prefabs — a
-bundle such as *Read-only analyst* names only the reading tools, so an agent can look at the work and
-change nothing. **Your own** skills are built the same way: press **New skill**, tick the tools you
-want, and each one shows the station that offers it. A skill only ever names tools the app already
-has; it ships no code. A downloaded skill is read-only once installed (reinstall to update it), and
-deleting one an agent still uses asks first.
+**Skill library** downloads bundles from the same addons catalog as profiles, scripts and prefabs —
+a bundle such as *Read-only analyst* names only the reading tools, so an agent can look at the work
+and change nothing. **Your own** skills are built the same way: press **New skill**, tick the tools
+you want, and each one shows the station that offers it. A skill only ever names tools the app
+already has; it ships no code. A downloaded skill is read-only once installed (reinstall to update
+it), and deleting one an agent still uses asks first.
 
-Two stations carry a setting of their own. **Vision** needs no setup: the image is read by the
-agent's own model when its name says it can see (Claude always; a compatible gateway is not
-assumed to), otherwise by the first vision model in Ollama (`llava`, `qwen2.5vl`, `moondream`),
-and if there is none the tool says so instead of guessing. That fallback asks Ollama only for its
-model names, cached for a minute — never the full status probe. **Database** takes one Postgres
-URL in the card underneath the stations — kept in `secrets.json`, never shown back, and only ever
-used for read-only statements.
+Two stations carry a setting of their own. **Vision** needs no setup: a model that can see gets
+screenshots directly during its run (Claude always; other models by name — *gpt-4o*, *gpt-4.1*,
+*gpt-5*, *gemini*, *llava*, *qwen-vl*, *minicpm-v*, *moondream*, *pixtral*, *internvl* — and a
+compatible gateway is judged by its model name, never assumed). A text-only agent can use `look`
+to send one image to a vision model and get words back; the agent's own model is tried first, then
+the first vision model in Ollama, and if there is none the tool says so instead of guessing.
+**Database** takes one Postgres URL in the card underneath the stations — kept in `secrets.json`,
+never shown back, and only ever used for read-only statements.
 
 ### The Profiler card
 
-The **Profiler** card in **Options** shows how the platform itself is doing while it runs. Each
-metric is its own card with a sparkline, the latest value and the min, average and maximum over the
-last five minutes: CPU, memory, event-loop lag, active runs, queued runs and tool steps a minute.
-Profiling is **off** until you turn it on, because sampling costs a little CPU and memory and can
-cause lag during an active run. The button warns you once about that and offers **Start profiler**
-or **Don't enable profiler right now**; tick *don't warn me again* and it starts straight away next
-time. Turn it off and sampling stops at once; the points already taken stay on the graphs.
-
-![The Profiler card: one sample card per metric](docs/screenshots/profiler.png)
+The **Profiler** card in **Settings → General** shows how the platform itself is doing while it
+runs. Each metric is its own card with a sparkline, the latest value and the min, average and
+maximum over the last five minutes: CPU, memory, event-loop lag, active runs, queued runs and tool
+steps a minute. Profiling is **off** until you turn it on, because sampling costs a little CPU and
+memory and can cause lag during an active run. The button warns you once about that and offers
+**Start profiler** or **Don't enable profiler right now**; tick *don't warn me again* and it starts
+straight away next time. Turn it off and sampling stops at once; the points already taken stay on
+the graphs.
 
 ### Download agent profiles
 
@@ -298,14 +348,13 @@ A filter above the grid narrows it two ways: the search box matches a name, cate
 and the list beside it shows **all profiles**, **installed only** or **built-in only**, with a count
 of what is on screen. A downloaded profile is the only kind marked `installed`.
 
-The **Profiles** tab opens with the twenty built-in starters, and under them a **Profile library**:
-a growing set of downloadable agents in ten categories — engineering, product, writing, data,
-marketing, operations, finance, research, creative and personal. Pick a category, press **download**
-on a card and that profile joins your own catalog; press **use →** on it to open the New agent form
-prefilled. Nothing is created until you press **Save**. Downloads stay on your machine, and the
-catalog is cached, so the library still opens from the last fetch when GitHub is unreachable.
-
-![The profile library: ten categories of downloadable agents](docs/screenshots/library.png)
+The **Agent profiles** sub-tab under **Agents → Browse** opens with the built-in starters, and under
+them a **Profile library**: a growing set of downloadable agents in categories — engineering,
+product, writing, data, marketing, operations, finance, research, creative and personal. Pick a
+category, press **download** on a card and that profile joins your own catalog; press **use →** on
+it to open the New agent form prefilled. Nothing is created until you press **Save**. Downloads
+stay on your machine, and the catalog is cached, so the library still opens from the last fetch
+when GitHub is unreachable.
 
 The catalog lives in the `profiles/` subfolder of
 [MadeBySaints/autohydra-addons](https://github.com/MadeBySaints/autohydra-addons), alongside the
@@ -324,8 +373,6 @@ setup for hunting leaked credentials and risky configs, with automation to go wi
 slot in a prefab names a real profile from the Profiles catalog; applying it either hires that
 profile fresh or, with **fill crews from the bench first** checked, reassigns an existing idle agent
 instead of minting a new one.
-
-![The Office prefabs sub-tab: three built-in prefabs, each with its tags and an Apply button](docs/screenshots/acquire-prefabs-demo.png)
 
 ### Scripts: small, documented, scope-gated automations
 
@@ -349,24 +396,20 @@ step, so the risk stays visible without a popup in the way every time. Adding yo
 plain file picker (`.js`, `.mjs`, `.sh`, `.cmd`, `.bat`) — no in-app code editor; to change one, pick
 the file again.
 
-![The Scripts sub-tab: the built-in Queue Pop script, its scope badges and off switch](docs/screenshots/acquire-scripts-demo.png)
-
-![The one-time risk warning, shown before a script can ever be switched on or downloaded](docs/screenshots/scripts-risk-warning-demo.png)
-
-The Scripts, Office prefab and agent-profile libraries are all downloadable catalogs from
+The Scripts, Office prefab, agent-profile and skill libraries are all downloadable catalogs from
 [MadeBySaints/autohydra-addons](https://github.com/MadeBySaints/autohydra-addons) — one subfolder
-each (`scripts/`, `prefabs/`, `profiles/`) — fetched and cached the same way; a 404 there just means
-the repository or a given subfolder isn't live yet, and the tab says so and keeps working from the
-built-ins.
+each (`scripts/`, `prefabs/`, `profiles/`, `skills/`) — fetched and cached the same way; a 404 there
+just means the repository or a given subfolder isn't live yet, and the tab says so and keeps working
+from the built-ins.
 
 ### Choose a model
 
-![Model endpoints: one card per route, each with its model count, key and context](docs/screenshots/models.png)
+![Models: CPU, memory, GPU and disk, memory in use, model folders, and installed model cards](docs/screenshots/models.png)
 
-Open **Models**. Every route is a card that answers the same four questions: how many models it
-lists, which model is the default, whether a key is saved or you are signed in (green or red), and
-how much context it should use. The context selector saves one number per route, and a new agent on
-that route starts from it; an agent you already made keeps its own number.
+Open **Models → Models**. Every route is a card that answers the same four questions: how many
+models it lists, which model is the default, whether a key is saved or you are signed in (green or
+red), and how much context it should use. The context selector saves one number per route, and a new
+agent on that route starts from it; an agent you already made keeps its own number.
 
 - **Local LLM (Ollama)** — free and private. No key at all.
 - **llama.cpp** — local OpenAI-compatible server; AutoHydra detects LlamaApp on port 9931 or the
@@ -379,30 +422,39 @@ that route starts from it; an agent you already made keeps its own number.
 - **OpenCode** — uses your installed OpenCode CLI (the desktop app bundles it) after its own
   sign-in. Its model list is what `opencode models` reports; a blank model keeps the CLI's default.
 
-Under the cards is the **model browser**:
+The **FreeLLMAPI** card reports where the router answered, which key is in use and every model it
+lists; its URL and key live on the OpenAI-compatible card.
 
-- **Installed** models are cards. Each one shows its size, its context, whether it fits your GPU or
+Under the cards is the **model browser**. Its top strip reads this computer's CPU, memory, GPU and
+models disk, then shows:
+
+- **Memory in use** — loaded models and which agents use them, running agents, and the biggest apps
+  with their sizes;
+- **Models on this computer** — every folder where models were found, which one Ollama is using, and
+  how many models each holds;
+- **Installed** models as cards. Each one shows its size, its context, whether it fits your GPU or
   spills into RAM, and what it does well: code, images, step-by-step reasoning, tool calling, small
   and fast. A model that cannot call tools says *chat only* beside those strengths, so you see what
-  it is for instead of what it is not.
-- **Browse** has two sources. **Ollama library** lists known models with their size and a download
+  it is for instead of what it is not;
+- **Browse** with two sources. **Ollama library** lists known models with their size and a download
   button, filtered by what you type. **HuggingFace GGUF** searches that site for GGUF repositories,
   and each result lists its quantisations with the real file size and a fit badge: *fits GPU*,
   *GPU + RAM*, *RAM only* or *too large*. The badge is measured against your own card and memory at
   the context you chose, so you know before the download whether it will run. Split files count as
   one download, a vision projector is not counted as weights, and a repository with several
   variants of one quant says so. **download** pulls `hf.co/<repo>:<quant>` straight from
-  HuggingFace into the same models folder.
+  HuggingFace into the same models folder;
 - **Click a HuggingFace card** and it opens the whole repository: every GGUF file, smallest first,
   each with its size, its parts and its own fit badge. That is where the quantisations the card had
   no room for, and the other variants of one quant (*MTP*, *LOW-MTP*, the plain file), are listed
-  with the file name that tells them apart. Download any of them from there.
-- A **recommendation** at the top reads your CPU, RAM, GPU and free disk, explains why a model fits,
+  with the file name that tells them apart. Download any of them from there;
+- a **recommendation** at the top reads your CPU, RAM, GPU and free disk, explains why a model fits,
   and downloads it in one press.
 
-![The model browser: installed models as cards, and a HuggingFace GGUF search](docs/screenshots/models-browser.png)
-
-![One HuggingFace repository in full: every file, its size, its parts and its fit](docs/screenshots/models-dialog.png)
+The **Ollama runtime** card below holds the **Models folder** and **server context**. **Restart
+Ollama** asks first, then restarts it with those settings; loaded models unload and reload on the
+next run, and a restart may close Ollama's tray app. The **Default model** card picks the route,
+model and effort new agents and custom tasks inherit.
 
 **Codex** and **OpenCode** are delegates: the CLI is the agent, signed in with its own account, and
 the model and context come from its own config — so their cards say *own config* instead of a list.
@@ -416,52 +468,109 @@ the provider you configured.
 
 ### Run a task, watch it work
 
-1. Pick the agent, describe the goal, press **Create task**.
-2. The run appears under **Runs** with a live step log. GUI steps include screenshots.
-3. If the agent needs permission, the run waits on an *Approve / Deny* prompt in the detail panel.
+1. On **Tasks**, pick the agent, describe the goal, and press **Run** (or **Save** for later).
+2. The run appears under **Activity → Runs** with a live step log. GUI steps include screenshots.
+3. If the agent needs permission, the run waits on an *Approve / Deny* prompt in the run detail or
+   in the chat dock. After a run has read outside content, extra actions ask too (see
+   [Security and privacy](#security-and-privacy)).
 4. Results and files it chooses to keep land in the run's **OUTBOX** and can be downloaded.
+5. Every finished run shows its **self-check verdict** and can be rated or sent for an independent
+   review.
 
-Tasks can be scheduled (*Repeat every N minutes*) and queued behind a settable run limit (**Options →
-Automation → Models at once**, default 1). Every live run has its own **stop** on the Runs tab, so
-you can end one run without the emergency stop. Press **Edit** on a task to change its goal, agent,
-cadence, chain link or tool-step budget; **cancel edit** leaves it as it was. A task can chain to
-itself, and a loop repeats until you stop automation.
+Tasks can be scheduled (*Repeat every N minutes*) and queued behind a settable run limit
+(**Settings → General → Automation → Models at once**, default 1). Every live run has its own
+**stop** on the Runs view, so you can end one run without the emergency stop. Press **Edit** on a
+task to change its goal, agent, cadence, chain link or tool-step budget; **cancel edit** leaves it as
+it was. A task can chain to itself, and a loop repeats until you stop automation.
+
+### Self-check verdicts and independent review
+
+When a run finishes, AutoHydra asks the agent to judge its own work as **done**, **partly** or
+**couldn't**, with one short reason. That verdict appears as a pill beside the run and as a
+*Self-check* line in the detail. If the verdict line is missing on a normal model route, AutoHydra
+makes one short follow-up call to judge the shown result; a model that still will not judge leaves
+the verdict unknown rather than guessing.
+
+To check work with fresh eyes, press **Get an independent review** on a finished run. AutoHydra
+offers any agent whose name contains *review* — or the built-in **Independent Reviewer** profile,
+which you can add with one press — and fills a new task with the original goal, verdict, output,
+tool steps, screenshots and delivered files. Nothing runs until you press **Run** on that task.
 
 ### Lifetime stats and retraining
 
 Every agent keeps lifetime counters: runs by status, steps, tool calls, files delivered, tokens
 spent, and how often it used each tool and each skill. Press **stats** on the Agents tab to see
 them as bars beside its level. A completed run earns 10 XP, and the first use of a skill earns 5
-more; a failed, cancelled or capped run earns nothing. When you rate an agent weak three times, or
-most of its finished runs failed, its card asks for a retraining and opens the editor for you.
+more; a failed, cancelled or capped run earns nothing. Each finished run can be rated with a star,
+a thumbs up, a thumbs down or a sick face. A star adds 25 XP and a thumbs up adds 10; a sick face
+asks one follow-up question whose answer becomes a lesson and a plan. When you rate an agent weak
+three times (a thumbs down or sick face), or most of its finished runs failed, its card asks for a
+retraining and opens the editor for you.
 
-### Chat with an agent
+### Chat dock and workspaces
 
-Every agent has a **chat**: one conversation per agent, talk only. Nothing it says there runs
-anything — use a task for that. A workspace has its own **chat** too, where every invited agent
-answers in turn with its own model.
+![The chat dock open beside the Agents tab, with three conversations and four clickable suggested answers](docs/screenshots/chat.png)
+
+The right edge of every tab has a **chat** rail. Open it for a dock that sits beside your work:
+
+- **Multiple conversations**: press **+ new chat** to start a named conversation with any agent, or
+  press **chat** on an agent card to open its own chat. Each appears as a tab with an unread dot;
+  named chats can be renamed and deleted. The dock can be resized and hidden.
+- **Clickable answers**: a reply may end with a `choices` block of 2 to 6 short options. The chat
+  shows them as buttons, and clicking one sends that option as your next message.
+- **Waiting runs**: approvals and agent questions from running tasks appear at the top of the dock,
+  so you can approve, deny or answer without leaving the tab you are on. The rail badge counts those
+  plus unread replies.
+
+Chat is talk only: nothing said there runs a tool or changes your computer — use a task for that.
+**Codex** and **OpenCode** agents run through their own CLI and have no chat.
+
+A workspace also has its own **chat** room. Tick the agents you want in it (only agents assigned to
+that workspace can be invited) and each answers in turn with its own model, seeing what the earlier
+ones said. One invited agent can be set as the **coordinator**: it may create task cards with the
+`create_task` tool (manual, or repeating when you asked for a repeat), but it never starts a run
+itself. A task card still waits for you to press **Run** unless you asked the coordinator to
+schedule it.
 
 ### Workspaces
 
 A workspace is a real folder on your machine. Agents assigned to it see it as `/workspace` (writable)
-plus any read-only context folders you add. Files outside it are out of reach.
+plus any read-only context folders you add with **+ add folder…** (inside the workspace is not
+allowed). Files outside it are out of reach. In the header, the **office** and **studio** switches
+are filters over workspaces: choosing one narrows Tasks, Activity and Agents without moving a record,
+and every studio keeps scheduling.
+
+### System tray and notifications
+
+In the packaged Windows app, closing the window keeps AutoHydra running in the system tray, so
+scheduled tasks keep working. Click the tray icon to bring the window back, or use its menu to
+**Open AutoHydra** or **Quit AutoHydra**. Under **Settings → General → Desktop app** you can set
+*When I close the window* to **Keep running in the tray (default)** or **Shut down**, and turn
+**Windows notifications** on or off.
+
+Windows notifications tell you when an agent needs approval, has a question, or (while the window is
+hidden or for a scheduled run) a run failed. Clicking a notification opens the run. Scheduled tasks
+only run while AutoHydra is running. From a terminal, `AutoHydra.exe --quit` quits a running copy
+even if it is hidden in the tray.
 
 ### Connectors
 
-**Connectors** adds access to GitHub, Linear, Jira/Confluence, Notion, BoardHydra, Gmail,
+**Settings → Connectors** adds access to GitHub, Linear, Jira/Confluence, Notion, BoardHydra, Gmail,
 Google Calendar, Google Drive, OneDrive, RSS/Atom, Postgres, MCP servers and any **Custom API**.
 A custom connection takes a name, an API link and a token or key, and gives agents a read tool
 (GET) and a write tool (POST, PUT, PATCH or DELETE). Every write asks for your approval. The key
 is encrypted, never returned by the API, and sent only to that API's own host; a path or a redirect
 to another host is refused. Built-in tools are read-only except BoardHydra's card tools and a
-custom API's write tool, which
-ask for your approval call by call. The upload tool refuses credential files and files whose
-contents look like a key or token, so a secret cannot be posted to a board by accident.
+custom API's write tool, which ask for your approval call by call. A call the danger policy flags
+(payments, databases, secrets or system changes) adds an approval prompt with the risk named. The
+upload tool refuses credential files and files whose contents look like a key or token, so a secret
+cannot be posted to a board by accident.
 
 ### Telegram
 
-Pair a bot you own in **Options** and a run can message your phone. AutoHydra only polls outbound —
-there is no webhook and no inbound port.
+Pair a bot you own in **Settings → General → Telegram** and a run can message your phone. AutoHydra
+only polls outbound — there is no webhook and no inbound port. While a run waits for approval you
+can also reply `/approve`, `/approve all` or `/deny` from the paired chat.
 
 ### One-shot runs from a terminal
 
@@ -495,10 +604,17 @@ there is no webhook and no inbound port.
 - **What the token does not stop.** A program running as your Windows user can read the data folder
   or AutoHydra's memory, and a machine-scope agent is such a program once you let it run commands.
   Do not give a workspace agent a folder that contains AutoHydra's data folder.
+- **Outside text is data, not instructions.** `fetch_url` can reach public internet addresses only —
+  never this computer, your local network or a redirect there. Text read from a web page, a
+  connector, a site opened in the VM or a networked shell command is fenced as untrusted content.
+  Once a run has read any of it, the run asks you before it reads or writes host files outside its
+  workspace, opens a new address that could carry data out, schedules a task or saves to its
+  memory.
 - **Docker is convenience isolation, not a security boundary.** The container shares your kernel,
   and Chromium runs with `--no-sandbox` because the container cannot support the setuid sandbox.
 - **Machine scope is real host access.** Approvals are a guard, not a sandbox — read a command before
-  approving it.
+  approving it. The danger policy adds a prompt with the risk named for payments, database changes,
+  secrets and system changes.
 - **Keys stay local.** Provider keys live in `platform/data/secrets.json` (gitignored) or in
   environment variables (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `COMPATIBLE_API_KEY`); connector
   credentials are AES-256-GCM encrypted in `connections.enc`. Nothing in this repository contains a
@@ -510,17 +626,17 @@ there is no webhook and no inbound port.
 | Symptom | Fix |
 | --- | --- |
 | Docker won't start from the Runtime card | Let it open Docker Desktop once by hand so it can finish WSL 2 setup, then press *Launch Docker* |
-| Desktop is black or missing | Press **Restart VM**. A restart clears the stale X lock inside the container |
-| Ollama shows *not running* | Press *Launch Ollama*, or *Set up Ollama* if it is not installed |
+| Desktop is black or missing | Press **Restart VM** in **Models → Runtime**. A restart clears the stale X lock inside the container |
+| Ollama shows *not running* | Press *Launch Ollama*, or *Set up Ollama* if it is not installed, in **Models → Runtime** |
 | An update says *quit the app first* | Claude cannot be upgraded while it runs — quit it and press Update again |
 | Platform unreachable | Is port 8791 in use? Start with `PLATFORM_PORT=8792 bash autohydra-vm/start.sh --no-vm` and open that port |
-| A run seems stuck | Open it in **Runs**: it may be waiting on an approval |
+| A run seems stuck | Open it in **Activity → Runs** or the chat dock: it may be waiting on an approval |
 
 ## Development
 
 ```bash
-node --test autohydra-vm/platform/test.mjs   # offline suite: fake VM, fake models, no spend
-node autohydra-vm/smoke.mjs                  # live smoke: drives the real VM (not read-only)
+node --test autohydra-vm/platform/*.test.mjs autohydra-vm/platform/test.mjs  # offline suite: fake VM, fake models, no spend
+node autohydra-vm/smoke.mjs                                                 # live smoke: drives the real VM (not read-only)
 ```
 
 Build the desktop app with `npm run dist` inside `autohydra-vm/desktop` (portable + installer) or
