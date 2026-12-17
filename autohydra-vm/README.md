@@ -177,19 +177,27 @@ an agent and whether it is interactive. One agent may own one station per map; c
 already assigned elsewhere offers **move here**. The station is stored as an optional `station`
 field on the map item (never in `platform.json` or `/api/state`), moves and changes layer, flip or
 scale with the piece, and is removed with the piece after a confirmation. Assigned stations draw a
-cyan badge, unassigned ones grey, with a dot when interactive; badges and labels are hidden in
-preview.
+cyan badge, unassigned ones grey, with the station type's glyph and a dot when interactive; badges
+and labels are hidden in preview.
 
 The HUD reuses that one loaded map document, fetches the active office map once on demand, and
 draws it as the floor's persistent map ground. An agent with a station draws its token at the
 station cell instead of its desk row, with the real status ring; an agent without one keeps its
 desk token. Clicking a token opens the agent panel with a **station** fact and **open station**;
-clicking a station badge opens the station panel with its name, type, agent state, interaction,
-**edit station** and **clear agent**. Unassigned stations are grey and offer **assign agent**; a
+clicking a station badge opens the station panel with its name, type, agent state, interaction, pose
+label, **edit station** and **clear agent**. Unassigned stations are grey and offer **assign agent**; a
 deleted agent shows an amber **agent missing** badge with no token; an agent in another office
 shows **agent in another office**; and a duplicate shows **also assigned here** with **use this
 station** after a confirm. The HUD never writes the map on load or poll; explicit panel actions
 save through the map builder's normal path.
+
+Each HUD station badge carries the same eight type glyphs, and an interactive station's token shows
+its type's work pose: a small hand tool plus a short loop only while its agent has a `running` run
+(write at a desk, serve at a counter, operate a machine, hammer, sort stock, play, tend or idle at
+the piece). `interactive: false` keeps the token still. The loop stops when the run ends, queues or
+waits for the owner, or the agent goes offline; `prefers-reduced-motion` keeps the static pose
+without the loop. Two hundred station badges rebuild and paint in the HUD map overlay in about
+5.7 ms (measured synchronous paint in headless Edge, under one 16 ms frame).
 
 When a run starts, the platform reads the run's office map once and snapshots the agent's assigned
 station on the run as a small `run.station` object (`officeId`, `itemId`, `name`, `type`,
