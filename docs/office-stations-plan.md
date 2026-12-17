@@ -1,6 +1,6 @@
 # Workstations plan (after 0.43.0)
 
-Status: **phases 1–3 built** (Stations: map data and build editor, branch `feat/office-stations`; Stations: HUD floor, branch `feat/office-stations-hud`; Stations: run claim, branch `feat/office-stations-run-claim`); phase 4 (interaction) is not built. Plan 2026-12-14.
+Status: **phases 1–4 built** (Stations: map data and build editor, branch `feat/office-stations`; Stations: HUD floor, branch `feat/office-stations-hud`; Stations: run claim, branch `feat/office-stations-run-claim`; Stations: interaction pass, branch `feat/office-stations-interaction`). `use_station` is a separate decision and is not built. Plan 2026-12-14.
 
 A workstation is a piece the owner marks as a place where an agent works. The owner chooses the
 piece, gives the station a name and a type, and may assign one agent. The station is part of the
@@ -230,6 +230,21 @@ The visual interaction is safe and needs no tool:
   active. Stop it when the run ends or the agent goes offline.
 - Respect `prefers-reduced-motion`: no loop, or a static pose.
 
+Phase 4 is implemented in `ui.html`: `STATION_GLYPHS` holds the eight badge glyph paths (drawn by
+`mbDrawStationGlyph()` in builder badges and as inline SVG in HUD badges) and `STATION_POSES` maps
+each type to its pose key, label, CSS animation name and duration (`write`, `serve`, `operate`,
+`hammer`, `sort`, `play`, `tend`, `idle`). `hudStationWorkPose()` gives a non-interactive station
+no pose; otherwise the HUD token draws the type's static pose (arm pose plus `drawWorkTool()`) and
+gets the `working` class only when the agent's status is `running`. A token carries the mapped
+animation name and duration to one CSS rule, and the station panel shows the pose label (or
+**stands still** for `interactive: false`). Queued, waiting, asking, offline and ended runs keep the
+static pose; a non-interactive token stands still. The CSS loop animates only the avatar while
+`working`, and `prefers-reduced-motion: reduce` disables the loop while keeping the static pose. The
+isolated headless Edge pass covered all eight glyphs and poses, all eight running animations,
+non-interactive still, reduced motion, ending runs, builder mode and 200-station overlay paint
+(median 5.7 ms synchronous paint, under one 16 ms frame); `office-stations.test.mjs` covers the
+maps, fallbacks, keyframe names and `hudStationWorkPose()`.
+
 A `use_station` model tool is a separate decision and is **not** part of phase 4 by default. If the
 owner asks for it later:
 
@@ -312,7 +327,7 @@ other number.
 
 Four cards, in order. Each card is one shippable step.
 
-Phase 1 is implemented: optional `item.station` (`name?`, `type`, `agentId?`, `interactive`) is validated by `normalizeMap()` and covered by `platform/office-stations.test.mjs`; the builder has the station dialog and item-bar button, badges and selected/hover labels, the one-agent **move here** rule, and confirmations for delete, clear and shrink. Phase 2 is implemented: the HUD reuses the one client map document, fetches the active office map once on demand without polling or map writes on load, draws a persistent map ground with station badges and agent tokens at their station cells with the real status ring, moves stationed agents off desk rows, and adds the station panel, agent-panel station link and unassigned, missing, other-office, duplicate and deleted-item fallbacks. `stationForAgent()` tests and the isolated browser HUD pass cover the card. Phase 3 is implemented: `stationClaimForAgent()` validates and builds the six-field snapshot, `startRun()` resolves it once through `mapStore` with one log line and safe guards for missing, corrupt, absent and duplicate stations, `/api/state` summaries and run detail carry it, and the HUD uses the snapshot name with the current map position. `office-stations.test.mjs` and `office-run-claim.test.mjs` plus the isolated browser pass cover the card; phase 4 below is not built yet.
+Phase 1 is implemented: optional `item.station` (`name?`, `type`, `agentId?`, `interactive`) is validated by `normalizeMap()` and covered by `platform/office-stations.test.mjs`; the builder has the station dialog and item-bar button, badges and selected/hover labels, the one-agent **move here** rule, and confirmations for delete, clear and shrink. Phase 2 is implemented: the HUD reuses the one client map document, fetches the active office map once on demand without polling or map writes on load, draws a persistent map ground with station badges and agent tokens at their station cells with the real status ring, moves stationed agents off desk rows, and adds the station panel, agent-panel station link and unassigned, missing, other-office, duplicate and deleted-item fallbacks. `stationForAgent()` tests and the isolated browser HUD pass cover the card. Phase 3 is implemented: `stationClaimForAgent()` validates and builds the six-field snapshot, `startRun()` resolves it once through `mapStore` with one log line and safe guards for missing, corrupt, absent and duplicate stations, `/api/state` summaries and run detail carry it, and the HUD uses the snapshot name with the current map position. `office-stations.test.mjs` and `office-run-claim.test.mjs` plus the isolated browser pass cover the card. Phase 4 is implemented: `STATION_GLYPHS` and `STATION_POSES` drive type glyphs on builder and HUD badges and the token work poses, the `working` loop runs only for a `running` interactive station, reduced motion keeps the static pose, and the 200-station HUD overlay paint measures under one 16 ms frame; `office-stations.test.mjs` and the isolated browser pass cover it. `use_station` remains a separate decision and is not built.
 
 ### 1. Stations: map data and build editor
 
