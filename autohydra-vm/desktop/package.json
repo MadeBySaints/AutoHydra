@@ -24,9 +24,14 @@
     "files": [
       "main.mjs",
       "preload.cjs",
+      "shell-logic.mjs",
       "package.json"
     ],
     "extraResources": [
+      {
+        "from": "build/icon.ico",
+        "to": "icon.ico"
+      },
       {
         "from": "../platform",
         "to": "platform",
