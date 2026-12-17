@@ -11,9 +11,10 @@
  * builder exposes the six `topDown` sprite packs; old model records remain for
  * compatibility. `layer` is a starting guess, never a placement permission.
  *
- * `category` is a finer, palette-facing sort: floors, walls, furniture, nature,
- * people and so on. It is derived only from the pack and the piece name, in a
- * fixed rule order, so regenerating the manifest is deterministic. The ordered
+ * `category` is a finer, palette-facing sort: floors, walls, beds, nature,
+ * characters and so on. The packs the isometric builder shows are sorted by hand
+ * in `piece-categories.json`; the others are derived from the pack and the piece
+ * name, in a fixed rule order. Either way regenerating is deterministic. The ordered
  * `categories` list carries the label, the palette group and the count. The five
  * `layers` stay as they are: a category is a finding aid, not a depth rule.
  *
@@ -64,6 +65,28 @@ const PACKS = [
   ['mini-skate', 'Mini Skate'],
   ['city-kit-roads', 'City Kit Roads'],
 ];
+
+/**
+ * Character-only CC0 packs. Every piece is one self-contained GLB (texture and
+ * clips embedded, already scaled to stand with Mini Characters in one cell), so
+ * these packs have no shared colormap.
+ */
+const CHARACTER_PACKS = [
+  ['blocky-characters', 'Blocky Characters', 'https://kenney.nl/assets/blocky-characters'],
+  ['kaykit-adventurers', 'KayKit Adventurers', 'https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0'],
+  ['animated-protagonists', 'Animated Characters: Protagonists', 'https://kenney.nl/assets/animated-characters-protagonists'],
+];
+
+/**
+ * What each pack calls the clips the Office asks for. A role a pack leaves out
+ * falls back to its `idle` in the renderer.
+ */
+const CHARACTER_CLIPS = {
+  'mini-characters': { idle: 'idle', walk: 'walk', sit: 'sit', interact: 'interact-right' },
+  'blocky-characters': { idle: 'idle', walk: 'walk', sit: 'sit', interact: 'interact-right' },
+  'kaykit-adventurers': { idle: 'Idle', walk: 'Walking_A', sit: 'Sit_Chair_Idle', interact: 'Interact' },
+  'animated-protagonists': { idle: 'Idle', walk: 'Walk' },
+};
 
 /** The six newly supplied 2D packs; their PNG tiles are the builder assets. */
 const SPRITE_PACKS = [
@@ -135,15 +158,23 @@ export const CATEGORIES = [
   { id: 'roads', label: 'Roads', group: 'structure' },
   { id: 'walls', label: 'Walls', group: 'structure' },
   { id: 'doors-windows', label: 'Doors & windows', group: 'structure' },
+  { id: 'doors', label: 'Doors & gates', group: 'structure' },
+  { id: 'windows', label: 'Windows', group: 'structure' },
   { id: 'roofs', label: 'Roofs', group: 'structure' },
   { id: 'stairs', label: 'Stairs', group: 'structure' },
   { id: 'fences', label: 'Fences & rails', group: 'structure' },
   { id: 'columns', label: 'Columns', group: 'structure' },
+  { id: 'frames', label: 'Frames & platforms', group: 'structure' },
+  { id: 'pipes', label: 'Pipes', group: 'structure' },
   { id: 'blocks', label: 'Bricks & plates', group: 'structure' },
   { id: 'bridges', label: 'Bridges & walkways', group: 'structure' },
   { id: 'rooms', label: 'Rooms & corridors', group: 'structure' },
   { id: 'furniture', label: 'Furniture', group: 'interior' },
+  { id: 'beds', label: 'Beds', group: 'interior' },
+  { id: 'tables', label: 'Tables', group: 'interior' },
+  { id: 'seating', label: 'Seating', group: 'interior' },
   { id: 'storage', label: 'Storage', group: 'interior' },
+  { id: 'displays', label: 'Shelves & displays', group: 'interior' },
   { id: 'decor', label: 'Decor', group: 'interior' },
   { id: 'food', label: 'Food', group: 'interior' },
   { id: 'lighting', label: 'Lighting', group: 'interior' },
@@ -152,7 +183,10 @@ export const CATEGORIES = [
   { id: 'machinery', label: 'Machinery', group: 'interior' },
   { id: 'nature', label: 'Nature', group: 'nature' },
   { id: 'rocks', label: 'Rocks', group: 'nature' },
-  { id: 'people', label: 'People', group: 'people' },
+  { id: 'materials', label: 'Materials', group: 'nature' },
+  { id: 'camping', label: 'Camping', group: 'nature' },
+  { id: 'people', label: 'Characters', group: 'people' },
+  { id: 'accessories', label: 'Accessories & aids', group: 'people' },
   { id: 'creatures', label: 'Creatures', group: 'people' },
   { id: 'weapons', label: 'Weapons', group: 'people' },
   { id: 'tools', label: 'Tools', group: 'people' },
@@ -162,11 +196,30 @@ export const CATEGORIES = [
   { id: 'sports', label: 'Skate park', group: 'play' },
   { id: 'holiday', label: 'Holiday', group: 'theme' },
   { id: 'castle', label: 'Castle', group: 'theme' },
-  { id: 'space', label: 'Space', group: 'theme' },
+  { id: 'space', label: 'Space', group: 'theme', optional: true },
   { id: 'construction', label: 'Construction', group: 'theme' },
   { id: 'world-tiles', label: 'World tiles', group: 'world' },
   { id: 'interface-tiles', label: 'Interface tiles', group: 'interface' },
+  // Pieces the owner still has to place. Listed only while it has any.
+  { id: 'uncategorized', label: 'Uncategorized', group: 'review', optional: true },
 ];
+
+/**
+ * Hand-sorted categories for the packs the isometric builder shows, by pack and
+ * then category. A pack listed here must name every one of its pieces once; the
+ * name rules in categoryFor() only sort the other packs.
+ */
+const CURATED = new Map();
+for (const [pack, groups] of Object.entries(JSON.parse(await readFile(join(HERE, 'piece-categories.json'), 'utf8')))) {
+  const names = new Map();
+  for (const [category, list] of Object.entries(groups)) {
+    for (const name of list) {
+      if (names.has(name)) throw new Error(`piece-categories.json lists ${pack}/${name} twice`);
+      names.set(name, category);
+    }
+  }
+  CURATED.set(pack, names);
+}
 
 const CATEGORY_IDS = new Set(CATEGORIES.map((category) => category.id));
 
@@ -188,7 +241,7 @@ export function layerFor(name) {
 function layerForPiece(name, category) {
   if (category === 'floors' || category === 'roads') return 0;
   if (category === 'people' || category === 'creatures') return 3;
-  if (['walls', 'doors-windows', 'roofs', 'stairs', 'fences', 'columns', 'blocks', 'bridges', 'rooms'].includes(category)) return 1;
+  if (['walls', 'doors-windows', 'doors', 'windows', 'frames', 'roofs', 'stairs', 'fences', 'columns', 'blocks', 'bridges', 'rooms'].includes(category)) return 1;
   // Flags, hanging pieces and effects keep the overhead role from name rules.
   return layerFor(name) === 4 ? 4 : 2;
 }
@@ -203,19 +256,17 @@ function layerForPiece(name, category) {
 export function categoryFor(pack, name) {
   const key = String(name || '').toLowerCase();
 
+  if (CURATED.has(pack)) {
+    const curated = CURATED.get(pack).get(name);
+    if (!curated) throw new Error(`no category for ${pack}/${name} in piece-categories.json`);
+    return curated;
+  }
+
   // Whole-pack sorts and packs whose words mean something else elsewhere.
+  if (CHARACTER_PACKS.some(([id]) => id === pack)) return 'people';
   if (pack === 'brick-kit') return 'blocks';
   if (pack === 'train-kit') return 'trains';
 
-  if (pack === 'mini-arcade') {
-    if (/^floor/.test(key)) return 'floors';
-    if (/^wall-(door|window)/.test(key)) return 'doors-windows';
-    if (/^wall/.test(key)) return 'walls';
-    if (/^column/.test(key)) return 'columns';
-    if (/^character/.test(key)) return 'people';
-    if (/^cash-register/.test(key)) return 'technology';
-    return 'toys';
-  }
   if (pack === 'mini-skate') {
     if (/^floor/.test(key)) return 'floors';
     if (/^fence/.test(key)) return 'fences';
@@ -276,16 +327,6 @@ export function categoryFor(pack, name) {
     if (/^corridor|^room/.test(key)) return 'rooms';
     if (/^cables/.test(key)) return 'machinery';
   }
-  if (pack === 'space-station-kit') {
-    if (/^structure/.test(key)) return 'space';
-    if (/^balcony-rail/.test(key)) return 'fences';
-    if (/^balcony-floor/.test(key)) return 'floors';
-    if (/^balcony/.test(key)) return 'rooms';
-    if (/^(container|skip)/.test(key)) return 'storage';
-    if (/^computer|^wall-switch/.test(key)) return 'technology';
-    if (/^display/.test(key)) return 'furniture';
-    if (/^pipe/.test(key)) return 'machinery';
-  }
   if (pack === 'city-kit-roads') {
     if (/^construction/.test(key)) return 'construction';
     if (/^dumpster/.test(key)) return 'storage';
@@ -293,23 +334,6 @@ export function categoryFor(pack, name) {
     if (/^(sign|road-sign)/.test(key)) return 'signage';
     if (/^tile/.test(key)) return 'floors';
     if (/^bridge|^road-bridge/.test(key)) return 'bridges';
-  }
-  if (pack === 'survival-kit') {
-    if (/^tool|^workbench/.test(key)) return 'tools';
-    if (/^signpost/.test(key)) return 'signage';
-    if (/^campfire/.test(key)) return 'lighting';
-    if (/^(box|barrel|chest|bucket)/.test(key)) return 'storage';
-    if (/^(resource|metal-panel)/.test(key)) return /^resource/.test(key) ? 'construction' : 'walls';
-    if (/^patch-grass/.test(key)) return 'floors';
-    if (/^tent|^structure-canvas/.test(key)) return 'decor';
-    if (/^structure/.test(key)) {
-      if (/roof/.test(key)) return 'roofs';
-      if (/floor/.test(key)) return 'floors';
-      if (/doorway/.test(key)) return 'doors-windows';
-      if (/wall/.test(key)) return 'walls';
-      return 'construction';
-    }
-    if (/^(grass|patch-grass|rock|tree)/.test(key)) return /^rock/.test(key) ? 'rocks' : 'nature';
   }
   if (pack === 'fantasy-town-kit') {
     if (/^fountain|^banner|^flag/.test(key)) return 'decor';
@@ -328,16 +352,6 @@ export function categoryFor(pack, name) {
     if (/^shape/.test(key)) return 'blocks';
     if (/^hat/.test(key)) return 'decor';
     if (/^crate/.test(key)) return 'storage';
-  }
-  if (pack === 'mini-shop') {
-    if (/^fence/.test(key)) return 'fences';
-    if (/^display-(bread|cans|fruit)/.test(key)) return 'food';
-    if (/^display-flowers/.test(key)) return 'nature';
-    if (/^display-small$/.test(key)) return 'furniture';
-    if (/^bottle-return|^cash-register/.test(key)) return 'technology';
-    if (/^shelf/.test(key)) return 'storage';
-    if (/^shopping-(cart|basket)/.test(key)) return 'vehicles';
-    if (/^gacha/.test(key)) return 'toys';
   }
   if (pack === 'building-kit') {
     if (/^barricade|^gutter/.test(key)) return 'construction';
@@ -537,6 +551,12 @@ const MODULAR_SPACE_MODEL_OFFSETS = {
   'template-wall-top': [0, 0.5],
 };
 
+// Two Space Station GLBs have their origin on a corner instead of the middle.
+const SPACE_STATION_MODEL_OFFSETS = {
+  rocks: [0.55, -0.515],
+  'table-display-planet': [0.25, -0.25],
+};
+
 // The standard corridor pieces are authored as 1×1 modules, but in this
 // builder they share the medium module's 2×2 footprint with the wide variants.
 const MODULAR_SPACE_CELL_UNITS = new Set([
@@ -611,11 +631,15 @@ async function buildManifest() {
         category,
         src,
         model,
+        ...(CHARACTER_CLIPS[id] && /^character-/.test(base) ? { clips: { ...CHARACTER_CLIPS[id] } } : {}),
         cellUnits: id === 'modular-space-kit' && MODULAR_SPACE_CELL_UNITS.has(base)
           ? 2
           : cellUnitsFor(id),
         ...(id === 'modular-space-kit' && MODULAR_SPACE_MODEL_OFFSETS[base]
           ? { modelOffset: [...MODULAR_SPACE_MODEL_OFFSETS[base]] }
+          : {}),
+        ...(id === 'space-station-kit' && SPACE_STATION_MODEL_OFFSETS[base]
+          ? { modelOffset: [...SPACE_STATION_MODEL_OFFSETS[base]] }
           : {}),
         w: box.w,
         h: box.h,
@@ -636,6 +660,56 @@ async function buildManifest() {
               : {}),
           }
           : {}),
+      });
+    }
+  }
+  for (const [id, name, source] of CHARACTER_PACKS) {
+    const dir = join(PACKS_DIR, id);
+    const license = await readFile(join(dir, 'License.txt'), 'utf8').catch(() => '');
+    if (!/CC0|Creative Commons Zero/i.test(license)) throw new Error(`${id}: License.txt does not declare CC0`);
+    const files = (await readdir(join(dir, 'Previews'))).filter((file) => file.toLowerCase().endsWith('.png')).sort();
+    if (!files.length) throw new Error(`${id}: no previews`);
+    packs.push({
+      id,
+      name,
+      version: await readVersion(dir, name),
+      count: files.length,
+      license: 'CC0 1.0',
+      source,
+      banner: `packs/${id}/Preview.png`,
+      textures: [],
+    });
+    for (const file of files) {
+      const base = file.slice(0, -4);
+      const pieceId = `${id}/${base}`;
+      if (seen.has(pieceId)) throw new Error(`duplicate piece id ${pieceId}`);
+      seen.add(pieceId);
+      const box = pngVisibleBox(await readFile(join(dir, 'Previews', file)), `${id}/${file}`);
+      if (box.w !== 64 || box.h !== 64) throw new Error(`${id}/${file}: ${box.w}x${box.h}, expected 64x64`);
+      const hd = await readFile(join(dir, 'Previews-hd', file)).catch(() => null);
+      if (!hd) throw new Error(`${pieceId}: missing 256px render at Previews-hd/${file}`);
+      const hdBox = pngVisibleBox(hd, `${id}/Previews-hd/${file}`);
+      if (hdBox.w !== 256 || hdBox.h !== 256) throw new Error(`${id}/Previews-hd/${file}: ${hdBox.w}x${hdBox.h}, expected 256x256`);
+      try {
+        await readFile(join(dir, 'Models', 'GLB format', `${base}.glb`));
+      } catch {
+        throw new Error(`${pieceId}: missing GLB model at Models/GLB format/${base}.glb`);
+      }
+      const category = categoryFor(id, base);
+      pieces.push({
+        id: pieceId,
+        pack: id,
+        name: base,
+        label: labelFor(base),
+        layer: layerForPiece(base, category),
+        category,
+        src: `packs/${id}/Previews-hd/${file}`,
+        model: `packs/${id}/Models/GLB format/${base}.glb`,
+        clips: { ...CHARACTER_CLIPS[id] },
+        cellUnits: 1,
+        w: box.w,
+        h: box.h,
+        anchor: box.anchor,
       });
     }
   }
@@ -693,10 +767,14 @@ async function buildManifest() {
   const extraSpriteLabels = Object.keys(spriteLabels).filter((pieceId) => !spriteIds.has(pieceId));
   if (extraSpriteLabels.length) throw new Error(`sprite labels have unknown ids: ${extraSpriteLabels.slice(0, 5).join(', ')}`);
   const counts = LAYER_NAMES.map((layer, index) => [layer, pieces.filter((piece) => piece.layer === index).length]);
-  const categories = CATEGORIES.map((category) => ({
+  for (const [pack, names] of CURATED) {
+    const gone = [...names.keys()].filter((name) => !seen.has(`${pack}/${name}`));
+    if (gone.length) throw new Error(`piece-categories.json names unknown pieces in ${pack}: ${gone.join(', ')}`);
+  }
+  const categories = CATEGORIES.map(({ optional, ...category }) => ({
     ...category,
     count: pieces.filter((piece) => piece.category === category.id).length,
-  }));
+  })).filter((category) => category.count > 0 || !CATEGORIES.find((row) => row.id === category.id).optional);
   const loose = pieces.filter((piece) => !CATEGORY_IDS.has(piece.category));
   if (loose.length) throw new Error(`unlisted category on ${loose.length} piece(s): ${loose.slice(0, 3).map((piece) => piece.id).join(', ')}`);
   const empty = categories.filter((category) => category.count === 0);
