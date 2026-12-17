@@ -9349,6 +9349,7 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
   const targetAsset = assetOverride || (activeAutoSet?.center
     ? mbChooseAutotileAsset(activeAutoSet)
     : activeAutoSet?.rules ? mbLegacyAutotileAssetAt(u, v, layer.id, activeAutoSet) : mb.held.id);
+  const roomMode = mbIsRoomSet(activeAutoSet) && !assetOverride;
   const sourceSlot = !activeAutoSet?.center || assetOverride ? ''
     : targetAsset === activeAutoSet.center ? 'center'
     : `alt:${activeAutoSet.alts?.find((alt) => alt.asset === targetAsset)?.id}`;
@@ -9383,7 +9384,7 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     existing.rot = targetRot;
     existing.scale = 1;
     existing.height = 0;
-    if (shapeMode) {
+    if (shapeMode || roomMode) {
       existing.autotileSetId = activeAutoSet.id;
     } else {
       delete existing.autotileSetId;
@@ -9393,21 +9394,13 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     item = existing;
   } else {
     item = { id: mbNewId(), asset: targetAsset, u, v, layer: layer.id, flip: false, rot: targetRot, scale: 1, height: 0, snap: true };
-    if (shapeMode) item.autotileSetId = activeAutoSet.id;
+    if (shapeMode || roomMode) item.autotileSetId = activeAutoSet.id;
     mb.doc.items.push(item);
     mb.sel = item.id;
   }
   mbSettleCell(item);
   if (shapeMode) mbAdoptConnectedShapeSources(item, activeAutoSet);
-  const pattern = mb.autoTilePaint && stampNeighbors && !shapeMode ? activeAutoSet : null;
-  if (pattern?.center && pattern.neighbors) {
-    for (const [du, dv, bit] of MB_AUTOTILE_NEIGHBORS) {
-      const asset = pattern.neighbors[String(bit)];
-      const nu = u + du; const nv = v + dv;
-      if (!asset || !mbPiece(asset) || nu < 0 || nv < 0 || nu >= size || nv >= size || mbItemAt(nu, nv, layer.id)) continue;
-      mb.doc.items.push({ id: mbNewId(), asset, u: nu, v: nv, layer: layer.id, flip: false, rot: mbAutotileTurn(pattern, bit), scale: 1, height: 0, snap: true });
-    }
-  }
+  if (roomMode && stampNeighbors) mbSyncRoomAutotile(activeAutoSet, layer.id);
   if (mb.autoTilePaint && activeAutoSet?.rules && !activeAutoSet.center) mbRefreshLegacyAutotileAround(u, v, layer.id, activeAutoSet);
   mb.selected = new Set([item.id]);
   mb.exists = true;
@@ -9469,6 +9462,8 @@ function mbEraseAt(u, v, stroke = null) {
     if (stroke) stroke.undoPushed = true;
   }
   mb.doc.items = mb.doc.items.filter((item) => item.id !== target.id);
+  const roomSet = mb.autotileSets.find((row) => row.id === target.autotileSetId);
+  if (mbIsRoomSet(roomSet) && mbIsRoomFloor(roomSet, target.asset)) mbSyncRoomAutotile(roomSet, mbItemLayer(target));
   if (mb.sel === target.id) mb.sel = null;
   mb.selected.delete(target.id);
   mb.exists = true;
@@ -9595,8 +9590,13 @@ function mbDeleteSelected() {
   const ids = mb.selected.size ? new Set(mb.selected) : new Set([mb.sel]);
   const before = mb.doc.items.length;
   mbPushUndo();
+  const removed = mb.doc.items.filter((row) => ids.has(row.id));
   mb.doc.items = mb.doc.items.filter((row) => !ids.has(row.id));
   if (mb.doc.items.length === before) return;
+  for (const row of removed) {
+    const set = mb.autotileSets.find((candidate) => candidate.id === row.autotileSetId);
+    if (mbIsRoomSet(set) && mbIsRoomFloor(set, row.asset)) mbSyncRoomAutotile(set, mbItemLayer(row));
+  }
   mb.sel = null;
   mb.selected.clear();
   mb.selected.clear();
@@ -9872,7 +9872,8 @@ function mbRenderAutotileOrientation() {
   const model = mbIsometricPiece(piece);
   panel.hidden = !piece || (mask !== null && !model);
   if (panel.hidden) { panel.innerHTML = ''; return; }
-  const turn = mask !== null ? mbAutotileShapeTurn(draft, mask, asset) : mbAutotileTurn(draft, slot);
+  const wallSlot = mask === null && /^\d+$/.test(slot);
+  const turn = mask !== null ? mbAutotileShapeTurn(draft, mask, asset) : wallSlot ? mbRoomTurn(draft, slot) : mbAutotileTurn(draft, slot);
   const picture = (rot, shape) => model ? window.mb3d?.piecePreview?.(piece, rot, shape) : `/office/${piece.src}`;
   const main = picture(turn, mask || 0);
   const flat = model ? '' : ` style="transform:rotate(${turn * 90}deg)"`;
@@ -9892,7 +9893,7 @@ function mbRenderAutotileOrientation() {
   }
   const set = draft.rotations || {};
   panel.innerHTML = `<figure class="main${model ? '' : ' flat'}">${main ? `<img src="${esc(main)}"${flat} alt="${esc(piece.label || asset)} at ${turn * 90} degrees" />` : '<span>loading model…</span>'}<span>${esc(mask !== null ? mbShapeMaskLabel(mask) : piece.label || asset)}</span></figure>
-    <div class="mb-orient-side"><strong class="tiny">Orientation · ${turn * 90}°${mask !== null && !Object.hasOwn(set, slot) ? ' (auto)' : ''}</strong>
+    <div class="mb-orient-side"><strong class="tiny">Orientation · ${turn * 90}°${(mask !== null || wallSlot) && !Object.hasOwn(set, slot) ? ' (auto)' : ''}</strong>
     <div class="mb-orient-btns"><button type="button" class="primary tiny" data-mb-auto="rotate-slot">↻ rotate 90°</button><button type="button" class="ghost tiny" data-mb-auto="reset-slot"${Object.hasOwn(set, slot) ? '' : ' disabled'}>reset</button></div>
     <span class="tiny muted">${esc(note)} Save the pattern to keep it.</span>
     ${turns ? `<div class="mb-orient-turns">${turns}</div>` : ''}</div>`;
@@ -9907,12 +9908,95 @@ function mbRotateAutotileSlot(reset) {
   else if (slot.startsWith('shape:')) {
     const mask = Number(slot.slice(6));
     draft.rotations[slot] = (mbAutotileShapeTurn(draft, mask, draft.shapeVariants?.[String(mask)]) + 1) % 4;
+  } else if (/^\d+$/.test(slot)) {
+    draft.rotations[slot] = (mbRoomTurn(draft, slot) + 1) % 4;
   } else {
     const turn = (mbAutotileTurn(draft, slot) + 1) % 4;
     if (turn) draft.rotations[slot] = turn;
     else delete draft.rotations[slot];
   }
   mbRenderAutotileOrientation();
+}
+
+/** A set with a floor tile and a 3x3 of wall pieces around it. */
+function mbIsRoomSet(set) {
+  return Boolean(set?.center && !(set.shapeVariants && typeof set.shapeVariants === 'object')
+    && set.neighbors && Object.keys(set.neighbors).length);
+}
+
+function mbIsRoomFloor(set, asset) {
+  return asset === set.center || (set.alts || []).some((alt) => alt.asset === asset);
+}
+
+/**
+ * Which of the eight 3x3 slots belongs in a cell next to painted floor.
+ * `floor(du, dv)` says whether that neighboring cell is floor; 0 means no wall.
+ */
+function mbRoomSlot(floor) {
+  const n = floor(0, -1), e = floor(1, 0), s = floor(0, 1), w = floor(-1, 0);
+  // Floor on two sides that meet: an inside corner.
+  if (s && e && !n && !w) return 128;
+  if (s && w && !n && !e) return 32;
+  if (n && e && !s && !w) return 4;
+  if (n && w && !s && !e) return 1;
+  if (s && !n) return 2;
+  if (n && !s) return 64;
+  if (e && !w) return 8;
+  if (w && !e) return 16;
+  if (n || s) return 2;
+  if (e || w) return 8;
+  // Floor only diagonally: an outside corner.
+  if (floor(1, 1)) return 1;
+  if (floor(-1, 1)) return 4;
+  if (floor(1, -1)) return 32;
+  if (floor(-1, -1)) return 128;
+  return 0;
+}
+
+/** The turn a 3x3 slot's piece is drawn at: the owner's choice, else from the model's facing. */
+function mbRoomTurn(set, slot) {
+  const chosen = set.rotations?.[String(slot)];
+  if (Number.isInteger(chosen) && chosen >= 0 && chosen < 4) return chosen;
+  const want = { 1: 6, 2: 10, 4: 12, 8: 5, 16: 5, 32: 3, 64: 10, 128: 9 }[slot];
+  const asset = set.neighbors?.[String(slot)];
+  if (!want || !mbIsometricPiece(asset)) return 0;
+  let facing = mbIsoNativeMask(asset, want);
+  for (let turn = 0; turn < 4; turn += 1) {
+    if (facing === want) return turn;
+    facing = (facing >> 1) | ((facing & 1) << 3);
+  }
+  return 0;
+}
+
+/** Rebuild a set's walls on one layer from the floor that is painted now. */
+function mbSyncRoomAutotile(set, layerId) {
+  if (!mb.doc || !mbIsRoomSet(set)) return;
+  const size = mb.doc.size || 32;
+  const mine = (item) => item.autotileSetId === set.id && mbItemLayer(item) === layerId;
+  const floors = new Set(mb.doc.items
+    .filter((item) => mine(item) && mbIsRoomFloor(set, item.asset))
+    .map((item) => `${item.u}:${item.v}`));
+  const wanted = new Map();
+  for (const key of floors) {
+    const [u, v] = key.split(':').map(Number);
+    for (const [du, dv] of MB_AUTOTILE_NEIGHBORS) {
+      const x = u + du, y = v + dv, cell = `${x}:${y}`;
+      if (x < 0 || y < 0 || x >= size || y >= size || floors.has(cell) || wanted.has(cell)) continue;
+      const slot = mbRoomSlot((a, b) => floors.has(`${x + a}:${y + b}`));
+      const asset = set.neighbors[String(slot)];
+      if (asset && mbPiece(asset)) wanted.set(cell, { u: x, v: y, asset, rot: mbRoomTurn(set, slot) });
+    }
+  }
+  mb.doc.items = mb.doc.items.filter((item) => !mine(item)
+    || mbIsRoomFloor(set, item.asset) || wanted.has(`${item.u}:${item.v}`));
+  const taken = new Map(mb.doc.items
+    .filter((item) => mbItemLayer(item) === layerId)
+    .map((item) => [`${item.u}:${item.v}`, item]));
+  for (const [cell, wall] of wanted) {
+    const item = taken.get(cell);
+    if (!item) mb.doc.items.push({ id: mbNewId(), ...wall, layer: layerId, flip: false, scale: 1, height: 0, snap: true, autotileSetId: set.id });
+    else if (mine(item)) Object.assign(item, { asset: wall.asset, rot: wall.rot });
+  }
 }
 
 /** Autotiled models as they should be drawn. The saved items are not changed. */
@@ -9922,6 +10006,16 @@ function mbResolveAutotileItems(items) {
   return items.map((item) => {
     if (!item.autotileSetId || !mbIsometricPiece(item.asset)) return item;
     const set = mb.autotileSets.find((row) => row.id === item.autotileSetId);
+    if (mbIsRoomSet(set)) {
+      if (mbIsRoomFloor(set, item.asset)) return item;
+      // Resolved again at draw time: a model's facing is only known once it has loaded.
+      const slot = mbRoomSlot((du, dv) => {
+        const other = index.get(`${mbItemLayer(item)}:${item.u + du}:${item.v + dv}`);
+        return other?.autotileSetId === set.id && mbIsRoomFloor(set, other.asset);
+      });
+      const asset = set.neighbors[String(slot)];
+      return asset ? { ...item, asset, rot: mbRoomTurn(set, slot) } : item;
+    }
     if (!set?.shapeVariants || typeof set.shapeVariants !== 'object') return item;
     const pick = mbIsoShapeVariant(set, mbShapeMaskAt(item, item.autotileSetId, index));
     return pick ? { ...item, asset: pick.asset, rot: pick.rot } : item;
