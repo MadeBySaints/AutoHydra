@@ -305,38 +305,27 @@
   .hud-table .hud-desk{padding:1px 6px 1px 2px;background:transparent;border:0}
   .hud-empty{padding:28px 14px;text-align:center;color:var(--muted)}
   /* A figure is drawn, not fetched: one canvas paints the floor token, the
-     bench card and the creator stage from the same look. */
+     bench card from the same look. An agent with a 3D character shows that model's preview. */
   canvas.hud-avatar,canvas.bench-avatar,canvas.agent-face{background:transparent;border-radius:0;display:block;flex:none}
   .hud-desk{padding-right:8px}
   .agent-face{width:30px;height:34px}
   .bench-avatar{width:40px;height:48px}
   .hud-agent-head{display:flex;gap:10px;align-items:flex-start;margin-bottom:4px}
   .hud-portrait{width:64px;height:76px;flex:none;border:1px solid #24384a;border-radius:8px;background:radial-gradient(60px 50px at 50% 62%,#12202e,#0a0f16)}
-  /* The character creator: 12 base looks, 6 palettes, 5 accessories, one live
-     stage. Every choice is cosmetic and saves through PATCH /api/agents/:id. */
-  .char-layout{display:grid;grid-template-columns:216px minmax(0,1fr);gap:16px;align-items:start}
-  .char-stage{border:1px solid #24384a;border-radius:12px;background:radial-gradient(160px 120px at 50% 58%,#10202c,#0a0f16 72%);overflow:hidden}
-  .char-stage canvas{display:block;width:100%;height:auto}
-  .char-plate{display:flex;align-items:center;gap:8px;margin-top:8px;min-width:0}
-  .char-mono{width:28px;height:28px;flex:none;border-radius:50%;display:grid;place-items:center;font:600 11px/1 ui-monospace,SFMono-Regular,Consolas,monospace;color:#08111a;background:#3b82f6}
-  .char-plate b{display:block;font-size:12px}
-  .char-plate em{display:block;color:var(--dim);font-size:10px;font-style:normal;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
-  .char-sec{margin-bottom:12px}
-  .char-sec-head{display:flex;align-items:baseline;gap:8px;margin-bottom:6px;font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
-  .char-sec-head span{margin-left:auto;letter-spacing:0;text-transform:none;font-size:10px;color:#5f687a}
-  .char-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
-  .char-tile{display:flex;flex-direction:column;align-items:center;gap:1px;padding:3px 2px 4px;border:1px solid #223243;border-radius:9px;background:#0b1017;color:var(--muted);cursor:pointer}
-  .char-tile:hover{border-color:#3a5568}
-  .char-tile.on{border-color:#8fe9ff;box-shadow:0 0 0 1px rgba(41,240,255,.35);background:#0d1822}
-  .char-tile canvas{display:block;width:100%;height:auto}
-  .char-tile span{font-size:9px;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .char-swatches{display:flex;flex-wrap:wrap;gap:6px}
-  .char-swatch{display:inline-flex;align-items:center;gap:6px;padding:4px 9px 4px 5px;border:1px solid #223243;border-radius:999px;background:#0b1017;color:var(--muted);font-size:11px;cursor:pointer}
-  .char-swatch i{width:14px;height:14px;flex:none;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
-  .char-swatch.on{border-color:#8fe9ff;color:var(--text);background:#0d1822}
-  .char-chip{padding:4px 10px;border:1px solid #223243;border-radius:999px;background:#0b1017;color:var(--muted);font-size:11px;cursor:pointer}
-  .char-chip.on{border-color:#8fe9ff;color:var(--text);background:#0d1822}
-  @media (max-width:640px){.char-layout{grid-template-columns:1fr}.char-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+  /* The 3D character picker in the agent form. */
+  .avatar-picker{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;align-items:start}
+  .avatar-preview{border:1px solid #24384a;border-radius:10px;background:radial-gradient(120px 100px at 50% 58%,#10202c,#0a0f16 72%);padding:6px;text-align:center}
+  .avatar-preview img{display:block;width:100%;height:auto;aspect-ratio:1;object-fit:contain}
+  .avatar-preview b{display:block;font-size:11px;margin-top:4px}
+  .avatar-preview span{display:block;font-size:10px;color:var(--dim)}
+  .avatar-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;max-height:212px;overflow:auto;padding:1px}
+  .avatar-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-height:82px;min-width:0;padding:3px 2px 4px;border:1px solid #223243;border-radius:9px;background:#0b1017;color:var(--muted);cursor:pointer}
+  .avatar-tile:hover{border-color:#3a5568}
+  .avatar-tile.on{border-color:#8fe9ff;box-shadow:0 0 0 1px rgba(41,240,255,.35);background:#0d1822}
+  .avatar-tile img{display:block;width:56px;height:56px;object-fit:contain}
+  .avatar-tile span{font-size:9px;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  img.agent-face,img.bench-avatar,img.hud-avatar,img.hud-portrait{object-fit:contain;display:block;flex:none}
+  @media (max-width:640px){.avatar-picker{grid-template-columns:1fr}}
   @media (max-width:760px){
     .hud-scene{max-height:none;padding:10px}
     .hud-rooms{grid-template-columns:1fr}
@@ -736,7 +725,7 @@
   <section class="card">
     <h2>Watch <span class="spacer"></span><span class="tiny muted" id="watch-office-name"></span></h2>
     <div class="body">
-      <div class="hint">Summon an existing office agent, assign its look in the character editor, and place it on the map. Place an agent in front of a register or table to work there during a real running task. Status and task names come from real runs. Watch cannot start work or change an agent's scope.</div>
+      <div class="hint">Summon an existing office agent and place it on the map. Agents are set up on the Agents tab, including the 3D character they wear here. Place an agent in front of a register or table to work there during a real running task. Status and task names come from real runs. Watch cannot start work or change an agent's scope.</div>
       <section class="watch-life-panel" id="watch-life-panel" aria-labelledby="watch-life-title">
         <div class="watch-life-head">
           <label class="watch-life-toggle" id="watch-life-title"><input type="checkbox" id="watch-life-enabled"> Allow Agent Life brainstorming</label>
@@ -868,7 +857,7 @@
       </span>
     </h2>
     <div class="body" style="padding-bottom:0">
-      <div class="hint" id="office-hud-hint">The floor is live: a green dot is a run in progress, amber waits for you, and a dashed token is on the bench. Each token wears the agent's character; select it for the panel, or press <b>character</b> to change the look. Select a studio, a crew or an agent for its panel. <b>Setup</b> edits the records; the header filters still narrow every tab.</div>
+      <div class="hint" id="office-hud-hint">The floor is live: a green dot is a run in progress, amber waits for you, and a dashed token is on the bench. Select an agent for its panel; <b>set up agent</b> opens it on the Agents tab, where you also choose its 3D character. Select a studio, a crew or an agent for its panel. <b>Setup</b> edits the records; the header filters still narrow every tab.</div>
       <div class="hint" id="office-build-hint" hidden>One map per office. Pick a backdrop and size, choose a piece, then click to place it or use freehand, line or filled box drawing. With <b>place on top</b> on, a piece placed on an occupied cell stacks on what is there. Drag a placed piece to move it; right-click to delete. Every other office map waits on disk; only this one is loaded.</div>
       <div class="hint" id="office-setup-hint" hidden>An office is the top level. It holds studios; a studio holds departments; a department holds crews; a crew holds agents. <b>Set as active</b> is a filter: the Tasks, Runs and Agents tabs show that office only, and every studio keeps its schedule. The tree edits the record you select; it never moves work by itself.</div>
     </div>
@@ -1495,20 +1484,6 @@
       <div class="hint">The agent writes a new plan from your answer and keeps it as a lesson. Nothing runs until you start it.</div>
     </div>
     <div class="body" id="feedback-plan" hidden></div>
-  </div>
-</div>
-
-<div class="modal" id="char-modal" hidden role="dialog" aria-modal="true" aria-labelledby="char-title">
-  <div class="modal-card" style="width:min(760px,100%)">
-    <div class="head"><h3 id="char-title">Character</h3><span class="spacer"></span><button class="ghost" id="char-close" title="Close (Esc)">✕</button></div>
-    <div class="body" id="char-body"></div>
-    <div class="modal-actions">
-      <button id="char-random">Randomize</button>
-      <button id="char-reset">Reset</button>
-      <span class="spacer"></span>
-      <button id="char-cancel">Cancel</button>
-      <button class="primary" id="char-save">Save character</button>
-    </div>
   </div>
 </div>
 
@@ -2689,7 +2664,6 @@ function renderUnemployed() {
       <div class="bench-actions">
         <button class="primary tiny" data-pool-staff="${esc(agent.id)}"${canStaff ? '' : ' disabled title="Open a studio first — the switch in the header picks one."'}>assign to studio</button>
         <button class="ghost tiny" data-pool-task="${esc(agent.id)}">use in a task</button>
-        <button class="ghost tiny" data-agent-act="character">character</button>
         <button class="ghost tiny" data-agent-act="edit">edit</button>
       </div>
     </div>`;
@@ -3154,6 +3128,7 @@ async function importAllAgentBackup() {
             contextTokens: agent.contextTokens,
             maxSteps: agent.maxSteps,
             memory: agent.memory,
+            ...(agent.avatar ? { avatar: agent.avatar } : {}),
             ...(agent.skills ? { skills: agent.skills } : {}),
           }),
         });
@@ -3264,7 +3239,6 @@ function agentCard(a) {
         <button class="ghost tiny" data-agent-act="stats" title="Lifetime counters for this agent">${statsOpen.has(a.id) ? 'hide stats' : 'stats'}</button>
         <button class="ghost tiny" data-agent-act="chat" title="Open this agent's chat">chat</button>
         <button class="ghost tiny" data-agent-act="skills" title="Choose which tools this agent is given">skills</button>
-        <button class="ghost tiny" data-agent-act="character" title="Choose this agent's look in the office">character</button>
         <button class="ghost tiny" data-agent-act="edit">edit</button>
         <button class="ghost tiny danger" data-agent-act="delete">delete</button>
       </div>
@@ -7281,10 +7255,10 @@ function hudSignature(view) {
     studios: view.studios.map((studio) => [studio.id, studio.name]),
     departments: view.departments.map((dept) => [dept.id, dept.name, dept.workspaceId, dept.agentIds]),
     crews: view.crews.map((crew) => [crew.id, crew.name, crew.departmentId, crew.leadAgentId, crew.agentIds]),
-    agents: view.agents.map((agent) => [agent.id, agent.name, agent.workspaceId, agent.provider, agent.model, agent.character?.sprite, agent.character?.palette, agent.character?.accessory]),
-    machine: view.machine.map((agent) => [agent.id, agent.name, agent.character?.sprite, agent.character?.palette, agent.character?.accessory]),
+    agents: view.agents.map((agent) => [agent.id, agent.name, agent.workspaceId, agent.provider, agent.model, agent.avatar]),
+    machine: view.machine.map((agent) => [agent.id, agent.name, agent.avatar]),
     tasks: view.tasks.map((task) => [task.id, task.agentId, task.departmentId, task.name, task.enabled, task.everyMinutes]),
-    bench: view.bench.map(({ agent, reason }) => [agent.id, reason, agent.character?.sprite, agent.character?.palette, agent.character?.accessory]),
+    bench: view.bench.map(({ agent, reason }) => [agent.id, reason, agent.avatar]),
     runs: (state?.runs || []).map((run) => [run.agentId, run.status, run.startedAt || '']),
     status: view.status,
     list: hudList,
@@ -7457,7 +7431,6 @@ function hudPanelHtml(view) {
     const crew = crews().find((row) => (row.agentIds || []).includes(agent.id));
     const dept = crew ? departments().find((row) => row.id === crew.departmentId)
       : departments().find((row) => (row.agentIds || []).includes(agent.id));
-    const look = officeFigureLook(agent);
     const tasks = view.tasks.filter((task) => task.agentId === agent.id);
     const runs = (state?.runs || []).filter((run) => run.agentId === agent.id).slice(0, 3);
     const level = 1 + Math.floor(Number(agent.learning?.xp || 0) / 100);
@@ -7473,13 +7446,12 @@ function hudPanelHtml(view) {
       ${hudFacts([
         ['place', studio ? esc(studio.name) + (dept ? ' · ' + esc(dept.name) : '') : '<span class="muted">works everywhere</span>'],
         ['crew', crew ? esc(crew.name) : '<span class="muted">no crew</span>'],
-        ['look', look.spriteLabel ? esc(look.spriteLabel) + (look.paletteLabel ? ' · ' + esc(look.paletteLabel) : '') + (look.accessory !== 'none' && look.accessoryLabel ? ' · ' + esc(look.accessoryLabel) : '') : '<span class="muted">default</span>'],
+        ['character', agent.avatar && agent.avatar !== 'auto' ? esc(mbPiece(agent.avatar)?.label || agent.avatar) : '<span class="muted">automatic</span>'],
         ['level', 'lv ' + level],
       ])}
       <div class="office-actions">
         <button class="primary tiny" data-hud-act="chat" data-hud-agent="${esc(agent.id)}">chat</button>
-        <button class="ghost tiny" data-hud-act="character" data-hud-agent="${esc(agent.id)}">character</button>
-        <button class="ghost tiny" data-hud-act="edit-agent" data-hud-agent="${esc(agent.id)}">edit</button>
+        <button class="ghost tiny" data-hud-act="edit-agent" data-hud-agent="${esc(agent.id)}">set up agent</button>
       </div>
       <div class="hud-sect">
         <div class="hud-sect-head">task${tasks.length === 1 ? '' : 's'}</div>
@@ -7588,8 +7560,7 @@ async function hudAction(button) {
     return;
   }
   if (act === 'chat') { openChat(button.dataset.hudAgent); return; }
-  if (act === 'character') { openCharacter(button.dataset.hudAgent); return; }
-  if (act === 'edit-agent') { openModal('agent', button.dataset.hudAgent); return; }
+  if (act === 'edit-agent') { openAgentSetup(button.dataset.hudAgent); return; }
   if (act === 'edit-studio') { openModal('workspace', button.dataset.hudId); return; }
   if (act === 'filter-tasks') {
     const deptId = button.dataset.hudDept || '';
@@ -7624,7 +7595,7 @@ document.querySelectorAll('[data-office-mode]').forEach((button) => {
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !hudSel || officeMode !== 'hud') return;
   // An open editor or the tour owns Escape first; the panel closes after them.
-  if (document.querySelector('#modal:not([hidden]), #chat-modal:not([hidden]), #char-modal:not([hidden])') || tourOpen()) return;
+  if (document.querySelector('#modal:not([hidden]), #chat-modal:not([hidden])') || tourOpen()) return;
   event.preventDefault();
   hudSel = null;
   renderOfficeHud(true);
@@ -7812,6 +7783,20 @@ function mbImage(src) {
   return image;
 }
 
+/**
+ * The state poll re-renders Watch every 2s. Replacing markup that did not change
+ * destroys open dropdowns, focus and half-finished clicks, so only write a change,
+ * and give focus back to the same control when a real change has to be drawn.
+ */
+function watchSetHtml(el, html) {
+  if (el.__html === html) return;
+  const focused = el.contains(document.activeElement) ? document.activeElement : null;
+  const attr = focused && [...focused.attributes].find((row) => row.name.startsWith('data-'));
+  el.__html = html;
+  el.innerHTML = html;
+  if (attr) el.querySelector(`[${attr.name}="${CSS.escape(attr.value)}"]`)?.focus({ preventScroll: true });
+}
+
 const watch = { officeId: '', map: null, life: null, placeId: '', loading: false, error: '', transform: null, zoom: 1, panX: 0, panY: 0, panGesture: null, suppressClick: false };
 let watchIdeas = [];
 
@@ -7829,7 +7814,7 @@ async function watchOpenOffice(officeId) {
     watchIdeas = [];
     watchRenderIdeas();
     $('watch-office-name').textContent = 'No office selected';
-    $('watch-roster').innerHTML = '<div class="empty">Create an office and add a sprite map to watch agents here.</div>';
+    watchSetHtml($('watch-roster'), '<div class="empty">Create an office and add a sprite map to watch agents here.</div>');
     watchPaint(); return;
   }
   if (id === watch.officeId && watch.life && watch.map) { watchRender(); return; }
@@ -7851,7 +7836,7 @@ async function watchOpenOffice(officeId) {
   } catch (error) {
     watch.error = error.message;
     $('watch-message').textContent = `Watch could not load: ${error.message}`;
-    $('watch-roster').innerHTML = '<div class="empty">Watch scene unavailable.</div>';
+    watchSetHtml($('watch-roster'), '<div class="empty">Watch scene unavailable.</div>');
   } finally { watch.loading = false; }
 }
 
@@ -7873,14 +7858,14 @@ function watchRenderIdeas() {
   const pending = watchIdeas.filter((idea) => idea.status === 'pending');
   const agents = new Map(watchOfficeAgents().map((agent) => [agent.id, agent.name]));
   $('watch-ideas-clear').disabled = !watchIdeas.length;
-  list.innerHTML = watchIdeas.length ? watchIdeas.map((idea) => {
+  watchSetHtml(list, watchIdeas.length ? watchIdeas.map((idea) => {
     const participants = (idea.participantIds || []).map((id) => agents.get(id) || 'former agent').join(', ');
     const when = Number.isFinite(Date.parse(idea.createdAt)) ? new Date(idea.createdAt).toLocaleString() : '';
     const actions = idea.status === 'pending'
       ? `<div class="watch-idea-actions"><button class="primary tiny" data-watch-idea="accept" data-idea-id="${esc(idea.id)}">accept</button><button class="ghost tiny" data-watch-idea="dismiss" data-idea-id="${esc(idea.id)}">dismiss</button></div>`
       : `<div class="tiny muted">${esc(idea.status)}</div>`;
     return `<article class="watch-idea"><div class="watch-idea-head"><div class="watch-idea-title">${esc(idea.title || 'Project idea')}</div><span class="tiny muted">${esc(when)}</span></div><div class="tiny muted">${esc(idea.project || '')}${participants ? ` · ${esc(participants)}` : ''}</div><div class="tiny" style="margin-top:5px">${esc(idea.summary || '')}</div>${actions}</article>`;
-  }).join('') : '<div class="tiny muted">No ideas yet. Pending proposals will appear here.</div>';
+  }).join('') : '<div class="tiny muted">No ideas yet. Pending proposals will appear here.</div>');
   $('watch-life-message').textContent = pending.length ? `${pending.length} idea${pending.length === 1 ? '' : 's'} waiting for review.` : '';
 }
 
@@ -7933,13 +7918,22 @@ function watchRunText(agentId) {
   return `${String(run.status || 'active').replaceAll('_', ' ')} · ${name}`;
 }
 
-function watchCharacterSprites() {
-  return (mb.catalogue?.pieces || []).filter((piece) => piece.pack === 'mini-characters'
-    && piece.model && /^character-/.test(piece.name || ''));
+/** Every catalogue piece an agent can wear, from any pack. */
+function characterPieces() {
+  return (mb.catalogue?.pieces || []).filter((piece) => piece.character && piece.model);
+}
+
+/** The agent's own choice, then an older per-office Watch choice, then the default. */
+function watchCharacterAsset(agentId) {
+  const chosen = agentOf(agentId)?.avatar || '';
+  if (chosen === 'auto') return watchDefaultCharacterAsset(agentId);
+  if (mbPiece(chosen)?.character) return chosen;
+  const older = watch.life?.sprites?.[agentId];
+  return mbPiece(older)?.character ? older : watchDefaultCharacterAsset(agentId);
 }
 
 function watchDefaultCharacterAsset(agentId) {
-  const people = watchCharacterSprites();
+  const people = characterPieces().filter((piece) => piece.pack === 'mini-characters');
   if (!people.length) return '';
   const workers = people.filter((piece) => /^character-(?:female-|male-|worker$)/.test(piece.name || ''));
   const choices = workers.length ? workers : people;
@@ -7977,8 +7971,11 @@ function watchRender() {
   const pick = $('watch-agent-pick');
   const available = agents.filter((agent) => !summoned.has(agent.id));
   const key = available.map((agent) => agent.id).join('|');
-  if (pick.dataset.key !== key) {
+  // A focused picker may be open: rebuild it on a later tick, after it lets go.
+  if (pick.dataset.key !== key && document.activeElement !== pick) {
+    const chosen = pick.value;
     pick.innerHTML = '<option value="">choose an agent</option>' + available.map((agent) => `<option value="${esc(agent.id)}">${esc(agent.name)}</option>`).join('');
+    if (available.some((agent) => agent.id === chosen)) pick.value = chosen;
     pick.dataset.key = key;
   }
   $('watch-summon').disabled = !available.length || summoned.size >= 64;
@@ -7988,16 +7985,14 @@ function watchRender() {
   $('watch-place-hint').textContent = watch.placeId ? `Click the map to place ${agentOf(watch.placeId)?.name || 'agent'}.` : 'Choose a summoned agent and click place to move them.';
   $('watch-canvas').classList.toggle('is-placing', Boolean(watch.placeId));
   $('watch-message').textContent = watch.error || (watch.map?.items?.length ? '' : 'This office has no built floor yet. Build a room in Office → build; agents can still be placed on the blank grid.');
-  $('watch-roster').innerHTML = agents.filter((agent) => summoned.has(agent.id)).map((agent) => {
+  watchSetHtml($('watch-roster'), agents.filter((agent) => summoned.has(agent.id)).map((agent) => {
     const run = watchCurrentRun(agent.id);
     const workstation = watchAgentWorkstation(agent.id);
     const statusClass = run?.status === 'running' ? 'running' : run ? 'waiting' : '';
     const position = watch.life.positions?.[agent.id];
     const place = position ? `cell ${position.u + 1}, ${position.v + 1}` : 'not placed';
-    const assigned = watch.life.sprites?.[agent.id] || '';
-    const spriteOptions = watchCharacterSprites().map((piece) => `<option value="${esc(piece.id)}" ${piece.id === assigned ? 'selected' : ''}>${esc(piece.pack)} · ${esc(piece.label)}</option>`).join('');
-    return `<div class="watch-agent"><div class="watch-agent-head"><span class="watch-agent-dot ${statusClass}"></span>${esc(agent.name)}</div><div class="tiny muted">${esc(watchRunText(agent.id))}</div>${workstation ? `<div class="tiny muted">At workstation · ${esc(workstation.role)}</div>` : ''}<div class="tiny muted">${place}</div><select data-watch-sprite="${esc(agent.id)}" aria-label="Sprite for ${esc(agent.name)}"><option value="">Tiny Person (automatic)</option>${spriteOptions}</select><div class="watch-agent-actions"><button class="ghost tiny" data-watch-place="${esc(agent.id)}">place</button><button class="ghost tiny" data-watch-character="${esc(agent.id)}">character look</button><button class="ghost tiny danger" data-watch-remove="${esc(agent.id)}">remove</button></div></div>`;
-  }).join('') || '<div class="empty">Summon an agent from the active office to place them on this map.</div>';
+    return `<div class="watch-agent"><div class="watch-agent-head"><span class="watch-agent-dot ${statusClass}"></span>${esc(agent.name)}</div><div class="tiny muted">${esc(watchRunText(agent.id))}</div>${workstation ? `<div class="tiny muted">At workstation · ${esc(workstation.role)}</div>` : ''}<div class="tiny muted">${place}</div><div class="watch-agent-actions"><button class="ghost tiny" data-watch-place="${esc(agent.id)}">place</button><button class="ghost tiny" data-watch-setup="${esc(agent.id)}" title="Open this agent on the Agents tab: name, model, scope and 3D character">set up agent</button><button class="ghost tiny danger" data-watch-remove="${esc(agent.id)}">remove</button></div></div>`;
+  }).join('') || '<div class="empty">Summon an agent from the active office to place them on this map.</div>');
   watchRenderIdeas();
   watchPaint();
 }
@@ -8049,10 +8044,10 @@ function watchPaint() {
   const actorItems = agents.flatMap((agent, index) => {
     const position = watch.life.positions?.[agent.id];
     if (!position || position.u < 0 || position.v < 0 || position.u >= size || position.v >= size) return [];
-    const asset = watch.life.sprites?.[agent.id] || watchDefaultCharacterAsset(agent.id);
+    const asset = watchCharacterAsset(agent.id);
     const workstation = workstationByAgent.get(agent.id);
     const run = watchCurrentRun(agent.id);
-    return mbIsometricPiece(asset) ? [{ id: `watch-agent-${agent.id}`, asset, u: position.u, v: position.v, layer: 'character', flip: false, rot: 0, scale: 1, height: 0, snap: true, animation: run?.status === 'running' ? workstation?.workAnimation : undefined, watchAgentId: agent.id, watchOrder: index }] : [];
+    return mbPiece(asset)?.character ? [{ id: `watch-agent-${agent.id}`, asset, u: position.u, v: position.v, layer: 'character', flip: false, rot: 0, scale: 1, height: 0, snap: true, animation: run?.status === 'running' ? workstation?.workAnimation : undefined, watchAgentId: agent.id, watchOrder: index }] : [];
   });
   const three = watch3dRender(width, height, scale, offsetX, offsetY, size, [...pieces, ...actorItems]);
   if (!three) {
@@ -8073,8 +8068,8 @@ function watchPaint() {
     const color = run?.status === 'running' ? '#63dfa2' : run ? '#ffbd66' : 'rgba(160,174,192,.45)';
     ctx.beginPath(); ctx.arc(point.x, point.y - 5, 9, 0, Math.PI * 2); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
     if (!three) {
-      const sprite = watch.life.sprites?.[agentId] ? mbPiece(watch.life.sprites[agentId]) : mbPiece(watchDefaultCharacterAsset(agentId));
-      if (mbIsometricPiece(sprite)) mbDrawIsometricPreview(ctx, sprite, { scale: 1 }, point);
+      const sprite = mbPiece(watchCharacterAsset(agentId));
+      if (sprite?.character) mbDrawIsometricPreview(ctx, sprite, { scale: 1 }, point);
       else drawOfficeFigure(ctx, point.x, point.y + 6, officeFigureLook(agent), { scale: 0.42 });
     }
     ctx.save(); ctx.textAlign = 'center'; ctx.font = `${13 / scale}px system-ui`; ctx.fillStyle = '#f2f5fa';
@@ -8171,8 +8166,8 @@ $('watch-life-panel').addEventListener('click', (event) => {
 $('watch-roster').addEventListener('click', async (event) => {
   const place = event.target.closest('[data-watch-place]');
   if (place) { watch.placeId = place.dataset.watchPlace; watchRender(); return; }
-  const character = event.target.closest('[data-watch-character]');
-  if (character) { openCharacter(character.dataset.watchCharacter); return; }
+  const setup = event.target.closest('[data-watch-setup]');
+  if (setup) { openAgentSetup(setup.dataset.watchSetup); return; }
   const remove = event.target.closest('[data-watch-remove]');
   if (remove && watch.life) {
     const id = remove.dataset.watchRemove;
@@ -8181,14 +8176,6 @@ $('watch-roster').addEventListener('click', async (event) => {
     if (watch.placeId === id) watch.placeId = '';
     await watchSave(); watchRender();
   }
-});
-$('watch-roster').addEventListener('change', async (event) => {
-  const select = event.target.closest('[data-watch-sprite]');
-  if (!select || !watch.life) return;
-  if (!watch.life.sprites) watch.life.sprites = {};
-  if (select.value) watch.life.sprites[select.dataset.watchSprite] = select.value;
-  else delete watch.life.sprites[select.dataset.watchSprite];
-  await watchSave(); watchRender();
 });
 
 $('watch-canvas').addEventListener('pointerdown', (event) => {
@@ -11149,8 +11136,8 @@ try {
 } catch { /* a private window has no storage */ }
 
 /* ------------------------------ characters ------------------------------- */
-// A character is drawn, not fetched. The same figure stands on the floor, on a
-// bench card and in the creator, so a palette change is visible everywhere.
+// The 2D figure for an agent with no chosen 3D character. The same figure
+// stands on the floor, on a bench card and on an agent card.
 // The Kenney atlas slot in `platform/office/` stays the art target; until a
 // render lands this drawing is the fallback the plan allows, and it needs no
 // file, no network and no image decode.
@@ -11422,6 +11409,11 @@ function drawOfficeFigure(ctx, x, feet, look, options = {}) {
 }
 
 function officeFigureCanvas(agent, className, width, height) {
+  if (agent.avatar && agent.avatar !== 'auto') {
+    if (!mb.catalogue) void mbCatalogue().then(() => { renderAgents(); renderOffice(true); }).catch(() => {});
+    const piece = mbPiece(agent.avatar);
+    if (piece?.character && piece.src) return `<img class="${className}" src="/office/${esc(piece.src)}" style="width:${width}px;height:${height}px" alt="" />`;
+  }
   return `<canvas class="${className}" data-figure="${esc(agent.id)}" data-fw="${width}" data-fh="${height}" width="${width}" height="${height}" aria-hidden="true"></canvas>`;
 }
 
@@ -11448,275 +11440,6 @@ function paintOfficeFigures(root = document) {
   });
 }
 
-/* --------------------------- character creator --------------------------- */
-
-let charAgentId = null;
-let charDraft = null;
-let charAnim = 'idle';
-let charPhase = 0;
-let charRaf = 0;
-let charLast = 0;
-let charReturnFocus = null;
-
-function charAgent() {
-  return (state?.agents || []).find((agent) => agent.id === charAgentId) || null;
-}
-
-function openCharacter(agentId) {
-  const agent = (state?.agents || []).find((row) => row.id === agentId);
-  if (!agent) return;
-  charAgentId = agentId;
-  const look = agent.character || {};
-  const sprites = state?.characters?.sprites || [];
-  const palettes = state?.characters?.palettes || [];
-  charDraft = {
-    sprite: sprites.some((row) => row.id === look.sprite) ? look.sprite : (sprites[0]?.id || 'mc-f-a'),
-    palette: palettes.some((row) => row.id === look.palette) ? look.palette : (palettes[0]?.id || 'hydra'),
-    accessory: look.accessory || 'none',
-  };
-  charAnim = 'idle';
-  charPhase = 0;
-  charReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  $('char-title').textContent = `Character · ${agent.name}`;
-  $('char-modal').hidden = false;
-  renderCharacterCreator();
-  startCharLoop();
-  $('char-close')?.focus();
-}
-
-function closeCharacter() {
-  cancelAnimationFrame(charRaf);
-  charRaf = 0;
-  charAgentId = null;
-  charDraft = null;
-  const modal = $('char-modal');
-  if (modal) modal.hidden = true;
-  const back = charReturnFocus;
-  charReturnFocus = null;
-  if (back && document.contains(back)) back.focus();
-}
-
-function renderCharacterCreator() {
-  const agent = charAgent();
-  const body = $('char-body');
-  if (!agent || !charDraft || !body) return;
-  const sprites = state?.characters?.sprites || [];
-  const palettes = state?.characters?.palettes || [];
-  const accessories = state?.characters?.accessories || [];
-  const look = officeFigureLook({ character: charDraft });
-  body.innerHTML = `
-    <div class="char-layout">
-      <div>
-        <div class="char-stage"><canvas id="char-stage-canvas" width="210" height="232" aria-label="Preview of ${esc(agent.name)} as a miniature"></canvas></div>
-        <div class="char-plate">
-          <span class="char-mono" id="char-plate-mono" style="background:${esc(look.hex)}">${esc(benchInitials(agent.name))}</span>
-          <span style="min-width:0"><b>${esc(agent.name)}</b><em id="char-plate-look">${esc(look.spriteId)} · ${esc(look.paletteId)}${look.accessory !== 'none' ? ' · ' + esc(look.accessory) : ''}</em></span>
-        </div>
-        <div class="seg" style="margin-top:8px" role="group" aria-label="Preview animation">
-          <button class="ghost tiny${charAnim === 'idle' ? ' primary' : ''}" data-char-anim="idle" aria-pressed="${charAnim === 'idle'}">idle</button>
-          <button class="ghost tiny${charAnim === 'walk' ? ' primary' : ''}" data-char-anim="walk" aria-pressed="${charAnim === 'walk'}">walk</button>
-        </div>
-      </div>
-      <div>
-        <div class="char-sec">
-          <div class="char-sec-head">Base character <span>${sprites.length} in the catalog</span></div>
-          <div class="char-grid">
-            ${sprites.map((sprite) => `<button class="char-tile${sprite.id === charDraft.sprite ? ' on' : ''}" data-char-sprite="${esc(sprite.id)}" title="${esc(sprite.label)}" aria-pressed="${sprite.id === charDraft.sprite}">
-              <canvas data-char-sprite-tile="${esc(sprite.id)}" width="46" height="54" aria-hidden="true"></canvas>
-              <span>${esc(sprite.label)}</span>
-            </button>`).join('')}
-          </div>
-        </div>
-        <div class="char-sec">
-          <div class="char-sec-head">Palette <span>the clothing layer only</span></div>
-          <div class="char-swatches">
-            ${palettes.map((palette) => `<button class="char-swatch${palette.id === charDraft.palette ? ' on' : ''}" data-char-palette="${esc(palette.id)}" title="${esc(palette.label)}" aria-pressed="${palette.id === charDraft.palette}"><i style="background:${esc(palette.hex)}"></i>${esc(palette.label)}</button>`).join('')}
-          </div>
-        </div>
-        <div class="char-sec">
-          <div class="char-sec-head">Accessory <span>cosmetic, never a permission</span></div>
-          <div class="char-swatches">
-            ${accessories.map((accessory) => `<button class="char-chip${accessory.id === charDraft.accessory ? ' on' : ''}" data-char-accessory="${esc(accessory.id)}" aria-pressed="${accessory.id === charDraft.accessory}">${esc(accessory.label)}</button>`).join('')}
-          </div>
-        </div>
-        <div class="hint" style="margin:8px 0 0">A look changes no scope, model, skill or task. It travels in the agent backup, and the office floor, the bench card and this stage all draw it.</div>
-      </div>
-    </div>`;
-  paintCharTiles();
-  drawCharStage();
-}
-
-/** A pick changes classes and the stage in place: the control keeps focus and the page keeps its scroll. */
-function refreshCharacterCreator() {
-  const agent = charAgent();
-  if (!agent || !charDraft) return;
-  const look = officeFigureLook({ character: charDraft });
-  document.querySelectorAll('#char-body [data-char-sprite]').forEach((button) => {
-    const on = button.dataset.charSprite === charDraft.sprite;
-    button.classList.toggle('on', on);
-    button.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
-  document.querySelectorAll('#char-body [data-char-palette]').forEach((button) => {
-    const on = button.dataset.charPalette === charDraft.palette;
-    button.classList.toggle('on', on);
-    button.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
-  document.querySelectorAll('#char-body [data-char-accessory]').forEach((button) => {
-    const on = button.dataset.charAccessory === charDraft.accessory;
-    button.classList.toggle('on', on);
-    button.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
-  document.querySelectorAll('#char-body [data-char-anim]').forEach((button) => {
-    const on = button.dataset.charAnim === charAnim;
-    button.classList.toggle('primary', on);
-    button.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
-  const lookLine = $('char-plate-look');
-  if (lookLine) lookLine.textContent = `${look.spriteId} · ${look.paletteId}${look.accessory !== 'none' ? ' · ' + look.accessory : ''}`;
-  const mono = $('char-plate-mono');
-  if (mono) mono.style.background = look.hex;
-  drawCharStage();
-}
-
-function paintCharTiles() {
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  document.querySelectorAll('#char-body canvas[data-char-sprite-tile]').forEach((canvas) => {
-    const sprite = canvas.dataset.charSpriteTile;
-    const w = 46;
-    const h = 54;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    const look = { ...officeFigureLook({ character: { ...charDraft, sprite } }), paletteId: 'tile' };
-    drawOfficeFigure(ctx, w / 2, h - 4, look, { facing: 's', phase: 0.2, moving: false, scale: 1.02 });
-  });
-}
-
-function drawCharStage() {
-  const canvas = $('char-stage-canvas');
-  if (!canvas || !charDraft) return;
-  const ctx = canvas.getContext('2d');
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = 210;
-  const h = 232;
-  if (canvas.width !== Math.round(w * dpr)) {
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-  }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  const cx = w / 2;
-  const baseY = h - 30;
-  const glow = ctx.createRadialGradient(cx, baseY - 12, 4, cx, baseY - 12, 96);
-  glow.addColorStop(0, 'rgba(41,240,255,.17)');
-  glow.addColorStop(1, 'rgba(41,240,255,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, w, h);
-  ctx.save();
-  ctx.translate(cx, baseY);
-  ctx.scale(1, 0.42);
-  ctx.strokeStyle = 'rgba(41,240,255,.3)';
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(0, 0, 74, 0, Math.PI * 2); ctx.stroke();
-  ctx.strokeStyle = 'rgba(41,240,255,.12)';
-  ctx.beginPath(); ctx.arc(0, 0, 56, 0, Math.PI * 2); ctx.stroke();
-  ctx.restore();
-  const look = officeFigureLook({ character: charDraft });
-  drawOfficeFigure(ctx, cx, baseY, look, { facing: 's', phase: charPhase, moving: charAnim === 'walk', scale: 3 });
-}
-
-function startCharLoop() {
-  cancelAnimationFrame(charRaf);
-  // A still stage is the correct answer when the owner asked for less motion.
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-    drawCharStage();
-    return;
-  }
-  charLast = performance.now();
-  const tick = (now) => {
-    if (!charDraft || $('char-modal').hidden) return;
-    const dt = Math.min(0.05, (now - charLast) / 1000);
-    charLast = now;
-    charPhase = (charPhase + dt * (charAnim === 'walk' ? 1.3 : 0.45)) % 1;
-    drawCharStage();
-    charRaf = requestAnimationFrame(tick);
-  };
-  charRaf = requestAnimationFrame(tick);
-}
-
-async function saveCharacter() {
-  const agent = charAgent();
-  if (!agent || !charDraft) return;
-  const button = $('char-save');
-  if (button) button.disabled = true;
-  try {
-    await api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify({ character: { ...charDraft } }) });
-    toast('Character saved.');
-    closeCharacter();
-    await refreshState();
-  } catch (error) {
-    toast(error.message);
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
-function randomCharacter() {
-  const sprites = state?.characters?.sprites || [];
-  const palettes = state?.characters?.palettes || [];
-  const accessories = state?.characters?.accessories || [];
-  if (!charDraft || !sprites.length || !palettes.length || !accessories.length) return;
-  const pick = (list) => list[Math.floor(Math.random() * list.length)];
-  charDraft = { sprite: pick(sprites).id, palette: pick(palettes).id, accessory: pick(accessories).id };
-  renderCharacterCreator();
-}
-
-function resetCharacter() {
-  const agent = charAgent();
-  if (!agent) return;
-  const look = agent.character || {};
-  charDraft = { sprite: look.sprite, palette: look.palette, accessory: look.accessory || 'none' };
-  renderCharacterCreator();
-}
-
-$('char-body').addEventListener('click', (event) => {
-  const sprite = event.target.closest('[data-char-sprite]');
-  if (sprite) { charDraft.sprite = sprite.dataset.charSprite; refreshCharacterCreator(); return; }
-  const palette = event.target.closest('[data-char-palette]');
-  if (palette) { charDraft.palette = palette.dataset.charPalette; refreshCharacterCreator(); return; }
-  const accessory = event.target.closest('[data-char-accessory]');
-  if (accessory) { charDraft.accessory = accessory.dataset.charAccessory; refreshCharacterCreator(); return; }
-  const anim = event.target.closest('[data-char-anim]');
-  if (anim) { charAnim = anim.dataset.charAnim === 'walk' ? 'walk' : 'idle'; refreshCharacterCreator(); }
-});
-$('char-close').addEventListener('click', closeCharacter);
-$('char-cancel').addEventListener('click', closeCharacter);
-$('char-save').addEventListener('click', () => { void saveCharacter(); });
-$('char-random').addEventListener('click', randomCharacter);
-$('char-reset').addEventListener('click', resetCharacter);
-closeOnBackdrop($('char-modal'), closeCharacter);
-
-document.addEventListener('keydown', (event) => {
-  const modal = $('char-modal');
-  if (!modal || modal.hidden) return;
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    closeCharacter();
-    return;
-  }
-  if (event.key !== 'Tab') return;
-  // Keep Tab inside the dialog: a keyboard user must not land behind it.
-  const focusable = [...modal.querySelectorAll('button, [href], input, select, textarea')]
-    .filter((el) => !el.disabled && el.getClientRects().length);
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-});
-
 /* ------------------------------- modals --------------------------------- */
 
 function openModal(kind, id = null, profileId = null) {
@@ -11729,6 +11452,74 @@ function openModal(kind, id = null, profileId = null) {
   if (kind === 'agent') renderAgentForm(id);
   else if (kind === 'department') renderDepartmentForm(id);
   else renderWorkspaceForm(id);
+}
+
+/** Open one agent's full setup on the Agents tab, from anywhere. */
+function openAgentSetup(agentId) {
+  if (!agentOf(agentId)) return;
+  setView('agents');
+  openModal('agent', agentId);
+  [...document.querySelectorAll('#agents .agent-card')].find((card) => card.dataset.id === agentId)?.scrollIntoView({ block: 'center' });
+}
+
+// The form's character choice. `value` is what Save writes: a piece id, 'auto',
+// or '' for never chosen. `older` is a choice saved by an earlier Watch.
+let avatarDraft = { token: 0, agentId: '', value: '', older: '' };
+
+function avatarShown() {
+  if (avatarDraft.value === 'auto') return watchDefaultCharacterAsset(avatarDraft.agentId);
+  if (avatarDraft.value) return avatarDraft.value;
+  return avatarDraft.older || watchDefaultCharacterAsset(avatarDraft.agentId);
+}
+
+function syncAvatarPicker() {
+  const preview = $('a-avatar-preview');
+  if (!preview) return;
+  const automatic = avatarDraft.value === 'auto' || (!avatarDraft.value && !avatarDraft.older);
+  const selected = automatic ? 'auto' : avatarShown();
+  $('a-avatar-grid').querySelectorAll('[data-avatar]').forEach((tile) => {
+    tile.classList.toggle('on', tile.dataset.avatar === selected);
+    tile.setAttribute('aria-pressed', String(tile.dataset.avatar === selected));
+  });
+  const piece = avatarDraft.agentId || !automatic ? mbPiece(avatarShown()) : null;
+  const pack = (mb.catalogue?.packs || []).find((row) => row.id === piece?.pack);
+  preview.innerHTML = piece?.src
+    ? `<img src="/office/${esc(piece.src)}" alt="${esc(piece.label)}" /><b>${esc(piece.label)}</b><span>${automatic ? 'picked automatically · ' : ''}${esc(pack?.name || piece.pack)}</span>`
+    : `<b>Automatic</b><span>${avatarDraft.value && !automatic ? 'This install does not have ' + esc(avatarDraft.value) + '.' : 'A character is picked when the agent is created.'}</span>`;
+}
+
+async function initAvatarPicker(agent) {
+  const token = avatarDraft.token + 1;
+  avatarDraft = { token, agentId: agent.id || '', value: agent.avatar || '', older: '' };
+  const grid = $('a-avatar-grid');
+  try {
+    await mbCatalogue();
+  } catch (error) {
+    if (avatarDraft.token === token) grid.innerHTML = `<div class="tiny muted">Characters could not load: ${esc(error.message)}</div>`;
+    return;
+  }
+  if (avatarDraft.token !== token || !grid.isConnected) return;
+  grid.innerHTML = '<button type="button" class="avatar-tile" data-avatar="auto"><span>automatic</span></button>'
+    + characterPieces().map((piece) => {
+      const name = piece.label.replace(/^character\s+/i, '');
+      return `<button type="button" class="avatar-tile" data-avatar="${esc(piece.id)}" title="${esc(piece.label)} · ${esc(piece.pack)}"><img src="/office/${esc(piece.src)}" alt="" loading="lazy" /><span>${esc(name)}</span></button>`;
+    }).join('');
+  grid.onclick = (event) => {
+    const tile = event.target.closest('[data-avatar]');
+    if (!tile) return;
+    avatarDraft.value = tile.dataset.avatar;
+    syncAvatarPicker();
+  };
+  syncAvatarPicker();
+  if (!agent.id || agent.avatar) return;
+  const officeId = studios().find((row) => row.id === agent.workspaceId)?.officeId;
+  if (!officeId) return;
+  try {
+    const res = await api(`/api/offices/${encodeURIComponent(officeId)}/life`);
+    if (avatarDraft.token !== token) return;
+    const older = res.life?.sprites?.[agent.id] || '';
+    if (mbPiece(older)?.character) { avatarDraft.older = older; syncAvatarPicker(); }
+  } catch { /* no Watch scene yet: automatic is the honest answer */ }
 }
 
 function closeModal() {
@@ -12037,6 +11828,9 @@ function renderAgentForm(id) {
       <div class="field"><label for="a-category">Category <span class="tiny muted">(optional; groups the card)</span></label><input id="a-category" list="a-category-list" maxlength="40" value="${esc(a.category || '')}" placeholder="e.g. Crownsworn" /></div>
     </div>
     <datalist id="a-category-list">${[...new Set((state?.agents || []).map(agentCategory).filter(Boolean))].sort((x, y) => x.localeCompare(y, undefined, { sensitivity: 'base' })).map((name) => `<option value="${esc(name)}"></option>`).join('')}</datalist>
+    <div class="field"><label>3D character <span class="tiny muted">(how this agent looks on Watch; changes nothing else)</span></label>
+      <div class="avatar-picker"><div class="avatar-preview" id="a-avatar-preview"></div><div class="avatar-grid" id="a-avatar-grid"><div class="tiny muted">loading characters…</div></div></div>
+    </div>
     <div class="field"><label for="a-instructions">Instructions</label><textarea id="a-instructions" rows="3" placeholder="Project rules, tone, what to avoid…">${esc(a.instructions || '')}</textarea></div>
     <div class="row">
       <div class="field"><label for="a-provider">Route</label>
@@ -12087,6 +11881,7 @@ function renderAgentForm(id) {
   $('a-effort').value = a.effort || settings.defaultEffort || 'auto';
   $('a-style').value = a.style || 'normal';
   syncAgentForm(a.model || '');
+  void initAvatarPicker(a);
   newAgentWorkspaceId = '';
 }
 
@@ -12117,6 +11912,9 @@ function syncAgentModelList(preferred) {
   const models = providers?.providers?.[provider]?.models || [];
   const detected = new Set(models);
   const current = String(preferred !== undefined ? preferred : select.value || '').trim() || models[0] || '';
+  const listKey = JSON.stringify([provider, models]);
+  if (preferred === undefined && select.dataset.key === listKey) return;
+  select.dataset.key = listKey;
 
   if (provider === 'codex') {
     select.innerHTML = '<option value="">Codex default</option>';
@@ -12283,6 +12081,7 @@ async function saveModal() {
         maxSteps: Number($('a-steps').value) || 12,
         memory: $('a-memory').value,
         dailyTokens: Number($('a-budget').value) || 0,
+        avatar: avatarDraft.value,
       };
       if (modalId) await api(`/api/agents/${modalId}`, { method: 'PATCH', body: JSON.stringify(body) });
       else await api('/api/agents', { method: 'POST', body: JSON.stringify(body) });
@@ -12485,7 +12284,6 @@ document.addEventListener('click', (event) => {
       renderAgents();
     }
     else if (agentBtn.dataset.agentAct === 'retrain') openModal('agent', id);
-    else if (agentBtn.dataset.agentAct === 'character') openCharacter(id);
     else if (agentBtn.dataset.agentAct === 'edit') openModal('agent', id);
     else if (agentBtn.dataset.agentAct === 'delete') {
       if (!confirm('Delete this agent? Its tasks must be deleted or reassigned first.')) return;

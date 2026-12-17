@@ -15,6 +15,14 @@ import { resolveOfficeWorkstation } from './office-workstations.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DIR = path.join(HERE, 'office', 'packs');
 
+/**
+ * A piece an agent can wear as its 3D body. Any pack qualifies, by the Kenney
+ * `character-*` file name or by an explicit `character: true` in the manifest.
+ */
+export function isCharacterPiece(piece) {
+  return Boolean(piece?.model) && (piece.character === true || /^character-/.test(piece.name || ''));
+}
+
 /** The URL space of the piece images and pack banners. */
 export const ASSET_ROUTE_PREFIX = '/office/packs/';
 
@@ -69,7 +77,8 @@ export function createAssetCatalogue(options = {}) {
 
   const exposeWorkstation = (piece) => {
     const workstation = resolveOfficeWorkstation(piece?.id);
-    return workstation ? { ...piece, workstation } : piece;
+    const out = isCharacterPiece(piece) ? { ...piece, character: true } : piece;
+    return workstation ? { ...out, workstation } : out;
   };
 
   /** The whole list for the palette; the client asks once and keeps it. */
