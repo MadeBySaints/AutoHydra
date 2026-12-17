@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 // Ships beside this folder in the packaged app too (desktop extraResources).
 import { SHOT, toScreen } from '../platform/screen.mjs';
+import { permissionLabel } from '../platform/permissions.mjs';
 
 const API = (process.env.VM_API_URL || 'http://127.0.0.1:8790').replace(/\/$/, '');
 const SERVER_INFO = { name: 'autohydra-vm', version: '0.50.0' };
@@ -256,6 +257,52 @@ function inRoots(target) {
   return wanted;
 }
 
+// Per-agent permissions passed by the platform for a delegated run. Base64 keeps
+// the JSON safe inside Codex's -c overrides. Tools without an action here
+// (vm_status, vm_screenshot) stay open like before.
+function loadPermissions() {
+  const raw = process.env.MCP_PERMISSIONS_B64
+    ? Buffer.from(process.env.MCP_PERMISSIONS_B64, 'base64').toString('utf8')
+    : (process.env.MCP_PERMISSIONS || '');
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { __invalid: true };
+  } catch {
+    // The platform always sends valid JSON. If the value is present but
+    // unreadable, fail closed for gated tools instead of allowing everything.
+    return { __invalid: true };
+  }
+}
+const PERMISSIONS = loadPermissions();
+const TOOL_ACTIONS = {
+  list_files: 'read_workspace',
+  read_file: 'read_workspace',
+  write_file: 'write_workspace',
+  replace_in_file: 'write_workspace',
+  vm_shell: 'shell_vm',
+  vm_open: 'vm_open',
+  vm_click: 'vm_input',
+  vm_type: 'vm_input',
+  vm_key: 'vm_input',
+  vm_scroll: 'vm_input',
+};
+
+function permissionRefusal(name) {
+  const action = TOOL_ACTIONS[name];
+  if (!action) return '';
+  if (PERMISSIONS.__invalid) {
+    return `This run's permissions could not be read, so ${name} is unavailable.`;
+  }
+  const mode = PERMISSIONS[action];
+  if (mode !== 'block' && mode !== 'ask') return '';
+  const label = permissionLabel(action);
+  if (mode === 'block') {
+    return `This agent's permission for "${label}" is set to Never, so ${name} is unavailable. Ask the user to change it under Agents → Permissions.`;
+  }
+  return `This agent's permission for "${label}" is set to Ask me, but this delegate CLI cannot pause for approval, so ${name} is unavailable. Change it to Allow automatically or Never under Agents → Permissions.`;
+}
+
 const IMPLS = {
   async list_files(args) {
     const dir = inRoots(args.path);
@@ -402,6 +449,8 @@ async function dispatch(msg) {
       const args = (msg.params && msg.params.arguments) || {};
       const impl = IMPLS[name];
       if (!impl) return toolResult(id, { ok: false, error: `Unknown tool: ${name}` });
+      const refusal = permissionRefusal(name);
+      if (refusal) return toolResult(id, { ok: false, error: refusal });
       // A refusal is a tool result the model can read and adapt to, never a
       // protocol error that aborts the call.
       const value = await impl(args).catch((e) => ({ ok: false, error: (e && e.message) || String(e) }));

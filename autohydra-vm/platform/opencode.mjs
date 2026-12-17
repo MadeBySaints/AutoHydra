@@ -37,13 +37,14 @@ function killTree(pid) {
   }
 }
 
-function promptFor(task, { instructions = '', skills = null } = {}) {
+function promptFor(task, { instructions = '', skills = null, permissions = null } = {}) {
   const extra = instructions && String(instructions).trim() ? `\n\nAgent instructions:\n${String(instructions).trim()}` : '';
   const on = (id) => id === 'vm' || !Array.isArray(skills) || skills.includes(id);
+  const perm = (id) => (permissions && typeof permissions === 'object' ? (permissions[id] || 'auto') : 'auto');
   const own = [
-    on('files') ? 'file reads and edits' : '',
-    on('terminal') ? 'its shell' : '',
-    on('web') ? 'webfetch' : '',
+    on('files') && perm('write_workspace') === 'auto' ? 'file reads and edits' : '',
+    on('terminal') && perm('shell_sandbox') === 'auto' ? 'its shell' : '',
+    on('web') && perm('fetch_web') === 'auto' ? 'webfetch' : '',
   ].filter(Boolean);
   const line = own.length
     ? `Your own ${own.join(', ')} are enabled for the run's own folder and the autohydra_vm MCP tools (list_files, read_file, write_file, replace_in_file) reach the workspace.`
@@ -52,9 +53,11 @@ function promptFor(task, { instructions = '', skills = null } = {}) {
 }
 
 /** The project config that attaches the VM and file tools for this run. */
-function writeProjectConfig(dir, vmApiUrl, { vmTokenFile = '', skills = null, filesRoots = [] } = {}) {
+export function writeProjectConfig(dir, vmApiUrl, { vmTokenFile = '', skills = null, filesRoots = [], permissions = null } = {}) {
   const on = (id) => id === 'vm' || !Array.isArray(skills) || skills.includes(id);
+  const perm = (id) => (permissions && typeof permissions === 'object' ? (permissions[id] || 'auto') : 'auto');
   const mcpPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'mcp', 'server.mjs').replace(/\\/g, '/');
+  const encodedPermissions = Buffer.from(JSON.stringify(permissions || {}), 'utf8').toString('base64');
   const config = {
     $schema: 'opencode.ai/config.json',
     mcp: {
@@ -68,16 +71,20 @@ function writeProjectConfig(dir, vmApiUrl, { vmTokenFile = '', skills = null, fi
             // The only folders the MCP file tools may touch: the run's own
             // scratch folder, plus its workspace when it has one.
             MCP_FILES_ROOTS: filesRoots.filter(Boolean).join(path.delimiter),
+            // Per-agent permissions: Ask me acts like Never here because the
+            // CLI cannot pause for the platform's approval prompt.
+            MCP_PERMISSIONS_B64: encodedPermissions,
           },
         },
       },
     },
-    // Last matching rule wins, so the skill-driven denies follow the catch-all.
+    // Last matching rule wins, so the skill- and permission-driven denies
+    // follow the catch-all. Ask me and Never both deny the CLI's own tools.
     permissions: [
       { action: '*', resource: '*', effect: 'allow' },
-      { action: 'shell', resource: '*', effect: on('terminal') ? 'allow' : 'deny' },
-      { action: 'edit', resource: '*', effect: on('files') ? 'allow' : 'deny' },
-      { action: 'webfetch', resource: '*', effect: on('web') ? 'allow' : 'deny' },
+      { action: 'shell', resource: '*', effect: on('terminal') && perm('shell_sandbox') === 'auto' ? 'allow' : 'deny' },
+      { action: 'edit', resource: '*', effect: on('files') && perm('write_workspace') === 'auto' ? 'allow' : 'deny' },
+      { action: 'webfetch', resource: '*', effect: on('web') && perm('fetch_web') === 'auto' ? 'allow' : 'deny' },
     ],
   };
   const file = path.join(dir, 'opencode.json');
@@ -101,11 +108,11 @@ export function toolNameOf(part = {}) {
   return String(part.tool || part.name || state.tool || 'tool');
 }
 
-export async function runOpencode({ task, run, record, runDir, vmApiUrl, vmTokenFile = '', onSpawn, instructions = '', skills = null, workspacePath = '' }) {
+export async function runOpencode({ task, run, record, runDir, vmApiUrl, vmTokenFile = '', onSpawn, instructions = '', skills = null, workspacePath = '', permissions = null }) {
   const bin = process.env.PLATFORM_OPENCODE_BIN || findOpencodeCli() || 'opencode';
   const scratch = path.join(runDir, 'workspace');
   fs.mkdirSync(scratch, { recursive: true });
-  writeProjectConfig(scratch, vmApiUrl, { vmTokenFile, skills, filesRoots: [scratch, workspacePath] });
+  writeProjectConfig(scratch, vmApiUrl, { vmTokenFile, skills, filesRoots: [scratch, workspacePath], permissions });
 
   const args = ['run', '--standalone', '--format', 'json', '--auto', '--archived'];
   if (task.model) args.push('-m', task.model);
@@ -122,7 +129,7 @@ export async function runOpencode({ task, run, record, runDir, vmApiUrl, vmToken
   onSpawn(child.pid);
   // `opencode run` with no message argument reads the prompt from stdin, which
   // keeps a long goal clear of Windows' command-line limit.
-  child.stdin.end(promptFor(task, { instructions, skills }));
+  child.stdin.end(promptFor(task, { instructions, skills, permissions }));
 
   let stdout = '';
   let stderr = '';

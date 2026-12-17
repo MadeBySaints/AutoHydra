@@ -172,7 +172,7 @@ export function outboundReason(value, goal, fetched = new Set()) {
   return '';
 }
 
-const NETWORKED = /\b(?:curl|wget|https?:\/\/|ftp|nc|ssh|scp|lynx|links2?|w3m|git\s+(?:clone|fetch|pull)|requests|urllib|fetch)\b/i;
+const NETWORKED = /(?:\b(?:curl|wget|https?:\/\/|ftp|tftp|nc|ncat|netcat|ssh|scp|sftp|rsync|socat|openssl|telnet|dig|nslookup|ping|traceroute|lynx|links2?|w3m|git\s+(?:clone|fetch|pull|push)|npm\s+(?:install|i|ci|publish)|pnpm|yarn|pip3?|apt(?:-get)?|gem|cargo|go\s+get|docker|kubectl|aws|gcloud|az|mail|sendmail|smbclient|sshfs|requests|urllib|fetch|socket)\b|\/dev\/(?:tcp|udp))/i;
 
 /** Does this tool call hand the model text or pictures that somebody else wrote? */
 export function bringsOutsideContent(name, args = {}, { connector = false } = {}) {
