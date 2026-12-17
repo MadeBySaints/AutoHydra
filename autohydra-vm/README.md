@@ -54,6 +54,14 @@ workspaces in `Documents\AutoHydra\workspaces`; the development data and secrets
 The equivalent commands are `npm run dist` (portable executable) and `npm run pack` (unpacked
 directory for faster inspection) inside `autohydra-vm/desktop`.
 
+## Tray and quitting
+
+Closing the window hides the desktop app in the system tray, so scheduled tasks keep running. Quit
+from the tray icon's menu, or choose **Options → Desktop app → Shut down** to quit on close. Scripts
+quit a running copy with `AutoHydra.exe --quit` (pass the same `--user-data-dir` if it was started
+with one); the command returns at once, so wait for the running process to exit. With nothing
+running it does nothing.
+
 ## Start
 
 Docker Desktop must be running.

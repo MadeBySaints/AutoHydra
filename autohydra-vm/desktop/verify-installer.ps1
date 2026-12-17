@@ -37,6 +37,11 @@ function Stop-App($Process) {
     $Process.WaitForExit(15000) | Out-Null
   }
 }
+function Hide-App {
+  $script:app.Refresh()
+  Assert-That ($script:app.CloseMainWindow()) 'asked the app window to close'
+  Assert-That (-not $script:app.WaitForExit(5000)) 'closing the window left the app running in the tray'
+}
 function Start-App {
   $overrides = @{
     PLATFORM_PORT = "$PlatformPort"; VM_API_PORT = "$VmPort"; VM_API_URL = "http://127.0.0.1:$VmPort"
@@ -102,7 +107,7 @@ try {
   $res = Join-Path $AppDir 'resources'
   Assert-That (Test-Path $exe) "AutoHydra.exe exists in $AppDir"
 
-  foreach ($file in 'app.asar', 'platform\server.mjs', 'platform\ui.html', 'platform\request-guard.mjs',
+  foreach ($file in 'app.asar', 'icon.ico', 'platform\server.mjs', 'platform\ui.html', 'platform\request-guard.mjs',
                     'platform\local-auth.mjs', 'platform\node_modules\pg\package.json', 'server\server.mjs',
                     'mcp\server.mjs', 'Dockerfile', '.dockerignore', 'entrypoint.sh', 'start-viewer.sh') {
     Assert-That (Test-Path (Join-Path $res $file)) "payload has $file"
@@ -136,17 +141,36 @@ try {
   Assert-That ((Get-StatusCode "$vm/" $client) -eq 403) 'the MCP client token cannot open the viewer page'
   Assert-That ((Get-StatusCode "$base/api/state" ($cli + @{ Origin = 'https://example.com' })) -eq 403) 'a foreign Origin is refused even with a token'
   Assert-That (-not (Test-Path (Join-Path $data 'local-auth.json'))) 'launch tokens are not written to disk'
+
+  # Closing the window only hides the app; --quit is how a script ends it.
+  Hide-App
+  Assert-That ((Get-StatusCode "$base/api/state" $cli) -eq 200) 'the platform keeps answering while the app is in the tray'
+  Start-Process -FilePath $exe -ArgumentList "--user-data-dir=`"$userData`"", '--quit' -WorkingDirectory $WorkDir
+  Assert-That ($app.WaitForExit(30000)) 'AutoHydra.exe --quit quits the app from the tray'
+  Assert-That (Select-String -Path (Join-Path $userData 'logs\app.log') -Pattern 'quitting; stopping services' -Quiet) '--quit stopped the services'
+
+  if ($Installer) {
+    Start-App
+    Hide-App
+    Install-App $Installer
+    Assert-That ($app.WaitForExit(30000)) 'the installer closed the app sitting in the tray'
+    Start-App
+    Hide-App
+  }
+
+  if ($Installer) {
+    # Still sitting in the tray: the uninstaller has to close it itself.
+    $uninstaller = Join-Path $AppDir 'Uninstall AutoHydra.exe'
+    Assert-That (Test-Path $uninstaller) 'uninstaller exists'
+    Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait
+    foreach ($i in 1..60) { if (-not (Test-Path $exe)) { break }; Start-Sleep -Seconds 1 }
+    Assert-That (-not (Test-Path $exe)) 'silent uninstall removes the app'
+    Assert-That ($app.WaitForExit(30000)) 'the uninstaller closed the app sitting in the tray'
+  }
 }
 finally {
   Stop-App $app
 }
 
-if ($Installer) {
-  $uninstaller = Join-Path $AppDir 'Uninstall AutoHydra.exe'
-  Assert-That (Test-Path $uninstaller) 'uninstaller exists'
-  Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait
-  foreach ($i in 1..60) { if (-not (Test-Path $exe)) { break }; Start-Sleep -Seconds 1 }
-  Assert-That (-not (Test-Path $exe)) 'silent uninstall removes the app'
-}
 Write-Host 'All checks passed.'
 $global:LASTEXITCODE = 0
