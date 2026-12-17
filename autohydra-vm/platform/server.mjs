@@ -2970,7 +2970,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           return {
             ok: true,
             script: { id: script.id, name: script.name, runtime: script.runtime, scopes: script.scopes, doc: script.doc },
-            note: `Drafted and saved, but switched off — review it in Acquire → Scripts and enable it when you're ready.`,
+            note: `Drafted and saved, but switched off — review it in Agents → Browse → Scripts and enable it when you're ready.`,
           };
         }
 
