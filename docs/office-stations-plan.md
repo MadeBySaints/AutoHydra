@@ -1,6 +1,6 @@
 # Workstations plan (after 0.43.0)
 
-Status: **phase 1 built** (Stations: map data and build editor, branch `feat/office-stations`); phases 2–4 are not built. Plan 2026-12-14.
+Status: **phases 1–2 built** (Stations: map data and build editor, branch `feat/office-stations`; Stations: HUD floor, branch `feat/office-stations-hud`); phases 3–4 are not built. Plan 2026-12-14.
 
 A workstation is a piece the owner marks as a place where an agent works. The owner chooses the
 piece, gives the station a name and a type, and may assign one agent. The station is part of the
@@ -155,7 +155,7 @@ The HUD is still the 0.43 floor. This phase adds the map as its ground.
   it. If not, the HUD fetches the active office map once.
 - No polling. The 2 s state poll never re-fetches the map and never rebuilds the floor. Switching
   office drops the old document and loads the new one; one map stays loaded.
-- The HUD never saves. Only the owner's build edits save.
+- The HUD never saves on load, render or poll. Explicit owner actions in the station panel (edit station, assign agent, clear agent, use this station) save through the builder's normal map save path.
 
 ### An agent with a station
 
@@ -309,7 +309,7 @@ other number.
 
 Four cards, in order. Each card is one shippable step.
 
-Phase 1 is implemented: optional `item.station` (`name?`, `type`, `agentId?`, `interactive`) is validated by `normalizeMap()` and covered by `platform/office-stations.test.mjs`; the builder has the station dialog and item-bar button, badges and selected/hover labels, the one-agent **move here** rule, and confirmations for delete, clear and shrink. Phases 2–4 below are not built yet.
+Phase 1 is implemented: optional `item.station` (`name?`, `type`, `agentId?`, `interactive`) is validated by `normalizeMap()` and covered by `platform/office-stations.test.mjs`; the builder has the station dialog and item-bar button, badges and selected/hover labels, the one-agent **move here** rule, and confirmations for delete, clear and shrink. Phase 2 is implemented: the HUD reuses the one client map document, fetches the active office map once on demand without polling or map writes on load, draws a persistent map ground with station badges and agent tokens at their station cells with the real status ring, moves stationed agents off desk rows, and adds the station panel, agent-panel station link and unassigned, missing, other-office, duplicate and deleted-item fallbacks. `stationForAgent()` tests and the isolated browser HUD pass cover the card. Phases 3–4 below are not built yet.
 
 ### 1. Stations: map data and build editor
 

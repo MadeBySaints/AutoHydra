@@ -181,3 +181,126 @@ test('a size shrink cuts stations with their items', () => {
   assert.deepEqual(shrunk.items[0].station, station, 'the kept station stays with its item');
   assert.equal(shrunk.items.some((entry) => entry.station?.name === 'Cut'), false, 'the cut station goes with its item');
 });
+
+function loadStationForAgent() {
+  const html = fs.readFileSync(new URL('./ui.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const start = html.indexOf('function stationForAgent(');
+  assert.ok(start >= 0, 'ui.html defines stationForAgent');
+  const end = html.indexOf('\n}', start);
+  assert.ok(end > start, 'stationForAgent has a closing brace');
+  return new Function(`${html.slice(start, end + 2)}\nreturn stationForAgent;`)();
+}
+
+const stationItem = (id, u, v, layer, station) => ({
+  id,
+  asset: 'mini-shop/cash-register',
+  u,
+  v,
+  layer,
+  station,
+});
+
+const stationMap = (items, layers) => ({
+  backdrop: 'space',
+  size: 32,
+  ...(layers ? { layers } : {}),
+  items,
+});
+
+test('stationForAgent returns the item assigned to an agent', () => {
+  const stationForAgent = loadStationForAgent();
+  const map = stationMap([
+    stationItem('00000001', 2, 3, 'props', { name: 'Counter', type: 'counter', agentId: 'agent_1', interactive: true }),
+    stationItem('00000002', 4, 4, 'props', { type: 'desk', agentId: 'agent_2' }),
+  ]);
+  const found = stationForAgent(map, 'agent_1');
+  assert.equal(found.id, '00000001');
+  assert.equal(found.station.name, 'Counter');
+  assert.equal(stationForAgent(map, 'agent_2').id, '00000002');
+  assert.equal(stationForAgent(map, 'agent_3'), null);
+});
+
+test('stationForAgent returns null for empty or malformed inputs', () => {
+  const stationForAgent = loadStationForAgent();
+  assert.equal(stationForAgent(null, 'agent_1'), null);
+  assert.equal(stationForAgent(undefined, 'agent_1'), null);
+  assert.equal(stationForAgent({}, 'agent_1'), null);
+  assert.equal(stationForAgent({ items: null }, 'agent_1'), null);
+  assert.equal(stationForAgent({ items: [] }, 'agent_1'), null);
+  assert.equal(stationForAgent({ items: [] }, ''), null);
+  assert.equal(stationForAgent({ items: [] }, null), null);
+  assert.equal(stationForAgent({
+    items: [stationItem('00000001', 0, 0, 'props', { type: 'desk', agentId: 'agent_1' })],
+  }, 0), null);
+  assert.equal(stationForAgent({ items: [null, 7, 'x', { id: 'bad' }] }, 'agent_1'), null);
+});
+
+test('stationForAgent ignores items without a usable station or for another agent', () => {
+  const stationForAgent = loadStationForAgent();
+  const map = stationMap([
+    { id: '00000001', u: 0, v: 0, layer: 'props' },
+    stationItem('00000002', 1, 1, 'props', null),
+    stationItem('00000003', 2, 2, 'props', []),
+    stationItem('00000004', 3, 3, 'props', 'agent_1'),
+    stationItem('00000005', 4, 4, 'props', { type: 'desk' }),
+    stationItem('00000006', 5, 5, 'props', { type: 'desk', agentId: 'agent_2' }),
+  ]);
+  assert.equal(stationForAgent(map, 'agent_1'), null);
+});
+
+test('stationForAgent picks the first station in draw order across layers', () => {
+  const stationForAgent = loadStationForAgent();
+  const map = stationMap([
+    stationItem('00000001', 8, 8, 'overhead', { agentId: 'agent_1' }),
+    stationItem('00000002', 5, 5, 'props', { agentId: 'agent_1' }),
+    stationItem('00000003', 2, 2, 'walls', { agentId: 'agent_1' }),
+    stationItem('00000004', 9, 9, 'ground', { agentId: 'agent_1' }),
+  ]);
+  assert.equal(stationForAgent(map, 'agent_1').id, '00000004', 'lowest layer is drawn first and wins');
+});
+
+test('stationForAgent breaks same-layer ties by (u+v) then u', () => {
+  const stationForAgent = loadStationForAgent();
+  const map = stationMap([
+    stationItem('00000001', 4, 4, 'props', { agentId: 'agent_1' }),
+    stationItem('00000002', 2, 5, 'props', { agentId: 'agent_1' }),
+    stationItem('00000003', 3, 4, 'props', { agentId: 'agent_1' }),
+  ]);
+  assert.equal(stationForAgent(map, 'agent_1').id, '00000002');
+});
+
+test('stationForAgent accepts numeric layers and old layer aliases', () => {
+  const stationForAgent = loadStationForAgent();
+  const numeric = stationMap([
+    stationItem('00000001', 0, 0, 2, { agentId: 'agent_1' }),
+    stationItem('00000002', 1, 1, 0, { agentId: 'agent_1' }),
+  ]);
+  assert.equal(stationForAgent(numeric, 'agent_1').id, '00000002', 'numeric 0 is ground, before numeric 2 props');
+
+  const aliases = stationMap([
+    stationItem('00000001', 0, 0, 'prop', { agentId: 'agent_1' }),
+    stationItem('00000002', 1, 1, 'build', { agentId: 'agent_1' }),
+  ]);
+  assert.equal(stationForAgent(aliases, 'agent_1').id, '00000002', 'build (walls) is before prop (props)');
+});
+
+test('stationForAgent uses default layers when the map has none', () => {
+  const stationForAgent = loadStationForAgent();
+  const items = [
+    stationItem('00000001', 0, 0, 'overhead', { agentId: 'agent_1' }),
+    stationItem('00000002', 0, 0, 'walls', { agentId: 'agent_1' }),
+    stationItem('00000003', 0, 0, 'ground', { agentId: 'agent_1' }),
+  ];
+  assert.equal(stationForAgent({ items }, 'agent_1').id, '00000003');
+  assert.equal(stationForAgent({ layers: [], items }, 'agent_1').id, '00000003');
+});
+
+test('stationForAgent allows a station on the ground layer', () => {
+  const stationForAgent = loadStationForAgent();
+  const map = stationMap([
+    stationItem('00000001', 3, 4, 'ground', { name: 'Floor mark', type: 'generic', agentId: 'agent_1', interactive: false }),
+  ]);
+  const found = stationForAgent(map, 'agent_1');
+  assert.equal(found.id, '00000001');
+  assert.equal(found.station.name, 'Floor mark');
+});
