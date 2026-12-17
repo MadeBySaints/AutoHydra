@@ -20,7 +20,7 @@
     "ground": 121,
     "walls": 753,
     "props": 1860,
-    "character": 67,
+    "character": 105,
     "overhead": 9
   },
   "categories": [
@@ -214,7 +214,7 @@
       "id": "people",
       "label": "Characters",
       "group": "people",
-      "count": 28
+      "count": 66
     },
     {
       "id": "accessories",
@@ -505,6 +505,36 @@
       "textures": [
         "packs/city-kit-roads/Models/GLB format/Textures/colormap.png"
       ]
+    },
+    {
+      "id": "blocky-characters",
+      "name": "Blocky Characters",
+      "version": "2.0",
+      "count": 18,
+      "license": "CC0 1.0",
+      "source": "https://kenney.nl/assets/blocky-characters",
+      "banner": "packs/blocky-characters/Preview.png",
+      "textures": []
+    },
+    {
+      "id": "kaykit-adventurers",
+      "name": "KayKit Adventurers",
+      "version": "1.0",
+      "count": 5,
+      "license": "CC0 1.0",
+      "source": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+      "banner": "packs/kaykit-adventurers/Preview.png",
+      "textures": []
+    },
+    {
+      "id": "animated-protagonists",
+      "name": "Animated Characters: Protagonists",
+      "version": "1.2",
+      "count": 15,
+      "license": "CC0 1.0",
+      "source": "https://kenney.nl/assets/animated-characters-protagonists",
+      "banner": "packs/animated-protagonists/Preview.png",
+      "textures": []
     },
     {
       "id": "tiny-factory",
@@ -25807,6 +25837,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-alien.png",
       "model": "packs/mini-characters/Models/GLB format/character-alien.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -25824,6 +25860,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-female-a.png",
       "model": "packs/mini-characters/Models/GLB format/character-female-a.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -25841,6 +25883,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-female-b.png",
       "model": "packs/mini-characters/Models/GLB format/character-female-b.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -25858,6 +25906,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-female-c.png",
       "model": "packs/mini-characters/Models/GLB format/character-female-c.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -25875,6 +25929,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-female-d.png",
       "model": "packs/mini-characters/Models/GLB format/character-female-d.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -25892,6 +25952,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-female-e.png",
       "model": "packs/mini-characters/Models/GLB format/character-female-e.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -25909,6 +25975,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-female-f.png",
       "model": "packs/mini-characters/Models/GLB format/character-female-f.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -25926,6 +25998,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-knight.png",
       "model": "packs/mini-characters/Models/GLB format/character-knight.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -25943,6 +26021,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-male-a.png",
       "model": "packs/mini-characters/Models/GLB format/character-male-a.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -25960,6 +26044,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-male-b.png",
       "model": "packs/mini-characters/Models/GLB format/character-male-b.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -25977,6 +26067,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-male-c.png",
       "model": "packs/mini-characters/Models/GLB format/character-male-c.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -25994,6 +26090,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-male-d.png",
       "model": "packs/mini-characters/Models/GLB format/character-male-d.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -26011,6 +26113,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-male-e.png",
       "model": "packs/mini-characters/Models/GLB format/character-male-e.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -26028,6 +26136,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-male-f.png",
       "model": "packs/mini-characters/Models/GLB format/character-male-f.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -26045,6 +26159,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-male-g.png",
       "model": "packs/mini-characters/Models/GLB format/character-male-g.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -26062,6 +26182,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-raider.png",
       "model": "packs/mini-characters/Models/GLB format/character-raider.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -26079,6 +26205,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-robot.png",
       "model": "packs/mini-characters/Models/GLB format/character-robot.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -26096,6 +26228,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-soldier.png",
       "model": "packs/mini-characters/Models/GLB format/character-soldier.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -26113,6 +26251,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-worker.png",
       "model": "packs/mini-characters/Models/GLB format/character-worker.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -26130,6 +26274,12 @@
       "category": "people",
       "src": "packs/mini-characters/Previews-hd/character-zombie.png",
       "model": "packs/mini-characters/Models/GLB format/character-zombie.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
       "cellUnits": 1,
       "w": 64,
       "h": 64,
@@ -28686,6 +28836,850 @@
       "anchor": {
         "x": 32,
         "y": 52
+      }
+    },
+    {
+      "id": "blocky-characters/character-a",
+      "pack": "blocky-characters",
+      "name": "character-a",
+      "label": "Character a",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-a.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-a.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-b",
+      "pack": "blocky-characters",
+      "name": "character-b",
+      "label": "Character b",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-b.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-b.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-c",
+      "pack": "blocky-characters",
+      "name": "character-c",
+      "label": "Character c",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-c.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-c.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-d",
+      "pack": "blocky-characters",
+      "name": "character-d",
+      "label": "Character d",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-d.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-d.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-e",
+      "pack": "blocky-characters",
+      "name": "character-e",
+      "label": "Character e",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-e.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-e.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-f",
+      "pack": "blocky-characters",
+      "name": "character-f",
+      "label": "Character f",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-f.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-f.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-g",
+      "pack": "blocky-characters",
+      "name": "character-g",
+      "label": "Character g",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-g.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-g.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-h",
+      "pack": "blocky-characters",
+      "name": "character-h",
+      "label": "Character h",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-h.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-h.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-i",
+      "pack": "blocky-characters",
+      "name": "character-i",
+      "label": "Character i",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-i.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-i.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-j",
+      "pack": "blocky-characters",
+      "name": "character-j",
+      "label": "Character j",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-j.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-j.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-k",
+      "pack": "blocky-characters",
+      "name": "character-k",
+      "label": "Character k",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-k.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-k.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-l",
+      "pack": "blocky-characters",
+      "name": "character-l",
+      "label": "Character l",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-l.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-l.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-m",
+      "pack": "blocky-characters",
+      "name": "character-m",
+      "label": "Character m",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-m.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-m.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-n",
+      "pack": "blocky-characters",
+      "name": "character-n",
+      "label": "Character n",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-n.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-n.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-o",
+      "pack": "blocky-characters",
+      "name": "character-o",
+      "label": "Character o",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-o.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-o.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-p",
+      "pack": "blocky-characters",
+      "name": "character-p",
+      "label": "Character p",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-p.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-p.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-q",
+      "pack": "blocky-characters",
+      "name": "character-q",
+      "label": "Character q",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-q.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-q.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "blocky-characters/character-r",
+      "pack": "blocky-characters",
+      "name": "character-r",
+      "label": "Character r",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/blocky-characters/Previews-hd/character-r.png",
+      "model": "packs/blocky-characters/Models/GLB format/character-r.glb",
+      "clips": {
+        "idle": "idle",
+        "walk": "walk",
+        "sit": "sit",
+        "interact": "interact-right"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 33,
+        "y": 54
+      }
+    },
+    {
+      "id": "kaykit-adventurers/character-barbarian",
+      "pack": "kaykit-adventurers",
+      "name": "character-barbarian",
+      "label": "Character barbarian",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/kaykit-adventurers/Previews-hd/character-barbarian.png",
+      "model": "packs/kaykit-adventurers/Models/GLB format/character-barbarian.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walking_A",
+        "sit": "Sit_Chair_Idle",
+        "interact": "Interact"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 32,
+        "y": 55
+      }
+    },
+    {
+      "id": "kaykit-adventurers/character-knight",
+      "pack": "kaykit-adventurers",
+      "name": "character-knight",
+      "label": "Character knight",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/kaykit-adventurers/Previews-hd/character-knight.png",
+      "model": "packs/kaykit-adventurers/Models/GLB format/character-knight.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walking_A",
+        "sit": "Sit_Chair_Idle",
+        "interact": "Interact"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 32,
+        "y": 55
+      }
+    },
+    {
+      "id": "kaykit-adventurers/character-mage",
+      "pack": "kaykit-adventurers",
+      "name": "character-mage",
+      "label": "Character mage",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/kaykit-adventurers/Previews-hd/character-mage.png",
+      "model": "packs/kaykit-adventurers/Models/GLB format/character-mage.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walking_A",
+        "sit": "Sit_Chair_Idle",
+        "interact": "Interact"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 32,
+        "y": 55
+      }
+    },
+    {
+      "id": "kaykit-adventurers/character-rogue-hooded",
+      "pack": "kaykit-adventurers",
+      "name": "character-rogue-hooded",
+      "label": "Character rogue hooded",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/kaykit-adventurers/Previews-hd/character-rogue-hooded.png",
+      "model": "packs/kaykit-adventurers/Models/GLB format/character-rogue-hooded.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walking_A",
+        "sit": "Sit_Chair_Idle",
+        "interact": "Interact"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 32,
+        "y": 55
+      }
+    },
+    {
+      "id": "kaykit-adventurers/character-rogue",
+      "pack": "kaykit-adventurers",
+      "name": "character-rogue",
+      "label": "Character rogue",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/kaykit-adventurers/Previews-hd/character-rogue.png",
+      "model": "packs/kaykit-adventurers/Models/GLB format/character-rogue.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walking_A",
+        "sit": "Sit_Chair_Idle",
+        "interact": "Interact"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 32,
+        "y": 55
+      }
+    },
+    {
+      "id": "animated-protagonists/character-adventurer-large",
+      "pack": "animated-protagonists",
+      "name": "character-adventurer-large",
+      "label": "Character adventurer large",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-adventurer-large.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-adventurer-large.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 32,
+        "y": 54
+      }
+    },
+    {
+      "id": "animated-protagonists/character-adventurer-medium",
+      "pack": "animated-protagonists",
+      "name": "character-adventurer-medium",
+      "label": "Character adventurer medium",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-adventurer-medium.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-adventurer-medium.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 31,
+        "y": 54
+      }
+    },
+    {
+      "id": "animated-protagonists/character-adventurer-small",
+      "pack": "animated-protagonists",
+      "name": "character-adventurer-small",
+      "label": "Character adventurer small",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-adventurer-small.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-adventurer-small.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 30,
+        "y": 55
+      }
+    },
+    {
+      "id": "animated-protagonists/character-criminal-large",
+      "pack": "animated-protagonists",
+      "name": "character-criminal-large",
+      "label": "Character criminal large",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-criminal-large.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-criminal-large.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 32,
+        "y": 54
+      }
+    },
+    {
+      "id": "animated-protagonists/character-criminal-medium",
+      "pack": "animated-protagonists",
+      "name": "character-criminal-medium",
+      "label": "Character criminal medium",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-criminal-medium.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-criminal-medium.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 31,
+        "y": 54
+      }
+    },
+    {
+      "id": "animated-protagonists/character-criminal-small",
+      "pack": "animated-protagonists",
+      "name": "character-criminal-small",
+      "label": "Character criminal small",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-criminal-small.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-criminal-small.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 30,
+        "y": 55
+      }
+    },
+    {
+      "id": "animated-protagonists/character-cyborg-large",
+      "pack": "animated-protagonists",
+      "name": "character-cyborg-large",
+      "label": "Character cyborg large",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-cyborg-large.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-cyborg-large.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 31,
+        "y": 54
+      }
+    },
+    {
+      "id": "animated-protagonists/character-cyborg-medium",
+      "pack": "animated-protagonists",
+      "name": "character-cyborg-medium",
+      "label": "Character cyborg medium",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-cyborg-medium.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-cyborg-medium.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 31,
+        "y": 54
+      }
+    },
+    {
+      "id": "animated-protagonists/character-cyborg-small",
+      "pack": "animated-protagonists",
+      "name": "character-cyborg-small",
+      "label": "Character cyborg small",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-cyborg-small.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-cyborg-small.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 30,
+        "y": 55
+      }
+    },
+    {
+      "id": "animated-protagonists/character-skater-feminine-large",
+      "pack": "animated-protagonists",
+      "name": "character-skater-feminine-large",
+      "label": "Character skater feminine large",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-skater-feminine-large.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-skater-feminine-large.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 31,
+        "y": 54
+      }
+    },
+    {
+      "id": "animated-protagonists/character-skater-feminine-medium",
+      "pack": "animated-protagonists",
+      "name": "character-skater-feminine-medium",
+      "label": "Character skater feminine medium",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-skater-feminine-medium.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-skater-feminine-medium.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 31,
+        "y": 54
+      }
+    },
+    {
+      "id": "animated-protagonists/character-skater-feminine-small",
+      "pack": "animated-protagonists",
+      "name": "character-skater-feminine-small",
+      "label": "Character skater feminine small",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-skater-feminine-small.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-skater-feminine-small.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 30,
+        "y": 55
+      }
+    },
+    {
+      "id": "animated-protagonists/character-skater-masculine-large",
+      "pack": "animated-protagonists",
+      "name": "character-skater-masculine-large",
+      "label": "Character skater masculine large",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-skater-masculine-large.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-skater-masculine-large.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 32,
+        "y": 54
+      }
+    },
+    {
+      "id": "animated-protagonists/character-skater-masculine-medium",
+      "pack": "animated-protagonists",
+      "name": "character-skater-masculine-medium",
+      "label": "Character skater masculine medium",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-skater-masculine-medium.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-skater-masculine-medium.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 31,
+        "y": 54
+      }
+    },
+    {
+      "id": "animated-protagonists/character-skater-masculine-small",
+      "pack": "animated-protagonists",
+      "name": "character-skater-masculine-small",
+      "label": "Character skater masculine small",
+      "layer": 3,
+      "category": "people",
+      "src": "packs/animated-protagonists/Previews-hd/character-skater-masculine-small.png",
+      "model": "packs/animated-protagonists/Models/GLB format/character-skater-masculine-small.glb",
+      "clips": {
+        "idle": "Idle",
+        "walk": "Walk"
+      },
+      "cellUnits": 1,
+      "w": 64,
+      "h": 64,
+      "anchor": {
+        "x": 30,
+        "y": 55
       }
     },
     {

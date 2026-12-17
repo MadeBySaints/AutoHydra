@@ -67,6 +67,20 @@ overhead 9**. The split is a name-based guess, not a rule; the owner can move an
 Totals: **1,646 pieces**, **54.7 MiB of files** (57,328,045 bytes; 64 MB on disk). The previews are
 2.6 MiB; the GLB source is 45.6 MiB and ships because the 3D builder loads it.
 
+## The character packs
+
+Three more CC0 1.0 packs, characters only, listed as `CHARACTER_PACKS` in the manifest builder. The
+GLBs are derived from the downloads (with glTF Transform): unused clips dropped, textures embedded,
+and a root node added that scales each figure to Mini Characters height.
+
+| Pack | Source | Characters | Changes to the source models |
+| --- | --- | ---: | --- |
+| `blocky-characters` | Kenney Blocky Characters 2.0 | 18 | texture embedded, 12 clips kept |
+| `kaykit-adventurers` | KayKit Adventurers 1.0 (Kay Lousberg) | 5 | weapons, shields and held items removed, 10 clips kept |
+| `animated-protagonists` | Kenney Animated Characters: Protagonists 1.2 | 15 | 5 skins on the bodies that fit them (small, medium, large); the 10 clip files merged in, with hip motion rebased on each body |
+
+Previews are rendered from the shipped GLBs in their idle pose with the 30°/30° camera.
+
 ## What is in each pack folder
 
 `autohydra-vm/platform/office/packs/<pack>/`:

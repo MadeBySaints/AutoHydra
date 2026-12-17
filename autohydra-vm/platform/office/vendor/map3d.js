@@ -56,9 +56,10 @@ if (canvas) {
       ? Math.min(Math.max(0, (timestamp - lastAnimationTime) / 1000), 0.1)
       : 0;
     lastAnimationTime = timestamp;
-    for (const mixer of activeMixers) mixer.update(delta);
+    const visible = canvas.offsetParent !== null;
+    if (visible) for (const mixer of activeMixers) mixer.update(delta);
     if (activeMixers.size) {
-      renderer.render(scene, camera);
+      if (visible) renderer.render(scene, camera);
       animationFrame = requestAnimationFrame(animatePlacedModels);
     } else {
       lastAnimationTime = 0;
@@ -125,6 +126,18 @@ if (canvas) {
     });
   };
 
+  // Packs name their clips differently; `piece.clips` maps the roles (idle,
+  // walk, sit, interact) to them. A character with no match stands in idle
+  // rather than in its bind pose.
+  const clipFor = (piece, animations, name) => {
+    const roles = piece.clips || {};
+    for (const candidate of [name, roles[name], roles[name.split('-')[0]], roles.idle]) {
+      const clip = candidate && animations.find((entry) => entry.name === candidate);
+      if (clip) return clip;
+    }
+    return null;
+  };
+
   const place = (piece, item, opacity = 1) => {
     const model = models.get(piece.id);
     if (!model) return null;
@@ -175,14 +188,17 @@ if (canvas) {
     }
     pivot.add(obj);
     const animationName = typeof item.animation === 'string' ? item.animation.trim() : '';
-    if (opacity === 1 && animationName) {
-      const clip = model.animations.find((candidate) => candidate.name === animationName);
+    if (animationName || piece.clips) {
+      const clip = clipFor(piece, model.animations, animationName);
       if (clip) {
         const mixer = new THREE.AnimationMixer(obj);
-        const action = mixer.clipAction(clip);
-        action.play();
-        activeMixers.add(mixer);
-        scheduleAnimations();
+        mixer.clipAction(clip).play();
+        // The ghost holds the first frame; only placed models keep playing.
+        if (opacity < 1) mixer.update(0);
+        else {
+          activeMixers.add(mixer);
+          scheduleAnimations();
+        }
       }
     }
     return pivot;

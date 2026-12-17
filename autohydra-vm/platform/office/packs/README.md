@@ -28,3 +28,11 @@ whose licence is not CC0 or recorded in `docs/office-assets.md`. `GET /office/pa
 request to these files through the manifest whitelist: a path the manifest does not name is a 404.
 The OBJ/FBX exports, Kenney's viewer and its `.url` shortcuts are left out on purpose; see that doc
 for the full list and the archive hashes.
+
+## Character packs
+
+`blocky-characters`, `kaykit-adventurers` and `animated-protagonists` hold characters only. Each GLB is
+self-contained (texture and clips embedded, no `Textures/` folder) and already scaled so the figure
+stands as tall as a Mini Character in one cell, feet on the ground, facing +Z. Every character piece,
+including the Mini Characters ones, carries a `clips` map from `idle`, `walk`, `sit` and `interact` to
+the pack's own clip names; a role a pack does not have plays `idle`.
