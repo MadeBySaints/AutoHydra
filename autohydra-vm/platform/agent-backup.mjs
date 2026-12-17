@@ -15,6 +15,7 @@
 import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
 import { REPLY_STYLES } from './operator.mjs';
 import { validCharacter } from './characters.mjs';
+import { normalizePermissions, validPermissions, validStrictAfterWeb } from './permissions.mjs';
 
 export const BACKUP_FORMAT = 'autohydra-agents';
 export const BACKUP_VERSION = 1;
@@ -27,7 +28,7 @@ export const BACKUP_FIELDS = [
 // reply style (a file from before styles imports as `normal`) and its Office
 // look (a file from before characters gets the default from its new id) and the
 // 3D character it wears on Watch.
-export const BACKUP_EXTRAS = ['baseUrl', 'skills', 'style', 'category', 'character', 'avatar'];
+export const BACKUP_EXTRAS = ['baseUrl', 'skills', 'style', 'category', 'character', 'avatar', 'permissions', 'strictAfterWeb'];
 
 const ROUTES = ['local', 'llamacpp', 'anthropic', 'openrouter', 'compatible', 'codex', 'opencode'];
 const DELEGATES = ['codex', 'opencode'];
@@ -80,6 +81,8 @@ export function agentBackup(agents = [], workspaces = []) {
     style: text(agent.style) || 'normal',
     category: text(agent.category).slice(0, 40),
     avatar: text(agent.avatar),
+    permissions: normalizePermissions(agent.permissions),
+    strictAfterWeb: agent.strictAfterWeb !== false,
     character: agent.character
       ? {
         sprite: text(agent.character.sprite),
@@ -178,6 +181,20 @@ function validRow(row, index, workspaces, knownAvatar) {
   const style = text(row.style) || 'normal';
   if (!REPLY_STYLES.includes(style)) throw fail(`${who}: \`style\` must be normal, brief or terse.`);
   const category = text(row.category).slice(0, 40);
+  // Per-agent permissions travel in a backup; an old file without them imports
+  // with the Normal defaults (the 0.50.0 behavior).
+  let permissions;
+  let strictAfterWeb;
+  try {
+    permissions = validPermissions(row.permissions);
+  } catch (error) {
+    throw fail(`${who}: ${error.message}`);
+  }
+  try {
+    strictAfterWeb = validStrictAfterWeb(row.strictAfterWeb);
+  } catch (error) {
+    throw fail(`${who}: ${error.message}`);
+  }
   // The look is carried as a plain record. An id outside the catalog is an
   // error that names the agent, not a silent fallback to a different look.
   let character = null;
@@ -231,6 +248,8 @@ function validRow(row, index, workspaces, knownAvatar) {
       category,
       character,
       avatar,
+      permissions,
+      strictAfterWeb,
     },
   };
 }

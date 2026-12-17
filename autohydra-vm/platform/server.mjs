@@ -69,6 +69,17 @@ import { createVault } from './vault.mjs';
 import { createConnectorManager, queryPostgres } from './connectors.mjs';
 import { memoryUsage, modelLocations } from './machine-usage.mjs';
 import { bringsOutsideContent, outboundReason, publicGet, wrapUntrusted } from './web-guard.mjs';
+import {
+  DELEGATE_PERMISSIONS,
+  DEFAULT_PERMISSIONS,
+  PERMISSION_ACTIONS,
+  PERMISSION_PRESETS,
+  normalizePermissions,
+  permissionDecision,
+  permissionLabel,
+  validPermissions,
+  validStrictAfterWeb,
+} from './permissions.mjs';
 import { VERDICT_RULE, completeText, parseVerdict, shownTaskName, titleFromGoal, titleFromReply, titleQuestion, verdictQuestion } from './verdict.mjs';
 import { pickVisionModel, visionHint, describeImage, imageMediaType, seesImages } from './vision.mjs';
 import { SHOT, SHOT_IMAGE, toScreen } from './screen.mjs';
@@ -104,6 +115,7 @@ import { ASSET_ROUTE_PREFIX, assetSrcFromUrl, createAssetCatalogue, isCharacterP
 import {
   MANUAL_RUN_SCOPE_ORDER,
   assertBuiltinPatchAllowed,
+  buildRunCommand,
   createScriptRecord,
   listScripts,
   runScript,
@@ -268,6 +280,10 @@ for (const agent of store.data.agents) {
   agent.learning = normalizeLearning(agent.learning);
   // Lifetime counters: the run list is capped at 50, so the totals live here.
   agent.stats = normalizeStats(agent.stats);
+  // Per-agent permissions: an agent from before this field keeps the 0.50.0
+  // behavior (Normal) and the taint rule stays on until the owner turns it off.
+  agent.permissions = normalizePermissions(agent.permissions);
+  agent.strictAfterWeb = agent.strictAfterWeb !== false;
 }
 // The ratings are also written where the owner can read them.
 writePreferences();
@@ -1521,6 +1537,10 @@ function validAgent(body, existing = {}) {
   if (!REPLY_STYLES.includes(style)) {
     throw Object.assign(new Error('`style` must be normal, brief or terse.'), { status: 400 });
   }
+  // Per-agent permissions: only the owner's agent form and backup importer
+  // write these. Missing fields default to the 0.50.0 behavior.
+  const permissions = validPermissions(body.permissions ?? existing.permissions);
+  const strictAfterWeb = validStrictAfterWeb(body.strictAfterWeb ?? existing.strictAfterWeb);
 
   // The agent's 3D body on Watch: a character piece id, 'auto', or '' when it
   // was never chosen. A saved id survives a build that no longer ships it.
@@ -1529,7 +1549,11 @@ function validAgent(body, existing = {}) {
     throw Object.assign(new Error('`avatar` must be a 3D character from the asset catalogue, or "auto".'), { status: 400 });
   }
 
-  return { name, category, provider, model, baseUrl, scope, workspaceId, instructions, memory, contextTokens, maxSteps, effort, style, dailyTokens, skills, avatar };
+  return {
+    name, category, provider, model, baseUrl, scope, workspaceId, instructions, memory,
+    contextTokens, maxSteps, effort, style, dailyTokens, skills, avatar,
+    permissions, strictAfterWeb,
+  };
 }
 
 function knownAvatar(id) {
@@ -1838,6 +1862,8 @@ function resolveConfig(task) {
       skillIds(store),
     ),
     dailyTokens: Number(agent?.dailyTokens) || 0,
+    permissions: normalizePermissions(agent?.permissions),
+    strictAfterWeb: agent?.strictAfterWeb !== false,
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     style: REPLY_STYLES.includes(agent?.style) ? agent.style : 'normal',
     contextTokens: agent?.contextTokens || routeContext(provider),
@@ -1990,6 +2016,8 @@ function agentFromProfile(profile, workspace) {
     effort: 'auto',
     style: 'normal',
     dailyTokens: 0,
+    permissions: normalizePermissions(null),
+    strictAfterWeb: true,
     skills: normalizeSkills(profile.skills),
     session: { entries: [], runs: 0, updatedAt: '' },
     stats: normalizeStats(null),
@@ -2034,6 +2062,10 @@ function agentFromSnapshot(snapshot, workspace) {
     effort: fields.effort,
     style: fields.style,
     dailyTokens: 0,
+    // A downloaded prefab never chooses permissions for a new agent; the owner
+    // changes them in the agent form.
+    permissions: normalizePermissions(null),
+    strictAfterWeb: true,
     skills: fields.skills,
     avatar: fields.avatar,
     session: { entries: [], runs: 0, updatedAt: '' },
@@ -2318,22 +2350,12 @@ function databaseStatus() {
 }
 
 /**
- * The machine-scope runner `run_script` hands to `runScript`: the exact
- * approval path the `shell` tool already uses for machine scope (classify,
- * ask, then `WS.runHostShell`) — never a new one.
+ * The machine-scope runner `run_script` hands to `runScript`. The permission
+ * gate has already classified and approved this call with the same shell_host
+ * rule as the `shell` tool, so this only runs the command through
+ * `WS.runHostShell`.
  */
-async function runMachineScript(run, cfg, command) {
-  const risk = classifyAction({ tool: 'shell', args: { command } });
-  const decision = await askApproval(run, {
-    kind: risk ? 'risky_shell' : 'shell',
-    risk: risk || undefined,
-    riskLabel: risk ? riskLabel(risk) : undefined,
-    command,
-    cwd: cfg.workspace?.hostPath || '~',
-  });
-  if (!decision.approved) {
-    return { ok: false, denied: true, error: `The user did not approve this command. ${decision.reason || ''}`.trim() };
-  }
+async function runMachineScript(cfg, command) {
   return WS.runHostShell(command, { cwd: cfg.workspace?.hostPath });
 }
 
@@ -2345,20 +2367,7 @@ async function runGitTool(run, cfg, argv) {
   }
   const cwd = cfg.workspace?.hostPath || (cfg.scope === 'machine' ? os.homedir() : '');
   if (!cwd) return { ok: false, error: 'This agent has no workspace repository to run git in.' };
-  const mutating = GIT_WRITE.has(sub);
-  if (mutating && cfg.scope !== 'workspace') {
-    const risk = classifyAction({ tool: 'git', args: { command: argv.join(' ') } });
-    const decision = await askApproval(run, {
-      kind: risk ? 'risky_git' : 'git',
-      risk: risk || undefined,
-      riskLabel: risk ? riskLabel(risk) : undefined,
-      command: 'git ' + argv.join(' '),
-      cwd,
-    });
-    if (!decision.approved) {
-      return { ok: false, denied: true, error: `The user did not approve this git command. ${decision.reason || ''}`.trim() };
-    }
-  }
+  // Mutating git outside a workspace is gated by gatePermission() before this runs.
   try {
     const { stdout, stderr } = await execFileAsync('git', argv, {
       cwd,
@@ -2414,44 +2423,322 @@ function lineDiff(before, after) {
 // confined to the run's scratch folder and workspace.
 const fetchedUrls = new WeakMap(); // run -> Set of URLs it already asked for
 
-function taintedReason(run, cfg, name, args) {
-  if (!run.tainted) return '';
-  const hostPath = (value) => cfg.scope === 'machine' && value && !isVirtualPath(value);
+const GIT_OUTSIDE_ARG = /no-index|--output|\.\.[\\/]|^\.\.$|^[\\/~]|^[a-z]:|=[\\/~]|=[a-z]:/i;
+
+/**
+ * Which permission action(s) one tool call answers to, and whether the taint
+ * rule tightens it after the run reads outside content. A single call can have
+ * two checks (a host deliverable also reads a host file; a tainted fetch to a
+ * new place also counts as sending data to a new website).
+ */
+function permissionChecksFor(run, cfg, name, args, handler) {
+  const checks = [];
   const target = String(args.path || '').trim();
+  const hostTarget = (value) => cfg.scope === 'machine' && value && !isVirtualPath(value);
+  if (handler) {
+    const danger = classifyAction({ tool: name, args, label: handler.connection?.name || '' });
+    return [{
+      action: handler.requiresApproval ? 'connectors_write' : 'connectors_read',
+      danger,
+      kind: danger ? 'risky_connector_tool' : 'connector_tool',
+      extra: { connection: handler.connection?.name || '' },
+      denyKind: 'connector',
+    }];
+  }
   switch (name) {
-    case 'schedule_task':
-      return Math.round(Number(args.everyMinutes) || 0) > 0 ? 'create a task that runs by itself on a schedule' : '';
-    case 'remember':
-      return 'save a note to the agent\'s memory, which every later run reads';
-    case 'read_file':
-    case 'list_files':
-    case 'deliver':
-    case 'replace_in_file':
-      return hostPath(target) ? `read ${trim(target, 300)}, outside the agent's workspace` : '';
-    case 'git': {
-      const argv = (Array.isArray(args.args) ? args.args : []).map(String);
-      if (!GIT_READ.has(String(argv[0] || '').toLowerCase())) return '';
-      const outside = cfg.scope !== 'workspace'
-        || argv.some((arg) => /no-index|--output|\.\.[\\/]|^\.\.$|^[\\/~]|^[a-z]:|=[\\/~]|=[a-z]:/i.test(arg));
-      return outside ? `run git ${trim(argv.join(' '), 300)}, which can read files outside the agent's workspace` : '';
+    case 'shell': {
+      const command = String(args.command || '').trim();
+      if (!command) return [];
+      // The danger policy applied to machine shell in 0.50; the sandbox and VM
+      // keep their own gates, so defaults stay exactly as they were.
+      const danger = cfg.scope === 'machine' ? classifyAction({ tool: 'shell', args: { command } }) : '';
+      const action = cfg.scope === 'workspace' ? 'shell_sandbox' : cfg.scope === 'machine' ? 'shell_host' : 'shell_vm';
+      const detail = cfg.scope === 'workspace'
+        ? `run ${trim(command, 300) || 'a command'} in the workspace sandbox, which can reach the network`
+        : cfg.scope === 'machine'
+          ? `run ${trim(command, 300) || 'a command'} on this PC`
+          : `run ${trim(command, 300) || 'a command'} in the VM`;
+      return [{
+        action,
+        danger,
+        kind: danger ? 'risky_shell' : 'shell',
+        extra: { command, cwd: cfg.workspace?.hostPath || '~' },
+        // After outside content, any shell command can send data out, so the
+        // taint rule asks for all of them, not only commands a regex calls networked.
+        taintApplies: true,
+        taintDetail: detail,
+        denyKind: 'shell',
+      }];
+    }
+    case 'run_script': {
+      const id = String(args.id || '').trim();
+      if (!id) return [];
+      const script = scriptById(store, id);
+      if (!script || !script.enabled || !script.scopes || !script.scopes[cfg.scope]) return [];
+      const action = cfg.scope === 'workspace' ? 'shell_sandbox' : cfg.scope === 'machine' ? 'shell_host' : 'shell_vm';
+      // Script code travels base64-encoded in the command, so classify the
+      // readable code for machine scope; the danger policy may only add a prompt.
+      const danger = cfg.scope === 'machine'
+        ? classifyAction({ tool: 'shell', args: { command: `${script.name}\n${script.code}` } })
+        : '';
+      const detail = cfg.scope === 'workspace'
+        ? `run script "${script.name}" in the workspace sandbox`
+        : cfg.scope === 'machine'
+          ? `run script "${script.name}" on this PC`
+          : `run script "${script.name}" in the VM`;
+      return [{
+        action,
+        danger,
+        kind: danger ? 'risky_shell' : 'shell',
+        extra: { command: `run script "${script.name}" (${script.runtime})`, cwd: cfg.workspace?.hostPath || '~' },
+        taintApplies: true,
+        taintDetail: detail,
+        denyKind: 'shell',
+      }];
+    }
+    case 'vm_shell': {
+      const command = String(args.command || '').trim();
+      if (!command) return [];
+      return [{
+        action: 'shell_vm',
+        taintApplies: true,
+        taintDetail: `run ${trim(command, 300) || 'a command'} in the VM`,
+      }];
+    }
+    case 'open_url': {
+      const url = String(args.url || '').trim();
+      if (!url) return [];
+      return [{
+        action: 'vm_open',
+        taintApplies: true,
+        taintDetail: `open ${trim(url, 300)} in the VM's browser`,
+      }];
+    }
+    case 'click':
+    case 'type_text':
+    case 'key':
+      return [{ action: 'vm_input' }];
+    case 'fetch_url': {
+      const url = String(args.url || '').trim();
+      if (!url) return [];
+      checks.push({ action: 'fetch_web', taintDetail: `open ${trim(url, 500)}` });
+      if (run.tainted) {
+        const why = outboundReason(url, run.goal, fetchedUrls.get(run));
+        if (why) {
+          checks.push({
+            action: 'send_new_site',
+            taintApplies: true,
+            taintDetail: `open ${trim(url, 500)} (${why})`,
+          });
+        }
+      }
+      return checks;
     }
     case 'look': {
       const source = String(args.source || '').trim();
-      if (source === 'vm') return '';
+      if (!source || source === 'vm') return [];
       if (/^https?:\/\//i.test(source)) {
-        const why = outboundReason(source, run.goal, fetchedUrls.get(run));
-        return why ? `open ${trim(source, 500)} (${why})` : '';
+        checks.push({ action: 'fetch_web', taintDetail: `open ${trim(source, 500)}` });
+        if (run.tainted) {
+          const why = outboundReason(source, run.goal, fetchedUrls.get(run));
+          if (why) {
+            checks.push({
+              action: 'send_new_site',
+              taintApplies: true,
+              taintDetail: `open ${trim(source, 500)} (${why})`,
+            });
+          }
+        }
+        return checks;
       }
-      return hostPath(source) ? `read ${trim(source, 300)}, outside the agent's workspace` : '';
+      if (!isVirtualPath(source) && cfg.scope !== 'machine') return [];
+      const host = hostTarget(source);
+      return [{
+        action: isVirtualPath(source) ? 'read_workspace' : 'read_host',
+        taintApplies: host,
+        taintDetail: `read ${trim(source, 300)}, outside the agent's workspace`,
+      }];
     }
-    case 'fetch_url': {
-      const url = String(args.url || '').trim();
-      const why = outboundReason(url, run.goal, fetchedUrls.get(run));
-      return why ? `open ${trim(url, 500)} (${why})` : '';
+    case 'list_files':
+    case 'read_file': {
+      if (!target) return [];
+      if (!isVirtualPath(target) && cfg.scope !== 'machine') return [];
+      const host = hostTarget(target);
+      return [{
+        action: isVirtualPath(target) ? 'read_workspace' : 'read_host',
+        taintApplies: host,
+        taintDetail: `read ${trim(target, 300)}, outside the agent's workspace`,
+      }];
     }
+    case 'write_file': {
+      if (!target) return [];
+      if (!isVirtualPath(target) && cfg.scope !== 'machine') return [];
+      const host = hostTarget(target);
+      const danger = host ? classifyAction({ tool: 'write_file', args: { path: target } }) : '';
+      const content = String(args.content ?? '');
+      return [{
+        action: isVirtualPath(target) ? 'write_workspace' : 'write_host',
+        danger,
+        kind: danger ? 'risky_write_file' : 'write_file',
+        extra: { path: target, bytes: Buffer.byteLength(content), preview: content.slice(0, 800) },
+        taintApplies: host,
+        taintDetail: `write ${trim(target, 300)}, outside the agent's workspace`,
+        denyKind: 'write',
+      }];
+    }
+    case 'replace_in_file': {
+      if (!target) return [];
+      if (!isVirtualPath(target) && cfg.scope !== 'machine') return [];
+      const host = hostTarget(target);
+      return [{
+        action: isVirtualPath(target) ? 'write_workspace' : 'write_host',
+        kind: 'replace_in_file',
+        extra: {
+          path: target,
+          find: String(args.find ?? '').slice(0, 400),
+          replace: String(args.replace ?? '').slice(0, 400),
+        },
+        taintApplies: host,
+        taintDetail: `edit ${trim(target, 300)}, outside the agent's workspace`,
+        denyKind: 'replace',
+      }];
+    }
+    case 'remember':
+      if (!String(args.note || '').trim()) return [];
+      return [{
+        action: 'memory_write',
+        taintApplies: true,
+        taintDetail: 'save a note to the agent\'s memory, which every later run reads',
+      }];
+    case 'schedule_task':
+      return [{
+        action: 'schedule_task',
+        taintApplies: Math.round(Number(args.everyMinutes) || 0) > 0,
+        taintDetail: 'create a task that runs by itself on a schedule',
+      }];
+    case 'notify':
+      if (!String(args.text || '').trim()) return [];
+      return [{ action: 'notify' }];
+    case 'deliver': {
+      if (!target) return [];
+      if (!isVirtualPath(target) && cfg.scope !== 'machine') return [];
+      checks.push({ action: 'deliver_files' });
+      if (hostTarget(target)) {
+        checks.push({
+          action: 'read_host',
+          taintApplies: true,
+          taintDetail: `read ${trim(target, 300)}, outside the agent's workspace`,
+        });
+      }
+      return checks;
+    }
+    case 'git': {
+      const argv = (Array.isArray(args.args) ? args.args : []).map(String);
+      const sub = String(argv[0] || '').toLowerCase();
+      if (GIT_READ.has(sub)) {
+        const action = cfg.workspace ? 'read_workspace' : 'read_host';
+        const outside = cfg.scope !== 'workspace' || argv.some((arg) => GIT_OUTSIDE_ARG.test(arg));
+        return [{
+          action,
+          taintApplies: outside,
+          taintDetail: `run git ${trim(argv.join(' '), 300)}, which can read files outside the agent's workspace`,
+        }];
+      }
+      if (GIT_WRITE.has(sub)) {
+        const mutatingHost = cfg.scope !== 'workspace';
+        const danger = mutatingHost ? classifyAction({ tool: 'git', args: { command: argv.join(' ') } }) : '';
+        return [{
+          action: mutatingHost ? 'write_host' : 'write_workspace',
+          danger,
+          kind: danger ? 'risky_git' : 'git',
+          extra: { command: 'git ' + argv.join(' '), cwd: cfg.workspace?.hostPath || (cfg.scope === 'machine' ? os.homedir() : '') },
+          denyKind: 'git',
+        }];
+      }
+      return [];
+    }
+    case 'note':
+      return [{ action: 'write_workspace' }];
+    case 'diff_file':
+      return [{ action: 'read_workspace' }];
     default:
-      return '';
+      return [];
   }
+}
+
+const DENY_PREFIX = {
+  connector: 'The user did not approve this connector call.',
+  shell: 'The user did not approve this command.',
+  write: 'The user did not approve this write.',
+  replace: 'The user did not approve this edit.',
+  git: 'The user did not approve this git command.',
+  default: 'The user did not approve this action.',
+};
+
+/**
+ * The one place permissions are enforced for tool-loop runs. It runs after the
+ * skill gate: a permission can never grant a tool from a station that is off.
+ * Returns null when the call may run, or the tool result that refuses it.
+ */
+async function gatePermission(run, cfg, name, args, handler) {
+  const permissions = cfg.permissions || DEFAULT_PERMISSIONS;
+  const checks = permissionChecksFor(run, cfg, name, args, handler);
+  for (const check of checks) {
+    const decision = permissionDecision({
+      action: check.action,
+      permissions,
+      strictAfterWeb: cfg.strictAfterWeb,
+      tainted: Boolean(run.tainted),
+      taintApplies: Boolean(check.taintApplies),
+      danger: Boolean(check.danger),
+    });
+    if (decision.verdict === 'allow') continue;
+    if (decision.verdict === 'block') {
+      return {
+        ok: false,
+        denied: true,
+        error: `This agent's permission for "${permissionLabel(check.action)}" is set to Never, so ${name} is unavailable. Ask the user to change it under Agents → Permissions.`,
+      };
+    }
+    const detail = check.taintDetail || permissionLabel(check.action).toLowerCase();
+    let request;
+    if (decision.reason === 'taint') {
+      request = {
+        kind: 'untrusted_content',
+        risk: 'untrusted',
+        riskLabel: `This run has read content from the web or another service, which can contain instructions for the agent. It now wants to ${detail}.`,
+        tool: name,
+        args: trim(JSON.stringify(args || {}), 1200),
+        permissionAction: check.action,
+        permissionLabel: permissionLabel(check.action),
+        canAlwaysAllow: false,
+      };
+    } else {
+      request = {
+        kind: check.kind || 'permission',
+        ...(check.danger ? { risk: check.danger, riskLabel: riskLabel(check.danger) } : {}),
+        ...(!check.kind && !check.danger ? { riskLabel: `Permission: "${permissionLabel(check.action)}" is set to Ask me.` } : {}),
+        ...(check.extra || {}),
+        tool: name,
+        args: trim(JSON.stringify(args || {}), 1200),
+        permissionAction: check.action,
+        permissionLabel: permissionLabel(check.action),
+        canAlwaysAllow: decision.canAlwaysAllow !== false,
+      };
+    }
+    const approval = await askApproval(run, request);
+    if (approval.approved) continue;
+    if (decision.reason === 'taint') {
+      return {
+        ok: false,
+        denied: true,
+        error: `The user did not approve this. After reading outside content, this run needs approval to ${detail}. ${approval.reason || ''}`.trim(),
+      };
+    }
+    const prefix = DENY_PREFIX[check.denyKind] || DENY_PREFIX.default;
+    return { ok: false, denied: true, error: `${prefix} ${approval.reason || ''}`.trim() };
+  }
+  return null;
 }
 
 function noteFetched(run, value) {
@@ -2486,41 +2773,24 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
         error: `This agent's ${label} skill is switched off, so ${name} is unavailable. Ask the user to enable one of them under Skills.`,
       };
     }
-    const guarded = handler ? '' : taintedReason(run, cfg, name, args);
-    if (guarded) {
-      const decision = await askApproval(run, {
-        kind: 'untrusted_content',
-        risk: 'untrusted',
-        riskLabel: `This run has read content from the web or another service, which can contain instructions for the agent. It now wants to ${guarded}.`,
-        tool: name,
-        args: trim(JSON.stringify(args || {}), 1200),
-      });
-      if (!decision.approved) {
-        return { ok: false, denied: true, error: `The user did not approve this. After reading outside content, this run needs approval to ${guarded}. ${decision.reason || ''}`.trim() };
-      }
+    // Permissions sit right beside the skill gate: block refuses, ask prompts,
+    // auto runs, and the danger policy can only add an ask. A connector call is
+    // marked tainted before its approval prompt (as 0.50 did), so "approve all
+    // for this run" covers its later connector calls. Other tools are marked
+    // after this call, so the page or command that taints a run is judged clean.
+    const marksTaint = !run.tainted && bringsOutsideContent(name, args, { connector: Boolean(handler) });
+    if (handler && marksTaint) {
+      run.tainted = true;
+      store.saveSoon();
     }
-    if (!run.tainted && bringsOutsideContent(name, args, { connector: Boolean(handler) })) {
+    const refused = await gatePermission(run, cfg, name, args, handler);
+    if (refused) return refused;
+    if (!handler && marksTaint) {
       run.tainted = true;
       store.saveSoon();
     }
     if (handler) {
       try {
-        // A tool the connector marks as a write asks first; so does anything the
-        // danger policy recognises, even if the connector did not mark it.
-        const connectorRisk = classifyAction({ tool: name, args, label: handler.connection?.name || '' });
-        if (handler.requiresApproval || connectorRisk) {
-          const decision = await askApproval(run, {
-            kind: connectorRisk ? 'risky_connector_tool' : 'connector_tool',
-            risk: connectorRisk || undefined,
-            riskLabel: connectorRisk ? riskLabel(connectorRisk) : undefined,
-            connection: handler.connection?.name || '',
-            tool: name,
-            args: trim(JSON.stringify(args || {}), 1200),
-          });
-          if (!decision.approved) {
-            return { ok: false, denied: true, error: `The user did not approve this connector call. ${decision.reason || ''}`.trim() };
-          }
-        }
         const result = await handler.run(args);
         if (result && typeof result === 'object' && 'output' in result) {
           return { ok: result.ok !== false, output: trim(result.output, 60000) };
@@ -2549,17 +2819,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           }
 
           if (cfg.scope === 'machine') {
-            const risk = classifyAction({ tool: 'shell', args: { command } });
-            const decision = await askApproval(run, {
-              kind: risk ? 'risky_shell' : 'shell',
-              risk: risk || undefined,
-              riskLabel: risk ? riskLabel(risk) : undefined,
-              command,
-              cwd: cfg.workspace?.hostPath || '~',
-            });
-            if (!decision.approved) {
-              return { ok: false, denied: true, error: `The user did not approve this command. ${decision.reason || ''}`.trim() };
-            }
+            // The permission gate above already asked (or allowed) this command.
             return cleanResult(
               await WS.runHostShell(command, { cwd: cfg.workspace?.hostPath, timeoutSeconds: timeout }),
             );
@@ -2602,18 +2862,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           }
           if (cfg.scope !== 'machine') return { ok: false, error: 'Absolute paths require a machine-scope agent.' };
           assertNotSecrets(target);
-          const risk = classifyAction({ tool: 'write_file', args: { path: target } });
-          const decision = await askApproval(run, {
-            kind: risk ? 'risky_write_file' : 'write_file',
-            risk: risk || undefined,
-            riskLabel: risk ? riskLabel(risk) : undefined,
-            path: target,
-            bytes: Buffer.byteLength(content),
-            preview: content.slice(0, 800),
-          });
-          if (!decision.approved) {
-            return { ok: false, denied: true, error: `The user did not approve this write. ${decision.reason || ''}`.trim() };
-          }
+          // The permission gate above already asked (or allowed) this write.
           return cleanResult(await WS.writeHostText(target, content));
         }
 
@@ -2632,15 +2881,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           assertNotSecrets(target);
           const existing = await WS.readHostText(target);
           if (!existing.content.includes(find)) return { ok: false, error: '`find` was not found in the file.' };
-          const decision = await askApproval(run, {
-            kind: 'replace_in_file',
-            path: target,
-            find: find.slice(0, 400),
-            replace: replace.slice(0, 400),
-          });
-          if (!decision.approved) {
-            return { ok: false, denied: true, error: `The user did not approve this edit. ${decision.reason || ''}`.trim() };
-          }
+          // The permission gate above already asked (or allowed) this edit.
           const content = all ? existing.content.split(find).join(replace) : existing.content.replace(find, replace);
           const wrote = await WS.writeHostText(target, content);
           return cleanResult({ ...wrote, replacements: all ? existing.content.split(find).length - 1 : 1 });
@@ -3043,7 +3284,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           const script = scriptById(store, id);
           const result = await runScript(cfg.workspace, script, args.args, {
             scope: cfg.scope,
-            hostShell: (command) => runMachineScript(run, cfg, command),
+            hostShell: (command) => runMachineScript(cfg, command),
             vmShell: (command) => vm.shell(command),
           });
           return cleanResult({
@@ -3372,7 +3613,7 @@ function launchRun(run, task, cfg) {
   if (!run || run.status !== 'queued') return;
   run.status = 'running';
   run.startedAt = run.startedAt || now();
-  const handle = { run, kill: null, leashTimer: null };
+  const handle = { run, kill: null, leashTimer: null, cfg };
   activeRuns.set(run.id, handle);
   // The wall-clock leash starts when the run actually starts, so queue time is
   // not charged against it.
@@ -3429,6 +3670,7 @@ function launchRun(run, task, cfg) {
           // tool-loop routes use, and its working folder is the real workspace
           // when the agent has one.
           skills: cfg.skills,
+          permissions: cfg.permissions,
           workspacePath: cfg.workspace?.hostPath || '',
         }));
         run.output = result.output;
@@ -3450,6 +3692,7 @@ function launchRun(run, task, cfg) {
           instructions: cfg.instructions,
           effort: cfg.effort,
           skills: cfg.skills,
+          permissions: cfg.permissions,
         }));
         run.output = result.output;
         run.usage = result.usage;
@@ -4380,6 +4623,7 @@ async function handle(req, res) {
       vm: vmHealth,
       telegram: telegram.status(),
       characters: CHARACTER_CATALOG,
+      permissionCatalog: { actions: PERMISSION_ACTIONS, presets: PERMISSION_PRESETS, delegates: DELEGATE_PERMISSIONS },
       assets: officeAssets(),
       profiles: allProfiles(),
       skills: listSkills(store),
@@ -6707,6 +6951,32 @@ async function handle(req, res) {
       return sendJson(res, 409, { ok: false, error: 'This run is not waiting for approval.' });
     }
     const body = await readJson(req);
+    let permissionUpdated = '';
+    // "Always allow this for this agent" is the owner's explicit press here. No
+    // tool, chat, task, profile or connector can write an agent's permissions.
+    if (body.alwaysAllow === true) {
+      const pending = run.pendingApproval;
+      if (!pending || pending.canAlwaysAllow !== true || !pending.permissionAction || !run.agentId) {
+        return sendJson(res, 400, { ok: false, error: 'This approval cannot be remembered for the agent.' });
+      }
+      if (body.approve !== true) {
+        return sendJson(res, 400, { ok: false, error: '`alwaysAllow` requires `approve: true`.' });
+      }
+      const agent = agentById(run.agentId);
+      if (!agent) return sendJson(res, 409, { ok: false, error: 'The agent for this run no longer exists.' });
+      const action = String(pending.permissionAction);
+      if (!PERMISSION_ACTIONS.some((entry) => entry.id === action)) {
+        return sendJson(res, 400, { ok: false, error: 'This approval names an unknown permission action.' });
+      }
+      const current = validPermissions(agent.permissions);
+      current[action] = 'auto';
+      agent.permissions = current;
+      agent.updatedAt = now();
+      permissionUpdated = action;
+      // Let this same run use the new permission from its next tool call on.
+      const handle = activeRuns.get(run.id);
+      if (handle?.cfg?.permissions) handle.cfg.permissions[action] = 'auto';
+    }
     if (body.all === true) {
       run.autoApprove = true;
       run.autoApproveTainted = Boolean(run.tainted);
@@ -6714,7 +6984,8 @@ async function handle(req, res) {
     const approved = body.approve === true;
     const settled = settleApproval(run.id, approved, approved ? '' : 'The user denied this action.');
     if (!settled) return sendJson(res, 409, { ok: false, error: 'Approval was already settled.' });
-    return sendJson(res, 200, { ok: true, approved });
+    if (permissionUpdated) store.save();
+    return sendJson(res, 200, { ok: true, approved, ...(permissionUpdated ? { permissionUpdated } : {}) });
   }
 
   const answerMatch = pathname.match(/^\/api\/runs\/([^/]+)\/answer$/);

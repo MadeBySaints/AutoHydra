@@ -47,16 +47,23 @@ function safeResult(value) {
   return { truncated: true, preview: text.slice(0, 4000) };
 }
 
-export async function runCodex({ task, run, record, runDir, vmApiUrl, vmTokenFile = '', onSpawn, scope = 'vm', workspacePath = '', instructions = '', effort = 'auto', skills = null }) {
+export async function runCodex({ task, run, record, runDir, vmApiUrl, vmTokenFile = '', onSpawn, scope = 'vm', workspacePath = '', instructions = '', effort = 'auto', skills = null, permissions = null }) {
   const bin = process.env.PLATFORM_CODEX_BIN || 'codex';
   const mcpPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'mcp', 'server.mjs').replace(/\\/g, '/');
   const scratch = path.join(runDir, 'workspace');
   fs.mkdirSync(scratch, { recursive: true });
 
   const workspaceMode = scope === 'workspace' && workspacePath;
+  const perm = (id) => (permissions && typeof permissions === 'object' ? (permissions[id] || 'auto') : 'auto');
   // Files are a station like anywhere else: without it the sandbox stays
   // read-only even in a workspace, and the MCP file tools are the way in.
-  const writable = workspaceMode && (!Array.isArray(skills) || skills.includes('files'));
+  // Codex's sandbox cannot separate shell from edits, so it stays read-only
+  // unless both Write files and Run sandbox commands are Allow automatically.
+  const writable = workspaceMode
+    && (!Array.isArray(skills) || skills.includes('files'))
+    && perm('write_workspace') === 'auto'
+    && perm('shell_sandbox') === 'auto';
+  const encodedPermissions = Buffer.from(JSON.stringify(permissions || {}), 'utf8').toString('base64');
   const filesRoots = [scratch, workspacePath].filter(Boolean).map((dir) => dir.replace(/\\/g, '/'));
   const args = [
     'exec',
@@ -74,6 +81,7 @@ export async function runCodex({ task, run, record, runDir, vmApiUrl, vmTokenFil
     '-c', `mcp_servers.autohydra_vm.env.VM_API_URL="${vmApiUrl}"`,
     '-c', `mcp_servers.autohydra_vm.env.VM_API_TOKEN_FILE="${vmTokenFile.replace(/\\/g, '/')}"`,
     '-c', `mcp_servers.autohydra_vm.env.MCP_FILES_ROOTS="${filesRoots.join(path.delimiter)}"`,
+    '-c', `mcp_servers.autohydra_vm.env.MCP_PERMISSIONS_B64="${encodedPermissions}"`,
   ];
   if (task.model) args.push('-m', task.model);
   if (effort && effort !== 'auto') args.push('-c', `model_reasoning_effort="${effort}"`);

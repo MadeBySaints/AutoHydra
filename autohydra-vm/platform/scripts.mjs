@@ -209,7 +209,7 @@ const RUNTIME_RUN = {
  * file's path as its one CLI argument, then removes both temp files whether or
  * not the run succeeded, and exits with the run's own exit code.
  */
-function buildRunCommand(script, args) {
+export function buildRunCommand(script, args) {
   const stamp = crypto.randomBytes(8).toString('hex');
   const ext = RUNTIME_EXT[script.runtime] || 'sh';
   const file = `/tmp/autohydra-script-${stamp}.${ext}`;
