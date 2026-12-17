@@ -7116,6 +7116,43 @@ test('platform: one isometric corner model autotiles all four corners', () => {
   assert.equal(pick(set, 15), null, 'an interior cell keeps its own piece');
 });
 
+test('platform: a rotation chosen for an autotile slot overrides the inferred facing', () => {
+  const popcount4 = uiFunction('popcount4', {});
+  // Bounds say the corner faces west + south; a model that fills its cell says nothing.
+  const native = (asset, slot) => (asset === 'corner' ? 12 : slot);
+  const pick = uiFunction('mbIsoShapeVariant', { popcount4, mbIsometricPiece: () => true, mbIsoNativeMask: native });
+  const shapeVariants = { 6: 'corner', 10: 'wall' };
+  const at = (rotations, mask) => ({ ...pick({ shapeVariants, rotations }, mask) });
+  const corners = [6, 3, 9, 12];
+  for (let chosen = 0; chosen < 4; chosen += 1) {
+    assert.deepEqual(corners.map((mask) => at({ 'shape:6': chosen }, mask).rot),
+      [0, 1, 2, 3].map((step) => (chosen + step) % 4), `corner corrected to ${chosen}: the other corners follow`);
+  }
+  assert.deepEqual(at({ 'shape:10': 2 }, 10), { asset: 'wall', rot: 2 }, 'a straight wall keeps a half turn the bounds cannot see');
+  assert.deepEqual(at({ 'shape:10': 2 }, 5), { asset: 'wall', rot: 3 }, 'and its perpendicular derives from it');
+  for (let mask = 0; mask < 16; mask += 1) {
+    assert.deepEqual(pick({ shapeVariants, rotations: {} }, mask), pick({ shapeVariants }, mask), 'no rotations: unchanged');
+  }
+
+  const turnOf = uiFunction('mbAutotileTurn');
+  assert.equal(turnOf({ center: 'a' }, 'center'), 0, 'older sets have no rotation');
+  let asset = 'src';
+  const set = { id: 's', center: 'src', neighbors: { 2: 'edge', 16: 'edge' }, alts: [{ id: 'x', asset: 'alt', chance: 10 }], rotations: { center: 1, 2: 3, 'alt:x': 2 } };
+  let next = 0;
+  const mb = { doc: { size: 8, items: [], layers: [] }, held: { id: 'src' }, heldRot: 0, layer: 'walls', autoTilePaint: true, autoSet: 's', autotileSets: [set] };
+  const place = uiFunction('mbPlaceAt', {
+    mb, MB_AUTOTILE_NEIGHBORS: [[0, -1, 2], [1, 0, 16]], mbAutotileTurn: turnOf,
+    mbPieceRole: () => 'walls', mbRoleLayer: () => ({ id: 'walls' }), mbStackTarget: (u, v, layer) => ({ layer }),
+    mbAutotilePiece: () => true, mbChooseAutotileAsset: () => asset, mbItemAt: () => null, mbIsometricPiece: () => true,
+    mbNewId: () => `i${next += 1}`, mbSettleCell: () => {}, mbPiece: () => ({}), mbTouch: () => {},
+  });
+  place(3, 3, { skipUndo: true, deferRender: true });
+  assert.deepEqual(mb.doc.items.map((item) => [item.asset, item.rot]), [['src', 1], ['edge', 3], ['edge', 0]], 'center and each neighbor take their own slot rotation');
+  asset = 'alt'; mb.doc.items = [];
+  place(3, 3, { skipUndo: true, deferRender: true, stampNeighbors: false });
+  assert.deepEqual(mb.doc.items.map((item) => [item.asset, item.rot]), [['alt', 2]], 'an alt takes its own rotation');
+});
+
 test('platform: office map layers are nameable, ordered and migrate from numbers', () => {
   const knownAsset = (id) => [...MAP_TEST_ASSETS, MAP_ASSET].includes(id);
   const layerForAsset = (id) => id === 'building-kit/floor' ? 'ground' : null;

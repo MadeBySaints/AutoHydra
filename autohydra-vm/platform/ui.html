@@ -619,6 +619,15 @@
   .mb-autotile-alt-chance{width:56px;min-width:0;padding:4px;font-size:10px}
   .mb-autotile-alt-total{margin-top:8px;font-size:10px}
   .mb-autotile-alt-total.invalid{color:var(--danger,#ff7b72)}
+  .mb-orient{position:sticky;bottom:-16px;z-index:2;display:flex;align-items:center;gap:12px;margin-top:12px;padding:8px 10px;border:1px solid #8fe9ff;border-radius:8px;background:var(--panel2)}
+  .mb-orient[hidden]{display:none}
+  .mb-orient figure{margin:0;display:grid;justify-items:center;gap:2px;font-size:9px;color:var(--muted)}
+  .mb-orient img{display:block;width:84px;height:76px;object-fit:contain;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+  .mb-orient figure.main img{width:176px;height:156px}
+  .mb-orient figure.flat img{image-rendering:pixelated}
+  .mb-orient-turns{display:flex;gap:6px}
+  .mb-orient-side{display:grid;gap:6px;justify-items:start;min-width:0}
+  .mb-orient-btns{display:flex;gap:6px}
   .mb-shape-wrap{margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
   .mb-shape-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
   .mb-shape-head h3{margin:0;font-size:12px}
@@ -986,6 +995,7 @@
       <div class="mb-shape-grid" id="mb-shape-mask-grid" aria-label="Four-way shape mask variants"></div>
       <div class="tiny muted" id="mb-shape-slot-hint">Enable connected variants to assign tiles for each shape.</div>
     </section>
+    <div class="mb-orient" id="mb-autotile-orient" aria-label="Tile orientation" hidden></div>
     <div class="mb-auto-actions"><button type="button" class="primary" data-mb-auto="save-pattern">Save pattern</button><button type="button" class="ghost" data-mb-auto="close">close</button></div>
     <div class="mb-auto-rules" id="mb-autotile-rules"></div>
   </form>
@@ -9183,7 +9193,7 @@ function mb3dRender(width, height) {
   }
   try {
     api.render({
-      width, height, size, mapKey: `${mb.officeId}|${mb.token}`, version: `${mb.version}|${api.stats?.().models || 0}`,
+      width, height, size, mapKey: `${mb.officeId}|${mb.token}`, version: `${mb.version}|${mb.autotileRev || 0}|${api.stats?.().models || 0}`,
       zoom: mb.zoom, target, items: mbResolveAutotileItems((mb.doc.items || []).filter((item) => mbIsometricPiece(item.asset))),
       catalogue: mb.catalogue, hidden: [...mb.hidden], layers,
       held: mbIsometricPiece(mb.held) ? mb.held : null, heldRot: mb.heldRot, heldLayer,
@@ -9340,6 +9350,10 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
   const targetAsset = assetOverride || (activeAutoSet?.center
     ? mbChooseAutotileAsset(activeAutoSet)
     : activeAutoSet?.rules ? mbLegacyAutotileAssetAt(u, v, layer.id, activeAutoSet) : mb.held.id);
+  const sourceSlot = !activeAutoSet?.center || assetOverride ? ''
+    : targetAsset === activeAutoSet.center ? 'center'
+    : `alt:${activeAutoSet.alts?.find((alt) => alt.asset === targetAsset)?.id}`;
+  const targetRot = ((Number(mb.heldRot) || 0) + (sourceSlot ? mbAutotileTurn(activeAutoSet, sourceSlot) : 0)) % 4;
   let existing = stackCreate ? null : mbItemAt(u, v, layer.id);
   let preservedLegacy = false;
   if (existing && !mbIsometricPiece(existing.asset)) {
@@ -9367,7 +9381,7 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     // One cell holds one piece per layer: place replaces, it does not stack.
     existing.asset = targetAsset;
     existing.flip = false;
-    existing.rot = mb.heldRot;
+    existing.rot = targetRot;
     existing.scale = 1;
     existing.height = 0;
     if (shapeMode) {
@@ -9379,7 +9393,7 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     mb.sel = existing.id;
     item = existing;
   } else {
-    item = { id: mbNewId(), asset: targetAsset, u, v, layer: layer.id, flip: false, rot: mb.heldRot, scale: 1, height: 0, snap: true };
+    item = { id: mbNewId(), asset: targetAsset, u, v, layer: layer.id, flip: false, rot: targetRot, scale: 1, height: 0, snap: true };
     if (shapeMode) item.autotileSetId = activeAutoSet.id;
     mb.doc.items.push(item);
     mb.sel = item.id;
@@ -9392,7 +9406,7 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
       const asset = pattern.neighbors[String(bit)];
       const nu = u + du; const nv = v + dv;
       if (!asset || !mbPiece(asset) || nu < 0 || nv < 0 || nu >= size || nv >= size || mbItemAt(nu, nv, layer.id)) continue;
-      mb.doc.items.push({ id: mbNewId(), asset, u: nu, v: nv, layer: layer.id, flip: false, rot: 0, scale: 1, height: 0, snap: true });
+      mb.doc.items.push({ id: mbNewId(), asset, u: nu, v: nv, layer: layer.id, flip: false, rot: mbAutotileTurn(pattern, bit), scale: 1, height: 0, snap: true });
     }
   }
   if (mb.autoTilePaint && activeAutoSet?.rules && !activeAutoSet.center) mbRefreshLegacyAutotileAround(u, v, layer.id, activeAutoSet);
@@ -9803,19 +9817,103 @@ function mbIsoNativeMask(asset, slotMask) {
  */
 function mbIsoShapeVariant(set, worldMask) {
   if (worldMask === 15) return null;
+  // A rotation the owner chose is the turn at which the model fits its slot's
+  // own shape. It replaces the facing inferred from the model's bounds.
+  const chosen = (mask) => {
+    const turn = set.rotations?.[`shape:${mask}`];
+    return Number.isInteger(turn) && turn >= 0 && turn < 4 ? turn : null;
+  };
+  const own = set.shapeVariants[String(worldMask)];
+  if (own && chosen(worldMask) !== null && mbIsometricPiece(own)) return { asset: own, rot: chosen(worldMask) };
   let best = null;
   let bestScore = Infinity;
   for (let rot = 0; rot < 4; rot += 1) {
     for (const [key, asset] of Object.entries(set.shapeVariants)) {
       let mask = Number(key);
       if (!Number.isInteger(mask) || mask < 0 || mask > 14 || !mbIsometricPiece(asset)) continue;
-      mask = mbIsoNativeMask(asset, mask);
+      const base = chosen(mask);
+      if (base === null) mask = mbIsoNativeMask(asset, mask);
       for (let turn = 0; turn < rot; turn += 1) mask = (mask >> 1) | ((mask & 1) << 3);
       const score = popcount4(worldMask & ~mask) * 100 + popcount4(mask & ~worldMask);
-      if (score < bestScore) { bestScore = score; best = { asset, rot }; }
+      if (score < bestScore) { bestScore = score; best = { asset, rot: ((base || 0) + rot) % 4 }; }
     }
   }
   return best;
+}
+
+/** Quarter turns saved for one slot of a set ('center', a neighbor bit, 'alt:<id>'). */
+function mbAutotileTurn(set, slot) {
+  const turn = set?.rotations?.[String(slot)];
+  return Number.isInteger(turn) && turn > 0 && turn < 4 ? turn : 0;
+}
+
+/** The turn a shape slot's model is drawn at: the owner's choice, else the inferred one. */
+function mbAutotileShapeTurn(set, mask, asset) {
+  const chosen = set.rotations?.[`shape:${mask}`];
+  if (Number.isInteger(chosen) && chosen >= 0 && chosen < 4) return chosen;
+  let facing = mbIsoNativeMask(asset, mask);
+  for (let turn = 0; turn < 4; turn += 1) {
+    if (facing === mask) return turn;
+    facing = (facing >> 1) | ((facing & 1) << 3);
+  }
+  return 0;
+}
+
+/** Shows the selected slot's piece as it will be placed, with the rotate control. */
+function mbRenderAutotileOrientation() {
+  const panel = $('mb-autotile-orient');
+  const draft = mb.autotileDraft;
+  if (!panel) return;
+  const slot = String(mb.autoSlot);
+  const mask = slot.startsWith('shape:') ? Number(slot.slice(6)) : null;
+  const asset = !draft ? '' : slot === 'center' ? draft.center
+    : slot.startsWith('alt:') ? draft.alts?.find((row) => String(row.id) === slot.slice(4))?.asset
+    : mask !== null ? draft.shapeVariants?.[String(mask)] : draft.neighbors?.[slot];
+  const piece = asset ? mbPiece(asset) : null;
+  const model = mbIsometricPiece(piece);
+  panel.hidden = !piece || (mask !== null && !model);
+  if (panel.hidden) { panel.innerHTML = ''; return; }
+  const turn = mask !== null ? mbAutotileShapeTurn(draft, mask, asset) : mbAutotileTurn(draft, slot);
+  const picture = (rot, shape) => model ? window.mb3d?.piecePreview?.(piece, rot, shape) : `/office/${piece.src}`;
+  const main = picture(turn, mask || 0);
+  const flat = model ? '' : ` style="transform:rotate(${turn * 90}deg)"`;
+  let turns = '';
+  let note = 'Painted pieces come out facing this way.';
+  if (mask !== null) {
+    const seen = new Set([mask]);
+    let shape = mask;
+    for (let step = 1; step < 4; step += 1) {
+      shape = (shape >> 1) | ((shape & 1) << 3);
+      if (seen.has(shape)) continue;
+      seen.add(shape);
+      const src = picture((turn + step) % 4, shape);
+      if (src) turns += `<figure><img src="${esc(src)}" alt="" /><span>${esc(mbShapeMaskLabel(shape))}</span></figure>`;
+    }
+    note = mask ? 'Blue cells are the connected neighbors. Rotate until the piece joins them; the other directions follow.' : 'Used for a cell with no connected neighbors.';
+  }
+  const set = draft.rotations || {};
+  panel.innerHTML = `<figure class="main${model ? '' : ' flat'}">${main ? `<img src="${esc(main)}"${flat} alt="${esc(piece.label || asset)} at ${turn * 90} degrees" />` : '<span>loading model…</span>'}<span>${esc(mask !== null ? mbShapeMaskLabel(mask) : piece.label || asset)}</span></figure>
+    <div class="mb-orient-side"><strong class="tiny">Orientation · ${turn * 90}°${mask !== null && !Object.hasOwn(set, slot) ? ' (auto)' : ''}</strong>
+    <div class="mb-orient-btns"><button type="button" class="primary tiny" data-mb-auto="rotate-slot">↻ rotate 90°</button><button type="button" class="ghost tiny" data-mb-auto="reset-slot"${Object.hasOwn(set, slot) ? '' : ' disabled'}>reset</button></div>
+    <span class="tiny muted">${esc(note)} Save the pattern to keep it.</span>
+    ${turns ? `<div class="mb-orient-turns">${turns}</div>` : ''}</div>`;
+}
+
+function mbRotateAutotileSlot(reset) {
+  const draft = mb.autotileDraft;
+  if (!draft) return;
+  const slot = String(mb.autoSlot);
+  if (!draft.rotations) draft.rotations = {};
+  if (reset) delete draft.rotations[slot];
+  else if (slot.startsWith('shape:')) {
+    const mask = Number(slot.slice(6));
+    draft.rotations[slot] = (mbAutotileShapeTurn(draft, mask, draft.shapeVariants?.[String(mask)]) + 1) % 4;
+  } else {
+    const turn = (mbAutotileTurn(draft, slot) + 1) % 4;
+    if (turn) draft.rotations[slot] = turn;
+    else delete draft.rotations[slot];
+  }
+  mbRenderAutotileOrientation();
 }
 
 /** Autotiled models as they should be drawn. The saved items are not changed. */
@@ -9942,6 +10040,7 @@ function mbRenderAutotileEditor() {
   totalNode.textContent = chanceTotal > 100
     ? `Alt chances total ${chanceTotal}% — reduce to 100% or less.`
     : `${chanceTotal}% alt chance · ${100 - chanceTotal}% stays source`;
+  mbRenderAutotileOrientation();
   rules.innerHTML = mb.autotileSets.length ? mb.autotileSets.map((row) => `<div class="mb-template-row"><span class="tiny">${esc(row.name)}</span><span class="tiny muted">${esc(mbPiece(row.center)?.label || 'legacy mask set')}</span><button type="button" class="ghost tiny danger" data-mb-auto-delete="${esc(row.id)}" title="Remove this pattern">×</button></div>`).join('') : '<div class="tiny muted">No patterns saved yet.</div>';
 }
 
@@ -9952,7 +10051,7 @@ function mbOpenAutotileEditor() {
   input.value = set?.name || 'New autotile';
   mb.autotileEditingId = set?.id || '';
   mb.autotileDraft = set?.center
-    ? { center: set.center, neighbors: { ...(set.neighbors || {}) }, alts: (Array.isArray(set.alts) ? set.alts : []).map((alt) => ({ ...alt, id: String(alt.id || crypto.randomUUID()) })), ...(set.shapeVariants && typeof set.shapeVariants === 'object' ? { shapeVariants: { ...set.shapeVariants } } : {}) }
+    ? { center: set.center, rotations: { ...(set.rotations || {}) }, neighbors: { ...(set.neighbors || {}) }, alts: (Array.isArray(set.alts) ? set.alts : []).map((alt) => ({ ...alt, id: String(alt.id || crypto.randomUUID()) })), ...(set.shapeVariants && typeof set.shapeVariants === 'object' ? { shapeVariants: { ...set.shapeVariants } } : {}) }
     : { center: mb.held?.id || '', neighbors: {}, alts: [] };
   mb.autoSlot = 'center';
   mbRenderAutotileEditor();
@@ -9972,6 +10071,7 @@ function mbAssignAutotileSlot(asset) {
     if (!center) { toast('Choose the source tile before assigning alternatives.'); return; }
     if (asset === draft.center || draft.alts.some((row) => row !== alt && row.asset === asset)) { toast('Each alternate must use a different tile from the source and other alts.'); return; }
     if (!mbSameAutotileKind(piece, center)) { toast('Alternate tiles must be the same kind as the source tile.'); return; }
+    if (alt.asset !== asset) delete draft.rotations?.[mb.autoSlot];
     alt.asset = asset;
   } else if (shapeMask !== null) {
     const center = mbPiece(draft?.center);
@@ -9979,6 +10079,7 @@ function mbAssignAutotileSlot(asset) {
     if (!center) { toast('Choose a clean interior source tile first.'); return; }
     if (!mbSameAutotileKind(piece, center)) { toast('Shape variants must be the same kind as the center tile.'); return; }
     if (!draft.shapeVariants || typeof draft.shapeVariants !== 'object') draft.shapeVariants = {};
+    if (draft.shapeVariants[String(shapeMask)] !== asset) delete draft.rotations?.[mb.autoSlot];
     draft.shapeVariants[String(shapeMask)] = asset;
   } else if (mb.autoSlot !== 'center') {
     const center = mbPiece(mb.autotileDraft?.center);
@@ -9994,6 +10095,7 @@ function mbAssignAutotileSlot(asset) {
     if (draft?.alts?.some((alt) => alt.asset === asset)) { toast('The source tile must be different from its alternatives.'); return; }
   }
   if (!mb.autotileDraft) mb.autotileDraft = { center: '', neighbors: {} };
+  if (!altId && shapeMask === null && (mb.autoSlot === 'center' ? mb.autotileDraft.center : mb.autotileDraft.neighbors[String(mb.autoSlot)]) !== asset) delete mb.autotileDraft.rotations?.[String(mb.autoSlot)];
   if (altId) { /* assigned above */ }
   else if (shapeMask !== null) { /* assigned above */ }
   else if (mb.autoSlot === 'center') mb.autotileDraft.center = asset;
@@ -10038,11 +10140,16 @@ function mbSaveAutotilePattern() {
   set.alts = alts.map((alt) => ({ id: String(alt.id || crypto.randomUUID()), asset: alt.asset, chance: Number(alt.chance) }));
   if (shapeVariants) set.shapeVariants = normalizedShapeVariants;
   else delete set.shapeVariants;
+  const slots = new Set(['center', ...Object.keys(set.neighbors), ...set.alts.map((alt) => `alt:${alt.id}`), ...Object.keys(set.shapeVariants || {}).map((mask) => `shape:${mask}`)]);
+  const rotations = Object.fromEntries(Object.entries(mb.autotileDraft.rotations || {}).filter(([slot, turn]) => slots.has(slot) && Number.isInteger(turn) && turn >= 0 && turn < 4));
+  if (Object.keys(rotations).length) set.rotations = rotations;
+  else delete set.rotations;
+  mb.autotileRev = (mb.autotileRev || 0) + 1;
   mb.autoSet = set.id;
   mb.autotileEditingId = set.id;
   try {
     localStorage.setItem('autohydra.mb.autotiles', JSON.stringify(mb.autotileSets));
-    mbRenderAutotileEditor(); mbRenderChrome();
+    mbRenderAutotileEditor(); mbRenderAll();
     toast(`Saved autotile pattern “${set.name}”.`);
   } catch { toast('Could not save autotile pattern in this browser profile.'); }
 }
@@ -10403,10 +10510,12 @@ $('mb-autotile-dialog').addEventListener('click', (event) => {
   if (!button) return;
   if (button.dataset.mbAuto === 'close') { $('mb-autotile-dialog').close(); return; }
   if (button.dataset.mbAuto === 'save-pattern') { mbSaveAutotilePattern(); return; }
+  if (button.dataset.mbAuto === 'rotate-slot' || button.dataset.mbAuto === 'reset-slot') { mbRotateAutotileSlot(button.dataset.mbAuto === 'reset-slot'); return; }
   if (button.dataset.mbAuto === 'toggle-shapes') {
     if (!mb.autotileDraft?.center) { toast('Choose a clean interior source tile first.'); return; }
     if (mb.autotileDraft.shapeVariants && typeof mb.autotileDraft.shapeVariants === 'object') {
       delete mb.autotileDraft.shapeVariants;
+      for (const slot of Object.keys(mb.autotileDraft.rotations || {})) if (slot.startsWith('shape:')) delete mb.autotileDraft.rotations[slot];
       if (String(mb.autoSlot).startsWith('shape:')) mb.autoSlot = 'center';
     } else {
       mb.autotileDraft.shapeVariants = {};
@@ -10472,7 +10581,7 @@ $('mb-autotile-active').addEventListener('change', (event) => {
   if (set) {
     mb.autotileEditingId = set.id;
     $('mb-autotile-name').value = set.name;
-    mb.autotileDraft = { center: set.center || '', neighbors: { ...(set.neighbors || {}) }, alts: (Array.isArray(set.alts) ? set.alts : []).map((alt) => ({ ...alt, id: String(alt.id || crypto.randomUUID()) })) };
+    mb.autotileDraft = { center: set.center || '', rotations: { ...(set.rotations || {}) }, neighbors: { ...(set.neighbors || {}) }, alts: (Array.isArray(set.alts) ? set.alts : []).map((alt) => ({ ...alt, id: String(alt.id || crypto.randomUUID()) })) };
     if (set.shapeVariants && typeof set.shapeVariants === 'object') mb.autotileDraft.shapeVariants = { ...set.shapeVariants };
     mb.autoSlot = 'center';
   }
@@ -12804,6 +12913,7 @@ setInterval(refreshRuntime, 15000);
 setInterval(refreshDetail, 1500);
 window.addEventListener('mb3d-ready', mbRefresh3DView);
 window.addEventListener('mb3d-update', mbRefresh3DView);
+window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open) mbRenderAutotileOrientation(); });
 </script>
 <script type="importmap">
 {"imports":{"three":"/office/vendor/three.module.js"}}
