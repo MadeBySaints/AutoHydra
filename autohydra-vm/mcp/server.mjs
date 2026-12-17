@@ -10,9 +10,11 @@ import readline from 'node:readline';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// Ships beside this folder in the packaged app too (desktop extraResources).
+import { SHOT, toScreen } from '../platform/screen.mjs';
 
 const API = (process.env.VM_API_URL || 'http://127.0.0.1:8790').replace(/\/$/, '');
-const SERVER_INFO = { name: 'autohydra-vm', version: '0.48.2' };
+const SERVER_INFO = { name: 'autohydra-vm', version: '0.49.0' };
 const LATEST_PROTOCOL = '2025-06-18';
 const SUPPORTED = new Set(['2024-11-05', '2025-03-26', '2025-06-18']);
 const PROTO_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -34,6 +36,8 @@ function send(msg) {
   }
 }
 
+const isPoint = (x, y) => [x, y].every((n) => n != null && n !== '' && Number.isFinite(Number(n)));
+
 const ok = (id, result) => ({ jsonrpc: '2.0', id, result });
 const fail = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
@@ -48,23 +52,20 @@ const TOOLS = [
   {
     name: 'vm_screenshot',
     description:
-      'Capture the current desktop as a PNG image (downscaled to `width`, default 1024). Returns the image itself, ' +
-      'so you can see the screen before clicking. This is a real X11 desktop, not a mock.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        width: { type: 'integer', minimum: 320, maximum: 1920, description: 'Output width in pixels (default 1024).' },
-      },
-    },
+      'Capture the current desktop as a 1280x800 PNG image. Returns the image itself, so you can see the screen before ' +
+      'clicking; vm_click and vm_scroll take pixel coordinates of this image. This is a real X11 desktop, not a mock.',
+    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'vm_click',
-    description: 'Move the real mouse pointer to (x, y) and click. Coordinates are desktop pixels at 1440x900.',
+    description:
+      'Move the real mouse pointer to (x, y) and click. Coordinates are pixels of the 1280x800 vm_screenshot image, ' +
+      'from its top-left corner.',
     inputSchema: {
       type: 'object',
       properties: {
-        x: { type: 'integer', minimum: 0, maximum: 4000 },
-        y: { type: 'integer', minimum: 0, maximum: 4000 },
+        x: { type: 'integer', minimum: 0, maximum: SHOT.width - 1 },
+        y: { type: 'integer', minimum: 0, maximum: SHOT.height - 1 },
         button: { type: 'integer', enum: [1, 2, 3], description: '1 left, 2 middle, 3 right (default 1).' },
         click_count: { type: 'integer', minimum: 1, maximum: 3, description: '1 single, 2 double (default 1).' },
       },
@@ -99,8 +100,8 @@ const TOOLS = [
       type: 'object',
       properties: {
         amount: { type: 'integer', minimum: -30, maximum: 30, description: 'Wheel steps (default 3).' },
-        x: { type: 'integer', description: 'Optional pointer x before scrolling.' },
-        y: { type: 'integer', description: 'Optional pointer y before scrolling.' },
+        x: { type: 'integer', description: 'Optional pointer x before scrolling, in pixels of the 1280x800 screenshot.' },
+        y: { type: 'integer', description: 'Optional pointer y before scrolling, in pixels of the 1280x800 screenshot.' },
       },
     },
   },
@@ -171,9 +172,9 @@ const TOOLS = [
 ];
 
 const INSTRUCTIONS =
-  'Tools for driving a real Linux desktop running in a local container: a 1440x900 XFCE session with Chromium, a ' +
+  'Tools for driving a real Linux desktop running in a local container: an XFCE session with Chromium, a ' +
   'terminal and normal desktop apps. Take vm_screenshot before acting so you click the right place, then vm_click / ' +
-  'vm_type / vm_key. Use vm_shell for files and CLI work. The viewer URL from vm_status opens the same screen in a ' +
+  'vm_type / vm_key. vm_screenshot is 1280x800, and every coordinate you give is a pixel of that image. Use vm_shell for files and CLI work. The viewer URL from vm_status opens the same screen in a ' +
   'browser. Everything is local: the container has no model key, no accounts and no access to the host filesystem.';
 
 // A delegated run is told which token file is its own and uses nothing else.
@@ -300,20 +301,22 @@ const IMPLS = {
     return { ok: false, error: got.error, detail: got.detail };
   },
 
-  async vm_screenshot(args) {
-    const width = Math.max(320, Math.min(1920, Number(args.width) || 1024));
-    const got = await api(`/screenshot.png?width=${width}`);
+  async vm_screenshot() {
+    const got = await api(`/screenshot.png?width=${SHOT.width}`);
     if (!got.ok || !got.image) return { ok: false, ...(got.json || {}), error: got.json?.error || got.error };
-    return { ok: true, image: got.image, mimeType: 'image/png', width };
+    return { ok: true, image: got.image, mimeType: 'image/png', width: SHOT.width, height: SHOT.height };
   },
 
   async vm_click(args) {
+    if (!isPoint(args.x, args.y)) return { ok: false, error: '`x` and `y` are required numbers.' };
     const got = await api('/click', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(args),
+      body: JSON.stringify({ ...args, ...toScreen(args.x, args.y) }),
     });
-    return got.json || { ok: false, error: got.error };
+    if (!got.json) return { ok: false, error: got.error };
+    // Answer in the space the model asked in, not in desktop pixels.
+    return got.ok ? { ...got.json, x: Number(args.x), y: Number(args.y) } : got.json;
   },
 
   async vm_type(args) {
@@ -335,10 +338,11 @@ const IMPLS = {
   },
 
   async vm_scroll(args) {
+    const point = isPoint(args.x, args.y) ? toScreen(args.x, args.y) : {};
     const got = await api('/scroll', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(args),
+      body: JSON.stringify({ ...args, ...point }),
     });
     return got.json || { ok: false, error: got.error };
   },
@@ -366,7 +370,7 @@ function toolResult(id, value) {
   const content = [];
   if (value && value.image) {
     content.push({ type: 'image', data: value.image.toString('base64'), mimeType: value.mimeType || 'image/png' });
-    content.push({ type: 'text', text: JSON.stringify({ ok: value.ok !== false, width: value.width }, null, 2) });
+    content.push({ type: 'text', text: JSON.stringify({ ok: value.ok !== false, width: value.width, height: value.height }, null, 2) });
   } else {
     content.push({ type: 'text', text: JSON.stringify(value, null, 2) });
   }

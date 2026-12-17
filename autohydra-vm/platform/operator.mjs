@@ -6,6 +6,9 @@
  * boundary and approvals, and records screenshots on disk.
  */
 
+import { SHOT, SHOT_IMAGE, fromModelPoint } from './screen.mjs';
+import { seesImages } from './vision.mjs';
+
 export class Cancelled extends Error {
   constructor() {
     super('Run cancelled.');
@@ -13,7 +16,10 @@ export class Cancelled extends Error {
   }
 }
 
-export const SYSTEM_PROMPT = `You are the operator of a real Linux desktop: Debian 12 with XFCE at 1440x900, running in a local Docker container. You act only through the tools you are given.`;
+export const SYSTEM_PROMPT = `You are the operator of a real Linux desktop: Debian 12 with XFCE at 1440x900, running in a local Docker container. Screenshots and click coordinates use a 1280x800 view of that screen. You act only through the tools you are given.`;
+
+const SHOT_SIZE = `${SHOT.width}x${SHOT.height}`;
+const SEEING_LINE = `- screenshot returns the screen to you as a ${SHOT_SIZE} image. Take one before you click and again after you act, to see what happened. click x,y are pixels of that image.`;
 
 /**
  * Reply styles: how much ceremony an agent puts around its work.
@@ -58,6 +64,7 @@ export function buildSystemPrompt({
   skills = null,
   catalog = null,
   style = 'normal',
+  vision = false,
 } = {}) {
   const lines = [
     'You are an autonomous agent working on the user\'s local computer. You act only through the tools you are given.',
@@ -96,10 +103,13 @@ export function buildSystemPrompt({
       '',
       'Scope: VM DESKTOP.',
       '- vm_shell runs inside the Linux desktop VM. Use it for files, downloads, packages and CLI tools.',
-      '- Use open_url, click, type_text and key for GUI work. Coordinates are desktop pixels.',
-      '- After a GUI action, take a screenshot so the run log shows the result. You cannot see images yourself, so also verify state with shell when you can.',
+      `- Use open_url, click, type_text and key for GUI work. click x,y are pixels of the ${SHOT_SIZE} screenshot (the 1440x900 desktop scaled down).`,
+      vision
+        ? SEEING_LINE
+        : '- After a GUI action, take a screenshot so the run log shows the result. You cannot see images yourself, so also verify state with shell when you can.',
     );
   }
+  if (vision && (scope === 'machine' || (scope === 'workspace' && workspace))) lines.push(SEEING_LINE);
 
   if (Array.isArray(skills)) {
     // `catalog` is the merged list — built-in stations plus the owner's own and
@@ -122,7 +132,9 @@ export function buildSystemPrompt({
         : '',
       'The Desktop VM station is always yours: vm_status, vm_shell and the GUI tools act on the VM, never on this host\'s own files.',
       open.some((skill) => skill.id === 'vision')
-        ? 'Vision: `look` has a model that can see describe an image or the screen; after a GUI change take a screenshot and look at it when you need to know what is on screen.'
+        ? (vision
+          ? 'Vision: you see screenshots yourself. `look` has a separate model call describe other images: a file you can read or an http(s) picture.'
+          : 'Vision: `look` has a model that can see describe an image or the screen; after a GUI change take a screenshot and look at it when you need to know what is on screen.')
         : '',
       open.some((skill) => skill.id === 'database')
         ? 'Database: `sql` runs ONE read-only statement against the Postgres URL the owner saved in Skills. It cannot write.'
@@ -274,7 +286,7 @@ const VM_TOOLS = [
     type: 'function',
     function: {
       name: 'vm_screenshot',
-      description: 'Capture the VM screen into the run log (for the human watching).',
+      description: 'Capture the VM screen into the run log. A model that can see images gets it back as a 1280x800 image; otherwise it is only for the human watching, so check the screen with look (if you have it) or shell.',
       parameters: { type: 'object', properties: { width: { type: 'integer' } } },
     },
   },
@@ -356,7 +368,7 @@ const GUI_TOOLS = [
     type: 'function',
     function: {
       name: 'click',
-      description: 'Move the VM mouse to (x, y) and click.',
+      description: 'Move the VM mouse to (x, y) and click. x and y are pixels of the 1280x800 screenshot (0,0 is top left); they are scaled to the desktop for you.',
       parameters: {
         type: 'object',
         properties: {
@@ -400,7 +412,7 @@ const GUI_TOOLS = [
     type: 'function',
     function: {
       name: 'screenshot',
-      description: 'Capture the VM screen into the run log (for the human watching).',
+      description: 'Capture the VM screen into the run log. A model that can see images gets it back as a 1280x800 image; otherwise it is only for the human watching, so check the screen with look (if you have it) or shell.',
       parameters: { type: 'object', properties: { width: { type: 'integer' } } },
     },
   },
@@ -960,13 +972,77 @@ function normalizeCall(call) {
   return { name, args: args && typeof args === 'object' ? args : {}, id: call?.id };
 }
 
-async function openAiLoop({ baseUrl, model, key, goal, execute, record, run, maxSteps, systemPrompt, tools, effort = 'auto' }) {
+const EARLIER_SHOT = '(earlier screenshot removed)';
+const REFUSED_SHOT = '(screenshot removed: this model does not accept images)';
+
+/**
+ * Split a tool result into what may be recorded and serialised, and the picture
+ * it carries. A spread would copy the symbol key, so it is taken out by name.
+ */
+function splitShot(result) {
+  if (!result || typeof result !== 'object' || !result[SHOT_IMAGE]) return { result, image: null };
+  const { [SHOT_IMAGE]: image, ...plain } = result;
+  return { result: plain, image: image.data ? image : null };
+}
+
+/**
+ * The one picture a transcript may hold. `hold(drop)` replaces the previous one;
+ * `drop(text)` must swap that picture's pixels for `text` where it sits.
+ */
+function shotKeeper(sees) {
+  let drop = null;
+  return {
+    sees,
+    get held() {
+      return Boolean(drop);
+    },
+    hold(next) {
+      drop?.(EARLIER_SHOT);
+      drop = next;
+    },
+    release(text = EARLIER_SHOT) {
+      drop?.(text);
+      drop = null;
+    },
+  };
+}
+
+/**
+ * One model request with its two possible retries: once without the screenshot
+ * if the endpoint refuses it (text-only from then on), and once without the
+ * effort setting if that is refused.
+ */
+async function sendWithRetries({ send, shots, effort, record, model, onImagesRefused }) {
+  for (;;) {
+    try {
+      return await send();
+    } catch (e) {
+      if (shots.held && [400, 415, 422].includes(e.status)) {
+        shots.release(REFUSED_SHOT);
+        shots.sees = false;
+        onImagesRefused();
+        record({ type: 'notice', text: `${model} refused screenshots; continuing without images.` });
+      } else if (effort.active && [400, 422].includes(e.status)) {
+        effort.active = false;
+        record({ type: 'notice', text: `${model} rejected effort "${effort.value}"; using the model default.` });
+      } else {
+        throw e;
+      }
+    }
+  }
+}
+
+async function openAiLoop({ baseUrl, model, key, goal, execute, record, run, maxSteps, systemPrompt, blindPrompt = systemPrompt, sees = false, tools, effort = 'auto' }) {
   const messages = [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: goal },
   ];
   const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-  let effortActive = effort && effort !== 'auto';
+  const effortState = { value: effort, active: Boolean(effort) && effort !== 'auto' };
+  const shots = shotKeeper(sees);
+  const onImagesRefused = () => {
+    messages[0].content = blindPrompt;
+  };
   const post = (body) =>
     requestJson(`${baseUrl}/chat/completions`, {
       provider: 'local',
@@ -985,18 +1061,10 @@ async function openAiLoop({ baseUrl, model, key, goal, execute, record, run, max
       temperature: 0.2,
       stream: false,
     };
-    if (effortActive) body.reasoning_effort = effort;
-
-    let json;
-    try {
-      json = await post(body);
-    } catch (e) {
-      if (!effortActive || ![400, 422].includes(e.status)) throw e;
-      effortActive = false;
-      record({ type: 'notice', text: `${model} rejected effort "${effort}"; using the model default.` });
-      delete body.reasoning_effort;
-      json = await post(body);
-    }
+    const json = await sendWithRetries({
+      shots, effort: effortState, record, model, onImagesRefused,
+      send: () => post(effortState.active ? { ...body, reasoning_effort: effort } : body),
+    });
 
     const message = json?.choices?.[0]?.message || {};
     addUsage(usage, json?.usage);
@@ -1012,15 +1080,32 @@ async function openAiLoop({ baseUrl, model, key, goal, execute, record, run, max
     messages.push({ role: 'assistant', content: message.content ?? '', tool_calls: calls });
     if (text) record({ type: 'thought', text });
 
+    let shot = null;
     for (const rawCall of calls) {
       if (run.cancelRequested) throw new Cancelled();
       const call = normalizeCall(rawCall);
-      const result = await execute(call.name, call.args);
+      const { result, image } = splitShot(await execute(call.name, call.args));
+      if (image) shot = image;
       record({ type: 'tool', tool: call.name, args: call.args, result, screenshot: result.screenshot });
       messages.push({
         role: 'tool',
         tool_call_id: call.id || `call_${step}`,
         content: JSON.stringify(result).slice(0, 8000),
+      });
+    }
+    // A tool message cannot carry a picture, and nothing may sit between the
+    // tool messages of one turn, so the screenshot follows them as a user message.
+    if (shot && shots.sees) {
+      const message = {
+        role: 'user',
+        content: [
+          { type: 'text', text: `The screen now, as a ${SHOT_SIZE} screenshot:` },
+          { type: 'image_url', image_url: { url: `data:${shot.mediaType || 'image/png'};base64,${shot.data}` } },
+        ],
+      };
+      messages.push(message);
+      shots.hold((text) => {
+        message.content = text;
       });
     }
   }
@@ -1044,7 +1129,39 @@ function isNativeOllama(baseUrl) {
   }
 }
 
-async function ollamaLoop({ baseUrl, model, goal, execute, record, run, maxSteps, systemPrompt, tools, contextTokens, effort = 'auto' }) {
+/** Ollama says what a model can take; the model's name is only the fallback. */
+async function ollamaSees(baseUrl, model) {
+  try {
+    const res = await fetch(`${nativeRoot(baseUrl)}/api/show`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (Array.isArray(json?.capabilities)) return json.capabilities.includes('vision');
+    }
+  } catch { /* fall through to the name */ }
+  return seesImages('local', model);
+}
+
+// Base64 is not text to the model: an image is counted as a flat token cost.
+const IMAGE_TOKENS = 1500;
+
+function estimateOllamaTokens(messages, tools) {
+  let images = 0;
+  const json = JSON.stringify({ messages, tools }, (key, value) => {
+    if (key === 'images' && Array.isArray(value)) {
+      images += value.length;
+      return undefined;
+    }
+    return value;
+  });
+  return Math.ceil(json.length / 4) + images * IMAGE_TOKENS;
+}
+
+async function ollamaLoop({ baseUrl, model, goal, execute, record, run, maxSteps, systemPrompt, blindPrompt = systemPrompt, sees = false, tools, contextTokens, effort = 'auto' }) {
   const root = nativeRoot(baseUrl);
   const ceiling = Math.max(4096, Math.min(131072, Number(contextTokens) || 32768));
   // Start at 8k, not Ollama's 4k default: a system prompt plus tool schemas
@@ -1057,12 +1174,16 @@ async function ollamaLoop({ baseUrl, model, goal, execute, record, run, maxSteps
     { role: 'user', content: goal },
   ];
   const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-  let effortActive = effort && effort !== 'auto';
+  const effortState = { value: effort, active: Boolean(effort) && effort !== 'auto' };
+  const shots = shotKeeper(sees);
+  const onImagesRefused = () => {
+    messages[0].content = blindPrompt;
+  };
 
   // A ladder, not one fixed window: small prompts start at 8k (so a 20B model
   // fits on a 16 GB card) and only step up when the transcript actually needs it.
   const fitContext = () => {
-    const need = Math.ceil(JSON.stringify({ messages, tools }).length / 4) + 1024;
+    const need = estimateOllamaTokens(messages, tools) + 1024;
     for (const size of ladder) {
       if (size >= need) {
         if (size > numCtx) numCtx = size;
@@ -1081,7 +1202,7 @@ async function ollamaLoop({ baseUrl, model, goal, execute, record, run, maxSteps
   // since this loop doesn't send tool_call_id back. The assistant message
   // keeps its tool_calls field (removing it would break the pairing the
   // model expects), only its own content text is blanked.
-  const estimateTokens = () => Math.ceil(JSON.stringify({ messages, tools }).length / 4);
+  const estimateTokens = () => estimateOllamaTokens(messages, tools);
   const evictedExchanges = new WeakSet();
   const trimTranscriptForContext = () => {
     if (estimateTokens() <= ceiling) return;
@@ -1115,6 +1236,8 @@ async function ollamaLoop({ baseUrl, model, goal, execute, record, run, maxSteps
       for (const idx of ex.toolIndices) {
         messages[idx].content = JSON.stringify({ ok: true, note: 'output omitted to stay inside the context window' });
       }
+      // The exchange's screenshot, if it still holds the pixels, goes with it.
+      if (messages[(ex.toolIndices.at(-1) ?? 0) + 1]?.images) shots.release();
       trimmed = true;
     }
 
@@ -1138,18 +1261,13 @@ async function ollamaLoop({ baseUrl, model, goal, execute, record, run, maxSteps
       // several times a 1,300-word scene, so real work never hits it.
       options: { num_ctx: numCtx, temperature: 0.2, num_predict: Number(process.env.PLATFORM_MODEL_MAX_TOKENS) || 8192 },
     };
-    if (effortActive) body.think = effort;
-
-    let json;
-    try {
-      json = await requestJson(`${root}/api/chat`, { provider: 'local', body });
-    } catch (e) {
-      if (!effortActive || ![400, 422].includes(e.status)) throw e;
-      effortActive = false;
-      record({ type: 'notice', text: `${model} rejected effort "${effort}"; using the model default.` });
-      delete body.think;
-      json = await requestJson(`${root}/api/chat`, { provider: 'local', body });
-    }
+    const json = await sendWithRetries({
+      shots, effort: effortState, record, model, onImagesRefused,
+      send: () => requestJson(`${root}/api/chat`, {
+        provider: 'local',
+        body: effortState.active ? { ...body, think: effort } : body,
+      }),
+    });
 
     addUsage(usage, { prompt_tokens: json?.prompt_eval_count, completion_tokens: json?.eval_count });
     run.usage = { ...usage };
@@ -1164,19 +1282,30 @@ async function ollamaLoop({ baseUrl, model, goal, execute, record, run, maxSteps
     messages.push({ role: 'assistant', content: message.content ?? '', tool_calls: calls });
     if (text) record({ type: 'thought', text });
 
+    let shot = null;
     for (const rawCall of calls) {
       if (run.cancelRequested) throw new Cancelled();
       const call = normalizeCall(rawCall);
-      const result = await execute(call.name, call.args);
-      record({ type: 'tool', tool: call.name, args: call.args, result, screenshot: result.screenshot });
+      const args = call.name === 'click' && shots.sees ? fromModelPoint(model, call.args) : call.args;
+      const { result, image } = splitShot(await execute(call.name, args));
+      if (image) shot = image;
+      record({ type: 'tool', tool: call.name, args, result, screenshot: result.screenshot });
       messages.push({ role: 'tool', content: JSON.stringify(result).slice(0, 8000) });
+    }
+    if (shot && shots.sees) {
+      const message = { role: 'user', content: `The screen now, as a ${SHOT_SIZE} screenshot:`, images: [shot.data] };
+      messages.push(message);
+      shots.hold((text) => {
+        message.content = text;
+        delete message.images;
+      });
     }
   }
 
   throw new Error(`Stopped after ${maxSteps} tool steps without finishing.`);
 }
 
-async function anthropicLoop({ baseUrl, model, key, goal, execute, record, run, maxSteps, systemPrompt, tools, effort = 'auto' }) {
+async function anthropicLoop({ baseUrl, model, key, goal, execute, record, run, maxSteps, systemPrompt, blindPrompt = systemPrompt, sees = false, tools, effort = 'auto' }) {
   const messages = [{ role: 'user', content: goal }];
   const anthropicTools = tools.map((t) => ({
     name: t.function.name,
@@ -1184,7 +1313,12 @@ async function anthropicLoop({ baseUrl, model, key, goal, execute, record, run, 
     input_schema: t.function.parameters,
   }));
   const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-  let effortActive = effort && effort !== 'auto';
+  const effortState = { value: effort, active: Boolean(effort) && effort !== 'auto' };
+  const shots = shotKeeper(sees);
+  let system = systemPrompt;
+  const onImagesRefused = () => {
+    system = blindPrompt;
+  };
   const post = (body) =>
     requestJson(`${baseUrl}/v1/messages`, {
       provider: 'anthropic',
@@ -1195,26 +1329,18 @@ async function anthropicLoop({ baseUrl, model, key, goal, execute, record, run, 
   for (let step = 0; step < maxSteps; step++) {
     if (run.cancelRequested) throw new Cancelled();
 
-    const body = {
-      model,
-      max_tokens: 4096,
-      system: systemPrompt,
-      messages,
-      tools: anthropicTools,
-      tool_choice: { type: 'auto' },
-    };
-    if (effortActive) body.output_config = { effort };
-
-    let json;
-    try {
-      json = await post(body);
-    } catch (e) {
-      if (!effortActive || ![400, 422].includes(e.status)) throw e;
-      effortActive = false;
-      record({ type: 'notice', text: `${model} rejected effort "${effort}"; using the model default.` });
-      delete body.output_config;
-      json = await post(body);
-    }
+    const json = await sendWithRetries({
+      shots, effort: effortState, record, model, onImagesRefused,
+      send: () => post({
+        model,
+        max_tokens: 4096,
+        system,
+        messages,
+        tools: anthropicTools,
+        tool_choice: { type: 'auto' },
+        ...(effortState.active ? { output_config: { effort } } : {}),
+      }),
+    });
 
     addUsage(usage, json?.usage);
     run.usage = { ...usage };
@@ -1234,15 +1360,28 @@ async function anthropicLoop({ baseUrl, model, key, goal, execute, record, run, 
     if (text) record({ type: 'thought', text });
 
     const results = [];
+    let shot = null;
     for (const use of toolUses) {
       if (run.cancelRequested) throw new Cancelled();
-      const result = await execute(use.name, use.input || {});
+      const { result, image } = splitShot(await execute(use.name, use.input || {}));
       record({ type: 'tool', tool: use.name, args: use.input || {}, result, screenshot: result.screenshot });
-      results.push({
+      const block = {
         type: 'tool_result',
         tool_use_id: use.id,
         content: JSON.stringify(result).slice(0, 8000),
         is_error: result.ok === false,
+      };
+      if (image) shot = { image, block };
+      results.push(block);
+    }
+    if (shot && shots.sees) {
+      const { image, block } = shot;
+      block.content = [
+        { type: 'text', text: block.content },
+        { type: 'image', source: { type: 'base64', media_type: image.mediaType || 'image/png', data: image.data } },
+      ];
+      shots.hold((text) => {
+        block.content[1] = { type: 'text', text };
       });
     }
     messages.push({ role: 'user', content: results });
@@ -1284,25 +1423,27 @@ export async function runAgent({
   // on, so no legacy or delegate path can inherit it silently.
   const granted = Array.isArray(skills) ? skills : ALL_SKILLS.slice();
   const catalog = [...SKILLS, ...custom];
-  const systemPrompt = buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session, learning, skills: granted, catalog, style });
+  const prompt = (vision) => buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session, learning, skills: granted, catalog, style, vision });
+  const blindPrompt = prompt(false);
   const tools = [...toolsFor(scope, granted, custom), ...(hasSkill(granted, 'connectors') ? extraTools : [])];
-  const shared = { baseUrl: base, model, goal, execute, record, run, maxSteps, systemPrompt, tools, effort };
+  const shared = { baseUrl: base, model, goal, execute, record, run, maxSteps, blindPrompt, tools, effort };
+  const withSight = (sees) => ({ ...shared, sees, systemPrompt: sees ? prompt(true) : blindPrompt });
 
   if (provider === 'anthropic') {
-    return anthropicLoop({ ...shared, key });
+    return anthropicLoop({ ...withSight(true), key });
   }
 
   if (provider === 'local' && isNativeOllama(base)) {
     try {
-      return await ollamaLoop({ ...shared, contextTokens });
+      return await ollamaLoop({ ...withSight(await ollamaSees(base, model)), contextTokens });
     } catch (e) {
       // A custom OpenAI-compatible server can live on 11434; fall back once.
-      if (e.status === 404 || e.status === 405) return openAiLoop({ ...shared, key });
+      if (e.status === 404 || e.status === 405) return openAiLoop({ ...withSight(seesImages(provider, model)), key });
       throw e;
     }
   }
 
-    return openAiLoop({ ...shared, key });
+  return openAiLoop({ ...withSight(seesImages(provider, model)), key });
 }
 
 /**

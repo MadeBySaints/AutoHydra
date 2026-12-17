@@ -1,6 +1,6 @@
 /**
- * The vision station's engine. The run's own message loop only ever carries
- * text, so `look` sends one image to one model that can see and brings back
+ * The vision station's engine. A model that can see gets screenshots directly
+ * from its run loop; for a text model, `look` sends one image to one model that can see and brings back
  * words; the agent's history and every other tool stay untouched.
  *
  * Which model sees images, in order: the agent's own model when its name says it
@@ -11,7 +11,7 @@ import { ANTHROPIC_BASE, ANTHROPIC_DEFAULT_MODEL, LOCAL_BASE } from './providers
 
 // Families known to accept image input. A name that matches none of these is
 // treated as text-only, which is the safe direction: a refusal is visible.
-export const VISION_HINTS = /(claude-(3|sonnet-4|opus-4|haiku-4)|gpt-4o|gpt-4\.1|gpt-5|gemini|qwen[\d.]*[-_.]?vl|llava|vision|minicpm-v|moondream|pixtral|internvl)/i;
+export const VISION_HINTS = /(claude-(3|(sonnet|opus|haiku|fable)-[4-9])|gpt-4o|gpt-4\.1|gpt-5|gemini|qwen[\d.]*[-_.]?vl|llava|vision|minicpm-v|moondream|pixtral|internvl)/i;
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
@@ -64,6 +64,7 @@ export async function describeImage({
   bytes,
   mediaType = 'image/png',
   question = '',
+  note = '',
   timeoutMs = Number(process.env.PLATFORM_MODEL_TIMEOUT_MS) || 120000,
 } = {}) {
   const buffer = Buffer.from(bytes || []);
@@ -72,8 +73,9 @@ export async function describeImage({
     throw new Error(`The image is too large to look at (${buffer.length} bytes, max ${MAX_IMAGE_BYTES}).`);
   }
   const base = String(baseUrl || (provider === 'anthropic' ? ANTHROPIC_BASE : LOCAL_BASE)).replace(/\/$/, '');
-  const ask = String(question || '').trim().slice(0, 800)
+  const asked = String(question || '').trim().slice(0, 800)
     || 'Describe this image for someone who cannot see it: the layout, every readable label, and anything that looks wrong.';
+  const ask = note ? `${asked}\n\n${note}` : asked;
   const data = buffer.toString('base64');
   const anthropic = provider === 'anthropic';
   const body = anthropic
