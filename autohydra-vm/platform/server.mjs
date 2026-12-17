@@ -474,6 +474,17 @@ store.data.settings.onboarding = {
   step: Math.max(0, Number(store.data.settings.onboarding?.step) || 0),
   tourVersion: Math.max(0, Number(store.data.settings.onboarding?.tourVersion) || 0),
 };
+// The first-run screen is only for a store that was empty when this field first
+// appeared, so an existing owner never sees it, not even after deleting everything.
+// `workspaceId` is the folder its starter helper works in.
+const savedFirstRun = store.data.settings.firstRun;
+store.data.settings.firstRun = savedFirstRun && typeof savedFirstRun === 'object'
+  ? { done: savedFirstRun.done === true, workspaceId: String(savedFirstRun.workspaceId || '') }
+  : {
+    done: Boolean(store.recovered.length || store.data.settings.onboarding.done
+      || ['agents', 'tasks', 'runs', 'workspaces'].some((key) => (store.data[key] || []).length)),
+    workspaceId: '',
+  };
 // Automation is one brake and one switch: `enabled` gates the scheduler, and
 // `stopped` is the owner's emergency stop, which only the owner resets.
 store.data.settings.automation = {
@@ -2681,7 +2692,9 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
         case 'fetch_url': {
           const target = String(args.url || '').trim();
           if (!/^https?:\/\//i.test(target)) return { ok: false, error: '`url` must start with http:// or https://.' };
-          return cleanResult(await fetchReadable(target));
+          const page = await fetchReadable(target);
+          // cleanResult keeps `content`, not `text`: without this the model gets a byte count and no page.
+          return cleanResult({ ...page, content: page.text });
         }
 
         case 'git': {
@@ -4338,6 +4351,16 @@ async function handle(req, res) {
       const tourVersion = patch.tourVersion === undefined ? current.tourVersion : patch.tourVersion;
       if (!Number.isInteger(tourVersion) || tourVersion < 0 || tourVersion > 99) return sendJson(res, 400, { ok: false, error: 'onboarding.tourVersion must be a whole number between 0 and 99.' });
       store.data.settings.onboarding = { done, step, tourVersion };
+    }
+
+    if (body.firstRun !== undefined) {
+      const patch = body.firstRun && typeof body.firstRun === 'object' ? body.firstRun : {};
+      const current = store.data.settings.firstRun;
+      const done = patch.done === undefined ? current.done : patch.done;
+      if (typeof done !== 'boolean') return sendJson(res, 400, { ok: false, error: 'firstRun.done must be true or false.' });
+      const workspaceId = patch.workspaceId === undefined ? current.workspaceId : String(patch.workspaceId || '');
+      if (patch.workspaceId && !workspaceById(workspaceId)) return sendJson(res, 400, { ok: false, error: 'That workspace does not exist.' });
+      store.data.settings.firstRun = { done, workspaceId };
     }
 
     if (body.defaultRoute !== undefined || body.defaultModel !== undefined || body.defaultEffort !== undefined) {

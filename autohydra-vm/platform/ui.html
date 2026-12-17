@@ -722,6 +722,49 @@ button.tag:hover{color:var(--text)}
 .hint.scope-hiding{margin:8px 12px 0;padding:7px 10px !important;border:1px solid #5c4a1f;border-radius:8px;background:#2a2210;color:#ffcf7a}
 body.simple-office :is(.office-switch,.studio-switch,#unemployed-card,#f-department-field,[data-office-mode="setup"],#office-create,#office-note,#studio-skills-card,.full-only){display:none !important}
 body:not(.simple-office) .simple-only{display:none !important}
+  /* first run: one screen for a store with nothing in it yet */
+  .fr{position:fixed;inset:0;z-index:50;background:radial-gradient(900px 420px at 50% -80px,rgba(122,162,255,.13),transparent 70%),var(--bg);overflow:auto;display:flex;flex-direction:column}
+  .fr[hidden],.fr-return[hidden]{display:none}
+  .fr-top{display:flex;align-items:center;justify-content:space-between;padding:14px 20px}
+  .fr-link{background:transparent;border:0;color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+  .fr-link:hover{color:var(--text)}
+  .fr-body{width:min(680px,calc(100% - 32px));margin:auto;padding:12px 0 72px;display:flex;flex-direction:column;gap:14px}
+  .fr h1{margin:0;font-size:30px;font-weight:600;text-align:center;letter-spacing:-.01em}
+  .fr-sub{margin:0 0 8px;text-align:center;color:var(--muted);font-size:14px}
+  .fr-box{background:var(--panel);border:1px solid #2f3a50;border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px}
+  .fr-box:focus-within{border-color:var(--accent)}
+  .fr-box textarea{border:0;background:transparent;resize:none;font-size:15px;min-height:84px;outline:none;box-shadow:none}
+  .fr-bar{display:flex;align-items:center;gap:10px}
+  .fr-model{display:flex;align-items:center;gap:7px;min-width:0;flex:1;font-size:11px;color:var(--muted)}
+  .fr-model select{width:auto;min-width:0;max-width:100%;font-size:11px;padding:4px 6px}
+  .fr-bar .primary{padding:8px 22px;font-size:14px}
+  .fr-examples{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+  .fr-examples button{border-radius:999px;font-size:12px;color:var(--muted)}
+  .fr-examples button:hover{color:var(--text)}
+  .fr-options{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .fr-option{display:flex;flex-direction:column;gap:7px;text-align:left;padding:16px;border-radius:12px;background:var(--panel);border:1px solid #2f3a50;color:var(--text)}
+  .fr-option:hover{border-color:var(--accent)}
+  .fr-option span{color:var(--muted);font-size:12px;line-height:1.5}
+  .fr-goal{color:var(--muted);text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;max-height:88px;overflow:auto}
+  .fr-steps{display:flex;flex-direction:column;gap:6px;max-height:34vh;overflow:auto}
+  .fr-step{display:flex;gap:9px;align-items:baseline;padding:7px 10px;border-radius:9px;background:var(--panel);border:1px solid var(--line);font-size:12px;overflow-wrap:anywhere}
+  .fr-step b{font-weight:600;flex:none}
+  .fr-step span{color:var(--muted);min-width:0;white-space:pre-wrap}
+  .fr-step.bad{border-color:#4a2a31}
+  .fr-now{display:flex;gap:10px;align-items:center;justify-content:center;color:var(--muted);font-size:12px;padding:6px}
+  .fr-now i{width:9px;height:9px;border-radius:50%;background:var(--accent);animation:fr-pulse 1.1s ease-in-out infinite}
+  @keyframes fr-pulse{50%{opacity:.25}}
+  .fr-answer{background:var(--panel);border:1px solid #2f3a50;border-radius:12px;padding:14px 16px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.55;max-height:46vh;overflow-y:auto}
+  .fr-head{display:flex;gap:10px;align-items:center;justify-content:center}
+  .fr-head strong{font-size:17px}
+  .fr-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .fr-problem{background:#1d1215;border:1px solid #4a2a31;border-radius:12px;padding:13px 15px;line-height:1.5}
+  .fr-problem details{margin-top:7px;color:var(--muted);font-size:11px}
+  .fr-problem pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
+  .fr-ask{background:#1b1710;border:1px solid #4a3d1c;border-radius:12px;padding:13px 15px;display:flex;flex-direction:column;gap:10px}
+  .fr-return{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:50;border-radius:999px;box-shadow:0 8px 28px rgba(0,0,0,.5)}
+  @media (max-width:620px){.fr-options{grid-template-columns:1fr}.fr h1{font-size:23px}}
+  @media (prefers-reduced-motion: reduce){.fr-now i{animation:none}}
 </style>
 </head>
 <body>
@@ -1642,6 +1685,33 @@ body:not(.simple-office) .simple-only{display:none !important}
   </div>
 </div>
 
+<section class="fr" id="first-run" hidden aria-label="Your first task">
+  <div class="fr-top"><span class="brand">AutoHydra</span><button class="fr-link" type="button" data-fr="skip" id="fr-skip">I'll do this later</button></div>
+  <div class="fr-body">
+    <div id="fr-compose" style="display:contents">
+      <h1>What would you like done?</h1>
+      <p class="fr-sub">Say what you need in plain words. Watch it work, step by step, in a safe space.</p>
+      <form class="fr-box" id="fr-form">
+        <textarea id="fr-goal" placeholder="Describe what you want done" aria-label="Describe what you want done"></textarea>
+        <div class="fr-bar">
+          <label class="fr-model"><span id="fr-model-note">checking for an AI model…</span><select id="fr-model" hidden aria-label="AI model to use"></select></label>
+          <button class="primary" type="submit" id="fr-start" disabled>Start</button>
+        </div>
+      </form>
+      <div class="fr-examples" id="fr-examples"></div>
+    </div>
+    <div id="fr-nomodel" style="display:contents" hidden>
+      <h1>Your helper needs an AI model before it can start.</h1>
+      <div class="fr-options">
+        <button class="fr-option" type="button" data-fr="local"><strong>Use a free model on this computer</strong><span>Runs here with no account and no payment. It downloads once. It can be slower on older machines.</span></button>
+        <button class="fr-option" type="button" data-fr="key"><strong>Paste an API key</strong><span>Paste a key from your AI provider's website. Replies are usually faster, and the provider bills you for what you use.</span></button>
+      </div>
+    </div>
+    <div id="fr-run" style="display:contents" hidden></div>
+  </div>
+</section>
+<button class="primary fr-return" type="button" id="fr-return" hidden>Back to your first task</button>
+
 <div class="tour" id="tour" hidden>
   <div class="tour-ring" id="tour-ring" hidden></div>
   <div class="tour-card" id="tour-card" role="dialog" aria-labelledby="tour-title">
@@ -2006,7 +2076,9 @@ function officeConceptsInUse(data) {
   const list = data?.offices || [];
   return list.length > 1
     || list.some((office) => office.id !== 'office_default' || office.name !== 'Office')
-    || ['workspaces', 'departments', 'crews'].some((key) => (data?.[key] || []).length > 0);
+    // The folder the first-run helper works in is not the owner organising anything.
+    || (data?.workspaces || []).some((w) => w.id !== data?.settings?.firstRun?.workspaceId)
+    || ['departments', 'crews'].some((key) => (data?.[key] || []).length > 0);
 }
 
 // A new owner sees agents and tasks only, until they ask for the rest or make one.
@@ -4309,8 +4381,10 @@ async function refreshState(poll) {
     stateTouched = false;
     normalizeDepartmentFilter();
     applyOfficeVisibility();
-    // First use only: the tour starts itself until it is finished or skipped.
-    if (!tourWasShown && state?.settings?.onboarding?.done !== true) {
+    firstRunSync();
+    // First use only: the tour starts itself until it is finished or skipped. A
+    // session that showed the first-run screen leaves it for the guide button.
+    if (!tourWasShown && !fr.seen && state?.settings?.onboarding?.done !== true) {
       tourWasShown = true;
       openTour(Number(state?.settings?.onboarding?.step) || 0);
     }
@@ -13316,6 +13390,382 @@ document.addEventListener('keydown', (event) => {
   else if (event.key === 'ArrowLeft') { event.preventDefault(); goTour(-1); }
   else if (event.key === 'Escape') { event.preventDefault(); closeTour(); }
 });
+
+/* ------------------------------- first run ------------------------------ */
+
+// One screen for a store with nothing in it: type a task, press Start, watch it
+// run. Pressing Start is the owner's Save and Run in one press; nothing is
+// created before it, and the helper is workspace scope, never machine.
+const FIRST_RUN_EXAMPLES = [
+  ['Summarize a web page', 'Open the Wikipedia page for the Moon and list five facts with a one-line explanation of each.'],
+  ['Plan a picnic', 'Make a packing checklist for a day picnic for four people, and save it as a text file.'],
+  ['Sort a list of names', 'Sort these names alphabetically and group them by first letter: Maya, Owen, Priya, Liam, Chloe, Diego, Amara, Noah, Ella, Kenji.'],
+  ['Scale a recipe', 'Scale this cookie recipe for 30 people and show the new amounts: 2 cups flour, 1 cup sugar, 2 eggs, 1 cup butter.'],
+  ['Build a study plan', 'Make a seven-day plan for learning basic Spanish at 20 minutes a day, laid out as a simple table.'],
+  ['Look up facts about a city', 'Look up three facts about Lisbon on Wikipedia and list each one with the web page it came from.'],
+];
+// The desktop VM and the shell need Docker, so the helper is steered to the
+// tools that work on a fresh install: fetch_url and the workspace files.
+const FIRST_RUN_AGENT = {
+  name: 'Helper',
+  scope: 'workspace',
+  skills: ['files', 'web', 'ask', 'deliver'],
+  instructions: [
+    'You are the user\'s first helper. They are new, so do the task in as few steps as you can.',
+    '- If the task names a web page or asks you to look something up, call fetch_url first (for example https://en.wikipedia.org/wiki/Moon) and answer from what it returns. Do not use the desktop or browser tools unless the task needs clicking on a website.',
+    '- Otherwise, if you can answer from what you know, answer straight away without any tool.',
+    '- If they ask for a file, write it under /workspace with write_file, then call deliver with its path.',
+    '- Do not ask a question when a sensible assumption will do. Make it and say what you assumed.',
+    '- Your final reply is all they will read. Write the answer itself there (the facts, the list, the table), in plain words, above the VERDICT line. Never reply with only a description of what you did.',
+  ].join('\n'),
+};
+const fr = { open: false, away: false, seen: false, busy: false, choices: null, agentId: '', taskId: '', runId: '', run: null, goal: '', timer: null, awayTimer: null, sig: '', draft: '' };
+
+/** Only a store that has never held anything, and only until it is skipped or used. */
+function firstRunShouldShow(data) {
+  return data?.settings?.firstRun?.done === false
+    && ['agents', 'tasks', 'runs'].every((key) => !(data[key] || []).length);
+}
+
+/** What can run a task right now, best first. `ollamaModels` is /api/ollama's list, for tool support and size. */
+function firstRunChoices(payload, ollamaModels) {
+  const p = payload?.providers || {};
+  const d = payload?.defaults || {};
+  const out = [];
+  const add = (provider, model, label) => { if (model) out.push({ provider, model, label }); };
+  const preferred = (provider) => {
+    const list = p[provider].models || [];
+    return list.includes(d[provider]?.model) ? d[provider].model : list[0];
+  };
+  if (p.anthropic?.ok && p.anthropic.hasKey) add('anthropic', preferred('anthropic'), 'Claude, with your key');
+  if (p.openrouter?.ok && p.openrouter.hasKey) add('openrouter', preferred('openrouter'), 'OpenRouter, with your key');
+  if (p.local?.ok) {
+    const info = new Map((ollamaModels || []).map((m) => [m.name, m]));
+    const usable = (p.local.models || []).filter((name) => {
+      if (/embed|[:-]cloud/i.test(name)) return false;
+      const caps = info.get(name)?.capabilities || [];
+      return !caps.length || caps.includes('tools');
+    });
+    // The smallest model that is still big enough to use tools answers soonest.
+    const rank = (name) => {
+      const size = Number(info.get(name)?.sizeBytes) || Infinity;
+      return size >= 2e9 ? size : 1e15 - Math.min(size, 2e9);
+    };
+    usable.sort((a, b) => rank(a) - rank(b));
+    for (const name of usable) add('local', name, name + ', on this computer');
+  }
+  if (p.llamacpp?.ok) add('llamacpp', preferred('llamacpp'), 'llama.cpp, on this computer');
+  if (p.compatible?.ok && (p.compatible.models || []).length) add('compatible', preferred('compatible'), 'your OpenAI-compatible server');
+  return out;
+}
+
+/** A failed run in plain words. `action` names the one button that can help. */
+function firstRunProblem(run) {
+  const steps = run.steps || [];
+  const failedVm = steps.some((s) => s.type === 'tool' && /^(vm_|open_url|click|type_text|key$|screenshot)/.test(s.tool || '') && s.result && s.result.ok === false);
+  const text = String(run.error || '');
+  const unfinished = run.status !== 'completed' || (run.verdict && run.verdict.result !== 'done');
+  if (unfinished && (failedVm || /docker|desktop VM|control API/i.test(text))) {
+    return { text: 'This one needs the AutoHydra desktop (it runs in Docker), and that is not running yet. Start it, give it a minute, then try again.', action: 'docker' };
+  }
+  if (run.status === 'completed') return null;
+  if (run.status === 'cancelled') return { text: 'Stopped. Nothing else will happen with this one.', action: '' };
+  if (/does not support tools/i.test(text)) return { text: 'This AI model can\'t use tools, so it can\'t do tasks. Pick another model and try again.', action: 'model' };
+  if (/memory/i.test(text) && /requires|out of|not enough/i.test(text)) return { text: 'This AI model is too big for the free memory on this computer. Close some apps or pick a smaller model.', action: 'model' };
+  if (/Cannot reach the model|ECONNREFUSED|fetch failed/i.test(text)) return { text: 'AutoHydra could not reach the AI model. If it runs on this computer, check that Ollama is open, then try again.', action: 'model' };
+  if (/\b40[13]\b|API key/i.test(text)) return { text: 'Your AI provider did not accept the key. Check that the whole key was pasted and that it is still active.', action: 'key' };
+  if (/\b429\b|rate-limited/i.test(text)) return { text: 'Your AI provider is busy or you have hit its limit. Wait a moment and try again.', action: '' };
+  if (/\b404\b/.test(text)) return { text: 'That AI model is not available any more. Pick another one and try again.', action: 'model' };
+  if (/tool steps without finishing/i.test(text)) return { text: 'This took more steps than a first task is allowed. Try asking for something smaller.', action: '' };
+  return { text: 'Something went wrong before the task was finished. Trying again often works.', action: 'model' };
+}
+
+function firstRunStepLine(step) {
+  if (step.type === 'thought') return { label: 'Thinking', text: String(step.text || '').slice(0, 400) };
+  if (step.type === 'notice') return { label: 'Note', text: String(step.text || '') };
+  if (step.type !== 'tool') return null;
+  const args = step.args || {};
+  const file = String(args.path || '').replace(/^\/workspace\//, '');
+  const known = {
+    fetch_url: ['Reading a web page', String(args.url || '')],
+    write_file: ['Writing a file', file],
+    replace_in_file: ['Editing a file', file],
+    read_file: ['Reading a file', file],
+    list_files: ['Looking at its files', ''],
+    deliver: ['Handing you the file', file],
+    ask_user: ['Asked you', String(args.question || '')],
+  };
+  const [label, what] = known[step.tool] || ['Using ' + String(step.tool || 'a tool'), ''];
+  const failed = step.result && step.result.ok === false;
+  return { label, text: failed ? (what ? what + ' — ' : '') + 'that did not work: ' + String(step.result.error || '').slice(0, 240) : what, bad: failed };
+}
+
+function firstRunShowPane(pane) {
+  for (const id of ['compose', 'nomodel', 'run']) $('fr-' + id).hidden = id !== pane;
+  $('fr-skip').textContent = pane === 'run' ? 'open AutoHydra' : "I'll do this later";
+}
+
+function firstRunOpen() {
+  fr.open = fr.seen = true;
+  fr.away = false;
+  clearInterval(fr.awayTimer);
+  $('fr-return').hidden = true;
+  $('first-run').hidden = false;
+  if (tourOpen()) closeTour();
+  if (fr.runId) { firstRunShowPane('run'); return; }
+  firstRunShowPane(fr.choices && !fr.choices.length ? 'nomodel' : 'compose');
+  void firstRunCheckModels();
+  if (!$('fr-compose').hidden) $('fr-goal').focus({ preventScroll: true });
+}
+
+function firstRunHide() {
+  fr.open = fr.away = false;
+  clearInterval(fr.awayTimer);
+  $('first-run').hidden = true;
+  $('fr-return').hidden = true;
+}
+
+function firstRunSave(patch) {
+  return api('/api/settings', { method: 'PATCH', body: JSON.stringify({ firstRun: patch }) })
+    .then((res) => { if (state) state.settings = res.settings; });
+}
+
+// Called on every state load, before the tour decides whether to open itself.
+function firstRunSync() {
+  const show = firstRunShouldShow(state);
+  if (show && !fr.seen) firstRunOpen();
+  // Work made some other way (another window, the CLI) ends the offer.
+  else if (!show && !fr.busy && !fr.agentId && (fr.open || fr.away)) firstRunHide();
+}
+
+async function firstRunCheckModels() {
+  try {
+    const [payload, ollamaInfo] = await Promise.all([api('/api/providers'), api('/api/ollama').catch(() => null)]);
+    fr.choices = firstRunChoices(payload, ollamaInfo?.models);
+  } catch { if (!fr.choices) return false; }
+  const select = $('fr-model');
+  const was = select.value;
+  select.innerHTML = fr.choices.map((c) => '<option value="' + esc(c.provider + '|' + c.model) + '">' + esc(c.label) + '</option>').join('');
+  if ([...select.options].some((o) => o.value === was)) select.value = was;
+  select.hidden = !fr.choices.length;
+  $('fr-model-note').textContent = fr.choices.length ? 'using' : 'no AI model yet';
+  $('fr-start').disabled = fr.busy || !fr.choices.length;
+  if (fr.open && !fr.runId) {
+    const wasCompose = !$('fr-compose').hidden;
+    firstRunShowPane(fr.choices.length ? 'compose' : 'nomodel');
+    if (!wasCompose && fr.choices.length) $('fr-goal').focus({ preventScroll: true });
+  }
+  return fr.choices.length > 0;
+}
+
+// Setting a model up happens on the existing pages; this waits and brings them back.
+function firstRunGoSetUp(kind) {
+  fr.open = false;
+  fr.away = true;
+  $('first-run').hidden = true;
+  $('fr-return').hidden = false;
+  if (kind === 'key') {
+    setView('models');
+    let tries = 0;
+    const find = setInterval(() => {
+      const input = $('claude-key');
+      if (input) { input.scrollIntoView({ block: 'center' }); input.focus(); }
+      if (input || ++tries > 40) clearInterval(find);
+    }, 250);
+  } else {
+    void api('/api/ollama').then((info) => !info.error, () => false).then((running) => {
+      if (!fr.away) return;
+      setView(running ? 'models' : 'runtime');
+      if (running) setTimeout(() => $('adv-rec')?.scrollIntoView({ block: 'start' }), 400);
+    });
+  }
+  clearInterval(fr.awayTimer);
+  fr.awayTimer = setInterval(async () => {
+    if (!fr.away || !await firstRunCheckModels() || !fr.away) return;
+    firstRunOpen();
+    toast('Your AI model is ready.');
+  }, 4000);
+}
+
+async function firstRunSubmit() {
+  const goal = $('fr-goal').value.trim();
+  const choice = (fr.choices || []).find((c) => c.provider + '|' + c.model === $('fr-model').value);
+  if (fr.busy || !choice) return;
+  if (!goal) { $('fr-goal').focus(); return; }
+  // Taken before the first await, so a second press finds it set.
+  fr.busy = true;
+  $('fr-start').disabled = true;
+  const post = (path, body, method = 'POST') => api(path, { method, body: JSON.stringify(body) });
+  try {
+    if (!fr.agentId) {
+      let workspaceId = state?.settings?.firstRun?.workspaceId || '';
+      if (!(state?.workspaces || []).some((w) => w.id === workspaceId)) {
+        workspaceId = (await post('/api/workspaces', { name: 'My first tasks' })).workspace.id;
+        await firstRunSave({ workspaceId });
+      }
+      fr.agentId = (await post('/api/agents', { ...FIRST_RUN_AGENT, workspaceId, provider: choice.provider, model: choice.model })).agent.id;
+    } else {
+      await post('/api/agents/' + fr.agentId, { provider: choice.provider, model: choice.model }, 'PATCH');
+    }
+    if (!fr.taskId || fr.goal !== goal) {
+      fr.taskId = (await post('/api/tasks', { agentId: fr.agentId, goal, enabled: false, everyMinutes: 0 })).task.id;
+      fr.goal = goal;
+    }
+    fr.runId = (await post('/api/tasks/' + fr.taskId + '/run', {})).run_id;
+    void firstRunSave({ done: true }).catch(() => {});
+    fr.run = null;
+    fr.sig = '';
+    firstRunShowPane('run');
+    firstRunRenderRun();
+    clearInterval(fr.timer);
+    fr.timer = setInterval(firstRunPoll, 1000);
+    void firstRunPoll();
+    void refreshState();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    fr.busy = false;
+    $('fr-start').disabled = !(fr.choices || []).length;
+  }
+}
+
+async function firstRunPoll() {
+  const id = fr.runId;
+  if (!id) return;
+  try {
+    const res = await api('/api/runs/' + id);
+    if (fr.runId !== id) return;
+    fr.run = res.run;
+  } catch { return; }
+  if (!RUN_LIVE.includes(fr.run.status)) clearInterval(fr.timer);
+  firstRunRenderRun();
+}
+
+function firstRunRenderRun() {
+  const el = $('fr-run');
+  const run = fr.run || { status: 'running', steps: [], goal: fr.goal };
+  const live = RUN_LIVE.includes(run.status);
+  const seconds = run.startedAt ? Math.max(0, Math.round(((run.endedAt ? new Date(run.endedAt) : Date.now()) - new Date(run.startedAt)) / 1000)) : 0;
+  const sig = [run.id, run.status, (run.steps || []).length, run.pendingApproval?.id || !!run.pendingApproval, run.pendingQuestion?.id || '', run.verdict?.result || ''].join('|');
+  if (sig === fr.sig) {
+    const clock = el.querySelector('[data-fr-clock]');
+    if (clock) clock.textContent = seconds + ' s';
+    return;
+  }
+  fr.sig = sig;
+  const steps = (run.steps || []).map(firstRunStepLine).filter(Boolean)
+    .map((line) => '<div class="fr-step' + (line.bad ? ' bad' : '') + '"><b>' + esc(line.label) + '</b><span>' + esc(line.text) + '</span></div>').join('');
+  let ask = '';
+  if (run.status === 'waiting_approval' && run.pendingApproval) ask = approvalBlock(run);
+  else if (run.status === 'awaiting_input' && run.pendingQuestion) {
+    ask = '<div class="fr-ask"><strong>' + esc(run.pendingQuestion.question || 'Your helper has a question.') + '</strong>'
+      + '<div class="fr-actions">' + (run.pendingQuestion.options || []).map((o) => '<button type="button" data-fr-answer="' + esc(o) + '">' + esc(o) + '</button>').join('') + '</div>'
+      + '<div class="inline"><input data-fr-draft placeholder="or type your answer" value="' + esc(fr.draft) + '" /><button class="primary" type="button" data-fr="answer">Send</button></div></div>';
+  }
+  const problem = live ? null : firstRunProblem(run);
+  const button = (act, label, primary) => '<button type="button"' + (primary ? ' class="primary"' : '') + ' data-fr="' + act + '">' + label + '</button>';
+  let html = '';
+  if (live) {
+    html = '<h1>' + (ask ? 'Your helper needs you' : 'On it') + '</h1>'
+      + '<div class="fr-goal">' + esc(run.goal) + '</div>'
+      + '<div class="fr-steps">' + steps + '</div>' + ask
+      + (ask ? '' : '<div class="fr-now"><i></i><span>' + (run.status === 'queued' ? 'Waiting to start' : (run.steps || []).length ? 'Working' : 'Thinking') + '… <span data-fr-clock>' + seconds + ' s</span></span></div>')
+      + '<div class="fr-actions">' + button('stop', 'Stop', false) + '</div>';
+  } else {
+    html = '<div class="fr-head"><strong>' + (run.status === 'completed' ? 'Here it is' : run.status === 'cancelled' ? 'Stopped' : 'That did not work') + '</strong>' + verdictBadge(run) + '<span class="tiny muted">' + seconds + ' s</span></div>'
+      + '<div class="fr-goal">' + esc(run.goal) + '</div>'
+      + (run.output ? '<div class="fr-answer">' + esc(run.output) + '</div>' : '')
+      + (run.status === 'completed' && run.output !== run.verdict?.reason ? verdictLine(run) : '')
+      + outboxBlock(run)
+      + (problem ? '<div class="fr-problem">' + esc(problem.text) + (run.error ? '<details><summary>technical details</summary><pre>' + esc(run.error) + '</pre></details>' : '') + '</div>' : '')
+      + (steps ? '<details><summary class="tiny muted">what it did</summary><div class="fr-steps" style="margin-top:8px">' + steps + '</div></details>' : '')
+      + '<div class="fr-actions">'
+      + (problem?.action === 'docker' ? button('docker', 'Start the desktop', true) : '')
+      + (problem?.action === 'key' ? button('key', 'Check the key', true) : '')
+      + (problem?.action === 'model' ? button('again', 'Pick another model', false) : '')
+      + (problem ? button('retry', 'Try again', !problem.action || problem.action === 'model') : '')
+      + button('again', 'Do another', !problem) + button('open', 'Open AutoHydra', false)
+      + '</div>';
+  }
+  el.innerHTML = html;
+}
+
+async function firstRunClick(event) {
+  const example = event.target.closest('[data-fr-example]');
+  if (example) {
+    $('fr-goal').value = FIRST_RUN_EXAMPLES[Number(example.dataset.frExample)][1];
+    $('fr-goal').focus();
+    return;
+  }
+  const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body) });
+  const answer = async (text) => {
+    if (!String(text || '').trim()) { toast('Type an answer first.'); return; }
+    await post('/api/runs/' + fr.runId + '/answer', { answer: text });
+    fr.draft = '';
+  };
+  const target = event.target.closest('button');
+  if (!target || target.disabled) return;
+  const act = target.dataset.fr;
+  try {
+    if (target.dataset.frAnswer !== undefined) await answer(target.dataset.frAnswer);
+    else if (target.id === 'approve' || target.id === 'deny') {
+      await post('/api/runs/' + fr.runId + '/approval', { approve: target.id === 'approve', all: !!$('first-run').querySelector('#approve-all')?.checked });
+    } else if (act === 'answer') await answer(fr.draft);
+    else if (act === 'stop') await post('/api/runs/' + fr.runId + '/cancel', {});
+    else if (act === 'local' || act === 'key') {
+      // From a failed run, the run screen is done with; setup returns to the task box.
+      fr.runId = '';
+      clearInterval(fr.timer);
+      firstRunGoSetUp(act);
+    } else if (act === 'docker') {
+      target.disabled = true;
+      await post('/api/runtime/docker/launch', {});
+      toast('Starting the desktop. Give it a minute, then press Try again.');
+    } else if (act === 'retry') {
+      if (fr.busy) return;
+      fr.busy = true;
+      try {
+        fr.runId = (await post('/api/tasks/' + fr.taskId + '/run', {})).run_id;
+      } finally { fr.busy = false; }
+      fr.run = null;
+      fr.sig = '';
+      firstRunRenderRun();
+      clearInterval(fr.timer);
+      fr.timer = setInterval(firstRunPoll, 1000);
+    } else if (act === 'again') {
+      const failed = fr.run && fr.run.status !== 'completed';
+      $('fr-goal').value = failed ? fr.goal : '';
+      fr.taskId = '';
+      fr.runId = '';
+      fr.run = null;
+      clearInterval(fr.timer);
+      firstRunShowPane('compose');
+      void firstRunCheckModels();
+      $('fr-goal').focus();
+    } else if (act === 'open' || (act === 'skip' && fr.runId)) {
+      const id = fr.runId;
+      clearInterval(fr.timer);
+      firstRunHide();
+      fr.runId = '';
+      window.openRunFromShell(id);
+    } else if (act === 'skip') {
+      if (fr.busy) return;
+      firstRunHide();
+      await firstRunSave({ done: true });
+    }
+  } catch (error) { toast(error.message); }
+}
+
+$('first-run').addEventListener('click', firstRunClick);
+$('first-run').addEventListener('input', (event) => { if (event.target.matches('[data-fr-draft]')) fr.draft = event.target.value; });
+$('first-run').addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  if (event.target.id === 'fr-goal') { event.preventDefault(); void firstRunSubmit(); }
+  else if (event.target.matches('[data-fr-draft]')) { event.preventDefault(); $('first-run').querySelector('[data-fr="answer"]')?.click(); }
+});
+$('fr-form').addEventListener('submit', (event) => { event.preventDefault(); void firstRunSubmit(); });
+$('fr-return').addEventListener('click', () => firstRunOpen());
+$('fr-examples').innerHTML = FIRST_RUN_EXAMPLES.map(([label], i) => '<button type="button" data-fr-example="' + i + '">' + esc(label) + '</button>').join('');
 
 restoreCards();
 watchProfiler();
