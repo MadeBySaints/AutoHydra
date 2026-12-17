@@ -171,6 +171,16 @@ texture only when
 `platform/office/packs/manifest.json` names that exact path. See `docs/map-builder-plan.md`; the
 workstation design is `docs/office-stations-plan.md`.
 
+A placed piece can also be marked as a **workstation**. Select it and press **make workstation** in
+the item bar to set a name, a type (desk, counter, machine, forge, shelf, arcade, plant or generic),
+an agent and whether it is interactive. One agent may own one station per map; choosing an agent
+already assigned elsewhere offers **move here**. The station is stored as an optional `station`
+field on the map item (never in `platform.json` or `/api/state`), moves and changes layer, flip or
+scale with the piece, and is removed with the piece after a confirmation. Assigned stations draw a
+cyan badge, unassigned ones grey, with a dot when interactive; badges and labels are hidden in
+preview. This first phase is visual only: runs and the HUD do not read stations yet. Tests are in
+`platform/office-stations.test.mjs`.
+
 ### Agent profiles
 
 `platform/profiles.mjs` ships a catalog of 20 ready-made agents — inbox organizer, video game

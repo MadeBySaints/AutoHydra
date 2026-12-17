@@ -7160,6 +7160,7 @@ test('platform: a rotation chosen for an autotile slot overrides the inferred fa
     mbPieceRole: () => 'walls', mbRoleLayer: () => ({ id: 'walls' }), mbStackTarget: (u, v, layer) => ({ layer }),
     mbAutotilePiece: () => true, mbChooseAutotileAsset: () => asset, mbItemAt: () => null, mbIsometricPiece: () => true,
     mbNewId: () => `i${next += 1}`, mbSettleCell: () => {}, mbPiece: () => ({}), mbTouch: () => {},
+    mbConfirmStationRemoval: () => true,
   });
   place(3, 3, { skipUndo: true, deferRender: true });
   assert.deepEqual(mb.doc.items.map((item) => [item.asset, item.rot, item.autotileSetId]), [['src', 1, 's']], 'the floor takes the center rotation and remembers its set');

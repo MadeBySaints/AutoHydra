@@ -33,6 +33,9 @@ const ID_RE = /^[a-f0-9]{8}$/;
 const LAYER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
 const OFFICE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const AUTOTILE_SET_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+/** Workstation types. A type picks a badge and a later pose, never a game effect. */
+export const STATION_TYPES = ['desk', 'counter', 'machine', 'forge', 'shelf', 'arcade', 'plant', 'generic'];
+const STATION_AGENT_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const fail = (message) => { throw Object.assign(new Error(message), { status: 400 }); };
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
@@ -138,6 +141,40 @@ function resolveLayer(raw, index, layerById) {
   fail(`\`layer\` must be a layer id (item ${index + 1}).`);
 }
 
+/** Optional workstation attached to one item. Unknown fields drop. */
+function normalizeStation(raw, index) {
+  if (!isObject(raw)) fail(`\`station\` must be an object (item ${index + 1}).`);
+
+  let name = '';
+  if (raw.name !== undefined) {
+    if (typeof raw.name !== 'string') fail(`\`station.name\` must be text (item ${index + 1}).`);
+    name = raw.name.trim();
+    if (name.length > 40) fail(`\`station.name\` must be at most 40 characters (item ${index + 1}).`);
+    if (/[\u0000-\u001f\u007f]/.test(name)) fail(`\`station.name\` must be printable text (item ${index + 1}).`);
+  }
+
+  const type = raw.type === undefined ? 'generic' : raw.type;
+  if (typeof type !== 'string' || !STATION_TYPES.includes(type)) {
+    fail(`\`station.type\` must be one of ${STATION_TYPES.join(', ')} (item ${index + 1}).`);
+  }
+
+  let agentId = '';
+  if (raw.agentId !== undefined) {
+    if (typeof raw.agentId !== 'string') fail(`\`station.agentId\` must be text (item ${index + 1}).`);
+    agentId = raw.agentId.trim();
+    if (agentId && !STATION_AGENT_ID_RE.test(agentId)) {
+      fail(`\`station.agentId\` must be 1 to 80 letters, numbers, \`_\` or \`-\` (item ${index + 1}).`);
+    }
+  }
+
+  if (raw.interactive !== undefined && typeof raw.interactive !== 'boolean') {
+    fail(`\`station.interactive\` must be true or false (item ${index + 1}).`);
+  }
+  const interactive = raw.interactive !== false;
+
+  return { ...(name ? { name } : {}), type, ...(agentId ? { agentId } : {}), interactive };
+}
+
 /** Copy only the known fields, so a stashed extra never reaches the file. */
 function normalizeItem(raw, index, knownAsset, seen, size, layerById, options) {
   if (!isObject(raw)) fail(`Item ${index + 1} must be an object.`);
@@ -206,11 +243,13 @@ function normalizeItem(raw, index, knownAsset, seen, size, layerById, options) {
   if (layer.flat && scale !== 1) {
     fail(`A piece on the flat layer "${layer.name}" must stay at scale 1 (item ${index + 1}).`);
   }
+  const station = raw.station === undefined ? null : normalizeStation(raw.station, index);
 
   return {
     id, asset, u, v, layer: layer.id, flip, rot, scale,
     height: Math.round(height * 10000) / 10000, snap,
     ...(autotileSetId ? { autotileSetId } : {}),
+    ...(station ? { station } : {}),
   };
 }
 
