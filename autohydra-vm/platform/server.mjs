@@ -6614,6 +6614,16 @@ async function handle(req, res) {
 
 // Any way out of the process (a signal below, a crash) writes a pending step save first.
 process.on('exit', () => store.flush());
+// On Windows the desktop app stops us with `taskkill /F`, which skips that. It asks first.
+launchSecrets.onMessage?.((message) => {
+  if (typeof message.flush !== 'string') return;
+  store.flush();
+  try {
+    writeSecretFile(path.join(DATA, 'flush.ack'), message.flush);
+  } catch (error) {
+    log(`could not acknowledge a flush request: ${error.message}`);
+  }
+});
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
