@@ -281,6 +281,24 @@ store.data.customSkills = Array.isArray(store.data.customSkills)
   : [];
 pruneCustomSkills(store);
 store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
+// Named chats from the dashboard's chat dock. A store from before the dock has
+// none, and a chat whose agent is gone goes with it. The per-agent chats in
+// `chats` are untouched.
+store.data.dockChats = (Array.isArray(store.data.dockChats) ? store.data.dockChats : [])
+  .filter((chat) => chat && typeof chat === 'object' && typeof chat.id === 'string' && chat.id
+    && (store.data.agents || []).some((agent) => agent.id === chat.agentId))
+  .slice(0, 50)
+  .map((chat) => ({
+    id: chat.id,
+    agentId: String(chat.agentId),
+    title: String(chat.title || '').trim().slice(0, 80) || 'chat',
+    messages: (Array.isArray(chat.messages) ? chat.messages : [])
+      .filter((entry) => entry && ['user', 'assistant'].includes(entry.role) && typeof entry.content === 'string')
+      .slice(-40)
+      .map((entry) => ({ role: entry.role, content: entry.content.slice(0, 32000), at: String(entry.at || '') })),
+    createdAt: String(chat.createdAt || ''),
+    updatedAt: String(chat.updatedAt || ''),
+  }));
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
 // A workspace is a studio when the owner works in it: `desc` says what it makes,
 // `skills` narrows its agents' stations (only while `studioSkills` is on), and
@@ -703,6 +721,115 @@ function chatFor(agentId) {
   return chat;
 }
 
+// The chat dock keeps any number of named conversations (bounded), each with one
+// agent. Same rules as the per-agent chat: talk only, no tools, never a run.
+const DOCK_CHATS_MAX = 50;
+const DOCK_TITLE_MAX = 80;
+const DOCK_REPLY_MAX = 32000;
+const dockChatting = new Set();
+
+function dockChatSummary(chat) {
+  return {
+    id: chat.id,
+    agentId: chat.agentId,
+    title: chat.title,
+    count: chat.messages.length,
+    createdAt: chat.createdAt,
+    updatedAt: chat.updatedAt,
+    busy: dockChatting.has(chat.id),
+  };
+}
+
+function validDockTitle(value, fallback = '') {
+  if (value !== undefined && value !== null && typeof value !== 'string') {
+    throw Object.assign(new Error('A chat name must be text.'), { status: 400 });
+  }
+  const title = String(value || '').replace(/\s+/g, ' ').trim() || fallback;
+  if (!title) throw Object.assign(new Error('Give the chat a name.'), { status: 400 });
+  if (title.length > DOCK_TITLE_MAX) throw Object.assign(new Error('Chat names are limited to ' + DOCK_TITLE_MAX + ' characters.'), { status: 400 });
+  return title;
+}
+
+async function dockChatRoute(req, res, id, messages) {
+  const list = store.data.dockChats;
+  if (!id) {
+    if (req.method === 'GET') {
+      return sendJson(res, 200, {
+        ok: true,
+        chats: list.map(dockChatSummary),
+        agentChats: (store.data.chats || [])
+          .filter((entry) => agentById(entry.agentId) && Array.isArray(entry.messages) && entry.messages.length)
+          .map((entry) => ({ agentId: entry.agentId, count: entry.messages.length, updatedAt: entry.updatedAt })),
+      });
+    }
+    if (req.method === 'POST') {
+      const body = await readJson(req);
+      const agent = agentById(String(body.agentId || ''));
+      if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
+      if (list.length >= DOCK_CHATS_MAX) {
+        return sendJson(res, 409, { ok: false, error: 'There are already ' + DOCK_CHATS_MAX + ' chats. Delete one first.' });
+      }
+      const title = validDockTitle(body.title, String(agent.name || 'chat').slice(0, DOCK_TITLE_MAX));
+      const chat = { id: newId('chat'), agentId: agent.id, title, messages: [], createdAt: now(), updatedAt: now() };
+      list.push(chat);
+      store.save();
+      return sendJson(res, 201, { ok: true, chat: { ...dockChatSummary(chat), messages: [] } });
+    }
+    return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+  }
+
+  const chat = list.find((entry) => entry.id === id);
+  if (!chat) return sendJson(res, 404, { ok: false, error: 'Chat not found.' });
+  const full = () => ({ ...dockChatSummary(chat), messages: chat.messages });
+
+  if (!messages) {
+    if (req.method === 'GET') return sendJson(res, 200, { ok: true, chat: full() });
+    if (req.method === 'PATCH') {
+      const body = await readJson(req);
+      chat.title = validDockTitle(body.title);
+      store.save();
+      return sendJson(res, 200, { ok: true, chat: full() });
+    }
+    if (req.method === 'DELETE') {
+      store.data.dockChats = list.filter((entry) => entry !== chat);
+      store.save();
+      return sendJson(res, 200, { ok: true });
+    }
+    return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+  }
+
+  if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+  const body = await readJson(req);
+  const message = String(body.message || '').trim();
+  if (!message) return sendJson(res, 400, { ok: false, error: 'Write a message first.' });
+  if (message.length > CHAT_MESSAGE_MAX) {
+    return sendJson(res, 400, { ok: false, error: 'Messages are limited to ' + CHAT_MESSAGE_MAX + ' characters.' });
+  }
+  const agent = agentById(chat.agentId);
+  if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
+  if (dockChatting.has(chat.id)) {
+    return sendJson(res, 409, { ok: false, error: 'This chat is still answering the previous message.' });
+  }
+  dockChatting.add(chat.id);
+  // The turn is stored only once it has a reply, so a failed send leaves nothing behind.
+  const asked = { role: 'user', content: message, at: now() };
+  try {
+    const reply = await chatCompletion(agent, [...chat.messages, asked]);
+    if (!store.data.dockChats.includes(chat)) {
+      return sendJson(res, 404, { ok: false, error: 'This chat was deleted while the agent was answering.' });
+    }
+    chat.messages = [...chat.messages, asked, { role: 'assistant', content: String(reply.text).slice(0, DOCK_REPLY_MAX), at: now() }].slice(-CHAT_MESSAGES);
+    chat.updatedAt = now();
+    store.save();
+    dockChatting.delete(chat.id);
+    return sendJson(res, 200, { ok: true, chat: full(), usage: reply.usage });
+  } catch (error) {
+    return sendJson(res, error.status || 502, { ok: false, error: error.message });
+  } finally {
+    dockChatting.delete(chat.id);
+  }
+}
+
 function chatSystemPrompt(agent) {
   const workspace = agent.workspaceId ? workspaceById(agent.workspaceId) : null;
   const feedback = preferencesText(agent);
@@ -715,6 +842,7 @@ function chatSystemPrompt(agent) {
     agent.instructions ? 'Your standing instructions:\n' + agent.instructions : '',
     feedback ? 'Feedback from the user on earlier work (apply it):\n' + feedback : '',
     'Answer in plain text. Be concrete, and keep it short unless the user asks for depth.',
+    'When the user should pick between a few answers, you may end your reply with a choice block: a line with ```choices, then 2 to 6 options, one per line and each under 120 characters, then a line with ```. The chat shows the options as buttons, and a click sends that option as the user\'s next message. Use it only for a real choice.',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -5955,6 +6083,7 @@ async function handle(req, res) {
         entry.invitedAgentIds = (entry.invitedAgentIds || []).filter((id) => id !== agent.id);
       }
       store.data.chats = (store.data.chats || []).filter((entry) => entry.agentId !== agent.id);
+      store.data.dockChats = store.data.dockChats.filter((entry) => entry.agentId !== agent.id);
       store.save();
       return sendJson(res, 200, { ok: true });
     }
@@ -5975,6 +6104,9 @@ async function handle(req, res) {
   }
 
   /* --------------------------------- chat --------------------------------- */
+
+  const dockMatch = pathname.match(/^\/api\/dock\/chats(?:\/([^/]+)(\/messages)?)?$/);
+  if (dockMatch) return await dockChatRoute(req, res, dockMatch[1], Boolean(dockMatch[2]));
 
   const chatMatch = pathname.match(/^\/api\/agents\/([^/]+)\/chat$/);
   if (chatMatch) {
