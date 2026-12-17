@@ -25,8 +25,9 @@ export const BACKUP_FIELDS = [
 ];
 // Carried when set, never required: an agent's own endpoint, its stations, its
 // reply style (a file from before styles imports as `normal`) and its Office
-// look (a file from before characters gets the default from its new id).
-export const BACKUP_EXTRAS = ['baseUrl', 'skills', 'style', 'category', 'character'];
+// look (a file from before characters gets the default from its new id) and the
+// 3D character it wears on Watch.
+export const BACKUP_EXTRAS = ['baseUrl', 'skills', 'style', 'category', 'character', 'avatar'];
 
 const ROUTES = ['local', 'llamacpp', 'anthropic', 'openrouter', 'compatible', 'codex', 'opencode'];
 const DELEGATES = ['codex', 'opencode'];
@@ -78,6 +79,7 @@ export function agentBackup(agents = [], workspaces = []) {
     skills: Array.isArray(agent.skills) ? agent.skills : null,
     style: text(agent.style) || 'normal',
     category: text(agent.category).slice(0, 40),
+    avatar: text(agent.avatar),
     character: agent.character
       ? {
         sprite: text(agent.character.sprite),
@@ -96,7 +98,7 @@ export function agentBackup(agents = [], workspaces = []) {
   };
 }
 
-function validRow(row, index, workspaces) {
+function validRow(row, index, workspaces, knownAvatar) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) {
     throw fail(`Agent ${index + 1} is not an object.`);
   }
@@ -189,6 +191,19 @@ function validRow(row, index, workspaces) {
       throw fail(`${who}: ${error.message}`);
     }
   }
+  // A 3D character is a catalogue id. One this build does not ship is dropped
+  // with a warning: a missing art pack must not stop an agent from importing.
+  if (row.avatar !== undefined && row.avatar !== null && typeof row.avatar !== 'string') {
+    throw fail(`${who}: \`avatar\` must be text.`);
+  }
+  let avatar = text(row.avatar);
+  if (avatar && !(avatar === 'auto' || /^[\w.-]+\/[\w.-]+$/.test(avatar))) {
+    throw fail(`${who}: \`avatar\` must be a character id like pack/name, or "auto".`);
+  }
+  if (avatar && knownAvatar && !knownAvatar(avatar)) {
+    warning = [warning, `${name} arrives without its 3D character: this install has no "${avatar}".`].filter(Boolean).join(' ');
+    avatar = '';
+  }
   // A keyless local route or a saved gateway: only carried when it is written.
   const baseUrl = text(row.baseUrl);
   if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
@@ -215,6 +230,7 @@ function validRow(row, index, workspaces) {
       style,
       category,
       character,
+      avatar,
     },
   };
 }
@@ -223,7 +239,7 @@ function validRow(row, index, workspaces) {
  * The agents in a backup, import-ready. Throws a 400-shaped error naming the
  * agent and the field when the file cannot be used, so nobody has to guess.
  */
-export function parseAgentBackup(input, { workspaces = [] } = {}) {
+export function parseAgentBackup(input, { workspaces = [], knownAvatar = null } = {}) {
   let parsed = input;
   if (typeof input === 'string') {
     const body = input.replace(/^\uFEFF/, '').trim();
@@ -252,7 +268,7 @@ export function parseAgentBackup(input, { workspaces = [] } = {}) {
   if (!rows) throw fail('An agent backup needs an "agents" list.');
   if (!rows.length) throw fail('That backup holds no agents.');
 
-  const results = rows.map((row, index) => validRow(row, index, workspaces));
+  const results = rows.map((row, index) => validRow(row, index, workspaces, knownAvatar));
   const agents = results.map((result) => result.row);
   const warnings = results.map((result) => result.warning).filter(Boolean);
   const seen = new Set();
