@@ -68,6 +68,7 @@ import * as WS from './workspaces.mjs';
 import { createVault } from './vault.mjs';
 import { createConnectorManager, queryPostgres } from './connectors.mjs';
 import { memoryUsage, modelLocations } from './machine-usage.mjs';
+import { VERDICT_RULE, completeText, parseVerdict, shownTaskName, titleFromGoal, titleFromReply, titleQuestion, verdictQuestion } from './verdict.mjs';
 import { pickVisionModel, visionHint, describeImage, imageMediaType, seesImages } from './vision.mjs';
 import { SHOT, SHOT_IMAGE, toScreen } from './screen.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
@@ -2914,8 +2915,9 @@ function summarize(run) {
   return {
     id: run.id,
     taskId: run.taskId,
-    taskName: run.taskName,
+    taskName: shownTaskName(run.taskName, run.goal),
     status: run.status,
+    verdict: run.verdict || null,
     provider: run.provider,
     model: run.model,
     effort: run.effort || 'auto',
@@ -3186,7 +3188,7 @@ function launchRun(run, task, cfg) {
       if (cfg.provider === 'opencode') {
         const result = await withVmGrant(run.id, (vmTokenFile) => runOpencode({
           vmTokenFile,
-          task: { ...task, goal: run.goal },
+          task: { ...task, goal: `${run.goal}\n\n${VERDICT_RULE}` },
           run,
           record,
           runDir,
@@ -3207,7 +3209,7 @@ function launchRun(run, task, cfg) {
       } else if (cfg.provider === 'codex') {
         const result = await withVmGrant(run.id, (vmTokenFile) => runCodex({
           vmTokenFile,
-          task: { ...task, goal: run.goal },
+          task: { ...task, goal: `${run.goal}\n\n${VERDICT_RULE}` },
           run,
           record,
           runDir,
@@ -3266,6 +3268,11 @@ function launchRun(run, task, cfg) {
         run.usage = result.usage;
       }
       checkLeash(run);
+      if (!run.cancelRequested) {
+        // The work is over, so the wall-clock leash no longer applies to the self-check.
+        clearTimeout(handle.leashTimer);
+        await settleVerdict(run, cfg);
+      }
       // A cancel that lands while the model is still answering has no child
       // process to kill, so the run must not be recorded as a completed success.
       run.status = run.leash && run.leash.hit ? 'capped' : run.cancelRequested ? 'cancelled' : 'completed';
@@ -3286,6 +3293,77 @@ function launchRun(run, task, cfg) {
       finishRun(run);
     }
   })();
+}
+
+/** The route key a tool-loop call uses. */
+function routeKey(provider) {
+  return provider === 'openrouter' ? openRouterKey(store).key
+    : provider === 'compatible' ? compatibleKey(store).key
+      : provider === 'anthropic' ? anthropicKey(store).key : '';
+}
+
+/**
+ * Sets `run.verdict` from the agent's own last line, or from one short follow-up
+ * call on a tool-loop route. Never throws and never changes `run.status`: a model
+ * that will not judge itself leaves the verdict `unknown`.
+ */
+async function settleVerdict(run, cfg) {
+  const own = parseVerdict(run.output);
+  if (own.verdict) {
+    run.verdict = own.verdict;
+    run.output = own.text || run.verdict.reason || '(the model returned no text)';
+    return;
+  }
+  run.verdict = { result: 'unknown', reason: '' };
+  if (modelOptional(cfg.provider)) return;
+  let poll = null;
+  try {
+    // Stop must not wait for a slow model, so the call races the cancel flag.
+    const reply = await Promise.race([
+      completeText({ provider: cfg.provider, baseUrl: cfg.baseUrl, model: cfg.model, key: routeKey(cfg.provider), ...verdictQuestion(run) }),
+      new Promise((resolve) => {
+        poll = setInterval(() => { if (run.cancelRequested) resolve(null); }, 250);
+      }),
+    ]);
+    if (!reply) return;
+    const before = run.usage || {};
+    const prompt_tokens = (Number(before.prompt_tokens) || 0) + reply.usage.prompt_tokens;
+    const completion_tokens = (Number(before.completion_tokens) || 0) + reply.usage.completion_tokens;
+    run.usage = { ...before, prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
+    const parsed = parseVerdict(reply.text);
+    if (parsed.verdict) run.verdict = { ...parsed.verdict, reason: redact(parsed.verdict.reason) };
+  } catch (e) {
+    log(`verdict check failed for ${run.id}: ${e.message}`);
+  } finally {
+    clearInterval(poll);
+  }
+}
+
+/**
+ * Ask the task's model for a short title, in the background. The deterministic
+ * name is already saved, so every failure here simply leaves that one in place.
+ */
+async function nameTaskLater(task) {
+  const before = task.name;
+  try {
+    const cfg = resolveConfig(task);
+    if (modelOptional(cfg.provider) || !cfg.model) return;
+    // A local model serves runs too; do not make one wait behind a title.
+    if (['local', 'llamacpp'].includes(cfg.provider) && activeRuns.size) return;
+    const key = routeKey(cfg.provider);
+    if (['anthropic', 'openrouter'].includes(cfg.provider) && !key) return;
+    const reply = await completeText({ provider: cfg.provider, baseUrl: cfg.baseUrl, model: cfg.model, key, timeoutMs: 30000, ...titleQuestion(task.goal) });
+    const title = redact(titleFromReply(reply.text));
+    const current = taskById(task.id);
+    if (!title || !current || !current.autoName || current.name !== before) return;
+    current.name = title;
+    for (const run of store.data.runs) {
+      if (run.taskId === task.id && run.taskName === before) run.taskName = title;
+    }
+    store.save();
+  } catch (e) {
+    log(`task title skipped for ${task.id}: ${e.message}`);
+  }
 }
 
 function finishRun(run) {
@@ -3314,7 +3392,7 @@ function finishRun(run) {
   }
   if (run.trigger === 'telegram') {
     void telegram.notify(
-      `Run "${run.taskName}" ${run.status}${run.error ? ': ' + run.error : ''}${run.output ? '\n\n' + trim(run.output, 1200) : ''}`,
+      `Run "${run.taskName}" ${run.status}${run.verdict && run.verdict.result !== 'unknown' ? ` (${run.verdict.result === 'couldnt' ? "couldn't" : run.verdict.result})` : ''}${run.error ? ': ' + run.error : ''}${run.output ? '\n\n' + trim(run.output, 1200) : ''}`,
     );
   }
   // A finished run may hand off to the next task in its chain. The "then run"
@@ -3325,7 +3403,11 @@ function finishRun(run) {
   if (run.status === 'completed' && ['schedule', 'chain', 'manual'].includes(run.trigger)) {
     const finished = taskById(run.taskId);
     const nextId = finished ? String(finished.nextTaskId || '').trim() : '';
-    if (nextId) {
+    if (nextId && run.verdict?.result === 'couldnt') {
+      run.steps.push({ type: 'notice', at: now(), text: 'Chain stopped: the agent reported that it could not do this task, so the next task was not started.' });
+      store.save();
+      log(`chain stopped after ${finished.name}: verdict couldn't`);
+    } else if (nextId) {
       const next = taskById(nextId);
       if (!next) {
         log(`chain stopped: ${finished.name} points at a task that no longer exists`);
@@ -3614,7 +3696,7 @@ function validTask(body, existing = {}) {
 
   const everyMinutes = Math.max(0, Math.min(1440, Number(body.everyMinutes ?? existing.everyMinutes ?? 0) || 0));
   const enabled = Boolean(body.enabled ?? existing.enabled ?? false);
-  const name = String(body.name ?? existing.name ?? '').trim() || goal.slice(0, 60);
+  const name = String(body.name ?? existing.name ?? '').trim() || titleFromGoal(goal);
   // `departmentId` groups the task on the Tasks tab. It is a label, never a
   // scope: a missing department simply leaves the task ungrouped.
   const departmentId = String(body.departmentId ?? existing.departmentId ?? '').trim();
@@ -4047,7 +4129,7 @@ async function handle(req, res) {
       offices: store.data.offices,
       crews: store.data.crews,
       workspaces: store.data.workspaces,
-      tasks: store.data.tasks,
+      tasks: store.data.tasks.map((task) => ({ ...task, title: shownTaskName(task.name, task.goal) })),
       unemployed: unemployedAgents(),
       departments: store.data.departments,
       runs: store.data.runs.map(summarize),
@@ -6198,6 +6280,7 @@ async function handle(req, res) {
     const body = await readJson(req);
     const fields = validTask(body);
     const task = { id: newId('task'), ...fields, createdAt: now(), lastRunAt: null };
+    if (!String(body.name ?? '').trim()) task.autoName = true;
     store.data.tasks.unshift(task);
     // A studio whose hiring manager is on staffs the task itself. When it cannot,
     // the task is saved unassigned instead of failing, so the owner is asked
@@ -6217,6 +6300,7 @@ async function handle(req, res) {
     }
     store.save();
     sendJson(res, 201, { ok: true, task });
+    if (task.autoName) void nameTaskLater(task);
     return;
   }
 
@@ -6227,7 +6311,9 @@ async function handle(req, res) {
 
     if (req.method === 'PATCH') {
       const body = await readJson(req);
+      const previousName = task.name;
       Object.assign(task, validTask(body, task));
+      if (String(body.name ?? '').trim() && task.name !== previousName) delete task.autoName;
       store.save();
       return sendJson(res, 200, { ok: true, task });
     }
@@ -6279,7 +6365,7 @@ async function handle(req, res) {
   if (req.method === 'GET' && runMatch) {
     const run = runById(runMatch[1]);
     if (!run) return sendJson(res, 404, { ok: false, error: 'Run not found.' });
-    return sendJson(res, 200, { ok: true, run });
+    return sendJson(res, 200, { ok: true, run: { ...run, taskName: shownTaskName(run.taskName, run.goal) } });
   }
 
   const cancelMatch = pathname.match(/^\/api\/runs\/([^/]+)\/cancel$/);

@@ -66,6 +66,7 @@ function logLine(run) {
     endedAt: String(run.endedAt || ''),
     error: String(run.error || '').slice(0, 2000),
     output: String(run.output || '').slice(0, STUDIO_LOG_OUTPUT_CHARS),
+    ...(run.verdict ? { verdict: run.verdict } : {}),
   };
 }
 
