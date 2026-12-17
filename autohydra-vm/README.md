@@ -178,7 +178,18 @@ already assigned elsewhere offers **move here**. The station is stored as an opt
 field on the map item (never in `platform.json` or `/api/state`), moves and changes layer, flip or
 scale with the piece, and is removed with the piece after a confirmation. Assigned stations draw a
 cyan badge, unassigned ones grey, with a dot when interactive; badges and labels are hidden in
-preview. This first phase is visual only: runs and the HUD do not read stations yet. Tests are in
+preview.
+
+The HUD reuses that one loaded map document, fetches the active office map once on demand, and
+draws it as the floor's persistent map ground. An agent with a station draws its token at the
+station cell instead of its desk row, with the real status ring; an agent without one keeps its
+desk token. Clicking a token opens the agent panel with a **station** fact and **open station**;
+clicking a station badge opens the station panel with its name, type, agent state, interaction,
+**edit station** and **clear agent**. Unassigned stations are grey and offer **assign agent**; a
+deleted agent shows an amber **agent missing** badge with no token; an agent in another office
+shows **agent in another office**; and a duplicate shows **also assigned here** with **use this
+station** after a confirm. The HUD never writes the map on load or poll; explicit panel actions
+save through the map builder's normal path. Runs do not read or claim stations yet. Tests are in
 `platform/office-stations.test.mjs`.
 
 ### Agent profiles
