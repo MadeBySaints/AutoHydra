@@ -1,6 +1,10 @@
 // Decisions of the desktop shell that need no Electron: what closing the window
 // does, and which runs deserve a Windows notification. Tested from
 // ../platform/desktop-shell.test.mjs.
+import nodeFs from 'node:fs';
+import nodePath from 'node:path';
+import { randomUUID } from 'node:crypto';
+
 
 export const DEFAULT_SETTINGS = Object.freeze({ closeToTray: true, notifications: true, trayHintShown: false });
 
@@ -72,4 +76,39 @@ export function notificationsFor(seen, runs, { windowVisible }) {
     if (notice && !seen?.has(key)) notices.push({ key, runId: run.id, ...notice });
   }
   return { seen: next, notices };
+}
+
+/**
+ * Ask the platform child to write its pending saves, and wait until it says it has.
+ * Synchronous on purpose: a Windows session-end handler cannot await anything.
+ * False means no answer in time; the caller kills the process either way.
+ */
+export function flushPlatform(child, dataDir, timeoutMs) {
+  if (!child?.pid || child.exitCode !== null || !child.stdin?.writable) return false;
+  const file = nodePath.join(dataDir, 'flush.ack');
+  const nonce = randomUUID();
+  try {
+    child.stdin.write(`${JSON.stringify({ flush: nonce })}\n`);
+  } catch {
+    return false;
+  }
+  const clock = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      if (nodeFs.readFileSync(file, 'utf8') === nonce) {
+        nodeFs.rmSync(file, { force: true });
+        return true;
+      }
+    } catch {
+      /* not written yet */
+    }
+    try {
+      process.kill(child.pid, 0);
+    } catch {
+      return false; // it is already gone
+    }
+    Atomics.wait(clock, 0, 0, 20);
+  }
+  return false;
 }
