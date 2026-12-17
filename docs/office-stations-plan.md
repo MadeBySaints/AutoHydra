@@ -1,6 +1,6 @@
 # Workstations plan (after 0.43.0)
 
-Status: **plan, not built**, 2026-12-14.
+Status: **phase 1 built** (Stations: map data and build editor, branch `feat/office-stations`); phases 2–4 are not built. Plan 2026-12-14.
 
 A workstation is a piece the owner marks as a place where an agent works. The owner chooses the
 piece, gives the station a name and a type, and may assign one agent. The station is part of the
@@ -308,6 +308,8 @@ other number.
 ## Delivery
 
 Four cards, in order. Each card is one shippable step.
+
+Phase 1 is implemented: optional `item.station` (`name?`, `type`, `agentId?`, `interactive`) is validated by `normalizeMap()` and covered by `platform/office-stations.test.mjs`; the builder has the station dialog and item-bar button, badges and selected/hover labels, the one-agent **move here** rule, and confirmations for delete, clear and shrink. Phases 2–4 below are not built yet.
 
 ### 1. Stations: map data and build editor
 

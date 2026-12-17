@@ -713,6 +713,10 @@
   .mb-item .mb-item-name{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#cfe0ff}
   .mb-item select{width:auto;font-size:10px;padding:3px 5px}
   .mb-item button{font-size:10px;padding:3px 7px}
+  .mb-item [data-mb-item="station"]{max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #st-agent-note{color:#ffd08a;margin:-2px 0 9px}
+  #st-agent-note b{color:#ffe6b0}
+  #station-clear{margin-right:auto}
   .mb-hint{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;color:var(--muted);font-size:12px;text-align:center;padding:10px 16px;background:rgba(7,10,15,.82);border:1px solid var(--line);border-radius:9px;pointer-events:none}
   .mb-foot{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:5px 12px;border-top:1px solid var(--line);font-size:10px;color:var(--dim)}
   .mb-foot button{font-size:10px;padding:3px 8px}
@@ -1593,6 +1597,36 @@ body:not(.simple-office) .simple-only{display:none !important}
       <div class="hint">The agent writes a new plan from your answer and keeps it as a lesson. Nothing runs until you start it.</div>
     </div>
     <div class="body" id="feedback-plan" hidden></div>
+  </div>
+</div>
+
+<div class="modal" id="station-modal" hidden>
+  <div class="modal-card" style="width:min(460px,100%)">
+    <div class="head"><h3 id="station-modal-title">Make workstation</h3><span class="spacer"></span><button class="ghost" id="station-modal-close" title="Close">✕</button></div>
+    <div class="body">
+      <div class="field"><label for="st-name">Name</label><input id="st-name" maxlength="40" autocomplete="off" spellcheck="false" /></div>
+      <div class="field"><label for="st-type">Type</label>
+        <select id="st-type">
+          <option value="desk">desk</option>
+          <option value="counter">counter</option>
+          <option value="machine">machine</option>
+          <option value="forge">forge</option>
+          <option value="shelf">shelf</option>
+          <option value="arcade">arcade</option>
+          <option value="plant">plant</option>
+          <option value="generic">generic</option>
+        </select>
+      </div>
+      <div class="field"><label for="st-agent">Agent</label><select id="st-agent"></select></div>
+      <div class="hint" id="st-agent-note" hidden></div>
+      <label class="tiny" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="st-interactive" style="width:auto" /> interact with this station</label>
+      <div class="hint" style="margin-top:9px">A station is only a place marker on this map. It does not change the agent or start work.</div>
+    </div>
+    <div class="modal-actions">
+      <button class="ghost danger" id="station-clear">clear station</button>
+      <button id="station-cancel">Cancel</button>
+      <button class="primary" id="station-save">Save</button>
+    </div>
   </div>
 </div>
 
@@ -8252,7 +8286,7 @@ const mb = {
   placeOnTop: (() => { try { return localStorage.getItem('autohydra.mb.placeOnTop') !== '0'; } catch { return true; } })(),
   saveTimer: null, inflight: null, dirty: false, version: 0, saving: false, saveState: 'saved', saveError: '',
   undo: [], redo: [], drag: null, pan: null, space: false, raf: 0,
-  images: new Map(), backdrop: null,
+  images: new Map(), backdrop: null, stationDraft: null, hoverId: '',
 };
 
 function mbDefaultLayers() {
@@ -8975,6 +9009,7 @@ async function mbOpen(officeId, options = {}) {
     toast('The open map is not saved yet. Fix that before you switch office.');
     return false;
   }
+  if (mb.stationDraft) closeStationModal();
   const token = ++mb.token;
   mb.officeId = officeId;
   mb.doc = null;
@@ -8987,6 +9022,7 @@ async function mbOpen(officeId, options = {}) {
   mb.selectMode = false;
   mb.pasteHeld = false;
   mb.hover = null;
+  mb.hoverId = '';
   mb.undo.length = 0;
   mb.redo.length = 0;
   mb.dirty = false;
@@ -9250,6 +9286,199 @@ function mbRenderLayers(force = false) {
   }
 }
 
+const MB_STATION_TYPES = ['desk', 'counter', 'machine', 'forge', 'shelf', 'arcade', 'plant', 'generic'];
+
+function mbStation(item) {
+  const station = item?.station;
+  return station && typeof station === 'object' && !Array.isArray(station) ? station : null;
+}
+
+function mbStationLabel(item) {
+  const station = mbStation(item);
+  const piece = mbPiece(item?.asset);
+  return String(station?.name || piece?.label || item?.asset || 'station');
+}
+
+/** True when the user agrees to remove or replace pieces, including any station on them. */
+function mbConfirmStationRemoval(items, verb = 'Delete') {
+  const rows = (items || []).filter(Boolean);
+  const stations = rows.filter((row) => mbStation(row)).length;
+  if (!stations) return true;
+  const prompt = rows.length === 1
+    ? 'Delete this piece and its workstation?'
+    : `${verb} ${rows.length} pieces and their ${stations} workstation${stations === 1 ? '' : 's'}?`;
+  return confirm(prompt);
+}
+
+/** Suggest a type from the piece's category, with a few clear role/name hints. */
+function mbStationSuggestedType(piece) {
+  const role = piece?.workstation?.role;
+  if (role === 'checkout' || role === 'self-checkout-assistance') return 'counter';
+  if (role === 'stocking-table') return 'shelf';
+  const category = String(piece?.category || '');
+  const byCategory = {
+    furniture: 'desk', tables: 'desk', seating: 'desk',
+    technology: 'machine', machinery: 'machine',
+    storage: 'shelf', displays: 'shelf',
+    tools: 'forge', toys: 'arcade', nature: 'plant', food: 'counter',
+  };
+  if (byCategory[category]) return byCategory[category];
+  const name = `${piece?.name || ''} ${piece?.label || ''}`.toLowerCase();
+  if (/counter|register|checkout/.test(name)) return 'counter';
+  if (/arcade|gacha/.test(name)) return 'arcade';
+  if (/anvil|furnace|forge/.test(name)) return 'forge';
+  if (/desk|table|chair|bench/.test(name)) return 'desk';
+  if (/shelf|rack|crate|display|storage|basket/.test(name)) return 'shelf';
+  if (/conveyor|machine|terminal|freezer|fridge/.test(name)) return 'machine';
+  if (/tree|plant|flower|garden|farm/.test(name)) return 'plant';
+  return 'generic';
+}
+
+function mbStationAgentGroups() {
+  const officeStudios = new Set(studios().filter((studio) => studio.officeId === mb.officeId).map((studio) => studio.id));
+  const agents = [...(state?.agents || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  const office = [];
+  const machine = [];
+  for (const agent of agents) {
+    const studio = agent.workspaceId ? studios().find((row) => row.id === agent.workspaceId) : null;
+    if (studio && officeStudios.has(studio.id)) office.push({ agent, studio: studio.name || 'studio' });
+    else if (!agent.workspaceId) machine.push({ agent, studio: 'machine-wide' });
+  }
+  return { office, machine };
+}
+
+function mbAgentStations(agentId, exceptItemId = '') {
+  const wanted = String(agentId || '');
+  if (!wanted) return [];
+  return (mb.doc?.items || []).filter((item) => item.id !== exceptItemId && mbStation(item)?.agentId === wanted);
+}
+
+function mbFindAgentStation(agentId, exceptItemId = '') {
+  return mbAgentStations(agentId, exceptItemId)[0] || null;
+}
+
+function mbUpdateStationNote() {
+  const draft = mb.stationDraft;
+  const note = $('st-agent-note');
+  if (!draft || !note) return;
+  const others = draft.agentId ? mbAgentStations(draft.agentId, draft.itemId) : [];
+  const other = others[0];
+  if (!other) {
+    draft.moveFrom = '';
+    note.hidden = true;
+    note.innerHTML = '';
+    return;
+  }
+  const otherName = mbStationLabel(other);
+  const extra = others.length - 1;
+  const extraText = extra > 0 ? ` and ${extra} other station${extra === 1 ? '' : 's'}` : '';
+  note.hidden = false;
+  if (draft.moveFrom === other.id) {
+    note.innerHTML = `This agent will move here from <b>${esc(otherName)}</b>${extraText} when you save.`;
+  } else {
+    note.innerHTML = `This agent is already at <b>${esc(otherName)}</b>${extraText}. <button type="button" class="ghost tiny" id="station-move-here">move here</button>`;
+  }
+}
+
+function mbRenderStationModal() {
+  const draft = mb.stationDraft;
+  if (!draft || !mb.doc) return;
+  const item = (mb.doc.items || []).find((row) => row.id === draft.itemId);
+  if (!item) return;
+  const piece = mbPiece(item.asset);
+  const station = mbStation(item);
+  const label = piece?.label || item.asset || 'station';
+  $('station-modal-title').textContent = station ? 'Edit station' : 'Make workstation';
+  const name = $('st-name');
+  name.value = String(station?.name || '');
+  name.placeholder = label;
+  const type = $('st-type');
+  type.value = MB_STATION_TYPES.includes(station?.type) ? station.type : mbStationSuggestedType(piece);
+  $('st-interactive').checked = station?.interactive !== false;
+  $('station-clear').disabled = !station;
+  const groups = mbStationAgentGroups();
+  const listed = new Set([...groups.office, ...groups.machine].map((row) => row.agent.id));
+  const option = (agent, studio) => `<option value="${esc(agent.id)}">${esc(agent.name)} · ${esc(studio)}</option>`;
+  let options = '<option value="">unassigned</option>';
+  if (groups.office.length) options += `<optgroup label="Office agents">${groups.office.map(({ agent, studio }) => option(agent, studio)).join('')}</optgroup>`;
+  if (groups.machine.length) options += `<optgroup label="Machine-wide">${groups.machine.map(({ agent, studio }) => option(agent, studio)).join('')}</optgroup>`;
+  if (draft.agentId && !listed.has(draft.agentId)) {
+    const stale = agentOf(draft.agentId);
+    options += `<optgroup label="Current assignment"><option value="${esc(draft.agentId)}">${esc(stale ? `${stale.name} · not in this office` : `${draft.agentId} · missing agent`)}</option></optgroup>`;
+  }
+  const select = $('st-agent');
+  select.innerHTML = options;
+  select.value = draft.agentId || '';
+  mbUpdateStationNote();
+}
+
+function mbOpenStation() {
+  if (!mb.doc || !mb.sel) return;
+  const item = (mb.doc.items || []).find((row) => row.id === mb.sel);
+  if (!item) return;
+  const station = mbStation(item);
+  mb.stationDraft = {
+    itemId: item.id,
+    agentId: String(station?.agentId || ''),
+    moveFrom: '',
+  };
+  mbRenderStationModal();
+  $('station-modal').hidden = false;
+  $('st-name').focus();
+}
+
+function closeStationModal() {
+  const modal = $('station-modal');
+  if (modal) modal.hidden = true;
+  mb.stationDraft = null;
+}
+
+function mbClearStation() {
+  if (!mb.doc || !mb.stationDraft) return;
+  const item = (mb.doc.items || []).find((row) => row.id === mb.stationDraft.itemId);
+  if (!item || !mbStation(item)) { closeStationModal(); return; }
+  mbPushUndo();
+  delete item.station;
+  mbTouch();
+  mbRenderAll();
+  closeStationModal();
+  toast('Station cleared.');
+}
+
+function mbSaveStation() {
+  const draft = mb.stationDraft;
+  if (!draft || !mb.doc) return;
+  const item = (mb.doc.items || []).find((row) => row.id === draft.itemId);
+  if (!item) { closeStationModal(); return; }
+  const name = String($('st-name').value || '').trim();
+  if (name.length > 40) { toast('A station name is limited to 40 characters.'); return; }
+  const typeValue = $('st-type').value;
+  const type = MB_STATION_TYPES.includes(typeValue) ? typeValue : 'generic';
+  const agentId = String($('st-agent').value || '').trim();
+  const interactive = $('st-interactive').checked !== false;
+  const others = mbAgentStations(agentId, item.id);
+  const other = others[0] || null;
+  if (other && draft.moveFrom !== other.id) {
+    mbUpdateStationNote();
+    toast(`This agent is already at ${mbStationLabel(other)}. Choose move here first.`);
+    return;
+  }
+  mbPushUndo();
+  if (other && draft.moveFrom === other.id) {
+    for (const row of others) {
+      if (row.station && row.station.agentId === agentId) delete row.station.agentId;
+    }
+  }
+  const station = { type, interactive };
+  if (name) station.name = name;
+  if (agentId) station.agentId = agentId;
+  item.station = station;
+  mbTouch();
+  mbRenderAll();
+  closeStationModal();
+  toast('Station saved.');
+}
+
 function mbRenderItem() {
   const panel = $('mb-item');
   if (!panel) return;
@@ -9258,9 +9487,11 @@ function mbRenderItem() {
   const layer = item ? mbLayer(mbItemLayer(item)) : null;
   const piece = item ? mbPiece(item.asset) : held;
   const canRotate = !!piece;
+  const station = item ? mbStation(item) : null;
+  const stationKey = station ? [station.name || '', station.type || '', station.agentId || '', station.interactive === false ? 0 : 1].join(':') : '';
   const names = mbLayers().map((row) => `${row.name}:${row.flat ? 1 : 0}`).join(',');
   const itemKey = item
-    ? [item.id, item.u, item.v, mbItemLayer(item), item.flip, item.rot, item.scale, item.height, item.snap, canRotate, names].join('|')
+    ? [item.id, item.u, item.v, mbItemLayer(item), item.flip, item.rot, item.scale, item.height, item.snap, canRotate, stationKey, names].join('|')
     : held ? `held|${held.id}|${mb.heldRot}|${mb.layer}` : '';
   if (panel.dataset.key === itemKey) return;
   panel.dataset.key = itemKey;
@@ -9287,6 +9518,7 @@ function mbRenderItem() {
   panel.innerHTML = `<span class="mb-item-name" title="${esc(item.asset)}">${esc(label)}</span>
     <button class="ghost" data-mb-item="flip" title="F (mirror left to right)">${item.flip ? 'flipped' : 'flip'}</button>
     ${canRotate ? `<button class="ghost" data-mb-item="rotate" title="R (rotate 90°)">${rot ? `${rot * 90}°` : 'rotate'}</button>` : ''}
+    <button class="ghost${station ? ' primary' : ''}" data-mb-item="station" title="${station ? 'Edit this station' : 'Mark this piece as a workstation'}">${station ? `station: ${esc(station.name || label || 'unnamed')}` : 'make workstation'}</button>
     ${scale}
     <select data-mb-item="layer" aria-label="Layer">${compatible.map((row) => `<option value="${esc(row.id)}" ${mbItemLayer(item) === row.id ? 'selected' : ''}>${esc(row.name)}</option>`).join('')}</select>
     <label class="tiny muted">height <input data-mb-item="height" type="number" min="-64" max="128" step="0.25" value="${height}" aria-label="Height offset in grid units" style="width:66px" /></label>
@@ -9667,6 +9899,89 @@ function mbItemAt(u, v, layerId) {
   return (mb.doc?.items || []).find((item) => item.u === u && item.v === v && mbItemLayer(item) === layerId) || null;
 }
 
+function mbRoundRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function mbDrawStationBadge(ctx, x, y, station) {
+  const size = 14;
+  const assigned = Boolean(station.agentId);
+  const color = assigned ? '#29f0ff' : '#9aa7b4';
+  ctx.save();
+  ctx.fillStyle = assigned ? 'rgba(11,44,54,.96)' : 'rgba(24,29,38,.96)';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  mbRoundRect(ctx, x, y, size, size, 4);
+  ctx.fill();
+  ctx.stroke();
+  if (station.interactive !== false) {
+    ctx.beginPath();
+    ctx.arc(x + size - 4, y + size - 4, 2, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Badges and name labels are screen-space so they stay legible at every zoom. */
+function mbPaintStationOverlay(ctx, width, height) {
+  if (!mb.doc || mb.preview) return;
+  if (!(mb.doc.items || []).some((item) => mbStation(item))) return;
+  const rows = mbDrawOrder().filter((row) => mbStation(row.item));
+  if (!rows.length) return;
+  const labelIds = new Set([
+    ...(mb.sel ? [mb.sel] : []),
+    ...mb.selected,
+    ...(mb.hoverId ? [mb.hoverId] : []),
+  ]);
+  ctx.save();
+  for (const row of rows) {
+    const station = mbStation(row.item);
+    const piece = mbPiece(row.item.asset);
+    if (!station || !piece) continue;
+    const box = pieceDrawBox(piece, row.screen, Number(row.item.scale) || 1);
+    const left = mb.panX + box.x * mb.zoom;
+    const top = mb.panY + box.y * mb.zoom;
+    const right = mb.panX + (box.x + box.w) * mb.zoom;
+    const bottom = mb.panY + (box.y + box.h) * mb.zoom;
+    if (right <= 0 || left >= width || bottom <= 0 || top >= height) continue;
+    const badgeSize = 14;
+    const bx = right - badgeSize - 2;
+    const by = top + 2;
+    mbDrawStationBadge(ctx, bx, by, station);
+    if (!labelIds.has(row.item.id)) continue;
+    ctx.font = '10px ui-monospace,SFMono-Regular,Consolas,monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let label = mbStationLabel(row.item);
+    if (ctx.measureText(label).width > width - 20) {
+      while (label.length > 1 && ctx.measureText(`${label}…`).width > width - 20) label = label.slice(0, -1);
+      label += '…';
+    }
+    const textWidth = ctx.measureText(label).width;
+    const boxWidth = Math.min(width - 6, textWidth + 12);
+    const boxHeight = 16;
+    const centerX = Math.min(width - boxWidth / 2 - 3, Math.max(boxWidth / 2 + 3, mb.panX + (box.x + box.w / 2) * mb.zoom));
+    const boxY = Math.max(3, top - boxHeight - 4);
+    ctx.fillStyle = 'rgba(7,12,18,.94)';
+    ctx.strokeStyle = station.agentId ? 'rgba(41,240,255,.55)' : 'rgba(154,167,180,.55)';
+    ctx.lineWidth = 1;
+    mbRoundRect(ctx, centerX - boxWidth / 2, boxY, boxWidth, boxHeight, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#dce8f2';
+    ctx.fillText(label, centerX, boxY + boxHeight / 2 + 0.5);
+  }
+  ctx.restore();
+}
+
 function mbPaint() {
   if (mb.raf) return;
   mb.raf = requestAnimationFrame(() => {
@@ -9770,6 +10085,7 @@ function mbPaint() {
       mbCellDiamond(ctx, size, selected.u, selected.v, '#8fe9ff', 1.5);
     }
     ctx.restore();
+    mbPaintStationOverlay(ctx, cssWidth, cssHeight);
   });
 }
 
@@ -9930,6 +10246,7 @@ function mbChooseAutotileAsset(set) {
 
 function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors = true, deferRender = false } = {}) {
   if (!mb.doc || !mb.held) return;
+  const startLayer = mb.layer;
   const size = mb.doc.size || 32;
   if (u < 0 || v < 0 || u >= size || v >= size) return;
   let layer = mbPieceRole(mb.held) === 'ground'
@@ -9969,6 +10286,12 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     existing = null;
     mb.layer = layer.id;
     preservedLegacy = true;
+  }
+  if (!stackCreate) {
+    const dropped = existing
+      ? (mb.doc.items || []).filter((row) => row !== existing && row.u === u && row.v === v && mbItemLayer(row) === layer.id)
+      : (mb.doc.items || []).filter((row) => row.u === u && row.v === v && mbItemLayer(row) === layer.id);
+    if (!mbConfirmStationRemoval(dropped)) { mb.layer = startLayer; return; }
   }
   if (!skipUndo) mbPushUndo();
   if (stackCreate) {
@@ -10036,6 +10359,13 @@ function mbPlacePrefabAt(u, v) {
   const valid = prefab.pieces.filter(([asset, dx, dy]) => mbPiece(asset)
     && u + dx < mb.doc.size && v + dy < mb.doc.size);
   if (!valid.length) { toast('This prefab does not fit at the map edge.'); return; }
+  const dropped = [];
+  const seenDrop = new Set();
+  for (const [, dx, dy, layer] of valid) {
+    const prior = mbItemAt(u + dx, v + dy, layer);
+    if (prior && !seenDrop.has(prior.id)) { seenDrop.add(prior.id); dropped.push(prior); }
+  }
+  if (!mbConfirmStationRemoval(dropped, 'Replace')) return;
   mbPushUndo();
   const made = [];
   for (const [asset, dx, dy, layer, rot = 0] of valid) {
@@ -10060,6 +10390,7 @@ function mbEraseAt(u, v, stroke = null) {
   stroke?.visited.add(key);
   const target = mbDrawOrder().filter(({ item }) => item.u === u && item.v === v).at(-1)?.item;
   if (!target) return;
+  if (!mbConfirmStationRemoval([target])) return;
   if (!stroke || !stroke.undoPushed) {
     mbPushUndo();
     if (stroke) stroke.undoPushed = true;
@@ -10154,6 +10485,12 @@ function mbUpdateSelected(patch) {
     toast('Floor pieces must stay on the ground layer.');
     return;
   }
+  const nextU = patch.u ?? item.u;
+  const nextV = patch.v ?? item.v;
+  const nextLayer = patch.layer ?? mbItemLayer(item);
+  const dropped = (mb.doc.items || []).filter((row) => row !== item
+    && row.u === nextU && row.v === nextV && mbItemLayer(row) === nextLayer);
+  if (!mbConfirmStationRemoval(dropped)) return;
   mbPushUndo();
   Object.assign(item, patch);
   if (mbLayerFlat(mbItemLayer(item))) item.scale = 1;
@@ -10172,7 +10509,12 @@ function mbApplySize(value) {
   }
   if (size === mb.doc.size) { mb.sizeCustom = !MB_SIZE_PRESETS.includes(size); mbRenderChrome(); return; }
   const outside = (mb.doc.items || []).filter((item) => item.u >= size || item.v >= size);
-  if (outside.length && !confirm(`Shrink the map to ${size}×${size}? ${outside.length} piece${outside.length === 1 ? '' : 's'} outside the new edge will be removed.`)) {
+  const cutStations = outside.filter((item) => mbStation(item)).map((item) => mbStationLabel(item));
+  const shownStations = cutStations.slice(0, 5).join(', ') + (cutStations.length > 5 ? `, and ${cutStations.length - 5} more` : '');
+  const stationNote = cutStations.length
+    ? ` ${cutStations.length} workstation${cutStations.length === 1 ? '' : 's'} will be cut: ${shownStations}.`
+    : '';
+  if (outside.length && !confirm(`Shrink the map to ${size}×${size}? ${outside.length} piece${outside.length === 1 ? '' : 's'} outside the new edge will be removed.${stationNote}`)) {
     mbRenderChrome();
     return;
   }
@@ -10189,22 +10531,22 @@ function mbApplySize(value) {
 }
 
 function mbDeleteSelected() {
-  if (!mb.doc || !(mb.sel || mb.selected.size)) return;
+  if (!mb.doc || !(mb.sel || mb.selected.size)) return false;
   const ids = mb.selected.size ? new Set(mb.selected) : new Set([mb.sel]);
-  const before = mb.doc.items.length;
-  mbPushUndo();
   const removed = mb.doc.items.filter((row) => ids.has(row.id));
+  if (!removed.length) return false;
+  if (!mbConfirmStationRemoval(removed)) return false;
+  mbPushUndo();
   mb.doc.items = mb.doc.items.filter((row) => !ids.has(row.id));
-  if (mb.doc.items.length === before) return;
   for (const row of removed) {
     const set = mb.autotileSets.find((candidate) => candidate.id === row.autotileSetId);
     if (mbIsRoomSet(set) && mbIsRoomFloor(set, row.asset)) mbSyncRoomAutotile(set, mbItemLayer(row));
   }
   mb.sel = null;
   mb.selected.clear();
-  mb.selected.clear();
   mbTouch();
   mbRenderAll();
+  return true;
 }
 
 function mbCopySelected() {
@@ -10244,6 +10586,16 @@ function mbPasteAt(u, v, clipboard = mb.clipboard) {
     made.push({ ...source, u: x, v: y, layer: layer?.id || 'props' });
   }
   if (!made.length) { toast('Nothing fits at that destination.'); return; }
+  const replacements = [];
+  const seenPrior = new Set();
+  for (const source of made) {
+    const prior = mbItemAt(source.u, source.v, source.layer);
+    if (prior && mbIsometricPiece(prior.asset) && !seenPrior.has(prior.id)) {
+      seenPrior.add(prior.id);
+      replacements.push(prior);
+    }
+  }
+  if (!mbConfirmStationRemoval(replacements, 'Replace')) return;
   mbPushUndo();
   const selected = new Set();
   for (const source of made) {
@@ -11003,7 +11355,11 @@ function mbAction(action) {
   if (action === 'preview') { mb.preview = !mb.preview; mbRenderChrome(); mbPaint(); return; }
   if (action === 'clear') {
     if (!mb.doc || !mb.doc.items.length) return;
-    if (!confirm('Clear every piece on this office map? The backdrop stays.')) return;
+    const stations = (mb.doc.items || []).filter((item) => mbStation(item)).length;
+    const message = stations
+      ? `Clear every piece on this office map? ${stations} workstation${stations === 1 ? '' : 's'} will be removed with their pieces. The backdrop stays.`
+      : 'Clear every piece on this office map? The backdrop stays.';
+    if (!confirm(message)) return;
     mbPushUndo();
     mb.doc.items = [];
     mb.sel = null;
@@ -11202,6 +11558,7 @@ $('mb-item').addEventListener('click', (event) => {
     if (item) mbUpdateSelected({ rot: (((Number(item.rot) || 0) + 1) % 4) });
   } else if (action === 'delete') mbDeleteSelected();
   else if (action === 'snap') mbToggleSelectedSnap();
+  else if (action === 'station') mbOpenStation();
 });
 $('mb-item').addEventListener('change', (event) => {
   const field = event.target.closest('[data-mb-item]')?.dataset.mbItem;
@@ -11209,6 +11566,24 @@ $('mb-item').addEventListener('change', (event) => {
   else if (field === 'layer') mbUpdateSelected({ layer: event.target.value });
   else if (field === 'height') mbUpdateSelected({ height: Math.round(Number(event.target.value) * 4) / 4 });
 });
+$('station-modal-close').addEventListener('click', closeStationModal);
+$('station-cancel').addEventListener('click', closeStationModal);
+$('station-save').addEventListener('click', mbSaveStation);
+$('station-clear').addEventListener('click', mbClearStation);
+$('st-agent').addEventListener('change', (event) => {
+  if (!mb.stationDraft) return;
+  mb.stationDraft.agentId = event.target.value;
+  mb.stationDraft.moveFrom = '';
+  mbUpdateStationNote();
+});
+$('st-agent-note').addEventListener('click', (event) => {
+  if (!mb.stationDraft || !event.target.closest('#station-move-here')) return;
+  const other = mbFindAgentStation(mb.stationDraft.agentId, mb.stationDraft.itemId);
+  if (!other) return;
+  mb.stationDraft.moveFrom = other.id;
+  mbUpdateStationNote();
+});
+closeOnBackdrop($('station-modal'), closeStationModal);
 $('mb-autotile-dialog').addEventListener('click', (event) => {
   const button = event.target.closest('[data-mb-auto], [data-mb-auto-slot], [data-mb-auto-alt], [data-mb-auto-alt-remove], [data-mb-shape-mask], [data-mb-auto-delete]');
   if (!button) return;
@@ -11348,6 +11723,7 @@ $('mb-canvas').addEventListener('pointerdown', (event) => {
     return;
   }
   const hit = mbHitTest(point.x, point.y);
+  mb.hoverId = hit?.id || '';
   if (mb.selectMode) {
     if (!hit) {
       if (!event.shiftKey) { mb.selected.clear(); mb.sel = null; }
@@ -11438,6 +11814,11 @@ $('mb-canvas').addEventListener('pointermove', (event) => {
       mbPaint();
     }
   }
+  if (!mb.drag && !mb.pan && !mb.drawStroke && !mb.eraseStroke && !mb.held && !mb.prefabHeld && !mb.eraseMode && !mb.pasteHeld) {
+    const hit = mbHitTest(point.x, point.y);
+    const hoverId = hit?.id || '';
+    if (hoverId !== mb.hoverId) { mb.hoverId = hoverId; mbPaint(); }
+  }
 });
 
 function mbEndPointer(event) {
@@ -11458,6 +11839,32 @@ function mbEndPointer(event) {
     // A drag is a placement too: landing on an occupied cell replaces the
     // piece there. The undo snapshot was taken when the drag first moved.
     if (drag.moved && mb.doc) {
+      // Simulate the settle order first so a station-bearing target asks before
+      // anything is removed; declining restores the dragged piece(s).
+      const live = new Map((mb.doc.items || []).map((row) => [row.id, row]));
+      const dropped = [];
+      for (const id of drag.ids || []) {
+        const item = live.get(id);
+        if (!item) continue;
+        const layer = mbItemLayer(item);
+        for (const [rowId, row] of [...live]) {
+          if (rowId === id) continue;
+          if (row.u === item.u && row.v === item.v && mbItemLayer(row) === layer) {
+            dropped.push(row);
+            live.delete(rowId);
+          }
+        }
+      }
+      if (!mbConfirmStationRemoval(dropped, 'Replace')) {
+        for (const from of drag.from || []) {
+          const item = (mb.doc.items || []).find((row) => row.id === from.id);
+          if (item) { item.u = from.u; item.v = from.v; }
+        }
+        if (mb.undo.length) mb.undo.pop();
+        mbTouch();
+        mbRenderAll();
+        return;
+      }
       let changed = false;
       for (const id of drag.ids || []) {
         const item = (mb.doc.items || []).find((row) => row.id === id);
@@ -11488,11 +11895,11 @@ $('mb-canvas').addEventListener('contextmenu', (event) => {
   const label = mbPiece(item.asset)?.label || item.asset;
   mb.sel = item.id;
   mb.selected = new Set([item.id]);
-  mbDeleteSelected();
-  toast(`${label} deleted.`);
+  if (mbDeleteSelected()) toast(`${label} deleted.`);
 });
 $('mb-canvas').addEventListener('pointerleave', () => {
   if (mb.hover) { mb.hover = null; mbPaint(); }
+  if (mb.hoverId) { mb.hoverId = ''; mbPaint(); }
 });
 $('mb-canvas').addEventListener('wheel', (event) => {
   if (!mb.doc) return;
@@ -11509,7 +11916,7 @@ $('mb-canvas').addEventListener('wheel', (event) => {
 }, { passive: false });
 
 document.addEventListener('keydown', (event) => {
-  if (officeMode !== 'build' || mbIsTyping(event)) return;
+  if (officeMode !== 'build' || mbIsTyping(event) || !$('station-modal').hidden) return;
   if (event.code === 'Space') {
     mb.space = true;
     $('mb-canvas').classList.add('holding');
@@ -13463,6 +13870,7 @@ $('dir-list').addEventListener('dblclick', (e) => { const btn = e.target.closest
 closeOnBackdrop($('dir-modal'), () => closeDirPicker(''));
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  if (!$('station-modal').hidden) { closeStationModal(); return; }
   if (tourOpen()) { closeTour(); return; }
   if (!$('dir-modal').hidden) { closeDirPicker(''); return; }
   if (!$('hub-modal').hidden) { closeHubModel(); return; }
