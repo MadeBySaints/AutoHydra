@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { closeAction, normalizeSettings, notificationsFor } from './shell-logic.mjs';
+import { closeAction, flushPlatform, normalizeSettings, notificationsFor } from './shell-logic.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD = path.join(here, 'preload.cjs');
@@ -146,6 +146,7 @@ function startService(name, script, secrets) {
   child.stdout.on('data', watch);
   child.stderr.on('data', watch);
 
+  service.child = child;
   children.push(child);
   child.stdout.pipe(out, { end: false });
   child.stderr.pipe(out, { end: false });
@@ -188,7 +189,12 @@ function installTokenHeader() {
   });
 }
 
-function stopServices() {
+function stopServices(flushTimeoutMs = 1500) {
+  // A forced kill skips the platform's exit handler, so its pending saves go first.
+  const platform = services.get('platform');
+  if (platform?.ready && !platform.exited && children.includes(platform.child)) {
+    if (!flushPlatform(platform.child, DATA_DIR, flushTimeoutMs)) log('platform did not confirm its saves; stopping it anyway');
+  }
   for (const child of children.splice(0)) {
     if (!child.pid || child.exitCode !== null) continue;
     try {
@@ -495,7 +501,7 @@ async function createMainWindow() {
   window.on('session-end', () => {
     log('windows session ending');
     quitting = true;
-    stopServices();
+    stopServices(400);
     app.quit();
   });
   attachWindow(window);
