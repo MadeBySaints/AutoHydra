@@ -9,6 +9,8 @@
 import { SHOT, SHOT_IMAGE, fromModelPoint } from './screen.mjs';
 import { seesImages } from './vision.mjs';
 
+import { VERDICT_RULE } from './verdict.mjs';
+
 export class Cancelled extends Error {
   constructor() {
     super('Run cancelled.');
@@ -175,6 +177,8 @@ export function buildSystemPrompt({
   if (instructions && String(instructions).trim()) {
     lines.push('', 'Agent instructions:', String(instructions).trim());
   }
+
+  lines.push('', VERDICT_RULE);
 
   // Last word on voice, so it applies to the summary and not to the work itself.
   const styleText = styleBlock(style);
@@ -930,7 +934,7 @@ function describeHttpError(status, text, provider) {
   return `Model request failed (${status}). ${detail}`.trim();
 }
 
-async function requestJson(url, { body, headers = {}, provider }) {
+export async function requestJson(url, { body, headers = {}, provider, timeoutMs = 0 }) {
   let res;
   try {
     res = await fetch(url, {
@@ -939,7 +943,7 @@ async function requestJson(url, { body, headers = {}, provider }) {
       body: JSON.stringify(body),
       // A long local chapter edit can write 4k+ tokens in one call. Five
       // minutes cut those runs off mid-sentence, so the default is fifteen.
-      signal: AbortSignal.timeout(Number(process.env.PLATFORM_MODEL_TIMEOUT_MS) || 900000),
+      signal: AbortSignal.timeout(timeoutMs || Number(process.env.PLATFORM_MODEL_TIMEOUT_MS) || 900000),
     });
   } catch (e) {
     const err = new Error(`Cannot reach the model endpoint at ${url}: ${(e && e.message) || e}`);
@@ -1113,11 +1117,11 @@ async function openAiLoop({ baseUrl, model, key, goal, execute, record, run, max
   throw new Error(`Stopped after ${maxSteps} tool steps without finishing.`);
 }
 
-function nativeRoot(baseUrl) {
+export function nativeRoot(baseUrl) {
   return String(baseUrl || '').replace(/\/$/, '').replace(/\/v1$/i, '');
 }
 
-function isNativeOllama(baseUrl) {
+export function isNativeOllama(baseUrl) {
   if (process.env.PLATFORM_OLLAMA_NATIVE === '0') return false;
   if (process.env.PLATFORM_OLLAMA_NATIVE === '1') return true;
   try {
