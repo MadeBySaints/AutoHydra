@@ -5536,11 +5536,11 @@ test('characters: the catalog is fixed and a default look is stable', () => {
 
 // The dashboard draws a look for every catalog sprite. A sprite added to the
 // catalog without a drawn look would be a blank token, so the lists must match.
-test('characters: the dashboard draws every sprite and saves through the agent route', () => {
+test('characters: the flat editor is gone and the agent form saves a 3D character', () => {
   const html = fs.readFileSync(path.join(here, 'ui.html'), 'utf8');
-  assert.match(html, /id="char-modal"/, 'the character modal exists');
-  assert.match(html, /function openCharacter\(/, 'the creator opens from the UI');
-  assert.match(html, /method: 'PATCH',[\s\S]{0,80}character:\s*\{\s*\.\.\.charDraft/, 'the creator saves the look');
+  assert.doesNotMatch(html, /char-modal|openCharacter|data-watch-character|data-watch-sprite/, 'nothing reaches the 2D picker');
+  assert.match(html, /id="a-avatar-grid"/, 'the agent form holds the picker');
+  assert.match(html, /avatar: avatarDraft\.value/, 'the agent form saves the choice');
   for (const sprite of CHARACTER_CATALOG.sprites) {
     assert.ok(html.includes(`'${sprite.id}':`), `${sprite.id} has a drawn look`);
   }
