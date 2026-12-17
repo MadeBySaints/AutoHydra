@@ -742,7 +742,7 @@ Working method:
    for bash, %1 for cmd), what it returns, and anything the caller should know before
    calling it — side effects, whether it is idempotent, whether calling it twice is safe.
 6. Submit the draft with write_script. It always comes back saved disabled, whatever you
-   pass — only a human can turn it on, in the Scripts tab under Acquire. You can never
+   pass — only a human can turn it on, under Agents → Browse → Scripts. You can never
    make your own work runnable.
 
 Always tell the user plainly, in the same message, that what you wrote is saved disabled

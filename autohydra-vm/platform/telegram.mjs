@@ -178,7 +178,7 @@ export function createTelegramManager({ store, log = () => {}, actions = {}, api
         return;
       }
       if (/^\/start\b/i.test(text)) {
-        await send(chatId, 'This bot is already paired with another chat. Add this chat id under Options → Telegram in AutoHydra if that is you.');
+        await send(chatId, 'This bot is already paired with another chat. Add this chat id under Settings → Telegram in AutoHydra if that is you.');
       }
       return;
     }

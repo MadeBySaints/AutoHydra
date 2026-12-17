@@ -5476,8 +5476,10 @@ test('the tour points at things that exist', () => {
       assert.ok(ui.includes('id="' + id + '"') || ui.includes("'" + id + "'"), 'tour target is missing from the page: ' + target);
     }
   }
+  // The office modes share one <main>; every other stop names its own section.
   for (const view of views) {
-    assert.ok(ui.includes('id="view-' + view + '"'), 'tour stop switches to a tab that does not exist: ' + view);
+    const section = ['hud', 'build', 'setup'].includes(view) ? 'office' : view;
+    assert.ok(ui.includes('id="view-' + section + '"'), 'tour stop switches to a sub-view that does not exist: ' + view);
   }
   assert.ok(ui.includes('id="tour-card"') && ui.includes('id="tour-ring"'), 'the tour layer and its spotlight');
   assert.ok(!block.includes('Deleting a department removes its crews'), 'the tour does not promise a delete that answers 409');
