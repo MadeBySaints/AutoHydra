@@ -338,11 +338,58 @@ if (canvas) {
     renderer.render(scene, camera);
   };
 
+  // One piece at a given turn, from the builder's own camera angle, for the
+  // autotile dialog. `mask` (N1 E2 S4 W8) tints the neighboring cells it joins.
+  let studio = null;
+  const previews = new Map();
+  const piecePreview = (piece, rot, mask = 0) => {
+    if (!piece?.model) return null;
+    // pieceEdges must know this piece even when the map has nothing placed yet.
+    if (!pieceById.has(piece.id)) pieceById.set(piece.id, piece);
+    if (!models.has(piece.id)) { ensureModel(piece); return null; }
+    const key = `${piece.id}|${rot}|${mask}`;
+    if (previews.has(key)) return previews.get(key);
+    if (!studio) {
+      const view = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      view.setSize(352, 312, false);
+      view.outputColorSpace = THREE.SRGBColorSpace;
+      view.toneMapping = THREE.ACESFilmicToneMapping;
+      studio = { view };
+    }
+    const stage = new THREE.Scene();
+    stage.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.0), sun.clone(), fill.clone());
+    const floor = new THREE.GridHelper(3, 3, 0x4a5b76, 0x34425a);
+    stage.add(floor);
+    const tile = new THREE.PlaneGeometry(0.94, 0.94).rotateX(-Math.PI / 2);
+    const tint = new THREE.MeshBasicMaterial({ color: 0x3fb8d6, transparent: true, opacity: 0.55, depthWrite: false });
+    [[0, -1], [1, 0], [0, 1], [-1, 0]].forEach(([x, z], side) => {
+      if (!(mask & (1 << side))) return;
+      const cell = new THREE.Mesh(tile, tint);
+      cell.position.set(x, 0.001, z);
+      stage.add(cell);
+    });
+    const pivot = place(piece, { u: 0, v: 0, rot, scale: 1 });
+    stage.add(pivot);
+    const bounds = new THREE.Box3().setFromObject(pivot);
+    const top = Math.max(0, bounds.max.y);
+    const half = Math.max(1.75, top * 0.62 + 0.9);
+    const eye = new THREE.OrthographicCamera(-half, half, half * 312 / 352, -half * 312 / 352, 0.1, 500);
+    const target = new THREE.Vector3(0, top * 0.4, 0);
+    eye.position.copy(target).add(new THREE.Vector3(Math.sin(Math.PI / 6) * Math.cos(Math.PI / 6), Math.sin(Math.PI / 6), Math.cos(Math.PI / 6) ** 2).normalize().multiplyScalar(100));
+    eye.lookAt(target);
+    studio.view.render(stage, eye);
+    const url = studio.view.domElement.toDataURL();
+    floor.geometry.dispose(); floor.material.dispose(); tile.dispose(); tint.dispose();
+    previews.set(key, url);
+    return url;
+  };
+
   // `stats` is a small read-only probe for the browser check: it proves that a
   // placed item became a model in the scene, not just an entry in the map file.
   window.mb3d = {
     ready: true,
     render,
+    piecePreview,
     pieceHeight: (asset, itemScale = 1) => {
       const piece = pieceById.get(asset);
       const model = piece && models.get(piece.id);
