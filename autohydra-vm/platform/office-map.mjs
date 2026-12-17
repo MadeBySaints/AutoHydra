@@ -8,7 +8,7 @@
  * loaded map at a time, so a read for another office drops the first before it
  * reads bytes. There is no all-maps getter and no map list.
  *
- * Shape 4 adds structural layer roles and item height offsets. The five core
+ * Shape 4 adds structural layer roles, item height offsets and top snapping. The five core
  * roles are permanent; additional layers can share a role. A 0.42 file has
  * fixed 32 cells and numeric layers 0-4; `normalizeMap()` migrates both.
  */
@@ -176,6 +176,10 @@ function normalizeItem(raw, index, knownAsset, seen, size, layerById, options) {
     }
     autotileSetId = raw.autotileSetId;
   }
+  if (raw.snap !== undefined && typeof raw.snap !== 'boolean') {
+    fail(`\`snap\` must be true or false (item ${index + 1}).`);
+  }
+  const snap = raw.snap !== false;
 
   let rot = 0;
   if (raw.rot !== undefined) {
@@ -205,7 +209,7 @@ function normalizeItem(raw, index, knownAsset, seen, size, layerById, options) {
 
   return {
     id, asset, u, v, layer: layer.id, flip, rot, scale,
-    height: Math.round(height * 10000) / 10000,
+    height: Math.round(height * 10000) / 10000, snap,
     ...(autotileSetId ? { autotileSetId } : {}),
   };
 }

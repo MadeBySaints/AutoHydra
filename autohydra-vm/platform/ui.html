@@ -859,7 +859,7 @@
     </h2>
     <div class="body" style="padding-bottom:0">
       <div class="hint" id="office-hud-hint">The floor is live: a green dot is a run in progress, amber waits for you, and a dashed token is on the bench. Each token wears the agent's character; select it for the panel, or press <b>character</b> to change the look. Select a studio, a crew or an agent for its panel. <b>Setup</b> edits the records; the header filters still narrow every tab.</div>
-      <div class="hint" id="office-build-hint" hidden>One map per office. Pick a backdrop and size, choose a piece, then click to place it or use freehand, line or filled box drawing. Drag a placed piece to move it; right-click to delete. Every other office map waits on disk; only this one is loaded.</div>
+      <div class="hint" id="office-build-hint" hidden>One map per office. Pick a backdrop and size, choose a piece, then click to place it or use freehand, line or filled box drawing. With <b>place on top</b> on, a piece placed on an occupied cell stacks on what is there. Drag a placed piece to move it; right-click to delete. Every other office map waits on disk; only this one is loaded.</div>
       <div class="hint" id="office-setup-hint" hidden>An office is the top level. It holds studios; a studio holds departments; a department holds crews; a crew holds agents. <b>Set as active</b> is a filter: the Tasks, Runs and Agents tabs show that office only, and every studio keeps its schedule. The tree edits the record you select; it never moves work by itself.</div>
     </div>
     <div id="office-hud">
@@ -942,6 +942,7 @@
         <button class="ghost" data-mb-act="save-template" title="Save selected tiles as a reusable room template" disabled>save room</button>
         <button class="ghost" data-mb-act="autotile-editor" title="Author a 3×3 autotile bitmask for the selected sprite">autotiles</button>
         <button class="ghost" data-mb-act="autotile-paint" aria-pressed="false" title="Paint with the active autotile set">autotile paint</button>
+        <button class="ghost" data-mb-act="place-on-top" aria-pressed="true" title="On: a piece placed on an occupied cell stacks on what is there. Off: it replaces the piece on the active layer.">place on top</button>
         <button class="ghost" data-mb-act="draw" aria-pressed="false" title="Freehand paint with the selected piece">freehand</button>
         <button class="ghost" data-mb-act="draw-line" aria-pressed="false" title="Drag between two cells to paint a straight line">line</button>
         <button class="ghost" data-mb-act="draw-box" aria-pressed="false" title="Drag between two cells to fill a rectangular area">box</button>
@@ -7662,6 +7663,7 @@ const mb = {
   selectMode: false, selected: new Set(), clipboard: null, pasteHeld: false, templates: mbReadTemplates(),
   autotileSets: mbReadAutotiles(), autoSet: mbReadAutotiles()[0]?.id || '', autoSlot: 'center', autotileDraft: null, autotileEditingId: '', autoTilePaint: false,
   layerEdit: false, sizeCustom: false, preview: false, grid: true,
+  placeOnTop: (() => { try { return localStorage.getItem('autohydra.mb.placeOnTop') !== '0'; } catch { return true; } })(),
   saveTimer: null, inflight: null, dirty: false, version: 0, saving: false, saveState: 'saved', saveError: '',
   undo: [], redo: [], drag: null, pan: null, space: false, raf: 0,
   images: new Map(), backdrop: null,
@@ -8024,7 +8026,7 @@ function watchPaint() {
     bg.restore();
   }
   const layerOrder = new Map((map.layers || MB_DEFAULT_LAYERS).map((layer, index) => [layer.id, index]));
-  const pieces = (map.items || []).filter((item) => mbIsometricPiece(item.asset))
+  const pieces = mbResolveAutotileItems((map.items || []).filter((item) => mbIsometricPiece(item.asset)))
     .sort((a, b) => (layerOrder.get(mbItemLayer(a)) || 0) - (layerOrder.get(mbItemLayer(b)) || 0));
   const agents = watchOfficeAgents().filter((agent) => (watch.life?.summoned || []).includes(agent.id));
   const workstationByAgent = new Map();
@@ -8079,7 +8081,7 @@ function watch3dRender(width, height, zoom, offsetX, offsetY, size, items) {
   mbAttach3DCanvas('watch-stage');
   const world = mapWorld(size);
   const target = cellFromScreenExact(size, (width / 2 - offsetX) / zoom, (height / 2 - offsetY) / zoom);
-  const version = `${watch.map.updatedAt || watch.map.version || 0}|${api.stats?.().models || 0}|${items.map((item) => `${item.id}:${item.u}:${item.v}:${item.asset}`).join(',')}`;
+  const version = `${watch.map.updatedAt || watch.map.version || 0}|${api.stats?.().models || 0}|${items.map((item) => `${item.id}:${item.u}:${item.v}:${item.asset}:${item.rot}:${item.height}:${item.snap}`).join(',')}`;
   try {
     api.render({
       width, height, size, mapKey: `${watch.officeId}|watch`, version, zoom: watch.zoom, target,
@@ -8646,7 +8648,7 @@ function mbRenderItem() {
   const canRotate = !!piece;
   const names = mbLayers().map((row) => `${row.name}:${row.flat ? 1 : 0}`).join(',');
   const itemKey = item
-    ? [item.id, item.u, item.v, mbItemLayer(item), item.flip, item.rot, item.scale, item.height, canRotate, names].join('|')
+    ? [item.id, item.u, item.v, mbItemLayer(item), item.flip, item.rot, item.scale, item.height, item.snap, canRotate, names].join('|')
     : held ? `held|${held.id}|${mb.heldRot}|${mb.layer}` : '';
   if (panel.dataset.key === itemKey) return;
   panel.dataset.key = itemKey;
@@ -8669,12 +8671,14 @@ function mbRenderItem() {
   const rot = ((Number(item.rot) || 0) % 4 + 4) % 4;
   const compatible = mbLayersForPiece(piece);
   const height = Number(item.height) || 0;
+  const topSnapping = item.snap !== false;
   panel.innerHTML = `<span class="mb-item-name" title="${esc(item.asset)}">${esc(label)}</span>
     <button class="ghost" data-mb-item="flip" title="F (mirror left to right)">${item.flip ? 'flipped' : 'flip'}</button>
     ${canRotate ? `<button class="ghost" data-mb-item="rotate" title="R (rotate 90°)">${rot ? `${rot * 90}°` : 'rotate'}</button>` : ''}
     ${scale}
     <select data-mb-item="layer" aria-label="Layer">${compatible.map((row) => `<option value="${esc(row.id)}" ${mbItemLayer(item) === row.id ? 'selected' : ''}>${esc(row.name)}</option>`).join('')}</select>
     <label class="tiny muted">height <input data-mb-item="height" type="number" min="-64" max="128" step="0.25" value="${height}" aria-label="Height offset in grid units" style="width:66px" /></label>
+    <button class="ghost${topSnapping ? ' primary' : ''}" data-mb-item="snap" aria-pressed="${topSnapping ? 'true' : 'false'}" title="${topSnapping ? 'Place at grid height by removing top snapping' : 'Rest this piece on the highest lower layer in the same cell'}">${topSnapping ? 'remove top snapping' : 'snap to top'}</button>
     <span class="tiny muted">${item.u},${item.v}</span>
     <button class="ghost danger" data-mb-item="delete">delete</button>`;
   panel.hidden = false;
@@ -8826,6 +8830,11 @@ function mbRenderChrome() {
     const zoom = Math.round(mb.zoom * 100);
     const hidden = hiddenModels ? ` · ${hiddenModels} saved piece${hiddenModels === 1 ? '' : 's'} retained` : '';
     stats.textContent = `${count} piece${count === 1 ? '' : 's'}${hidden} · ${size}×${size} · ${mb.exists ? 'saved map' : 'new map'} · ${zoom}%`;
+  }
+  const onTop = document.querySelector('[data-mb-act="place-on-top"]');
+  if (onTop) {
+    onTop.classList.toggle('primary', mb.placeOnTop);
+    onTop.setAttribute('aria-pressed', mb.placeOnTop ? 'true' : 'false');
   }
   const build = $('office-build');
   if (build) build.classList.toggle('preview', mb.preview);
@@ -9124,7 +9133,9 @@ function mbPaint() {
       }
     } else if (mb.held && mb.hover) {
       const piece = mb.held;
-      const layer = mbActiveLayer();
+      const active = mbRoleLayer(mbPieceRole(piece), mb.layer);
+      const landing = active ? mbStackTarget(mb.hover.u, mb.hover.v, active) : null;
+      const layer = landing?.layer || (landing?.create ? null : active);
       const point = cellToScreen(size, mb.hover.u, mb.hover.v);
       const occupied = layer ? mbItemAt(mb.hover.u, mb.hover.v, layer.id) : null;
       const replace = occupied && mbIsometricPiece(occupied.asset) ? occupied : null;
@@ -9145,16 +9156,6 @@ function mbPaint() {
     const selectedRows = (mb.doc.items || []).filter((item) => mb.selected.has(item.id) || item.id === mb.sel);
     for (const selected of selectedRows) {
       mbCellDiamond(ctx, size, selected.u, selected.v, '#8fe9ff', 1.5);
-      const piece = mbPiece(selected.asset);
-      if (mbIsometricPiece(piece)) {
-        const box = pieceDrawBox(piece, cellToScreen(size, selected.u, selected.v), selected.scale);
-        ctx.save();
-        ctx.strokeStyle = 'rgba(143,233,255,.75)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 3]);
-        ctx.strokeRect(box.x, box.y, box.w, box.h);
-        ctx.restore();
-      }
     }
     ctx.restore();
   });
@@ -9172,12 +9173,20 @@ function mb3dRender(width, height) {
   mbAttach3DCanvas('mb-stage');
   const size = mb.doc.size || 32;
   const target = cellFromScreenExact(size, (width / 2 - mb.panX) / mb.zoom, (height / 2 - mb.panY) / mb.zoom);
+  let layers = mbLayers();
+  let heldLayer = mb.layer;
+  if (mb.hover && mbIsometricPiece(mb.held)) {
+    const active = mbRoleLayer(mbPieceRole(mb.held), mb.layer);
+    const landing = mbStackTarget(mb.hover.u, mb.hover.v, active);
+    if (landing.layer) heldLayer = landing.layer.id;
+    else if (landing.create) { heldLayer = '__on-top'; layers = [...layers, { id: heldLayer }]; }
+  }
   try {
     api.render({
       width, height, size, mapKey: `${mb.officeId}|${mb.token}`, version: `${mb.version}|${api.stats?.().models || 0}`,
-      zoom: mb.zoom, target, items: (mb.doc.items || []).filter((item) => mbIsometricPiece(item.asset)),
-      catalogue: mb.catalogue, hidden: [...mb.hidden], layers: mbLayers(),
-      held: mbIsometricPiece(mb.held) ? mb.held : null, heldRot: mb.heldRot, heldLayer: mb.layer,
+      zoom: mb.zoom, target, items: mbResolveAutotileItems((mb.doc.items || []).filter((item) => mbIsometricPiece(item.asset))),
+      catalogue: mb.catalogue, hidden: [...mb.hidden], layers,
+      held: mbIsometricPiece(mb.held) ? mb.held : null, heldRot: mb.heldRot, heldLayer,
       hover: mb.hover, grid: mb.grid, scale: MB_TILE_A.x / Math.cos(Math.PI / 6),
     });
     return true;
@@ -9273,10 +9282,28 @@ function mbSettleCell(item) {
   return true;
 }
 
+/**
+ * Where the held piece lands in a cell. With "place on top" on, that is the
+ * first layer above everything already there; `create` asks for a new layer.
+ */
+function mbStackTarget(u, v, layer) {
+  if (!mb.placeOnTop || !mb.held || mbPieceRole(mb.held) === 'ground' || mb.autoTilePaint) return { layer, create: false };
+  const layers = mbLayers();
+  let top = -1;
+  for (const item of mb.doc?.items || []) {
+    if (item.u !== u || item.v !== v || !mbIsometricPiece(item.asset)) continue;
+    top = Math.max(top, layers.findIndex((row) => row.id === mbItemLayer(item)));
+  }
+  if (top < layers.findIndex((row) => row.id === layer.id)) return { layer, create: false };
+  const free = layers.slice(top + 1).find((row) => !mbItemAt(u, v, row.id));
+  if (free) return { layer: free, create: false };
+  return { layer: null, create: layers.length < 13 };
+}
+
 function mbChooseAutotileAsset(set) {
   const alts = Array.isArray(set?.alts) ? set.alts : [];
   if (!set?.center || !alts.length) return set?.center || '';
-  const usable = alts.filter((alt) => mbPiece(alt.asset)?.topDown === true && Number.isInteger(Number(alt.chance)) && Number(alt.chance) > 0);
+  const usable = alts.filter((alt) => mbAutotilePiece(alt.asset) && Number.isInteger(Number(alt.chance)) && Number(alt.chance) > 0);
   const total = usable.reduce((sum, alt) => sum + Number(alt.chance), 0);
   // Invalid hand-edited localStorage should never make one alt deterministic.
   if (!usable.length || total > 100) return set.center;
@@ -9301,12 +9328,19 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     mb.layer = layer.id;
     if (mbPieceRole(mb.held) === 'ground') toast(`Floors go on ${layer.name}.`);
   }
-  const activeAutoSet = mb.autoTilePaint && mb.held?.topDown === true ? mb.autotileSets.find((row) => row.id === mb.autoSet) : null;
+  let stackCreate = false;
+  if (!assetOverride) {
+    const target = mbStackTarget(u, v, layer);
+    if (target.create) stackCreate = true;
+    else if (!target.layer) { toast('This stack is as tall as it can go: every layer is used.'); return; }
+    else layer = target.layer;
+  }
+  const activeAutoSet = mb.autoTilePaint && mbAutotilePiece(mb.held) ? mb.autotileSets.find((row) => row.id === mb.autoSet) : null;
   const shapeMode = Boolean(activeAutoSet && activeAutoSet.shapeVariants && typeof activeAutoSet.shapeVariants === 'object');
   const targetAsset = assetOverride || (activeAutoSet?.center
     ? mbChooseAutotileAsset(activeAutoSet)
     : activeAutoSet?.rules ? mbLegacyAutotileAssetAt(u, v, layer.id, activeAutoSet) : mb.held.id);
-  let existing = mbItemAt(u, v, layer.id);
+  let existing = stackCreate ? null : mbItemAt(u, v, layer.id);
   let preservedLegacy = false;
   if (existing && !mbIsometricPiece(existing.asset)) {
     const alternate = mbLayers().find((candidate) => !mbItemAt(u, v, candidate.id));
@@ -9320,6 +9354,14 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     preservedLegacy = true;
   }
   if (!skipUndo) mbPushUndo();
+  if (stackCreate) {
+    if (!Array.isArray(mb.doc.layers) || !mb.doc.layers.length) mb.doc.layers = mbDefaultLayers();
+    const taken = new Set(mb.doc.layers.map((row) => row.name.toLowerCase()));
+    let number = 1;
+    while (taken.has(`stack ${number}`)) number += 1;
+    layer = { id: mbLayerId(), name: `Stack ${number}`, role: 'props', locked: false, flat: false };
+    mb.doc.layers.push(layer);
+  }
   let item;
   if (existing) {
     // One cell holds one piece per layer: place replaces, it does not stack.
@@ -9333,10 +9375,11 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     } else {
       delete existing.autotileSetId;
     }
+    existing.snap = true;
     mb.sel = existing.id;
     item = existing;
   } else {
-    item = { id: mbNewId(), asset: targetAsset, u, v, layer: layer.id, flip: false, rot: mb.heldRot, scale: 1, height: 0 };
+    item = { id: mbNewId(), asset: targetAsset, u, v, layer: layer.id, flip: false, rot: mb.heldRot, scale: 1, height: 0, snap: true };
     if (shapeMode) item.autotileSetId = activeAutoSet.id;
     mb.doc.items.push(item);
     mb.sel = item.id;
@@ -9349,7 +9392,7 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
       const asset = pattern.neighbors[String(bit)];
       const nu = u + du; const nv = v + dv;
       if (!asset || !mbPiece(asset) || nu < 0 || nv < 0 || nu >= size || nv >= size || mbItemAt(nu, nv, layer.id)) continue;
-      mb.doc.items.push({ id: mbNewId(), asset, u: nu, v: nv, layer: layer.id, flip: false, rot: 0, scale: 1, height: 0 });
+      mb.doc.items.push({ id: mbNewId(), asset, u: nu, v: nv, layer: layer.id, flip: false, rot: 0, scale: 1, height: 0, snap: true });
     }
   }
   if (mb.autoTilePaint && activeAutoSet?.rules && !activeAutoSet.center) mbRefreshLegacyAutotileAround(u, v, layer.id, activeAutoSet);
@@ -9388,7 +9431,7 @@ function mbPlacePrefabAt(u, v) {
   const made = [];
   for (const [asset, dx, dy, layer, rot = 0] of valid) {
     const item = { id: mbNewId(), asset, u: u + dx, v: v + dy, layer,
-      flip: false, rot, scale: 1, height: 0 };
+      flip: false, rot, scale: 1, height: 0, snap: true };
     mb.doc.items.push(item);
     mbSettleCell(item);
     made.push(item);
@@ -9486,6 +9529,12 @@ function mbCommitDrawShape(stroke) {
   mbRenderAll();
 }
 
+function mbToggleSelectedSnap() {
+  const item = (mb.doc?.items || []).find((row) => row.id === mb.sel);
+  if (!item) return;
+  mbUpdateSelected({ snap: item.snap === false, height: 0 });
+}
+
 function mbUpdateSelected(patch) {
   if (!mb.doc || !mb.sel) return;
   const item = mb.doc.items.find((row) => row.id === mb.sel);
@@ -9554,7 +9603,7 @@ function mbCopySelected() {
     height: Math.max(...items.map((item) => item.v)) - minV + 1,
     items: items.map((item) => ({ asset: item.asset, du: item.u - minU, dv: item.v - minV,
       layer: mbItemLayer(item), flip: item.flip, rot: item.rot, scale: item.scale,
-      height: item.height,
+      height: item.height, snap: item.snap,
       ...(item.autotileSetId ? { autotileSetId: item.autotileSetId } : {}) })),
   };
   mb.pasteHeld = true;
@@ -9586,7 +9635,7 @@ function mbPasteAt(u, v, clipboard = mb.clipboard) {
     if (prior && mbIsometricPiece(prior.asset)) mb.doc.items = mb.doc.items.filter((row) => row !== prior);
     const item = { id: mbNewId(), asset: source.asset, u: source.u, v: source.v, layer: source.layer,
       flip: source.flip === true, rot: Number(source.rot) || 0, scale: Number(source.scale) || 1,
-      height: Number(source.height) || 0,
+      height: Number(source.height) || 0, snap: source.snap !== false,
       ...(source.autotileSetId ? { autotileSetId: source.autotileSetId } : {}) };
     mb.doc.items.push(item);
     selected.add(item.id);
@@ -9614,7 +9663,7 @@ function mbSaveTemplate() {
     height: Math.max(...items.map((item) => item.v)) - minV + 1,
     items: items.map((item) => ({ asset: item.asset, du: item.u - minU, dv: item.v - minV,
       layer: mbItemLayer(item), flip: item.flip, rot: item.rot, scale: item.scale,
-      height: item.height,
+      height: item.height, snap: item.snap,
       ...(item.autotileSetId ? { autotileSetId: item.autotileSetId } : {}) })),
   };
   mb.templates = [...mb.templates, template].slice(-40);
@@ -9723,6 +9772,63 @@ function popcount4(value) {
   bits = bits - ((bits >>> 1) & 5);
   bits = (bits & 3) + ((bits >>> 2) & 3);
   return bits;
+}
+
+/** Top-down sprites and drawable isometric models can both be autotiled. */
+function mbAutotilePiece(pieceOrId) {
+  const piece = typeof pieceOrId === 'string' ? mbPiece(pieceOrId) : pieceOrId;
+  return Boolean(piece && ((piece.sprite && piece.topDown === true) || mbIsometricPiece(piece)));
+}
+
+function mbSameAutotileKind(a, b) {
+  if (mbIsometricPiece(a) || mbIsometricPiece(b)) return mbIsometricPiece(a) && mbIsometricPiece(b);
+  return Number(a?.layer) === Number(b?.layer);
+}
+
+/**
+ * The sides a model connects on as it was authored. The slot it was assigned
+ * to says what kind of piece it is (end, straight, corner, T); the model itself
+ * says which way it faces, so a corner works from any of the four corner slots.
+ */
+function mbIsoNativeMask(asset, slotMask) {
+  const edges = window.mb3d?.pieceEdges?.(asset);
+  if (!Number.isInteger(edges) || popcount4(edges) !== popcount4(slotMask)) return slotMask;
+  const straight = (mask) => mask === 5 || mask === 10;
+  return straight(edges) === straight(slotMask) ? edges : slotMask;
+}
+
+/**
+ * A quarter turn of a model (`rot` + 1) carries its north side to the west, so
+ * one assigned corner, end or T-piece covers all four directions.
+ */
+function mbIsoShapeVariant(set, worldMask) {
+  if (worldMask === 15) return null;
+  let best = null;
+  let bestScore = Infinity;
+  for (let rot = 0; rot < 4; rot += 1) {
+    for (const [key, asset] of Object.entries(set.shapeVariants)) {
+      let mask = Number(key);
+      if (!Number.isInteger(mask) || mask < 0 || mask > 14 || !mbIsometricPiece(asset)) continue;
+      mask = mbIsoNativeMask(asset, mask);
+      for (let turn = 0; turn < rot; turn += 1) mask = (mask >> 1) | ((mask & 1) << 3);
+      const score = popcount4(worldMask & ~mask) * 100 + popcount4(mask & ~worldMask);
+      if (score < bestScore) { bestScore = score; best = { asset, rot }; }
+    }
+  }
+  return best;
+}
+
+/** Autotiled models as they should be drawn. The saved items are not changed. */
+function mbResolveAutotileItems(items) {
+  if (!items.some((item) => item.autotileSetId)) return items;
+  const index = mbBuildShapeItemIndex(items);
+  return items.map((item) => {
+    if (!item.autotileSetId || !mbIsometricPiece(item.asset)) return item;
+    const set = mb.autotileSets.find((row) => row.id === item.autotileSetId);
+    if (!set?.shapeVariants || typeof set.shapeVariants !== 'object') return item;
+    const pick = mbIsoShapeVariant(set, mbShapeMaskAt(item, item.autotileSetId, index));
+    return pick ? { ...item, asset: pick.asset, rot: pick.rot } : item;
+  });
 }
 
 function mbRenderAssetForItem(item, shapeIndex) {
@@ -9855,7 +9961,7 @@ function mbOpenAutotileEditor() {
 
 function mbAssignAutotileSlot(asset) {
   const piece = mbPiece(asset);
-  if (!piece?.sprite || piece.topDown !== true) { toast('Autotile patterns use top-down sprite tiles.'); return; }
+  if (!mbAutotilePiece(piece)) { toast('That piece cannot be used in an autotile pattern.'); return; }
   const draft = mb.autotileDraft;
   const altId = String(mb.autoSlot).startsWith('alt:') ? String(mb.autoSlot).slice(4) : '';
   const shapeMask = String(mb.autoSlot).startsWith('shape:') ? Number(String(mb.autoSlot).slice(6)) : null;
@@ -9865,25 +9971,25 @@ function mbAssignAutotileSlot(asset) {
     if (!alt) return;
     if (!center) { toast('Choose the source tile before assigning alternatives.'); return; }
     if (asset === draft.center || draft.alts.some((row) => row !== alt && row.asset === asset)) { toast('Each alternate must use a different tile from the source and other alts.'); return; }
-    if (Number(piece.layer) !== Number(center.layer)) { toast('Alternate tiles must use the same builder layer as the source tile.'); return; }
+    if (!mbSameAutotileKind(piece, center)) { toast('Alternate tiles must be the same kind as the source tile.'); return; }
     alt.asset = asset;
   } else if (shapeMask !== null) {
     const center = mbPiece(draft?.center);
     if (!Number.isInteger(shapeMask) || shapeMask < 0 || shapeMask > 14) return;
     if (!center) { toast('Choose a clean interior source tile first.'); return; }
-    if (Number(piece.layer) !== Number(center.layer)) { toast('Shape variants must use the same builder layer as the center tile.'); return; }
+    if (!mbSameAutotileKind(piece, center)) { toast('Shape variants must be the same kind as the center tile.'); return; }
     if (!draft.shapeVariants || typeof draft.shapeVariants !== 'object') draft.shapeVariants = {};
     draft.shapeVariants[String(shapeMask)] = asset;
   } else if (mb.autoSlot !== 'center') {
     const center = mbPiece(mb.autotileDraft?.center);
-    if (center && Number(piece.layer) !== Number(center.layer)) { toast('Neighbor tiles must use the same builder layer as the center tile.'); return; }
+    if (center && !mbSameAutotileKind(piece, center)) { toast('Neighbor tiles must use the same builder layer as the center tile.'); return; }
   } else {
     const assigned = [
       ...Object.values(draft?.neighbors || {}),
       ...(draft?.alts || []).map((alt) => alt.asset).filter(Boolean),
       ...Object.values(draft?.shapeVariants || {}),
     ];
-    const mismatch = assigned.some((id) => Number(mbPiece(id)?.layer) !== Number(piece.layer));
+    const mismatch = assigned.some((id) => !mbSameAutotileKind(mbPiece(id), piece));
     if (mismatch) { toast('Choose a center tile on the same layer as the assigned neighbors and alternatives.'); return; }
     if (draft?.alts?.some((alt) => alt.asset === asset)) { toast('The source tile must be different from its alternatives.'); return; }
   }
@@ -9906,9 +10012,9 @@ function mbSaveAutotilePattern() {
   for (const alt of alts) {
     const piece = mbPiece(alt.asset);
     const chance = Number(alt.chance);
-    if (!piece?.sprite || piece.topDown !== true) { toast('Assign a top-down sprite to every alt or remove the empty alt.'); return; }
+    if (!mbAutotilePiece(piece)) { toast('Assign a piece to every alt or remove the empty alt.'); return; }
     if (usedAltAssets.has(alt.asset)) { toast('The source and each alt must use different sprite tiles.'); return; }
-    if (Number(piece.layer) !== Number(center.layer)) { toast('Every alt must use the same builder layer as the source tile.'); return; }
+    if (!mbSameAutotileKind(piece, center)) { toast('Every alt must be the same kind as the source tile.'); return; }
     if (!Number.isInteger(chance) || chance < 0 || chance > 100) { toast('Alt chances must be whole percentages from 0 to 100.'); return; }
     altChanceTotal += chance;
     usedAltAssets.add(alt.asset);
@@ -9919,8 +10025,8 @@ function mbSaveAutotilePattern() {
   const normalizedShapeVariants = {};
   for (const [mask, asset] of Object.entries(shapeVariants || {})) {
     const piece = mbPiece(asset);
-    if (!/^(?:[0-9]|1[0-4])$/.test(mask) || !piece?.sprite || piece.topDown !== true) { toast('Every connected shape needs a valid top-down sprite.'); return; }
-    if (Number(piece.layer) !== Number(center.layer)) { toast('Shape variants must use the same builder layer as the center tile.'); return; }
+    if (!/^(?:[0-9]|1[0-4])$/.test(mask) || !mbAutotilePiece(piece)) { toast('Every connected shape needs a valid piece.'); return; }
+    if (!mbSameAutotileKind(piece, center)) { toast('Shape variants must be the same kind as the center tile.'); return; }
     normalizedShapeVariants[mask] = asset;
   }
   let set = mb.autotileSets.find((row) => row.id === mb.autotileEditingId) || mb.autotileSets.find((row) => row.name.toLowerCase() === name.toLowerCase());
@@ -10070,6 +10176,12 @@ function mbAction(action) {
     mb.pasteHeld = false;
     mbRenderChrome();
     mbPaint();
+    return;
+  }
+  if (action === 'place-on-top') {
+    mb.placeOnTop = !mb.placeOnTop;
+    try { localStorage.setItem('autohydra.mb.placeOnTop', mb.placeOnTop ? '1' : '0'); } catch { /* storage can be disabled */ }
+    mbRenderChrome(); mbPaint();
     return;
   }
   if (action === 'erase') {
@@ -10278,6 +10390,7 @@ $('mb-item').addEventListener('click', (event) => {
     const item = (mb.doc?.items || []).find((row) => row.id === mb.sel);
     if (item) mbUpdateSelected({ rot: (((Number(item.rot) || 0) + 1) % 4) });
   } else if (action === 'delete') mbDeleteSelected();
+  else if (action === 'snap') mbToggleSelectedSnap();
 });
 $('mb-item').addEventListener('change', (event) => {
   const field = event.target.closest('[data-mb-item]')?.dataset.mbItem;
