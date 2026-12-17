@@ -94,7 +94,7 @@ try {
   check('vm_status: desktop running', status.value.container_running === true, JSON.stringify(status.value));
   if (!status.value.container_running) throw new Error('desktop is not running; start autohydra-vm/start.sh first');
 
-  const shot = await call('vm_screenshot', { width: 900 });
+  const shot = await call('vm_screenshot');
   const png = shot.image ? Buffer.from(shot.image.data, 'base64') : Buffer.alloc(0);
   check('vm_screenshot: PNG returned', png.length > 10000 && png.slice(1, 4).toString() === 'PNG', `${png.length} bytes`);
   const shotPath = path.join(os.tmpdir(), 'autohydra-vm-smoke.png');
@@ -115,7 +115,7 @@ try {
   // then read the result back through the shell.
   await call('vm_shell', { command: 'rm -f /tmp/typed-ok.txt; nohup xfce4-terminal --maximize >/dev/null 2>&1 &' });
   await sleep(2500);
-  const click = await call('vm_click', { x: 720, y: 450 });
+  const click = await call('vm_click', { x: 640, y: 400 });
   check('vm_click: pointer moved', click.value.ok === true, JSON.stringify(click.value));
   const typed = await call('vm_type', { text: 'echo typed-ok > /tmp/typed-ok.txt' });
   check('vm_type: keystrokes sent', typed.value.ok === true, JSON.stringify(typed.value));
@@ -131,7 +131,7 @@ try {
   const opened = await call('vm_open', { url: 'file:///usr/share/novnc/vnc.html' });
   check('vm_open: browser launched', opened.value.ok === true, JSON.stringify(opened.value));
   await sleep(3000);
-  const after = await call('vm_screenshot', { width: 900 });
+  const after = await call('vm_screenshot');
   check('vm_screenshot: screen changed after browser launch', !!after.image, 'no image');
   fs.writeFileSync(path.join(os.tmpdir(), 'autohydra-vm-smoke-after.png'), Buffer.from(after.image.data, 'base64'));
   console.log(`      saved ${path.join(os.tmpdir(), 'autohydra-vm-smoke-after.png')}\n`);
