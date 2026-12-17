@@ -3162,7 +3162,9 @@ function launchRun(run, task, cfg) {
     if (safe.text) safe.text = redact(safe.text);
     if (safe.result) safe.result = redactDeep(safe.result);
     run.steps.push(safe);
-    store.save();
+    // Steps arrive in bursts and each save rewrites the whole store, so they are
+    // coalesced. Start, finish, approvals, questions and the stop still save at once.
+    store.saveSoon();
     checkLeash(run);
   };
 
@@ -3462,6 +3464,8 @@ function sendJson(res, status, value) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(JSON.stringify(value, null, 2));
 }
+
+const contentTag = (value) => crypto.createHash('sha1').update(JSON.stringify(value)).digest('base64url');
 
 function readJson(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -4021,7 +4025,7 @@ async function handle(req, res) {
     } catch (e) {
       vmHealth = { ok: false, container_running: false, error: e.message };
     }
-    sendJson(res, 200, {
+    const payload = {
       ok: true,
       activeRunId: activeRuns.size ? activeRuns.values().next().value.run.id : null,
       activeRunIds: [...activeRuns.keys()],
@@ -4060,7 +4064,19 @@ async function handle(req, res) {
         contextTokens: 32768,
       },
       efforts: EFFORTS,
-    });
+    };
+    // An unchanged poll is a 304, and a dashboard that already holds this
+    // profile catalog (?profiles=<profilesTag>) is not sent it again.
+    payload.profilesTag = contentTag(payload.profiles);
+    const etag = `"${contentTag(payload)}"`;
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { etag, 'cache-control': 'no-store' });
+      res.end();
+      return;
+    }
+    if (url.searchParams.get('profiles') === payload.profilesTag) delete payload.profiles;
+    res.setHeader('etag', etag);
+    sendJson(res, 200, payload);
     return;
   }
 
@@ -6377,6 +6393,9 @@ async function handle(req, res) {
 
   sendJson(res, 404, { ok: false, error: `No route for ${req.method} ${pathname}` });
 }
+
+// Any way out of the process (a signal below, a crash) writes a pending step save first.
+process.on('exit', () => store.flush());
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
