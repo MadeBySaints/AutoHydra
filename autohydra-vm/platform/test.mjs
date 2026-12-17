@@ -6903,12 +6903,12 @@ test('platform: one office map per office, validated, served with its assets', a
 
   const catalogue = await boot.call('/api/office/assets');
   assert.equal(catalogue.status, 200);
-  assert.equal(catalogue.json.packs.length, 23);
-  assert.equal(catalogue.json.pieces.length, 2810);
+  assert.equal(catalogue.json.packs.length, 26);
+  assert.equal(catalogue.json.pieces.length, 2848);
   assert.deepEqual(catalogue.json.layers, MAP_CORE_LAYERS);
   assert.equal(catalogue.json.cell.width, 64);
   assert.equal(catalogue.json.categories.length, 35, 'the palette gets granular categories, including separate world and interface tiles');
-  assert.equal(catalogue.json.categories.reduce((total, category) => total + category.count, 0), 2810);
+  assert.equal(catalogue.json.categories.reduce((total, category) => total + category.count, 0), 2848);
   const categoryIds = new Set(catalogue.json.categories.map((category) => category.id));
   assert.equal(catalogue.json.pieces.every((piece) => categoryIds.has(piece.category)), true, 'every piece has a listed category');
   assert.equal(categoryIds.has('misc'), false, 'there is no catch-all category');
@@ -6917,7 +6917,14 @@ test('platform: one office map per office, validated, served with its assets', a
   // builder palette exposes the new native top-down sprite packs separately.
   const models = catalogue.json.pieces.filter((piece) => piece.topDown !== true);
   const sprites = catalogue.json.pieces.filter((piece) => piece.topDown === true);
-  assert.equal(models.length, 1646);
+  assert.equal(models.length, 1684);
+  const characterPacks = { 'blocky-characters': 18, 'kaykit-adventurers': 5, 'animated-protagonists': 15 };
+  for (const [pack, count] of Object.entries(characterPacks)) {
+    const people = models.filter((piece) => piece.pack === pack);
+    assert.equal(people.length, count, `${pack} exposes every character`);
+    assert.equal(people.every((piece) => piece.category === 'people' && piece.layer === 3 && piece.clips?.idle && piece.clips?.walk), true, `${pack} characters name their idle and walk clips`);
+  }
+  assert.equal(models.filter((piece) => piece.pack === 'mini-characters' && piece.clips).length, 20, 'every Mini Character names its clips');
   assert.equal(sprites.length, 1164);
   const expectedSpriteCounts = {
     'tiny-factory': 132, 'tiny-city': 132, 'tiny-dungeon': 132,
@@ -6931,7 +6938,7 @@ test('platform: one office map per office, validated, served with its assets', a
   }
   assert.equal(models.every((piece) => typeof piece.model === 'string' && piece.model.endsWith('.glb')), true, 'every legacy piece names its GLB model');
   assert.equal(models.every((piece) => Number.isFinite(piece.cellUnits) && piece.cellUnits > 0), true, 'every legacy piece names its cell units');
-  assert.equal(catalogue.json.packs.filter((pack) => !pack.topDown).every((pack) => Array.isArray(pack.textures) && pack.textures.length === 1 && pack.textures[0].endsWith('Textures/colormap.png')), true, 'every 3D pack names its texture');
+  assert.equal(catalogue.json.packs.filter((pack) => !pack.topDown && !(pack.id in characterPacks)).every((pack) => Array.isArray(pack.textures) && pack.textures.length === 1 && pack.textures[0].endsWith('Textures/colormap.png')), true, 'every 3D pack names its texture');
   assert.deepEqual(catalogue.json.topDownCell, { width: 16, height: 16 });
   assert.equal(catalogue.json.packs.filter((pack) => pack.topDown).length, 6);
   assert.equal(catalogue.json.pieces.find((piece) => piece.id === 'tiny-factory/tile-0000').sprite, true);

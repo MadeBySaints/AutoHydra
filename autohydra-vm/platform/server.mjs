@@ -3721,7 +3721,7 @@ const officeLife = createOfficeLifeStore({
   officeExists: (id) => Boolean(officeById(id)),
   knownSprite: (id) => {
     const piece = assets.piece(id);
-    return piece?.pack === 'mini-characters' && Boolean(piece.model);
+    return (piece?.pack === 'mini-characters' || Boolean(piece?.clips)) && Boolean(piece.model);
   },
 });
 const LIFE_BRAINSTORM_SYSTEM = [
