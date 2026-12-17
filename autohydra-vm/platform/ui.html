@@ -1245,6 +1245,7 @@
         <input id="adv-tag" placeholder="Any exact tag, e.g. llama3.1:8b or hf.co/user/repo:Q4_K_M" spellcheck="false" autocomplete="off" />
         <button id="adv-tag-pull">Download tag</button>
       </div>
+      <div id="adv-pull"></div>
       <div class="hint" style="margin:8px 0 0">Ollama library tags come from ollama.com; HuggingFace results are GGUF repositories Ollama pulls straight from that site. Both land in the folder below, and an agent can use a model once it is installed.</div>
       <div class="hint" id="adv-note" style="margin:8px 0 0"></div>
     </div>
@@ -1271,7 +1272,6 @@
         <button id="adv-restart">Restart Ollama</button>
         <span class="tiny muted" id="adv-runtime"></span>
       </div>
-      <div id="adv-pull"></div>
       <div class="hint" style="margin:8px 0 0">A restart stops the Ollama server for a few seconds and starts it with this folder and context. Models downloaded there stay in that folder; switching folders changes the model list. AutoHydra starts its own <code>ollama serve</code>, so the Ollama tray app may close. Agents still request their own context per run.</div>
     </div>
   </section>
@@ -5447,6 +5447,7 @@ function renderHubModel(result) {
   $('hub-modal-body').innerHTML = `
     <div class="hint" style="margin:0 0 8px">${files.length} file${files.length === 1 ? '' : 's'} across ${quants.size} quantisation${quants.size === 1 ? '' : 's'}, smallest first. Fit is checked against ${fit.vramGB ? `${fit.vramGB} GB VRAM` : 'no GPU'} and ${fit.ramGB || '?'} GB RAM at ${Math.round((fit.contextLength || 32768) / 1024)}k context.</div>
     <div class="hub-list">${rows}</div>`;
+  renderPull();
 }
 
 function renderAdvisor() {
@@ -5546,25 +5547,39 @@ function renderAdvisor() {
   renderPull();
 }
 
+function pullStatusHtml(pull) {
+  if (!pull) return '';
+  if (pull.active) {
+    const done = pull.total ? `${fmtGB(pull.completed)} / ${fmtGB(pull.total)}` : '';
+    return `<div class="pmeta" style="margin-top:8px">Downloading <b>${esc(pull.model)}</b> · ${esc(pull.status || 'starting')} ${pull.percent ? `${pull.percent}%` : ''} ${done}</div><div class="progress"><i style="width:${Math.max(0, Math.min(100, pull.percent || 0))}%"></i></div>`;
+  }
+  if (pull.error) return `<div class="pmeta" style="margin-top:8px;color:#ffb3b3">Download failed: ${esc(pull.error)}</div>`;
+  if (pull.done) return `<div class="pmeta" style="margin-top:8px">${esc(pull.model)} is ready in ${esc(pull.modelsDir || 'the models folder')}.</div>`;
+  return '';
+}
+
+// The progress belongs where the download was pressed: on the model's own card
+// (or quantisation row). A typed tag has no card, so it uses the box under the tag field.
 function renderPull() {
   const box = $('adv-pull');
   if (!box) return;
+  document.querySelectorAll('.pull-inline').forEach((node) => node.remove());
   const pull = ollamaData?.pull;
-  if (!pull) { box.innerHTML = ''; return; }
-  if (pull.active) {
-    const done = pull.total ? `${fmtGB(pull.completed)} / ${fmtGB(pull.total)}` : '';
-    box.innerHTML = `<div class="pmeta" style="margin-top:8px">Downloading <b>${esc(pull.model)}</b> · ${esc(pull.status || 'starting')} ${pull.percent ? `${pull.percent}%` : ''} ${done}</div><div class="progress"><i style="width:${Math.max(0, Math.min(100, pull.percent || 0))}%"></i></div>`;
-    return;
+  const html = pullStatusHtml(pull);
+  let placed = false;
+  if (html) {
+    document.querySelectorAll('[data-adv-download]').forEach((button) => {
+      if (button.dataset.advDownload !== pull.model) return;
+      const host = button.closest('.hub-item, .quants, .model-card, .rec');
+      if (!host || host.querySelector('.pull-inline')) return;
+      const node = document.createElement('div');
+      node.className = 'pull-inline';
+      node.innerHTML = html;
+      host.appendChild(node);
+      placed = true;
+    });
   }
-  if (pull.error) {
-    box.innerHTML = `<div class="pmeta" style="margin-top:8px;color:#ffb3b3">Download failed: ${esc(pull.error)}</div>`;
-    return;
-  }
-  if (pull.done) {
-    box.innerHTML = `<div class="pmeta" style="margin-top:8px">${esc(pull.model)} is ready in ${esc(pull.modelsDir || 'the models folder')}.</div>`;
-    return;
-  }
-  box.innerHTML = '';
+  box.innerHTML = placed ? '' : html;
 }
 
 function schedulePullPoll() {
