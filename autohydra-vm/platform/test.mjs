@@ -7146,18 +7146,41 @@ test('platform: a rotation chosen for an autotile slot overrides the inferred fa
   let asset = 'src';
   const set = { id: 's', center: 'src', neighbors: { 2: 'edge', 16: 'edge' }, alts: [{ id: 'x', asset: 'alt', chance: 10 }], rotations: { center: 1, 2: 3, 'alt:x': 2 } };
   let next = 0;
+  const synced = [];
+  const roomTurn = uiFunction('mbRoomTurn', { mbIsometricPiece: () => true, mbIsoNativeMask: (piece, slot) => slot });
+  assert.equal(roomTurn(set, 2), 3, 'a wall slot takes the rotation chosen for it');
+  assert.equal(roomTurn(set, 16), 0, 'and otherwise the one inferred from the model');
+  assert.equal(roomTurn({ ...set, rotations: { 16: 0 } }, 16), 0, 'a chosen 0 is kept');
   const mb = { doc: { size: 8, items: [], layers: [] }, held: { id: 'src' }, heldRot: 0, layer: 'walls', autoTilePaint: true, autoSet: 's', autotileSets: [set] };
   const place = uiFunction('mbPlaceAt', {
-    mb, MB_AUTOTILE_NEIGHBORS: [[0, -1, 2], [1, 0, 16]], mbAutotileTurn: turnOf,
+    mb, mbAutotileTurn: turnOf, mbIsRoomSet: () => true,
+    mbSyncRoomAutotile: (target, layer) => synced.push([target.id, layer]),
     mbPieceRole: () => 'walls', mbRoleLayer: () => ({ id: 'walls' }), mbStackTarget: (u, v, layer) => ({ layer }),
     mbAutotilePiece: () => true, mbChooseAutotileAsset: () => asset, mbItemAt: () => null, mbIsometricPiece: () => true,
     mbNewId: () => `i${next += 1}`, mbSettleCell: () => {}, mbPiece: () => ({}), mbTouch: () => {},
   });
   place(3, 3, { skipUndo: true, deferRender: true });
-  assert.deepEqual(mb.doc.items.map((item) => [item.asset, item.rot]), [['src', 1], ['edge', 3], ['edge', 0]], 'center and each neighbor take their own slot rotation');
+  assert.deepEqual(mb.doc.items.map((item) => [item.asset, item.rot, item.autotileSetId]), [['src', 1, 's']], 'the floor takes the center rotation and remembers its set');
+  assert.deepEqual(synced, [['s', 'walls']], 'the walls are rebuilt from the floor');
   asset = 'alt'; mb.doc.items = [];
   place(3, 3, { skipUndo: true, deferRender: true, stampNeighbors: false });
   assert.deepEqual(mb.doc.items.map((item) => [item.asset, item.rot]), [['alt', 2]], 'an alt takes its own rotation');
+});
+
+test('platform: room autotiles pick each wall from the whole painted floor', () => {
+  const slot = uiFunction('mbRoomSlot', {});
+  // An L-shaped floor: a 6x3 bar with a 3x4 leg below its left half.
+  const floor = new Set();
+  for (let u = 1; u <= 6; u++) for (let v = 1; v <= 3; v++) floor.add(`${u}:${v}`);
+  for (let u = 1; u <= 3; u++) for (let v = 4; v <= 7; v++) floor.add(`${u}:${v}`);
+  const at = (u, v) => slot((du, dv) => floor.has(`${u + du}:${v + dv}`));
+  assert.deepEqual([at(0, 0), at(7, 0), at(0, 8), at(4, 8), at(7, 4)], [1, 4, 32, 128, 128], 'outside corners');
+  for (let u = 1; u <= 6; u++) assert.equal(at(u, 0), 2, `north wall at ${u}`);
+  for (let v = 1; v <= 7; v++) assert.equal(at(0, v), 8, `west wall at ${v}`);
+  for (let v = 1; v <= 3; v++) assert.equal(at(7, v), 16, `east wall at ${v}`);
+  for (let u = 1; u <= 3; u++) assert.equal(at(u, 8), 64, `south wall at ${u}`);
+  assert.equal(at(4, 4), 1, 'the inside corner of the L');
+  assert.equal(at(20, 20), 0, 'no wall away from the floor');
 });
 
 test('platform: office map layers are nameable, ordered and migrate from numbers', () => {
