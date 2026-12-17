@@ -276,6 +276,34 @@
   #office-hud{position:relative;border-top:1px solid var(--line)}
   .hud-scene{position:relative;min-height:430px;padding:14px;background:radial-gradient(900px 420px at 12% 0%,#121b29 0%,transparent 62%),linear-gradient(#0a0d13,#0a0d13)}
   .hud-floor{display:flex;flex-direction:column;gap:12px;min-height:400px}
+  #hud-floor-body{display:flex;flex-direction:column;gap:12px;min-height:0}
+  .hud-map-ground{position:relative;height:clamp(260px,38vh,460px);border:1px solid #213040;border-radius:10px;overflow:hidden;background:#07090e;box-shadow:inset 0 1px 0 rgba(120,200,255,.05)}
+  .hud-map-ground canvas{display:block;width:100%;height:100%}
+  .hud-map-overlay{position:absolute;inset:0;pointer-events:none;z-index:1}
+  .hud-map-overlay button{pointer-events:auto}
+  .hud-map-note{position:absolute;left:10px;bottom:10px;z-index:2;display:flex;align-items:center;gap:6px;max-width:calc(100% - 20px);padding:4px 7px;border:1px solid #2c4356;border-radius:6px;background:rgba(7,12,18,.92);color:var(--muted);font-size:10px}
+  .hud-map-token{position:absolute;z-index:1;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;border:0;background:transparent;color:var(--text);cursor:pointer;line-height:1}
+  .hud-map-token-ring{position:absolute;top:50%;left:50%;width:34px;height:34px;margin:-19px 0 0 -17px;border:2px solid #5f687a;border-radius:50%;box-shadow:0 0 0 2px rgba(7,9,14,.55);pointer-events:none}
+  .hud-map-token .hud-map-avatar{position:relative;width:28px;height:34px;object-fit:contain;display:block;border-radius:0;background:transparent;filter:drop-shadow(0 2px 3px rgba(0,0,0,.6))}
+  .hud-map-token-name{position:absolute;top:calc(100% + 2px);left:50%;transform:translateX(-50%);max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 5px;border-radius:4px;background:rgba(7,12,18,.82);color:#dce8f2;font-size:10px;text-shadow:0 1px 2px #000;pointer-events:none}
+  .hud-map-token.running .hud-map-token-ring{border-color:#3ddc84;box-shadow:0 0 8px rgba(61,220,132,.55)}
+  .hud-map-token.queued .hud-map-token-ring{border-color:#29f0ff}
+  .hud-map-token.waiting_approval .hud-map-token-ring,.hud-map-token.awaiting_input .hud-map-token-ring{border-color:#f2b23e;box-shadow:0 0 8px rgba(242,178,62,.5)}
+  .hud-map-token.idle .hud-map-token-ring{border-color:#6b7a90}
+  .hud-map-token.bench,.hud-map-token.offline{opacity:.58}
+  .hud-map-token.bench .hud-map-token-ring{border-style:dashed;border-color:#9aa7b4}
+  .hud-map-token.offline .hud-map-token-ring{border-color:#5f687a}
+  .hud-map-token.on .hud-map-token-ring{border-color:#8fe9ff;box-shadow:0 0 0 2px rgba(41,240,255,.35)}
+  .hud-map-badge{position:absolute;z-index:2;transform:translate(-50%,-50%);display:grid;place-items:center;width:16px;height:16px;padding:0;border:1.5px solid #9aa7b4;border-radius:4px;background:rgba(24,29,38,.96);cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+  .hud-map-badge-dot{width:5px;height:5px;border-radius:50%;background:currentColor;display:none}
+  .hud-map-badge.interactive .hud-map-badge-dot{display:block}
+  .hud-map-badge.assigned{border-color:#29f0ff;color:#29f0ff;background:rgba(11,44,54,.96)}
+  .hud-map-badge.unassigned{border-color:#9aa7b4;color:#9aa7b4;background:rgba(24,29,38,.96)}
+  .hud-map-badge.missing,.hud-map-badge.other-office,.hud-map-badge.duplicate{border-color:#f2b23e;color:#f2b23e;background:rgba(48,34,10,.96)}
+  .hud-map-badge.on{box-shadow:0 0 0 2px rgba(143,233,255,.55)}
+  .hud-at-station{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .hud-desk.offline{opacity:.5}
+  .hud-warn{color:var(--amber)}
   .hud-office-head{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;padding:0 2px}
   .hud-office-name{font-weight:650;letter-spacing:.04em}
   .hud-office-meta,.hud-office-desc{color:var(--muted);font-size:11px}
@@ -7772,9 +7800,13 @@ async function connectionAction(event) {
 // tree is one press away; HUD is the default mode.
 
 let officeMode = 'hud';
-let hudSel = null;      // {kind:'agent'|'studio'|'department'|'crew'|'bench', id}
+let hudSel = null;      // {kind:'agent'|'studio'|'department'|'crew'|'bench'|'station', id}
 let hudList = false;    // the table fallback, also the narrow-window view
 let hudZoom = 1;
+let hudMapAttempt = '';
+let hudMapError = '';
+let hudMapPaintFrame = 0;
+const hudMapBase = { key: '', canvas: null };
 
 const HUD_LIVE = ['running', 'queued', 'waiting_approval', 'awaiting_input'];
 const HUD_STATUS = {
@@ -7783,6 +7815,7 @@ const HUD_STATUS = {
   waiting_approval: 'waiting for you',
   awaiting_input: 'asking a question',
   bench: 'on the bench',
+  offline: 'offline',
   idle: 'idle',
 };
 
@@ -7810,8 +7843,9 @@ function hudView() {
   const machine = simpleOffice() ? allAgents : allAgents.filter((agent) => !agent.workspaceId && !benchIds.has(agent.id));
   const status = {};
   for (const agent of [...agentList, ...machine]) {
-    const live = (state?.runs || []).find((run) => run.agentId === agent.id && HUD_LIVE.includes(run.status));
-    status[agent.id] = live ? live.status : (benchIds.has(agent.id) ? 'bench' : 'idle');
+    const offline = agent.online === false || agent.offline === true || agent.status === 'offline';
+    const live = offline ? null : (state?.runs || []).find((run) => run.agentId === agent.id && HUD_LIVE.includes(run.status));
+    status[agent.id] = offline ? 'offline' : live ? live.status : (benchIds.has(agent.id) ? 'bench' : 'idle');
   }
   return {
     office,
@@ -7828,9 +7862,349 @@ function hudView() {
   };
 }
 
+/** The active office's loaded map, or null. Never read another office's document. */
+function hudMapDoc(view) {
+  if (!view?.office || mb.officeId !== view.office.id || !mb.doc) return null;
+  if (mb.doc.officeId && mb.doc.officeId !== view.office.id) return null;
+  return mb.doc;
+}
+
+/**
+ * The station an agent owns in this map, or null. Pure and self-contained so
+ * the same rule can be tested without a browser. First in draw order wins:
+ * layers bottom to top, then (u+v), then u.
+ */
+function stationForAgent(map, agentId) {
+  const wanted = String(agentId || '');
+  if (!wanted || !map || !Array.isArray(map.items)) return null;
+  const defaults = ['ground', 'walls', 'props', 'character', 'overhead'];
+  const aliases = { build: 'walls', prop: 'props' };
+  const layers = Array.isArray(map.layers) && map.layers.length
+    ? map.layers.map((layer) => String(layer && typeof layer === 'object' ? layer.id || '' : layer || '')).filter(Boolean)
+    : defaults.slice();
+  const order = new Map(layers.map((id, index) => [id, index]));
+  const layerOf = (item) => {
+    if (typeof item?.layer === 'string') {
+      const id = aliases[item.layer] || item.layer;
+      return order.has(id) ? id : (layers[0] || 'ground');
+    }
+    if (Number.isInteger(item?.layer)) {
+      const id = defaults[item.layer] || defaults[0];
+      return order.has(id) ? id : (layers[0] || 'ground');
+    }
+    return layers[0] || 'ground';
+  };
+  const rank = (item) => (order.has(layerOf(item)) ? order.get(layerOf(item)) : 0);
+  const rows = map.items.filter((item) => item && typeof item === 'object'
+    && item.station && typeof item.station === 'object' && !Array.isArray(item.station)
+    && item.station.agentId === wanted);
+  if (!rows.length) return null;
+  rows.sort((a, b) => rank(a) - rank(b)
+    || ((Number(a.u) || 0) + (Number(a.v) || 0)) - ((Number(b.u) || 0) + (Number(b.v) || 0))
+    || (Number(a.u) || 0) - (Number(b.u) || 0));
+  return rows[0];
+}
+
+/** Layer order and aliases shared by the HUD map base and station rows. */
+function hudMapLayerOrder(map) {
+  const defaults = ['ground', 'walls', 'props', 'character', 'overhead'];
+  const aliases = { build: 'walls', prop: 'props' };
+  const layers = Array.isArray(map?.layers) && map.layers.length
+    ? map.layers.map((layer) => String(layer && typeof layer === 'object' ? layer.id || '' : layer || '')).filter(Boolean)
+    : defaults.slice();
+  const order = new Map(layers.map((id, index) => [id, index]));
+  const firstLayer = layers[0] || 'ground';
+  const layerOf = (item) => {
+    if (typeof item?.layer === 'string') {
+      const id = aliases[item.layer] || item.layer;
+      return order.has(id) ? id : firstLayer;
+    }
+    if (Number.isInteger(item?.layer)) {
+      const id = defaults[item.layer] || defaults[0];
+      return order.has(id) ? id : firstLayer;
+    }
+    return firstLayer;
+  };
+  return { layers, order, layerOf, firstLayer };
+}
+
+/** Every station item in the active map, in draw order. */
+function hudStationRows(map) {
+  if (!map || !Array.isArray(map.items)) return [];
+  const { order, layerOf } = hudMapLayerOrder(map);
+  const rows = map.items.filter((item) => item && typeof item === 'object'
+    && item.station && typeof item.station === 'object' && !Array.isArray(item.station));
+  rows.sort((a, b) => {
+    const ra = order.has(layerOf(a)) ? order.get(layerOf(a)) : 0;
+    const rb = order.has(layerOf(b)) ? order.get(layerOf(b)) : 0;
+    return ra - rb
+      || ((Number(a.u) || 0) + (Number(a.v) || 0)) - ((Number(b.u) || 0) + (Number(b.v) || 0))
+      || (Number(a.u) || 0) - (Number(b.u) || 0);
+  });
+  return rows;
+}
+
+function hudViewAgent(view, agentId) {
+  return view.agents.find((agent) => agent.id === agentId)
+    || view.machine.find((agent) => agent.id === agentId)
+    || (view.bench.find((row) => row.agent.id === agentId)?.agent || null);
+}
+
+function hudStationItem(view, itemId) {
+  const map = hudMapDoc(view);
+  if (!map || !itemId) return null;
+  const item = (map.items || []).find((row) => row.id === itemId);
+  return item && mbStation(item) ? item : null;
+}
+
+function hudStationItemById(itemId) {
+  return hudStationItem(hudView(), itemId);
+}
+
+function hudStationState(view, item, winnerOverride = undefined) {
+  const station = mbStation(item);
+  if (!station) return { kind: 'none', label: '' };
+  const agentId = String(station.agentId || '');
+  if (!agentId) return { kind: 'unassigned', label: 'unassigned' };
+  const agent = agentOf(agentId);
+  if (!agent) return { kind: 'missing', label: 'agent missing' };
+  const inView = hudViewAgent(view, agentId);
+  if (!inView) return { kind: 'other-office', label: 'agent in another office', agent };
+  const winner = winnerOverride !== undefined ? winnerOverride : stationForAgent(hudMapDoc(view), agentId);
+  if (winner && winner.id !== item.id) return { kind: 'duplicate', label: 'also assigned here', agent, winner };
+  return { kind: 'assigned', label: 'assigned', agent };
+}
+
+/** The station item that draws this agent's token, or null when it stays at its desk. */
+function hudAgentAtStation(view, agent) {
+  if (!agent) return null;
+  const map = hudMapDoc(view);
+  if (!map) return null;
+  const item = stationForAgent(map, agent.id);
+  if (!item) return null;
+  const state = hudStationState(view, item);
+  return state.kind === 'assigned' ? item : null;
+}
+
+function hudStationLinkHtml(agent, view) {
+  const item = hudAgentAtStation(view, agent);
+  if (!item) return '';
+  const label = mbStationLabel(item);
+  return `<button class="ghost tiny hud-at-station" data-hud-kind="agent" data-hud-id="${esc(agent.id)}" title="${esc(agent.name)} · at ${esc(label)}">${esc(agent.name)} · at station</button>`;
+}
+
+/** A floor row uses the map token when the agent has a station; otherwise the old desk token. */
+function hudAgentDeskHtml(agent, status = 'idle', view = null) {
+  if (view && hudAgentAtStation(view, agent)) return hudStationLinkHtml(agent, view);
+  return hudDeskHtml(agent, status);
+}
+
+/** Reuse the client's one map document (mb.doc). Fetch once per office; never poll or save. */
+function hudEnsureMap(officeId) {
+  const id = String(officeId || '');
+  if (!id) return;
+  if (mb.officeId === id && (mb.doc || mb.loading || mb.error)) return;
+  if (hudMapAttempt === id) return;
+  hudMapAttempt = id;
+  hudMapError = '';
+  void mbOpen(id).then((ok) => {
+    if (!ok && mb.officeId !== id && mb.saveState === 'bad') hudMapError = mb.saveError || 'The map could not load.';
+    if (officeMode === 'hud' && activeView === 'office') renderOfficeHud(true);
+  }).catch((error) => {
+    hudMapError = error?.message || 'The map could not load.';
+    if (officeMode === 'hud' && activeView === 'office') renderOfficeHud(true);
+  });
+}
+
+function hudRetryMap() {
+  const id = hudOffice()?.id || '';
+  if (!id) return;
+  hudMapAttempt = '';
+  hudMapError = '';
+  hudMapBase.key = '';
+  if (mb.officeId === id) {
+    mb.officeId = '';
+    mb.doc = null;
+    mb.error = '';
+    mb.loading = false;
+  }
+  renderOfficeHud(true);
+}
+
+function hudMapTransform(width, height, size) {
+  const world = mapWorld(size);
+  const scale = Math.max(0.05, Math.min(1.4, Math.min((width - 28) / world.w, (height - 28) / world.h)));
+  return {
+    scale,
+    offsetX: (width - world.w * scale) / 2,
+    offsetY: (height - world.h * scale) / 2,
+  };
+}
+
+/** Backdrop, grid and pieces; cached until the map, size or image loading changes. */
+function hudMapBaseCanvas(map, width, height, ratio) {
+  const size = map.size || 32;
+  const world = mapWorld(size);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * ratio));
+  canvas.height = Math.max(1, Math.round(height * ratio));
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#07090e';
+  ctx.fillRect(0, 0, width, height);
+  const transform = hudMapTransform(width, height, size);
+  ctx.save();
+  ctx.translate(transform.offsetX, transform.offsetY);
+  ctx.scale(transform.scale, transform.scale);
+  ctx.drawImage(mbBackdropCanvas(map.backdrop || 'space', size), 0, 0, world.w, world.h);
+  mbDrawGrid(ctx, size);
+  const { order: layerOrder, layerOf } = hudMapLayerOrder(map);
+  const pieces = mbResolveAutotileItems(map.items || [])
+    .filter((item) => {
+      const piece = mbPiece(item.asset);
+      return mbIsometricPiece(piece) || piece?.topDown === true;
+    })
+    .sort((a, b) => {
+      const ra = layerOrder.get(layerOf(a)) ?? 0;
+      const rb = layerOrder.get(layerOf(b)) ?? 0;
+      return ra - rb
+        || ((Number(a.u) || 0) + (Number(a.v) || 0)) - ((Number(b.u) || 0) + (Number(b.v) || 0))
+        || (Number(a.u) || 0) - (Number(b.u) || 0);
+    });
+  for (const item of pieces) {
+    const piece = mbPiece(item.asset);
+    if (!piece) continue;
+    const point = cellToScreen(size, item.u, item.v);
+    if (mbIsometricPiece(piece)) mbDrawIsometricPreview(ctx, piece, item, point);
+    else mbDrawOne(ctx, piece, item, point);
+  }
+  ctx.restore();
+  return canvas;
+}
+
+function paintHudMap(view = null) {
+  const ground = $('hud-map-ground');
+  const canvas = $('hud-map-canvas');
+  const overlay = $('hud-map-overlay');
+  const note = $('hud-map-note');
+  if (!ground || !canvas || !overlay) return;
+  const currentView = view || hudView();
+  const office = currentView?.office || null;
+  const show = Boolean(office && !hudList);
+  ground.hidden = !show;
+  if (!show) {
+    if (overlay.innerHTML) overlay.innerHTML = '';
+    overlay.__html = '';
+    if (note) { note.hidden = true; note.innerHTML = ''; }
+    return;
+  }
+  const officeId = office.id;
+  const loading = mb.loading && mb.officeId === officeId;
+  const error = mb.officeId === officeId ? mb.error : (hudMapError || '');
+  const map = hudMapDoc(currentView);
+  if (note) {
+    if (loading) { note.hidden = false; note.textContent = 'Loading map…'; }
+    else if (error) {
+      note.hidden = false;
+      note.innerHTML = `Map unavailable: ${esc(error)} <button class="ghost tiny" data-hud-act="retry-map">retry</button>`;
+    } else if (!map) { note.hidden = false; note.textContent = 'Loading map…'; }
+    else { note.hidden = true; note.innerHTML = ''; }
+  }
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) {
+    if (!hudMapPaintFrame) {
+      hudMapPaintFrame = requestAnimationFrame(() => {
+        hudMapPaintFrame = 0;
+        if (officeMode === 'hud' && activeView === 'office') paintHudMap();
+      });
+    }
+    return;
+  }
+  const ratio = Math.min(2, window.devicePixelRatio || 1);
+  const pixelWidth = Math.max(1, Math.round(width * ratio));
+  const pixelHeight = Math.max(1, Math.round(height * ratio));
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#07090e';
+  ctx.fillRect(0, 0, width, height);
+  if (!map) {
+    if (overlay.innerHTML) overlay.innerHTML = '';
+    overlay.__html = '';
+    return;
+  }
+  const size = map.size || 32;
+  const baseKey = [officeId, mb.version, map.updatedAt || '', size, pixelWidth, pixelHeight, ratio].join('|');
+  if (!hudMapBase.canvas || hudMapBase.key !== baseKey) {
+    hudMapBase.canvas = hudMapBaseCanvas(map, width, height, ratio);
+    hudMapBase.key = baseKey;
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(hudMapBase.canvas, 0, 0);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const transform = hudMapTransform(width, height, size);
+  const stationRows = hudStationRows(map);
+  const winnerByAgent = new Map();
+  for (const item of stationRows) {
+    const agentId = String(mbStation(item)?.agentId || '');
+    if (agentId && !winnerByAgent.has(agentId)) winnerByAgent.set(agentId, item);
+  }
+  const badgeHtml = [];
+  for (const item of stationRows) {
+    const station = mbStation(item);
+    const state = hudStationState(currentView, item, winnerByAgent.get(String(station?.agentId || '')) || null);
+    if (!state || state.kind === 'none') continue;
+    const point = cellToScreen(size, item.u, item.v);
+    const x = transform.offsetX + point.x * transform.scale + 14;
+    const y = transform.offsetY + point.y * transform.scale - 14;
+    const on = hudSel?.kind === 'station' && hudSel.id === item.id;
+    const label = mbStationLabel(item);
+    const title = `${label} · ${state.label}`;
+    badgeHtml.push(`<button class="hud-map-badge ${esc(state.kind)}${station?.interactive !== false ? ' interactive' : ''}${on ? ' on' : ''}" data-hud-kind="station" data-hud-id="${esc(item.id)}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" title="${esc(title)}" aria-label="${esc(title)}" aria-pressed="${on ? 'true' : 'false'}"><span class="hud-map-badge-dot" aria-hidden="true"></span></button>`);
+  }
+  const tokenAgents = [
+    ...currentView.agents,
+    ...currentView.machine,
+    ...currentView.bench.map(({ agent }) => agent),
+  ];
+  const seen = new Set();
+  const tokenHtml = [];
+  for (const agent of tokenAgents) {
+    if (!agent || seen.has(agent.id)) continue;
+    seen.add(agent.id);
+    const item = winnerByAgent.get(agent.id);
+    if (!item || hudStationState(currentView, item, item).kind !== 'assigned') continue;
+    const point = cellToScreen(size, item.u, item.v);
+    const x = transform.offsetX + point.x * transform.scale;
+    const y = transform.offsetY + point.y * transform.scale;
+    const status = currentView.benchIds.has(agent.id) ? 'bench' : (currentView.status[agent.id] || 'idle');
+    const on = hudSel?.kind === 'agent' && hudSel.id === agent.id;
+    const title = `${agent.name} · ${HUD_STATUS[status] || status}`;
+    tokenHtml.push(`<button class="hud-map-token ${esc(status)}${on ? ' on' : ''}" data-hud-kind="agent" data-hud-id="${esc(agent.id)}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" title="${esc(title)}" aria-pressed="${on ? 'true' : 'false'}">
+      <span class="hud-map-token-ring" aria-hidden="true"></span>
+      ${officeFigureCanvas(agent, 'hud-map-avatar', 28, 34)}
+      <span class="hud-map-token-name">${esc(agent.name)}</span>
+    </button>`);
+  }
+  const overlayHtml = [...tokenHtml, ...badgeHtml];
+  const overlayMarkup = overlayHtml.join('');
+  if (overlay.__html !== overlayMarkup) {
+    overlay.__html = overlayMarkup;
+    overlay.innerHTML = overlayMarkup;
+    if (overlayHtml.length) paintOfficeFigures(overlay);
+  }
+}
+
 function hudNodeExists(view, sel) {
   if (!sel) return false;
   if (sel.kind === 'agent') return [...view.agents, ...view.machine, ...view.bench.map(({ agent }) => agent)].some((agent) => agent.id === sel.id);
+  if (sel.kind === 'station') return Boolean(hudStationItem(view, sel.id));
   if (sel.kind === 'studio') return view.studios.some((studio) => studio.id === sel.id);
   if (sel.kind === 'department') return view.departments.some((dept) => dept.id === sel.id);
   if (sel.kind === 'crew') return view.crews.some((crew) => crew.id === sel.id);
@@ -7890,6 +8264,7 @@ function renderOfficeHud(force = false) {
   if (!box || officeMode !== 'hud') return;
   if (!state) { box.innerHTML = '<div class="hud-empty">loading…</div>'; return; }
   const view = hudView();
+  if (view.office) hudEnsureMap(view.office.id);
   if (hudSel && !hudNodeExists(view, hudSel)) { hudSel = null; force = true; }
   const sig = hudSignature(view);
   if (!force && sig === box.dataset.sig) return;
@@ -7899,31 +8274,52 @@ function renderOfficeHud(force = false) {
     listButton.textContent = hudList ? 'floor view' : 'list view';
     listButton.classList.toggle('primary', hudList);
   }
+  if (!box.querySelector('#hud-floor')) {
+    box.innerHTML = `<div class="hud-floor" id="hud-floor">
+      <div class="hud-map-ground" id="hud-map-ground" hidden>
+        <canvas id="hud-map-canvas" aria-label="Office map"></canvas>
+        <div class="hud-map-overlay" id="hud-map-overlay"></div>
+        <div class="hud-map-note" id="hud-map-note" hidden></div>
+      </div>
+      <div id="hud-floor-body"></div>
+    </div>`;
+    force = true;
+  }
+  const floor = $('hud-floor');
+  const body = $('hud-floor-body');
+  if (floor) floor.style.zoom = String(hudZoom);
+  if (!floor || !body) return;
   if (!view.office) {
-    box.innerHTML = '<div class="hud-empty">No office yet. <button class="ghost tiny" data-hud-act="open-setup">open setup</button></div>';
+    body.innerHTML = '<div class="hud-empty">No office yet. <button class="ghost tiny" data-hud-act="open-setup">open setup</button></div>';
+    const ground = $('hud-map-ground');
+    if (ground) ground.hidden = true;
+    const overlay = $('hud-map-overlay');
+    if (overlay) { overlay.innerHTML = ''; overlay.__html = ''; }
+    const note = $('hud-map-note');
+    if (note) { note.hidden = true; note.innerHTML = ''; }
     renderHudPanel(view);
     paintOfficeFigures();
     return;
   }
-  box.innerHTML = hudList ? hudListHtml(view) : hudFloorHtml(view);
+  body.innerHTML = hudList ? hudListHtml(view) : hudFloorHtml(view);
   renderHudPanel(view);
+  paintHudMap(view);
   paintOfficeFigures();
 }
 
 function hudFloorHtml(view) {
   const office = view.office;
   if (view.simple) {
-    return `<div class="hud-floor" style="zoom:${hudZoom}"><div class="hud-lounge"><div class="hud-lounge-desks">${view.machine.length
-      ? view.machine.map((agent) => hudDeskHtml(agent, view.status[agent.id])).join('')
-      : '<span class="hud-quiet">no agents yet — make one on the Agents tab</span>'}</div></div></div>`;
+    return `<div class="hud-lounge"><div class="hud-lounge-desks">${view.machine.length
+      ? view.machine.map((agent) => hudAgentDeskHtml(agent, view.status[agent.id], view)).join('')
+      : '<span class="hud-quiet">no agents yet — make one on the Agents tab</span>'}</div></div>`;
   }
   const studioRooms = view.studios.map((studio) => hudRoomHtml(studio, view)).join('');
   const floaters = view.machine.length
-    ? `<section class="hud-floaters"><span class="hud-quiet">works everywhere</span>${view.machine.map((agent) => hudDeskHtml(agent, view.status[agent.id])).join('')}</section>`
+    ? `<section class="hud-floaters"><span class="hud-quiet">works everywhere</span>${view.machine.map((agent) => hudAgentDeskHtml(agent, view.status[agent.id], view)).join('')}</section>`
     : '';
-  const benchDesks = view.bench.map(({ agent }) => hudDeskHtml(agent, 'bench')).join('');
+  const benchDesks = view.bench.map(({ agent }) => hudAgentDeskHtml(agent, 'bench', view)).join('');
   return `
-    <div class="hud-floor" style="zoom:${hudZoom}">
       <div class="hud-office-head">
         <span class="hud-office-name">${esc(office.name)}</span>
         <span class="hud-office-meta">${view.agents.length} agent${view.agents.length === 1 ? '' : 's'} · ${view.bench.length} on the bench</span>
@@ -7938,8 +8334,7 @@ function hudFloorHtml(view) {
         <div class="hud-lounge-desks">
           ${benchDesks || '<span class="hud-quiet">No one is on the bench.</span>'}
         </div>
-      </section>
-    </div>`;
+      </section>`;
 }
 
 function hudRoomHtml(studio, view) {
@@ -7958,7 +8353,7 @@ function hudRoomHtml(studio, view) {
       <div class="hud-zones">
         ${depts.map((dept) => hudZoneHtml(dept, studio, view)).join('') || '<div class="hud-quiet">no department yet</div>'}
       </div>
-      ${loose.length ? `<div class="hud-desks">${loose.map((agent) => hudDeskHtml(agent, view.status[agent.id])).join('')}</div>` : ''}
+      ${loose.length ? `<div class="hud-desks">${loose.map((agent) => hudAgentDeskHtml(agent, view.status[agent.id], view)).join('')}</div>` : ''}
     </section>`;
 }
 
@@ -7985,14 +8380,14 @@ function hudZoneHtml(dept, studio, view) {
           // machine-wide agents is named here instead of getting a second desk.
           const members = hudCrewMembers(crew, view);
           const desk = (agent) => view.agents.includes(agent)
-            ? hudDeskHtml(agent, view.status[agent.id])
+            ? hudAgentDeskHtml(agent, view.status[agent.id], view)
             : `<button class="ghost tiny" data-hud-kind="agent" data-hud-id="${esc(agent.id)}">${esc(agent.name)} · ${view.benchIds.has(agent.id) ? 'on the bench' : 'works everywhere'}</button>`;
           return `<div class="hud-crew">
             <button class="hud-crew-head" data-hud-kind="crew" data-hud-id="${esc(crew.id)}">${esc(crew.name)}</button>
             <div class="hud-desks">${members.length ? members.map(desk).join('') : '<span class="hud-quiet">empty crew</span>'}</div>
           </div>`;
         }).join('')}
-        ${uncrewed.length ? `<div class="hud-crew"><span class="hud-quiet">no crew</span><div class="hud-desks">${uncrewed.map((agent) => hudDeskHtml(agent, view.status[agent.id])).join('')}</div></div>` : ''}
+        ${uncrewed.length ? `<div class="hud-crew"><span class="hud-quiet">no crew</span><div class="hud-desks">${uncrewed.map((agent) => hudAgentDeskHtml(agent, view.status[agent.id], view)).join('')}</div></div>` : ''}
       </div>
     </div>`;
 }
@@ -8073,6 +8468,8 @@ function hudPanelHtml(view) {
     const tasks = view.tasks.filter((task) => task.agentId === agent.id);
     const runs = (state?.runs || []).filter((run) => run.agentId === agent.id).slice(0, 3);
     const level = 1 + Math.floor(Number(agent.learning?.xp || 0) / 100);
+    const stationItem = hudAgentAtStation(view, agent);
+    const station = stationItem ? mbStation(stationItem) : null;
     return `
       <div class="hud-agent-head">
         ${officeFigureCanvas(agent, 'hud-portrait', 64, 76)}
@@ -8085,12 +8482,14 @@ function hudPanelHtml(view) {
       ${hudFacts([
         !view.simple && ['place', studio ? esc(studio.name) + (dept ? ' · ' + esc(dept.name) : '') : '<span class="muted">works everywhere</span>'],
         !view.simple && ['crew', crew ? esc(crew.name) : '<span class="muted">no crew</span>'],
+        stationItem && ['station', `${esc(mbStationLabel(stationItem))} <span class="muted">· ${esc(station?.type || 'generic')}</span>`],
         ['character', agent.avatar && agent.avatar !== 'auto' ? esc(mbPiece(agent.avatar)?.label || agent.avatar) : '<span class="muted">automatic</span>'],
         ['level', 'lv ' + level],
       ])}
       <div class="office-actions">
         <button class="primary tiny" data-hud-act="chat" data-hud-agent="${esc(agent.id)}">chat</button>
         <button class="ghost tiny" data-hud-act="edit-agent" data-hud-agent="${esc(agent.id)}">set up agent</button>
+        ${stationItem ? `<button class="ghost tiny" data-hud-act="open-station" data-hud-station="${esc(stationItem.id)}">open station</button>` : ''}
       </div>
       <div class="hud-sect">
         <div class="hud-sect-head">task${tasks.length === 1 ? '' : 's'}</div>
@@ -8100,6 +8499,45 @@ function hudPanelHtml(view) {
         <div class="hud-sect-head">last runs</div>
         ${runs.length ? runs.map((run) => `<div class="hud-row"><span class="pill ${esc(run.status)}">${esc(run.status)}</span>${verdictBadge(run)}<span class="hud-when">${esc(hudWhen(run.startedAt || run.createdAt))}</span></div>`).join('') : '<div class="hud-quiet">No run yet.</div>'}
       </div>`;
+  }
+  if (hudSel.kind === 'station') {
+    const item = hudStationItem(view, hudSel.id);
+    const station = mbStation(item);
+    if (!item || !station) return '';
+    const state = hudStationState(view, item);
+    const label = mbStationLabel(item);
+    const agent = state.agent || null;
+    let agentText = '<span class="muted">unassigned</span>';
+    if (state.kind === 'missing') agentText = '<span class="hud-warn">agent missing</span>';
+    else if (state.kind === 'other-office') agentText = `<span class="hud-warn">agent in another office</span>${agent ? ` · ${esc(agent.name)}` : ''}`;
+    else if (state.kind === 'duplicate') agentText = `${esc(agent?.name || 'agent')} <span class="hud-warn">· also assigned here</span>`;
+    else if (state.kind === 'assigned') agentText = esc(agent?.name || 'agent');
+    const actions = [`<button class="ghost tiny" data-hud-act="edit-station" data-hud-station="${esc(item.id)}">edit station</button>`];
+    if (state.kind === 'unassigned') {
+      actions.push(`<button class="primary tiny" data-hud-act="edit-station" data-hud-station="${esc(item.id)}">assign agent</button>`);
+    } else if (state.kind === 'missing') {
+      actions.push(`<button class="ghost tiny danger" data-hud-act="clear-agent" data-hud-station="${esc(item.id)}">clear agent</button>`);
+      actions.push(`<button class="primary tiny" data-hud-act="edit-station" data-hud-station="${esc(item.id)}">assign another</button>`);
+    } else if (state.kind === 'other-office') {
+      actions.push(`<button class="ghost tiny danger" data-hud-act="clear-agent" data-hud-station="${esc(item.id)}">clear agent</button>`);
+    } else if (state.kind === 'duplicate') {
+      actions.push(`<button class="primary tiny" data-hud-act="use-station" data-hud-station="${esc(item.id)}">use this station</button>`);
+      actions.push(`<button class="ghost tiny danger" data-hud-act="clear-agent" data-hud-station="${esc(item.id)}">clear agent</button>`);
+    } else if (state.kind === 'assigned') {
+      actions.push(`<button class="ghost tiny" data-hud-act="open-agent" data-hud-agent="${esc(agent?.id || '')}">open agent</button>`);
+      actions.push(`<button class="ghost tiny danger" data-hud-act="clear-agent" data-hud-station="${esc(item.id)}">clear agent</button>`);
+    }
+    return `
+      <div class="office-eyebrow">station</div>
+      <h3>${esc(label)}</h3>
+      <div class="hud-sub"><span class="pill ${state.kind === 'assigned' ? 'running' : state.kind === 'unassigned' ? 'cancelled' : 'waiting_approval'}">${esc(state.label)}</span></div>
+      ${hudFacts([
+        ['type', esc(station.type || 'generic')],
+        ['agent', agentText],
+        ['interaction', station.interactive === false ? 'not interactive' : 'interactive'],
+        ['cell', `${Number(item.u) + 1}, ${Number(item.v) + 1}`],
+      ])}
+      <div class="office-actions">${actions.join('')}</div>`;
   }
   if (hudSel.kind === 'studio') {
     const studio = view.studios.find((row) => row.id === hudSel.id);
@@ -8192,9 +8630,68 @@ function revealHudPanel() {
   if (rect.top < 8 || rect.bottom > window.innerHeight - 8) panel.scrollIntoView({ block: 'nearest' });
 }
 
+function hudEditStation(itemId) {
+  const item = hudStationItemById(itemId);
+  if (!item) return;
+  mb.sel = item.id;
+  mb.selected.clear();
+  mbOpenStation();
+}
+
+async function hudClearStationAgent(itemId) {
+  const item = hudStationItemById(itemId);
+  const station = mbStation(item);
+  if (!item || !station?.agentId) return;
+  mbPushUndo();
+  delete station.agentId;
+  mbTouch();
+  mbRenderAll();
+  const ok = await mbFlush();
+  if (!ok) toast(mb.saveError || 'Could not save the station.');
+  renderOfficeHud(true);
+}
+
+async function hudUseStation(itemId) {
+  const view = hudView();
+  const item = hudStationItemById(itemId);
+  const station = mbStation(item);
+  const agentId = String(station?.agentId || '');
+  if (!item || !agentId) return;
+  const map = hudMapDoc(view);
+  const others = hudStationRows(map).filter((row) => row.id !== item.id && mbStation(row)?.agentId === agentId);
+  if (!others.length) return;
+  const agent = agentOf(agentId);
+  const otherLabels = others.map((row) => mbStationLabel(row)).join(', ');
+  if (!confirm(`Move ${agent?.name || 'this agent'} to ${mbStationLabel(item)} and clear ${otherLabels}?`)) return;
+  mbPushUndo();
+  for (const row of others) {
+    if (row.station?.agentId === agentId) delete row.station.agentId;
+  }
+  mbTouch();
+  mbRenderAll();
+  const ok = await mbFlush();
+  if (!ok) toast(mb.saveError || 'Could not save the station.');
+  renderOfficeHud(true);
+}
+
 async function hudAction(button) {
   const act = button.dataset.hudAct;
   if (act === 'clear') { hudSel = null; renderOfficeHud(true); return; }
+  if (act === 'open-station') {
+    hudSel = { kind: 'station', id: button.dataset.hudStation || '' };
+    renderOfficeHud(true);
+    revealHudPanel();
+    return;
+  }
+  if (act === 'open-agent') {
+    hudSel = { kind: 'agent', id: button.dataset.hudAgent || '' };
+    renderOfficeHud(true);
+    revealHudPanel();
+    return;
+  }
+  if (act === 'edit-station') { hudEditStation(button.dataset.hudStation || ''); return; }
+  if (act === 'clear-agent') { await hudClearStationAgent(button.dataset.hudStation || ''); return; }
+  if (act === 'use-station') { await hudUseStation(button.dataset.hudStation || ''); return; }
   if (act === 'open-setup' || act === 'setup') {
     if (act === 'setup') officeSel = { kind: button.dataset.hudKind, id: button.dataset.hudId || '' };
     setOfficeMode('setup');
@@ -8209,6 +8706,7 @@ async function hudAction(button) {
     return;
   }
   if (act === 'bench-cards') { setView('agents'); return; }
+  if (act === 'retry-map') { hudRetryMap(); return; }
   if (act === 'list') { hudList = !hudList; renderOfficeHud(true); return; }
   if (act === 'fit') { hudZoom = 1; renderOfficeHud(true); return; }
   if (act === 'zoom-in') { hudZoom = Math.min(1.4, Math.round((hudZoom + 0.1) * 10) / 10); renderOfficeHud(true); return; }
@@ -8232,10 +8730,14 @@ $('office-hud').addEventListener('click', (event) => {
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !hudSel || officeMode !== 'hud') return;
   // An open editor or the tour owns Escape first; the panel closes after them.
-  if (document.querySelector('#modal:not([hidden]), #chat-modal:not([hidden])') || tourOpen()) return;
+  if (document.querySelector('#modal:not([hidden]), #chat-modal:not([hidden]), #station-modal:not([hidden])') || tourOpen()) return;
   event.preventDefault();
   hudSel = null;
   renderOfficeHud(true);
+});
+
+window.addEventListener('resize', () => {
+  if (activeView === 'office' && officeMode === 'hud') paintHudMap();
 });
 
 /* ------------------------------ map builder ------------------------------ */
@@ -8415,7 +8917,12 @@ function mbImage(src) {
   // A manifest `src` is written from the office folder (`packs/...`), and the
   // route that serves it lives under `/office/`.
   image.src = `/office/${src}`;
-  image.addEventListener('load', () => { mbPaint(); watchPaint(); }, { once: true });
+  image.addEventListener('load', () => {
+    mbPaint();
+    watchPaint();
+    hudMapBase.key = '';
+    if (officeMode === 'hud' && activeView === 'office') paintHudMap();
+  }, { once: true });
   mb.images.set(src, image);
   return image;
 }
@@ -9436,12 +9943,17 @@ function closeStationModal() {
 function mbClearStation() {
   if (!mb.doc || !mb.stationDraft) return;
   const item = (mb.doc.items || []).find((row) => row.id === mb.stationDraft.itemId);
-  if (!item || !mbStation(item)) { closeStationModal(); return; }
+  if (!item || !mbStation(item)) {
+    closeStationModal();
+    if (officeMode === 'hud' && activeView === 'office') renderOfficeHud(true);
+    return;
+  }
   mbPushUndo();
   delete item.station;
   mbTouch();
   mbRenderAll();
   closeStationModal();
+  if (officeMode === 'hud' && activeView === 'office') renderOfficeHud(true);
   toast('Station cleared.');
 }
 
@@ -9476,6 +9988,7 @@ function mbSaveStation() {
   mbTouch();
   mbRenderAll();
   closeStationModal();
+  if (officeMode === 'hud' && activeView === 'office') renderOfficeHud(true);
   toast('Station saved.');
 }
 
