@@ -305,38 +305,27 @@
   .hud-table .hud-desk{padding:1px 6px 1px 2px;background:transparent;border:0}
   .hud-empty{padding:28px 14px;text-align:center;color:var(--muted)}
   /* A figure is drawn, not fetched: one canvas paints the floor token, the
-     bench card and the creator stage from the same look. */
+     bench card from the same look. An agent with a 3D character shows that model's preview. */
   canvas.hud-avatar,canvas.bench-avatar,canvas.agent-face{background:transparent;border-radius:0;display:block;flex:none}
   .hud-desk{padding-right:8px}
   .agent-face{width:30px;height:34px}
   .bench-avatar{width:40px;height:48px}
   .hud-agent-head{display:flex;gap:10px;align-items:flex-start;margin-bottom:4px}
   .hud-portrait{width:64px;height:76px;flex:none;border:1px solid #24384a;border-radius:8px;background:radial-gradient(60px 50px at 50% 62%,#12202e,#0a0f16)}
-  /* The character creator: 12 base looks, 6 palettes, 5 accessories, one live
-     stage. Every choice is cosmetic and saves through PATCH /api/agents/:id. */
-  .char-layout{display:grid;grid-template-columns:216px minmax(0,1fr);gap:16px;align-items:start}
-  .char-stage{border:1px solid #24384a;border-radius:12px;background:radial-gradient(160px 120px at 50% 58%,#10202c,#0a0f16 72%);overflow:hidden}
-  .char-stage canvas{display:block;width:100%;height:auto}
-  .char-plate{display:flex;align-items:center;gap:8px;margin-top:8px;min-width:0}
-  .char-mono{width:28px;height:28px;flex:none;border-radius:50%;display:grid;place-items:center;font:600 11px/1 ui-monospace,SFMono-Regular,Consolas,monospace;color:#08111a;background:#3b82f6}
-  .char-plate b{display:block;font-size:12px}
-  .char-plate em{display:block;color:var(--dim);font-size:10px;font-style:normal;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
-  .char-sec{margin-bottom:12px}
-  .char-sec-head{display:flex;align-items:baseline;gap:8px;margin-bottom:6px;font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
-  .char-sec-head span{margin-left:auto;letter-spacing:0;text-transform:none;font-size:10px;color:#5f687a}
-  .char-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
-  .char-tile{display:flex;flex-direction:column;align-items:center;gap:1px;padding:3px 2px 4px;border:1px solid #223243;border-radius:9px;background:#0b1017;color:var(--muted);cursor:pointer}
-  .char-tile:hover{border-color:#3a5568}
-  .char-tile.on{border-color:#8fe9ff;box-shadow:0 0 0 1px rgba(41,240,255,.35);background:#0d1822}
-  .char-tile canvas{display:block;width:100%;height:auto}
-  .char-tile span{font-size:9px;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .char-swatches{display:flex;flex-wrap:wrap;gap:6px}
-  .char-swatch{display:inline-flex;align-items:center;gap:6px;padding:4px 9px 4px 5px;border:1px solid #223243;border-radius:999px;background:#0b1017;color:var(--muted);font-size:11px;cursor:pointer}
-  .char-swatch i{width:14px;height:14px;flex:none;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
-  .char-swatch.on{border-color:#8fe9ff;color:var(--text);background:#0d1822}
-  .char-chip{padding:4px 10px;border:1px solid #223243;border-radius:999px;background:#0b1017;color:var(--muted);font-size:11px;cursor:pointer}
-  .char-chip.on{border-color:#8fe9ff;color:var(--text);background:#0d1822}
-  @media (max-width:640px){.char-layout{grid-template-columns:1fr}.char-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+  /* The 3D character picker in the agent form. */
+  .avatar-picker{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;align-items:start}
+  .avatar-preview{border:1px solid #24384a;border-radius:10px;background:radial-gradient(120px 100px at 50% 58%,#10202c,#0a0f16 72%);padding:6px;text-align:center}
+  .avatar-preview img{display:block;width:100%;height:auto;aspect-ratio:1;object-fit:contain}
+  .avatar-preview b{display:block;font-size:11px;margin-top:4px}
+  .avatar-preview span{display:block;font-size:10px;color:var(--dim)}
+  .avatar-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;max-height:212px;overflow:auto;padding:1px}
+  .avatar-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-height:82px;min-width:0;padding:3px 2px 4px;border:1px solid #223243;border-radius:9px;background:#0b1017;color:var(--muted);cursor:pointer}
+  .avatar-tile:hover{border-color:#3a5568}
+  .avatar-tile.on{border-color:#8fe9ff;box-shadow:0 0 0 1px rgba(41,240,255,.35);background:#0d1822}
+  .avatar-tile img{display:block;width:56px;height:56px;object-fit:contain}
+  .avatar-tile span{font-size:9px;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  img.agent-face,img.bench-avatar,img.hud-avatar,img.hud-portrait{object-fit:contain;display:block;flex:none}
+  @media (max-width:640px){.avatar-picker{grid-template-columns:1fr}}
   @media (max-width:760px){
     .hud-scene{max-height:none;padding:10px}
     .hud-rooms{grid-template-columns:1fr}
@@ -619,6 +608,15 @@
   .mb-autotile-alt-chance{width:56px;min-width:0;padding:4px;font-size:10px}
   .mb-autotile-alt-total{margin-top:8px;font-size:10px}
   .mb-autotile-alt-total.invalid{color:var(--danger,#ff7b72)}
+  .mb-orient{position:sticky;bottom:-16px;z-index:2;display:flex;align-items:center;gap:12px;margin-top:12px;padding:8px 10px;border:1px solid #8fe9ff;border-radius:8px;background:var(--panel2)}
+  .mb-orient[hidden]{display:none}
+  .mb-orient figure{margin:0;display:grid;justify-items:center;gap:2px;font-size:9px;color:var(--muted)}
+  .mb-orient img{display:block;width:84px;height:76px;object-fit:contain;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+  .mb-orient figure.main img{width:176px;height:156px}
+  .mb-orient figure.flat img{image-rendering:pixelated}
+  .mb-orient-turns{display:flex;gap:6px}
+  .mb-orient-side{display:grid;gap:6px;justify-items:start;min-width:0}
+  .mb-orient-btns{display:flex;gap:6px}
   .mb-shape-wrap{margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
   .mb-shape-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
   .mb-shape-head h3{margin:0;font-size:12px}
@@ -644,6 +642,7 @@
   .mb-palette input{padding:5px 7px;font-size:11px}
   .mb-filters{display:grid;gap:5px}
   .mb-filters select,.mb-palette .mb-category{width:100%;min-width:0;font-size:10px;padding:4px 6px}
+  .mb-pieces-head{grid-column:1/-1;font-size:10px;opacity:.7;padding:6px 2px 1px}
   .mb-groups{display:flex;flex-wrap:wrap;gap:3px}
   .mb-groups button{font-size:9px;padding:2px 6px;border-radius:999px;color:var(--muted)}
   .mb-groups button.primary{color:#dbe6ff}
@@ -726,7 +725,7 @@
   <section class="card">
     <h2>Watch <span class="spacer"></span><span class="tiny muted" id="watch-office-name"></span></h2>
     <div class="body">
-      <div class="hint">Summon an existing office agent, assign its look in the character editor, and place it on the map. Place an agent in front of a register or table to work there during a real running task. Status and task names come from real runs. Watch cannot start work or change an agent's scope.</div>
+      <div class="hint">Summon an existing office agent and place it on the map. Agents are set up on the Agents tab, including the 3D character they wear here. Place an agent in front of a register or table to work there during a real running task. Status and task names come from real runs. Watch cannot start work or change an agent's scope.</div>
       <section class="watch-life-panel" id="watch-life-panel" aria-labelledby="watch-life-title">
         <div class="watch-life-head">
           <label class="watch-life-toggle" id="watch-life-title"><input type="checkbox" id="watch-life-enabled"> Allow Agent Life brainstorming</label>
@@ -858,7 +857,7 @@
       </span>
     </h2>
     <div class="body" style="padding-bottom:0">
-      <div class="hint" id="office-hud-hint">The floor is live: a green dot is a run in progress, amber waits for you, and a dashed token is on the bench. Each token wears the agent's character; select it for the panel, or press <b>character</b> to change the look. Select a studio, a crew or an agent for its panel. <b>Setup</b> edits the records; the header filters still narrow every tab.</div>
+      <div class="hint" id="office-hud-hint">The floor is live: a green dot is a run in progress, amber waits for you, and a dashed token is on the bench. Select an agent for its panel; <b>set up agent</b> opens it on the Agents tab, where you also choose its 3D character. Select a studio, a crew or an agent for its panel. <b>Setup</b> edits the records; the header filters still narrow every tab.</div>
       <div class="hint" id="office-build-hint" hidden>One map per office. Pick a backdrop and size, choose a piece, then click to place it or use freehand, line or filled box drawing. With <b>place on top</b> on, a piece placed on an occupied cell stacks on what is there. Drag a placed piece to move it; right-click to delete. Every other office map waits on disk; only this one is loaded.</div>
       <div class="hint" id="office-setup-hint" hidden>An office is the top level. It holds studios; a studio holds departments; a department holds crews; a crew holds agents. <b>Set as active</b> is a filter: the Tasks, Runs and Agents tabs show that office only, and every studio keeps its schedule. The tree edits the record you select; it never moves work by itself.</div>
     </div>
@@ -916,6 +915,7 @@
           <div class="mb-filters">
             <select id="mb-pack" aria-label="Filter by pack"><option value="">all packs</option></select>
             <select class="mb-category" id="mb-category" aria-label="Filter by category"><option value="">all categories</option></select>
+            <select id="mb-sort" aria-label="Sort pieces"><option value="category">sort by category</option><option value="pack">sort by asset pack</option></select>
           </div>
           <div class="mb-groups" id="mb-groups"></div>
           <img class="mb-banner" id="mb-pack-banner" alt="pack banner" hidden />
@@ -986,6 +986,7 @@
       <div class="mb-shape-grid" id="mb-shape-mask-grid" aria-label="Four-way shape mask variants"></div>
       <div class="tiny muted" id="mb-shape-slot-hint">Enable connected variants to assign tiles for each shape.</div>
     </section>
+    <div class="mb-orient" id="mb-autotile-orient" aria-label="Tile orientation" hidden></div>
     <div class="mb-auto-actions"><button type="button" class="primary" data-mb-auto="save-pattern">Save pattern</button><button type="button" class="ghost" data-mb-auto="close">close</button></div>
     <div class="mb-auto-rules" id="mb-autotile-rules"></div>
   </form>
@@ -1483,20 +1484,6 @@
       <div class="hint">The agent writes a new plan from your answer and keeps it as a lesson. Nothing runs until you start it.</div>
     </div>
     <div class="body" id="feedback-plan" hidden></div>
-  </div>
-</div>
-
-<div class="modal" id="char-modal" hidden role="dialog" aria-modal="true" aria-labelledby="char-title">
-  <div class="modal-card" style="width:min(760px,100%)">
-    <div class="head"><h3 id="char-title">Character</h3><span class="spacer"></span><button class="ghost" id="char-close" title="Close (Esc)">✕</button></div>
-    <div class="body" id="char-body"></div>
-    <div class="modal-actions">
-      <button id="char-random">Randomize</button>
-      <button id="char-reset">Reset</button>
-      <span class="spacer"></span>
-      <button id="char-cancel">Cancel</button>
-      <button class="primary" id="char-save">Save character</button>
-    </div>
   </div>
 </div>
 
@@ -2677,7 +2664,6 @@ function renderUnemployed() {
       <div class="bench-actions">
         <button class="primary tiny" data-pool-staff="${esc(agent.id)}"${canStaff ? '' : ' disabled title="Open a studio first — the switch in the header picks one."'}>assign to studio</button>
         <button class="ghost tiny" data-pool-task="${esc(agent.id)}">use in a task</button>
-        <button class="ghost tiny" data-agent-act="character">character</button>
         <button class="ghost tiny" data-agent-act="edit">edit</button>
       </div>
     </div>`;
@@ -3142,6 +3128,7 @@ async function importAllAgentBackup() {
             contextTokens: agent.contextTokens,
             maxSteps: agent.maxSteps,
             memory: agent.memory,
+            ...(agent.avatar ? { avatar: agent.avatar } : {}),
             ...(agent.skills ? { skills: agent.skills } : {}),
           }),
         });
@@ -3252,7 +3239,6 @@ function agentCard(a) {
         <button class="ghost tiny" data-agent-act="stats" title="Lifetime counters for this agent">${statsOpen.has(a.id) ? 'hide stats' : 'stats'}</button>
         <button class="ghost tiny" data-agent-act="chat" title="Open this agent's chat">chat</button>
         <button class="ghost tiny" data-agent-act="skills" title="Choose which tools this agent is given">skills</button>
-        <button class="ghost tiny" data-agent-act="character" title="Choose this agent's look in the office">character</button>
         <button class="ghost tiny" data-agent-act="edit">edit</button>
         <button class="ghost tiny danger" data-agent-act="delete">delete</button>
       </div>
@@ -7269,10 +7255,10 @@ function hudSignature(view) {
     studios: view.studios.map((studio) => [studio.id, studio.name]),
     departments: view.departments.map((dept) => [dept.id, dept.name, dept.workspaceId, dept.agentIds]),
     crews: view.crews.map((crew) => [crew.id, crew.name, crew.departmentId, crew.leadAgentId, crew.agentIds]),
-    agents: view.agents.map((agent) => [agent.id, agent.name, agent.workspaceId, agent.provider, agent.model, agent.character?.sprite, agent.character?.palette, agent.character?.accessory]),
-    machine: view.machine.map((agent) => [agent.id, agent.name, agent.character?.sprite, agent.character?.palette, agent.character?.accessory]),
+    agents: view.agents.map((agent) => [agent.id, agent.name, agent.workspaceId, agent.provider, agent.model, agent.avatar]),
+    machine: view.machine.map((agent) => [agent.id, agent.name, agent.avatar]),
     tasks: view.tasks.map((task) => [task.id, task.agentId, task.departmentId, task.name, task.enabled, task.everyMinutes]),
-    bench: view.bench.map(({ agent, reason }) => [agent.id, reason, agent.character?.sprite, agent.character?.palette, agent.character?.accessory]),
+    bench: view.bench.map(({ agent, reason }) => [agent.id, reason, agent.avatar]),
     runs: (state?.runs || []).map((run) => [run.agentId, run.status, run.startedAt || '']),
     status: view.status,
     list: hudList,
@@ -7445,7 +7431,6 @@ function hudPanelHtml(view) {
     const crew = crews().find((row) => (row.agentIds || []).includes(agent.id));
     const dept = crew ? departments().find((row) => row.id === crew.departmentId)
       : departments().find((row) => (row.agentIds || []).includes(agent.id));
-    const look = officeFigureLook(agent);
     const tasks = view.tasks.filter((task) => task.agentId === agent.id);
     const runs = (state?.runs || []).filter((run) => run.agentId === agent.id).slice(0, 3);
     const level = 1 + Math.floor(Number(agent.learning?.xp || 0) / 100);
@@ -7461,13 +7446,12 @@ function hudPanelHtml(view) {
       ${hudFacts([
         ['place', studio ? esc(studio.name) + (dept ? ' · ' + esc(dept.name) : '') : '<span class="muted">works everywhere</span>'],
         ['crew', crew ? esc(crew.name) : '<span class="muted">no crew</span>'],
-        ['look', look.spriteLabel ? esc(look.spriteLabel) + (look.paletteLabel ? ' · ' + esc(look.paletteLabel) : '') + (look.accessory !== 'none' && look.accessoryLabel ? ' · ' + esc(look.accessoryLabel) : '') : '<span class="muted">default</span>'],
+        ['character', agent.avatar && agent.avatar !== 'auto' ? esc(mbPiece(agent.avatar)?.label || agent.avatar) : '<span class="muted">automatic</span>'],
         ['level', 'lv ' + level],
       ])}
       <div class="office-actions">
         <button class="primary tiny" data-hud-act="chat" data-hud-agent="${esc(agent.id)}">chat</button>
-        <button class="ghost tiny" data-hud-act="character" data-hud-agent="${esc(agent.id)}">character</button>
-        <button class="ghost tiny" data-hud-act="edit-agent" data-hud-agent="${esc(agent.id)}">edit</button>
+        <button class="ghost tiny" data-hud-act="edit-agent" data-hud-agent="${esc(agent.id)}">set up agent</button>
       </div>
       <div class="hud-sect">
         <div class="hud-sect-head">task${tasks.length === 1 ? '' : 's'}</div>
@@ -7576,8 +7560,7 @@ async function hudAction(button) {
     return;
   }
   if (act === 'chat') { openChat(button.dataset.hudAgent); return; }
-  if (act === 'character') { openCharacter(button.dataset.hudAgent); return; }
-  if (act === 'edit-agent') { openModal('agent', button.dataset.hudAgent); return; }
+  if (act === 'edit-agent') { openAgentSetup(button.dataset.hudAgent); return; }
   if (act === 'edit-studio') { openModal('workspace', button.dataset.hudId); return; }
   if (act === 'filter-tasks') {
     const deptId = button.dataset.hudDept || '';
@@ -7612,7 +7595,7 @@ document.querySelectorAll('[data-office-mode]').forEach((button) => {
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !hudSel || officeMode !== 'hud') return;
   // An open editor or the tour owns Escape first; the panel closes after them.
-  if (document.querySelector('#modal:not([hidden]), #chat-modal:not([hidden]), #char-modal:not([hidden])') || tourOpen()) return;
+  if (document.querySelector('#modal:not([hidden]), #chat-modal:not([hidden])') || tourOpen()) return;
   event.preventDefault();
   hudSel = null;
   renderOfficeHud(true);
@@ -7631,7 +7614,7 @@ const MB_DEFAULT_LAYERS = [
   { id: 'overhead', name: 'overhead', role: 'overhead', locked: false, flat: false },
 ];
 const MB_ACTIVE_PACK = 'mini-shop';
-const MB_ISOMETRIC_PACKS = new Set(['mini-shop', 'mini-characters']);
+const MB_ISOMETRIC_PACKS = new Set(['mini-shop', 'mini-characters', 'mini-arcade', 'survival-kit', 'space-station-kit', 'blocky-characters', 'kaykit-adventurers', 'animated-protagonists']);
 const MAP_ROLE_NAMES = MB_DEFAULT_LAYERS.map((layer) => layer.role);
 const MB_BACKDROP_NAMES = ['space', 'desert', 'forest', 'meadow', 'snow', 'city-night', 'dungeon', 'void'];
 const MB_SCALES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -7659,7 +7642,7 @@ const mb = {
   officeId: '', doc: null, exists: false, token: 0, loading: false, error: '',
   layer: '', hidden: new Set(), held: null, heldRot: 0, prefabHeld: '', eraseMode: false, eraseStroke: null, sel: null, hover: null, drawMode: false, drawTool: 'freehand', drawStroke: null,
   zoom: 0.45, panX: 0, panY: 0, fitted: false,
-  catalogue: null, catError: '', search: '', pack: '', category: '', group: '', shown: 60,
+  catalogue: null, catError: '', search: '', pack: '', category: '', group: '', sort: (() => { try { return localStorage.getItem('autohydra.mb.sort') === 'pack' ? 'pack' : 'category'; } catch { return 'category'; } })(), shown: 60,
   selectMode: false, selected: new Set(), clipboard: null, pasteHeld: false, templates: mbReadTemplates(),
   autotileSets: mbReadAutotiles(), autoSet: mbReadAutotiles()[0]?.id || '', autoSlot: 'center', autotileDraft: null, autotileEditingId: '', autoTilePaint: false,
   layerEdit: false, sizeCustom: false, preview: false, grid: true,
@@ -7800,6 +7783,20 @@ function mbImage(src) {
   return image;
 }
 
+/**
+ * The state poll re-renders Watch every 2s. Replacing markup that did not change
+ * destroys open dropdowns, focus and half-finished clicks, so only write a change,
+ * and give focus back to the same control when a real change has to be drawn.
+ */
+function watchSetHtml(el, html) {
+  if (el.__html === html) return;
+  const focused = el.contains(document.activeElement) ? document.activeElement : null;
+  const attr = focused && [...focused.attributes].find((row) => row.name.startsWith('data-'));
+  el.__html = html;
+  el.innerHTML = html;
+  if (attr) el.querySelector(`[${attr.name}="${CSS.escape(attr.value)}"]`)?.focus({ preventScroll: true });
+}
+
 const watch = { officeId: '', map: null, life: null, placeId: '', loading: false, error: '', transform: null, zoom: 1, panX: 0, panY: 0, panGesture: null, suppressClick: false };
 let watchIdeas = [];
 
@@ -7817,7 +7814,7 @@ async function watchOpenOffice(officeId) {
     watchIdeas = [];
     watchRenderIdeas();
     $('watch-office-name').textContent = 'No office selected';
-    $('watch-roster').innerHTML = '<div class="empty">Create an office and add a sprite map to watch agents here.</div>';
+    watchSetHtml($('watch-roster'), '<div class="empty">Create an office and add a sprite map to watch agents here.</div>');
     watchPaint(); return;
   }
   if (id === watch.officeId && watch.life && watch.map) { watchRender(); return; }
@@ -7839,7 +7836,7 @@ async function watchOpenOffice(officeId) {
   } catch (error) {
     watch.error = error.message;
     $('watch-message').textContent = `Watch could not load: ${error.message}`;
-    $('watch-roster').innerHTML = '<div class="empty">Watch scene unavailable.</div>';
+    watchSetHtml($('watch-roster'), '<div class="empty">Watch scene unavailable.</div>');
   } finally { watch.loading = false; }
 }
 
@@ -7861,14 +7858,14 @@ function watchRenderIdeas() {
   const pending = watchIdeas.filter((idea) => idea.status === 'pending');
   const agents = new Map(watchOfficeAgents().map((agent) => [agent.id, agent.name]));
   $('watch-ideas-clear').disabled = !watchIdeas.length;
-  list.innerHTML = watchIdeas.length ? watchIdeas.map((idea) => {
+  watchSetHtml(list, watchIdeas.length ? watchIdeas.map((idea) => {
     const participants = (idea.participantIds || []).map((id) => agents.get(id) || 'former agent').join(', ');
     const when = Number.isFinite(Date.parse(idea.createdAt)) ? new Date(idea.createdAt).toLocaleString() : '';
     const actions = idea.status === 'pending'
       ? `<div class="watch-idea-actions"><button class="primary tiny" data-watch-idea="accept" data-idea-id="${esc(idea.id)}">accept</button><button class="ghost tiny" data-watch-idea="dismiss" data-idea-id="${esc(idea.id)}">dismiss</button></div>`
       : `<div class="tiny muted">${esc(idea.status)}</div>`;
     return `<article class="watch-idea"><div class="watch-idea-head"><div class="watch-idea-title">${esc(idea.title || 'Project idea')}</div><span class="tiny muted">${esc(when)}</span></div><div class="tiny muted">${esc(idea.project || '')}${participants ? ` · ${esc(participants)}` : ''}</div><div class="tiny" style="margin-top:5px">${esc(idea.summary || '')}</div>${actions}</article>`;
-  }).join('') : '<div class="tiny muted">No ideas yet. Pending proposals will appear here.</div>';
+  }).join('') : '<div class="tiny muted">No ideas yet. Pending proposals will appear here.</div>');
   $('watch-life-message').textContent = pending.length ? `${pending.length} idea${pending.length === 1 ? '' : 's'} waiting for review.` : '';
 }
 
@@ -7921,15 +7918,24 @@ function watchRunText(agentId) {
   return `${String(run.status || 'active').replaceAll('_', ' ')} · ${name}`;
 }
 
-function watchCharacterSprites() {
-  return (mb.catalogue?.pieces || []).filter((piece) => piece.pack === 'mini-characters'
-    && piece.model && /^character-/.test(piece.name || ''));
+/** Every catalogue piece an agent can wear, from any pack. */
+function characterPieces() {
+  return (mb.catalogue?.pieces || []).filter((piece) => piece.character && piece.model);
+}
+
+/** The agent's own choice, then an older per-office Watch choice, then the default. */
+function watchCharacterAsset(agentId) {
+  const chosen = agentOf(agentId)?.avatar || '';
+  if (chosen === 'auto') return watchDefaultCharacterAsset(agentId);
+  if (mbPiece(chosen)?.character) return chosen;
+  const older = watch.life?.sprites?.[agentId];
+  return mbPiece(older)?.character ? older : watchDefaultCharacterAsset(agentId);
 }
 
 function watchDefaultCharacterAsset(agentId) {
-  const people = watchCharacterSprites();
+  const people = characterPieces().filter((piece) => piece.pack === 'mini-characters');
   if (!people.length) return '';
-  const workers = people.filter((piece) => /^character-(?:female-|male-|worker$)/.test(piece.name || ''));
+  const workers = people.filter((piece) => piece.pack === 'mini-characters' && /^character-(?:female-|male-|worker$)/.test(piece.name || ''));
   const choices = workers.length ? workers : people;
   let hash = 0;
   for (const char of String(agentId || '')) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
@@ -7965,8 +7971,11 @@ function watchRender() {
   const pick = $('watch-agent-pick');
   const available = agents.filter((agent) => !summoned.has(agent.id));
   const key = available.map((agent) => agent.id).join('|');
-  if (pick.dataset.key !== key) {
+  // A focused picker may be open: rebuild it on a later tick, after it lets go.
+  if (pick.dataset.key !== key && document.activeElement !== pick) {
+    const chosen = pick.value;
     pick.innerHTML = '<option value="">choose an agent</option>' + available.map((agent) => `<option value="${esc(agent.id)}">${esc(agent.name)}</option>`).join('');
+    if (available.some((agent) => agent.id === chosen)) pick.value = chosen;
     pick.dataset.key = key;
   }
   $('watch-summon').disabled = !available.length || summoned.size >= 64;
@@ -7976,16 +7985,14 @@ function watchRender() {
   $('watch-place-hint').textContent = watch.placeId ? `Click the map to place ${agentOf(watch.placeId)?.name || 'agent'}.` : 'Choose a summoned agent and click place to move them.';
   $('watch-canvas').classList.toggle('is-placing', Boolean(watch.placeId));
   $('watch-message').textContent = watch.error || (watch.map?.items?.length ? '' : 'This office has no built floor yet. Build a room in Office → build; agents can still be placed on the blank grid.');
-  $('watch-roster').innerHTML = agents.filter((agent) => summoned.has(agent.id)).map((agent) => {
+  watchSetHtml($('watch-roster'), agents.filter((agent) => summoned.has(agent.id)).map((agent) => {
     const run = watchCurrentRun(agent.id);
     const workstation = watchAgentWorkstation(agent.id);
     const statusClass = run?.status === 'running' ? 'running' : run ? 'waiting' : '';
     const position = watch.life.positions?.[agent.id];
     const place = position ? `cell ${position.u + 1}, ${position.v + 1}` : 'not placed';
-    const assigned = watch.life.sprites?.[agent.id] || '';
-    const spriteOptions = watchCharacterSprites().map((piece) => `<option value="${esc(piece.id)}" ${piece.id === assigned ? 'selected' : ''}>${esc(piece.pack)} · ${esc(piece.label)}</option>`).join('');
-    return `<div class="watch-agent"><div class="watch-agent-head"><span class="watch-agent-dot ${statusClass}"></span>${esc(agent.name)}</div><div class="tiny muted">${esc(watchRunText(agent.id))}</div>${workstation ? `<div class="tiny muted">At workstation · ${esc(workstation.role)}</div>` : ''}<div class="tiny muted">${place}</div><select data-watch-sprite="${esc(agent.id)}" aria-label="Sprite for ${esc(agent.name)}"><option value="">Tiny Person (automatic)</option>${spriteOptions}</select><div class="watch-agent-actions"><button class="ghost tiny" data-watch-place="${esc(agent.id)}">place</button><button class="ghost tiny" data-watch-character="${esc(agent.id)}">character look</button><button class="ghost tiny danger" data-watch-remove="${esc(agent.id)}">remove</button></div></div>`;
-  }).join('') || '<div class="empty">Summon an agent from the active office to place them on this map.</div>';
+    return `<div class="watch-agent"><div class="watch-agent-head"><span class="watch-agent-dot ${statusClass}"></span>${esc(agent.name)}</div><div class="tiny muted">${esc(watchRunText(agent.id))}</div>${workstation ? `<div class="tiny muted">At workstation · ${esc(workstation.role)}</div>` : ''}<div class="tiny muted">${place}</div><div class="watch-agent-actions"><button class="ghost tiny" data-watch-place="${esc(agent.id)}">place</button><button class="ghost tiny" data-watch-setup="${esc(agent.id)}" title="Open this agent on the Agents tab: name, model, scope and 3D character">set up agent</button><button class="ghost tiny danger" data-watch-remove="${esc(agent.id)}">remove</button></div></div>`;
+  }).join('') || '<div class="empty">Summon an agent from the active office to place them on this map.</div>');
   watchRenderIdeas();
   watchPaint();
 }
@@ -8037,10 +8044,10 @@ function watchPaint() {
   const actorItems = agents.flatMap((agent, index) => {
     const position = watch.life.positions?.[agent.id];
     if (!position || position.u < 0 || position.v < 0 || position.u >= size || position.v >= size) return [];
-    const asset = watch.life.sprites?.[agent.id] || watchDefaultCharacterAsset(agent.id);
+    const asset = watchCharacterAsset(agent.id);
     const workstation = workstationByAgent.get(agent.id);
     const run = watchCurrentRun(agent.id);
-    return mbIsometricPiece(asset) ? [{ id: `watch-agent-${agent.id}`, asset, u: position.u, v: position.v, layer: 'character', flip: false, rot: 0, scale: 1, height: 0, snap: true, animation: run?.status === 'running' ? workstation?.workAnimation : undefined, watchAgentId: agent.id, watchOrder: index }] : [];
+    return mbPiece(asset)?.character ? [{ id: `watch-agent-${agent.id}`, asset, u: position.u, v: position.v, layer: 'character', flip: false, rot: 0, scale: 1, height: 0, snap: true, animation: (run?.status === 'running' && workstation?.workAnimation) || 'idle', watchAgentId: agent.id, watchOrder: index }] : [];
   });
   const three = watch3dRender(width, height, scale, offsetX, offsetY, size, [...pieces, ...actorItems]);
   if (!three) {
@@ -8061,8 +8068,8 @@ function watchPaint() {
     const color = run?.status === 'running' ? '#63dfa2' : run ? '#ffbd66' : 'rgba(160,174,192,.45)';
     ctx.beginPath(); ctx.arc(point.x, point.y - 5, 9, 0, Math.PI * 2); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
     if (!three) {
-      const sprite = watch.life.sprites?.[agentId] ? mbPiece(watch.life.sprites[agentId]) : mbPiece(watchDefaultCharacterAsset(agentId));
-      if (mbIsometricPiece(sprite)) mbDrawIsometricPreview(ctx, sprite, { scale: 1 }, point);
+      const sprite = mbPiece(watchCharacterAsset(agentId));
+      if (sprite?.character) mbDrawIsometricPreview(ctx, sprite, { scale: 1 }, point);
       else drawOfficeFigure(ctx, point.x, point.y + 6, officeFigureLook(agent), { scale: 0.42 });
     }
     ctx.save(); ctx.textAlign = 'center'; ctx.font = `${13 / scale}px system-ui`; ctx.fillStyle = '#f2f5fa';
@@ -8159,8 +8166,8 @@ $('watch-life-panel').addEventListener('click', (event) => {
 $('watch-roster').addEventListener('click', async (event) => {
   const place = event.target.closest('[data-watch-place]');
   if (place) { watch.placeId = place.dataset.watchPlace; watchRender(); return; }
-  const character = event.target.closest('[data-watch-character]');
-  if (character) { openCharacter(character.dataset.watchCharacter); return; }
+  const setup = event.target.closest('[data-watch-setup]');
+  if (setup) { openAgentSetup(setup.dataset.watchSetup); return; }
   const remove = event.target.closest('[data-watch-remove]');
   if (remove && watch.life) {
     const id = remove.dataset.watchRemove;
@@ -8169,14 +8176,6 @@ $('watch-roster').addEventListener('click', async (event) => {
     if (watch.placeId === id) watch.placeId = '';
     await watchSave(); watchRender();
   }
-});
-$('watch-roster').addEventListener('change', async (event) => {
-  const select = event.target.closest('[data-watch-sprite]');
-  if (!select || !watch.life) return;
-  if (!watch.life.sprites) watch.life.sprites = {};
-  if (select.value) watch.life.sprites[select.dataset.watchSprite] = select.value;
-  else delete watch.life.sprites[select.dataset.watchSprite];
-  await watchSave(); watchRender();
 });
 
 $('watch-canvas').addEventListener('pointerdown', (event) => {
@@ -8445,7 +8444,7 @@ function mbCategories() {
   if (!Array.isArray(mb.catalogue?.categories)) return [];
   const counts = new Map();
   for (const piece of mb.catalogue.pieces || []) {
-    if (piece.pack !== mb.pack) continue;
+    if (!mbIsometricPiece(piece) || (mb.pack && piece.pack !== mb.pack)) continue;
     counts.set(piece.category, (counts.get(piece.category) || 0) + 1);
   }
   return mb.catalogue.categories
@@ -8479,23 +8478,24 @@ function mbFillPaletteOnce() {
   const packs = $('mb-pack');
   if (packs && mb.catalogue && packs.dataset.filled !== 'yes') {
     const rows = mb.catalogue.packs.filter((row) => MB_ISOMETRIC_PACKS.has(row.id));
-    packs.innerHTML = rows.map((pack) => `<option value="${esc(pack.id)}">${esc(pack.name)}</option>`).join('');
+    packs.innerHTML = '<option value="">all packs</option>' + rows.map((pack) => `<option value="${esc(pack.id)}">${esc(pack.name)}</option>`).join('');
     packs.dataset.filled = 'yes';
   }
   const category = $('mb-category');
-  if (category && mb.catalogue && category.dataset.filled !== 'yes') {
+  if (category && mb.catalogue && category.dataset.filled !== `pack:${mb.pack}`) {
     const groups = mbGroups();
     category.innerHTML = '<option value="">all categories</option>' + groups.map((group) => {
       const rows = mbCategories().filter((row) => row.group === group.id);
       return `<optgroup label="${esc(group.label)}">${rows.map((row) => `<option value="${esc(row.id)}">${esc(row.label)} (${row.count})</option>`).join('')}</optgroup>`;
     }).join('');
-    category.dataset.filled = 'yes';
+    category.dataset.filled = `pack:${mb.pack}`;
   }
   const groups = $('mb-groups');
-  if (groups && mb.catalogue && groups.dataset.filled !== 'yes') {
+  if (groups && mb.catalogue && groups.dataset.filled !== `pack:${mb.pack}`) {
+    if (mb.group && !mbGroups().some((group) => group.id === mb.group)) mb.group = '';
     groups.innerHTML = `<button class="ghost tiny" data-mb-group="" aria-pressed="true">all</button>`
       + mbGroups().map((group) => `<button class="ghost tiny" data-mb-group="${esc(group.id)}" title="${group.count} pieces" aria-pressed="false">${esc(group.label)}</button>`).join('');
-    groups.dataset.filled = 'yes';
+    groups.dataset.filled = `pack:${mb.pack}`;
   }
   if (category) {
     if (mb.category && !mbCategory(mb.category)) mb.category = '';
@@ -8509,6 +8509,8 @@ function mbFillPaletteOnce() {
     });
   }
   if (packs && packs.value !== mb.pack) packs.value = mb.pack;
+  const sort = $('mb-sort');
+  if (sort && sort.value !== mb.sort) sort.value = mb.sort;
   mbRenderPieceNote();
 }
 
@@ -8517,14 +8519,16 @@ function mbRenderPieceNote() {
   if (!note || !mb.catalogue) return;
   const found = mbFilteredPieces().length;
   const pack = mb.catalogue.packs.find((row) => row.id === mb.pack);
-  const total = mb.catalogue.pieces.filter((piece) => piece.pack === mb.pack).length;
-  note.textContent = found === total ? `${total} · ${pack?.name || mb.pack}` : `${found} of ${total} · ${pack?.name || mb.pack}`;
+  const total = mb.catalogue.pieces.filter((piece) => mbIsometricPiece(piece) && (!mb.pack || piece.pack === mb.pack)).length;
+  const name = mb.pack ? pack?.name || mb.pack : 'all packs';
+  note.textContent = found === total ? `${total} · ${name}` : `${found} of ${total} · ${name}`;
 }
 
 function mbFilteredPieces() {
-  const list = (mb.catalogue?.pieces || []).filter((piece) => mbIsometricPiece(piece) && piece.pack === mb.pack);
+  const list = (mb.catalogue?.pieces || []).filter((piece) => mbIsometricPiece(piece));
   const query = mb.search.trim().toLowerCase();
   const order = new Map(mbCategories().map((category, index) => [category.id, index]));
+  const packOrder = new Map((mb.catalogue?.packs || []).map((pack, index) => [pack.id, mb.sort === 'pack' ? index : 0]));
   return list.filter((piece) => {
     const category = mbCategory(piece.category);
     return (mb.pack ? piece.pack === mb.pack : true)
@@ -8532,7 +8536,8 @@ function mbFilteredPieces() {
       && (mb.group ? category?.group === mb.group : true)
       && (!query || [piece.id, piece.label, piece.name, piece.pack, category?.label]
         .filter(Boolean).join(' ').toLowerCase().includes(query));
-  }).sort((a, b) => (order.get(a.category) ?? 999) - (order.get(b.category) ?? 999)
+  }).sort((a, b) => (packOrder.get(a.pack) ?? 999) - (packOrder.get(b.pack) ?? 999)
+    || (order.get(a.category) ?? 999) - (order.get(b.category) ?? 999)
     || String(a.label || a.name).localeCompare(String(b.label || b.name))
     || a.pack.localeCompare(b.pack));
 }
@@ -8542,7 +8547,7 @@ function mbRenderPieces() {
   if (!box) return;
   // The 2 s state poll calls this again. A signature keeps the 60 buttons and
   // their focus intact unless the filter, the held piece or the catalogue changed.
-  const listKey = [mb.catalogue ? '1' : '0', mb.catError, mb.search, mb.pack, mb.category, mb.group, mb.shown, mb.held?.id || ''].join('|');
+  const listKey = [mb.catalogue ? '1' : '0', mb.catError, mb.search, mb.pack, mb.category, mb.group, mb.sort, mb.shown, mb.held?.id || ''].join('|');
   if (box.dataset.key === listKey && box.childElementCount) return;
   box.dataset.key = listKey;
   if (!mb.catalogue) {
@@ -8552,9 +8557,13 @@ function mbRenderPieces() {
   }
   const found = mbFilteredPieces();
   const shown = found.slice(0, mb.shown);
-  box.innerHTML = shown.map((piece) => {
+  const section = (piece) => (mb.sort === 'pack'
+    ? mb.catalogue.packs.find((row) => row.id === piece.pack)?.name || piece.pack
+    : mbCategory(piece.category)?.label || piece.category);
+  box.innerHTML = shown.map((piece, index) => {
     const category = mbCategory(piece.category);
-    return `<button class="mb-piece${mb.held?.id === piece.id ? ' on' : ''}" data-mb-piece="${esc(piece.id)}" title="${esc(piece.label || piece.name)} · ${esc(piece.pack)} · ${esc(category?.label || piece.category)}">
+    const head = !index || section(shown[index - 1]) !== section(piece) ? `<div class="mb-pieces-head">${esc(section(piece))}</div>` : '';
+    return `${head}<button class="mb-piece${mb.held?.id === piece.id ? ' on' : ''}" data-mb-piece="${esc(piece.id)}" title="${esc(piece.label || piece.name)} · ${esc(piece.pack)} · ${esc(category?.label || piece.category)}">
       <img src="/office/${esc(piece.src)}" alt="" loading="lazy" width="48" height="48" />
       <span>${esc(piece.label || piece.name)}</span>
     </button>`;
@@ -9183,7 +9192,7 @@ function mb3dRender(width, height) {
   }
   try {
     api.render({
-      width, height, size, mapKey: `${mb.officeId}|${mb.token}`, version: `${mb.version}|${api.stats?.().models || 0}`,
+      width, height, size, mapKey: `${mb.officeId}|${mb.token}`, version: `${mb.version}|${mb.autotileRev || 0}|${api.stats?.().models || 0}`,
       zoom: mb.zoom, target, items: mbResolveAutotileItems((mb.doc.items || []).filter((item) => mbIsometricPiece(item.asset))),
       catalogue: mb.catalogue, hidden: [...mb.hidden], layers,
       held: mbIsometricPiece(mb.held) ? mb.held : null, heldRot: mb.heldRot, heldLayer,
@@ -9340,6 +9349,10 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
   const targetAsset = assetOverride || (activeAutoSet?.center
     ? mbChooseAutotileAsset(activeAutoSet)
     : activeAutoSet?.rules ? mbLegacyAutotileAssetAt(u, v, layer.id, activeAutoSet) : mb.held.id);
+  const sourceSlot = !activeAutoSet?.center || assetOverride ? ''
+    : targetAsset === activeAutoSet.center ? 'center'
+    : `alt:${activeAutoSet.alts?.find((alt) => alt.asset === targetAsset)?.id}`;
+  const targetRot = ((Number(mb.heldRot) || 0) + (sourceSlot ? mbAutotileTurn(activeAutoSet, sourceSlot) : 0)) % 4;
   let existing = stackCreate ? null : mbItemAt(u, v, layer.id);
   let preservedLegacy = false;
   if (existing && !mbIsometricPiece(existing.asset)) {
@@ -9367,7 +9380,7 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     // One cell holds one piece per layer: place replaces, it does not stack.
     existing.asset = targetAsset;
     existing.flip = false;
-    existing.rot = mb.heldRot;
+    existing.rot = targetRot;
     existing.scale = 1;
     existing.height = 0;
     if (shapeMode) {
@@ -9379,7 +9392,7 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
     mb.sel = existing.id;
     item = existing;
   } else {
-    item = { id: mbNewId(), asset: targetAsset, u, v, layer: layer.id, flip: false, rot: mb.heldRot, scale: 1, height: 0, snap: true };
+    item = { id: mbNewId(), asset: targetAsset, u, v, layer: layer.id, flip: false, rot: targetRot, scale: 1, height: 0, snap: true };
     if (shapeMode) item.autotileSetId = activeAutoSet.id;
     mb.doc.items.push(item);
     mb.sel = item.id;
@@ -9392,7 +9405,7 @@ function mbPlaceAt(u, v, { skipUndo = false, assetOverride = '', stampNeighbors 
       const asset = pattern.neighbors[String(bit)];
       const nu = u + du; const nv = v + dv;
       if (!asset || !mbPiece(asset) || nu < 0 || nv < 0 || nu >= size || nv >= size || mbItemAt(nu, nv, layer.id)) continue;
-      mb.doc.items.push({ id: mbNewId(), asset, u: nu, v: nv, layer: layer.id, flip: false, rot: 0, scale: 1, height: 0, snap: true });
+      mb.doc.items.push({ id: mbNewId(), asset, u: nu, v: nv, layer: layer.id, flip: false, rot: mbAutotileTurn(pattern, bit), scale: 1, height: 0, snap: true });
     }
   }
   if (mb.autoTilePaint && activeAutoSet?.rules && !activeAutoSet.center) mbRefreshLegacyAutotileAround(u, v, layer.id, activeAutoSet);
@@ -9803,19 +9816,103 @@ function mbIsoNativeMask(asset, slotMask) {
  */
 function mbIsoShapeVariant(set, worldMask) {
   if (worldMask === 15) return null;
+  // A rotation the owner chose is the turn at which the model fits its slot's
+  // own shape. It replaces the facing inferred from the model's bounds.
+  const chosen = (mask) => {
+    const turn = set.rotations?.[`shape:${mask}`];
+    return Number.isInteger(turn) && turn >= 0 && turn < 4 ? turn : null;
+  };
+  const own = set.shapeVariants[String(worldMask)];
+  if (own && chosen(worldMask) !== null && mbIsometricPiece(own)) return { asset: own, rot: chosen(worldMask) };
   let best = null;
   let bestScore = Infinity;
   for (let rot = 0; rot < 4; rot += 1) {
     for (const [key, asset] of Object.entries(set.shapeVariants)) {
       let mask = Number(key);
       if (!Number.isInteger(mask) || mask < 0 || mask > 14 || !mbIsometricPiece(asset)) continue;
-      mask = mbIsoNativeMask(asset, mask);
+      const base = chosen(mask);
+      if (base === null) mask = mbIsoNativeMask(asset, mask);
       for (let turn = 0; turn < rot; turn += 1) mask = (mask >> 1) | ((mask & 1) << 3);
       const score = popcount4(worldMask & ~mask) * 100 + popcount4(mask & ~worldMask);
-      if (score < bestScore) { bestScore = score; best = { asset, rot }; }
+      if (score < bestScore) { bestScore = score; best = { asset, rot: ((base || 0) + rot) % 4 }; }
     }
   }
   return best;
+}
+
+/** Quarter turns saved for one slot of a set ('center', a neighbor bit, 'alt:<id>'). */
+function mbAutotileTurn(set, slot) {
+  const turn = set?.rotations?.[String(slot)];
+  return Number.isInteger(turn) && turn > 0 && turn < 4 ? turn : 0;
+}
+
+/** The turn a shape slot's model is drawn at: the owner's choice, else the inferred one. */
+function mbAutotileShapeTurn(set, mask, asset) {
+  const chosen = set.rotations?.[`shape:${mask}`];
+  if (Number.isInteger(chosen) && chosen >= 0 && chosen < 4) return chosen;
+  let facing = mbIsoNativeMask(asset, mask);
+  for (let turn = 0; turn < 4; turn += 1) {
+    if (facing === mask) return turn;
+    facing = (facing >> 1) | ((facing & 1) << 3);
+  }
+  return 0;
+}
+
+/** Shows the selected slot's piece as it will be placed, with the rotate control. */
+function mbRenderAutotileOrientation() {
+  const panel = $('mb-autotile-orient');
+  const draft = mb.autotileDraft;
+  if (!panel) return;
+  const slot = String(mb.autoSlot);
+  const mask = slot.startsWith('shape:') ? Number(slot.slice(6)) : null;
+  const asset = !draft ? '' : slot === 'center' ? draft.center
+    : slot.startsWith('alt:') ? draft.alts?.find((row) => String(row.id) === slot.slice(4))?.asset
+    : mask !== null ? draft.shapeVariants?.[String(mask)] : draft.neighbors?.[slot];
+  const piece = asset ? mbPiece(asset) : null;
+  const model = mbIsometricPiece(piece);
+  panel.hidden = !piece || (mask !== null && !model);
+  if (panel.hidden) { panel.innerHTML = ''; return; }
+  const turn = mask !== null ? mbAutotileShapeTurn(draft, mask, asset) : mbAutotileTurn(draft, slot);
+  const picture = (rot, shape) => model ? window.mb3d?.piecePreview?.(piece, rot, shape) : `/office/${piece.src}`;
+  const main = picture(turn, mask || 0);
+  const flat = model ? '' : ` style="transform:rotate(${turn * 90}deg)"`;
+  let turns = '';
+  let note = 'Painted pieces come out facing this way.';
+  if (mask !== null) {
+    const seen = new Set([mask]);
+    let shape = mask;
+    for (let step = 1; step < 4; step += 1) {
+      shape = (shape >> 1) | ((shape & 1) << 3);
+      if (seen.has(shape)) continue;
+      seen.add(shape);
+      const src = picture((turn + step) % 4, shape);
+      if (src) turns += `<figure><img src="${esc(src)}" alt="" /><span>${esc(mbShapeMaskLabel(shape))}</span></figure>`;
+    }
+    note = mask ? 'Blue cells are the connected neighbors. Rotate until the piece joins them; the other directions follow.' : 'Used for a cell with no connected neighbors.';
+  }
+  const set = draft.rotations || {};
+  panel.innerHTML = `<figure class="main${model ? '' : ' flat'}">${main ? `<img src="${esc(main)}"${flat} alt="${esc(piece.label || asset)} at ${turn * 90} degrees" />` : '<span>loading model…</span>'}<span>${esc(mask !== null ? mbShapeMaskLabel(mask) : piece.label || asset)}</span></figure>
+    <div class="mb-orient-side"><strong class="tiny">Orientation · ${turn * 90}°${mask !== null && !Object.hasOwn(set, slot) ? ' (auto)' : ''}</strong>
+    <div class="mb-orient-btns"><button type="button" class="primary tiny" data-mb-auto="rotate-slot">↻ rotate 90°</button><button type="button" class="ghost tiny" data-mb-auto="reset-slot"${Object.hasOwn(set, slot) ? '' : ' disabled'}>reset</button></div>
+    <span class="tiny muted">${esc(note)} Save the pattern to keep it.</span>
+    ${turns ? `<div class="mb-orient-turns">${turns}</div>` : ''}</div>`;
+}
+
+function mbRotateAutotileSlot(reset) {
+  const draft = mb.autotileDraft;
+  if (!draft) return;
+  const slot = String(mb.autoSlot);
+  if (!draft.rotations) draft.rotations = {};
+  if (reset) delete draft.rotations[slot];
+  else if (slot.startsWith('shape:')) {
+    const mask = Number(slot.slice(6));
+    draft.rotations[slot] = (mbAutotileShapeTurn(draft, mask, draft.shapeVariants?.[String(mask)]) + 1) % 4;
+  } else {
+    const turn = (mbAutotileTurn(draft, slot) + 1) % 4;
+    if (turn) draft.rotations[slot] = turn;
+    else delete draft.rotations[slot];
+  }
+  mbRenderAutotileOrientation();
 }
 
 /** Autotiled models as they should be drawn. The saved items are not changed. */
@@ -9942,6 +10039,7 @@ function mbRenderAutotileEditor() {
   totalNode.textContent = chanceTotal > 100
     ? `Alt chances total ${chanceTotal}% — reduce to 100% or less.`
     : `${chanceTotal}% alt chance · ${100 - chanceTotal}% stays source`;
+  mbRenderAutotileOrientation();
   rules.innerHTML = mb.autotileSets.length ? mb.autotileSets.map((row) => `<div class="mb-template-row"><span class="tiny">${esc(row.name)}</span><span class="tiny muted">${esc(mbPiece(row.center)?.label || 'legacy mask set')}</span><button type="button" class="ghost tiny danger" data-mb-auto-delete="${esc(row.id)}" title="Remove this pattern">×</button></div>`).join('') : '<div class="tiny muted">No patterns saved yet.</div>';
 }
 
@@ -9952,7 +10050,7 @@ function mbOpenAutotileEditor() {
   input.value = set?.name || 'New autotile';
   mb.autotileEditingId = set?.id || '';
   mb.autotileDraft = set?.center
-    ? { center: set.center, neighbors: { ...(set.neighbors || {}) }, alts: (Array.isArray(set.alts) ? set.alts : []).map((alt) => ({ ...alt, id: String(alt.id || crypto.randomUUID()) })), ...(set.shapeVariants && typeof set.shapeVariants === 'object' ? { shapeVariants: { ...set.shapeVariants } } : {}) }
+    ? { center: set.center, rotations: { ...(set.rotations || {}) }, neighbors: { ...(set.neighbors || {}) }, alts: (Array.isArray(set.alts) ? set.alts : []).map((alt) => ({ ...alt, id: String(alt.id || crypto.randomUUID()) })), ...(set.shapeVariants && typeof set.shapeVariants === 'object' ? { shapeVariants: { ...set.shapeVariants } } : {}) }
     : { center: mb.held?.id || '', neighbors: {}, alts: [] };
   mb.autoSlot = 'center';
   mbRenderAutotileEditor();
@@ -9972,6 +10070,7 @@ function mbAssignAutotileSlot(asset) {
     if (!center) { toast('Choose the source tile before assigning alternatives.'); return; }
     if (asset === draft.center || draft.alts.some((row) => row !== alt && row.asset === asset)) { toast('Each alternate must use a different tile from the source and other alts.'); return; }
     if (!mbSameAutotileKind(piece, center)) { toast('Alternate tiles must be the same kind as the source tile.'); return; }
+    if (alt.asset !== asset) delete draft.rotations?.[mb.autoSlot];
     alt.asset = asset;
   } else if (shapeMask !== null) {
     const center = mbPiece(draft?.center);
@@ -9979,6 +10078,7 @@ function mbAssignAutotileSlot(asset) {
     if (!center) { toast('Choose a clean interior source tile first.'); return; }
     if (!mbSameAutotileKind(piece, center)) { toast('Shape variants must be the same kind as the center tile.'); return; }
     if (!draft.shapeVariants || typeof draft.shapeVariants !== 'object') draft.shapeVariants = {};
+    if (draft.shapeVariants[String(shapeMask)] !== asset) delete draft.rotations?.[mb.autoSlot];
     draft.shapeVariants[String(shapeMask)] = asset;
   } else if (mb.autoSlot !== 'center') {
     const center = mbPiece(mb.autotileDraft?.center);
@@ -9994,6 +10094,7 @@ function mbAssignAutotileSlot(asset) {
     if (draft?.alts?.some((alt) => alt.asset === asset)) { toast('The source tile must be different from its alternatives.'); return; }
   }
   if (!mb.autotileDraft) mb.autotileDraft = { center: '', neighbors: {} };
+  if (!altId && shapeMask === null && (mb.autoSlot === 'center' ? mb.autotileDraft.center : mb.autotileDraft.neighbors[String(mb.autoSlot)]) !== asset) delete mb.autotileDraft.rotations?.[String(mb.autoSlot)];
   if (altId) { /* assigned above */ }
   else if (shapeMask !== null) { /* assigned above */ }
   else if (mb.autoSlot === 'center') mb.autotileDraft.center = asset;
@@ -10038,11 +10139,16 @@ function mbSaveAutotilePattern() {
   set.alts = alts.map((alt) => ({ id: String(alt.id || crypto.randomUUID()), asset: alt.asset, chance: Number(alt.chance) }));
   if (shapeVariants) set.shapeVariants = normalizedShapeVariants;
   else delete set.shapeVariants;
+  const slots = new Set(['center', ...Object.keys(set.neighbors), ...set.alts.map((alt) => `alt:${alt.id}`), ...Object.keys(set.shapeVariants || {}).map((mask) => `shape:${mask}`)]);
+  const rotations = Object.fromEntries(Object.entries(mb.autotileDraft.rotations || {}).filter(([slot, turn]) => slots.has(slot) && Number.isInteger(turn) && turn >= 0 && turn < 4));
+  if (Object.keys(rotations).length) set.rotations = rotations;
+  else delete set.rotations;
+  mb.autotileRev = (mb.autotileRev || 0) + 1;
   mb.autoSet = set.id;
   mb.autotileEditingId = set.id;
   try {
     localStorage.setItem('autohydra.mb.autotiles', JSON.stringify(mb.autotileSets));
-    mbRenderAutotileEditor(); mbRenderChrome();
+    mbRenderAutotileEditor(); mbRenderAll();
     toast(`Saved autotile pattern “${set.name}”.`);
   } catch { toast('Could not save autotile pattern in this browser profile.'); }
 }
@@ -10241,6 +10347,14 @@ $('mb-search').addEventListener('input', (event) => {
 });
 $('mb-pack').addEventListener('change', (event) => {
   mb.pack = event.target.value;
+  if (mb.category && !mbCategory(mb.category)) { mb.category = ''; mb.group = ''; }
+  mb.shown = 60;
+  mbFillPaletteOnce();
+  mbRenderPieces();
+});
+$('mb-sort').addEventListener('change', (event) => {
+  mb.sort = event.target.value === 'pack' ? 'pack' : 'category';
+  try { localStorage.setItem('autohydra.mb.sort', mb.sort); } catch { /* the choice lasts this session */ }
   mb.shown = 60;
   mbRenderPieces();
 });
@@ -10403,10 +10517,12 @@ $('mb-autotile-dialog').addEventListener('click', (event) => {
   if (!button) return;
   if (button.dataset.mbAuto === 'close') { $('mb-autotile-dialog').close(); return; }
   if (button.dataset.mbAuto === 'save-pattern') { mbSaveAutotilePattern(); return; }
+  if (button.dataset.mbAuto === 'rotate-slot' || button.dataset.mbAuto === 'reset-slot') { mbRotateAutotileSlot(button.dataset.mbAuto === 'reset-slot'); return; }
   if (button.dataset.mbAuto === 'toggle-shapes') {
     if (!mb.autotileDraft?.center) { toast('Choose a clean interior source tile first.'); return; }
     if (mb.autotileDraft.shapeVariants && typeof mb.autotileDraft.shapeVariants === 'object') {
       delete mb.autotileDraft.shapeVariants;
+      for (const slot of Object.keys(mb.autotileDraft.rotations || {})) if (slot.startsWith('shape:')) delete mb.autotileDraft.rotations[slot];
       if (String(mb.autoSlot).startsWith('shape:')) mb.autoSlot = 'center';
     } else {
       mb.autotileDraft.shapeVariants = {};
@@ -10472,7 +10588,7 @@ $('mb-autotile-active').addEventListener('change', (event) => {
   if (set) {
     mb.autotileEditingId = set.id;
     $('mb-autotile-name').value = set.name;
-    mb.autotileDraft = { center: set.center || '', neighbors: { ...(set.neighbors || {}) }, alts: (Array.isArray(set.alts) ? set.alts : []).map((alt) => ({ ...alt, id: String(alt.id || crypto.randomUUID()) })) };
+    mb.autotileDraft = { center: set.center || '', rotations: { ...(set.rotations || {}) }, neighbors: { ...(set.neighbors || {}) }, alts: (Array.isArray(set.alts) ? set.alts : []).map((alt) => ({ ...alt, id: String(alt.id || crypto.randomUUID()) })) };
     if (set.shapeVariants && typeof set.shapeVariants === 'object') mb.autotileDraft.shapeVariants = { ...set.shapeVariants };
     mb.autoSlot = 'center';
   }
@@ -11020,8 +11136,8 @@ try {
 } catch { /* a private window has no storage */ }
 
 /* ------------------------------ characters ------------------------------- */
-// A character is drawn, not fetched. The same figure stands on the floor, on a
-// bench card and in the creator, so a palette change is visible everywhere.
+// The 2D figure for an agent with no chosen 3D character. The same figure
+// stands on the floor, on a bench card and on an agent card.
 // The Kenney atlas slot in `platform/office/` stays the art target; until a
 // render lands this drawing is the fallback the plan allows, and it needs no
 // file, no network and no image decode.
@@ -11293,6 +11409,11 @@ function drawOfficeFigure(ctx, x, feet, look, options = {}) {
 }
 
 function officeFigureCanvas(agent, className, width, height) {
+  if (agent.avatar && agent.avatar !== 'auto') {
+    if (!mb.catalogue) void mbCatalogue().then(() => { renderAgents(); renderOffice(true); }).catch(() => {});
+    const piece = mbPiece(agent.avatar);
+    if (piece?.character && piece.src) return `<img class="${className}" src="/office/${esc(piece.src)}" style="width:${width}px;height:${height}px" alt="" />`;
+  }
   return `<canvas class="${className}" data-figure="${esc(agent.id)}" data-fw="${width}" data-fh="${height}" width="${width}" height="${height}" aria-hidden="true"></canvas>`;
 }
 
@@ -11319,275 +11440,6 @@ function paintOfficeFigures(root = document) {
   });
 }
 
-/* --------------------------- character creator --------------------------- */
-
-let charAgentId = null;
-let charDraft = null;
-let charAnim = 'idle';
-let charPhase = 0;
-let charRaf = 0;
-let charLast = 0;
-let charReturnFocus = null;
-
-function charAgent() {
-  return (state?.agents || []).find((agent) => agent.id === charAgentId) || null;
-}
-
-function openCharacter(agentId) {
-  const agent = (state?.agents || []).find((row) => row.id === agentId);
-  if (!agent) return;
-  charAgentId = agentId;
-  const look = agent.character || {};
-  const sprites = state?.characters?.sprites || [];
-  const palettes = state?.characters?.palettes || [];
-  charDraft = {
-    sprite: sprites.some((row) => row.id === look.sprite) ? look.sprite : (sprites[0]?.id || 'mc-f-a'),
-    palette: palettes.some((row) => row.id === look.palette) ? look.palette : (palettes[0]?.id || 'hydra'),
-    accessory: look.accessory || 'none',
-  };
-  charAnim = 'idle';
-  charPhase = 0;
-  charReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  $('char-title').textContent = `Character · ${agent.name}`;
-  $('char-modal').hidden = false;
-  renderCharacterCreator();
-  startCharLoop();
-  $('char-close')?.focus();
-}
-
-function closeCharacter() {
-  cancelAnimationFrame(charRaf);
-  charRaf = 0;
-  charAgentId = null;
-  charDraft = null;
-  const modal = $('char-modal');
-  if (modal) modal.hidden = true;
-  const back = charReturnFocus;
-  charReturnFocus = null;
-  if (back && document.contains(back)) back.focus();
-}
-
-function renderCharacterCreator() {
-  const agent = charAgent();
-  const body = $('char-body');
-  if (!agent || !charDraft || !body) return;
-  const sprites = state?.characters?.sprites || [];
-  const palettes = state?.characters?.palettes || [];
-  const accessories = state?.characters?.accessories || [];
-  const look = officeFigureLook({ character: charDraft });
-  body.innerHTML = `
-    <div class="char-layout">
-      <div>
-        <div class="char-stage"><canvas id="char-stage-canvas" width="210" height="232" aria-label="Preview of ${esc(agent.name)} as a miniature"></canvas></div>
-        <div class="char-plate">
-          <span class="char-mono" id="char-plate-mono" style="background:${esc(look.hex)}">${esc(benchInitials(agent.name))}</span>
-          <span style="min-width:0"><b>${esc(agent.name)}</b><em id="char-plate-look">${esc(look.spriteId)} · ${esc(look.paletteId)}${look.accessory !== 'none' ? ' · ' + esc(look.accessory) : ''}</em></span>
-        </div>
-        <div class="seg" style="margin-top:8px" role="group" aria-label="Preview animation">
-          <button class="ghost tiny${charAnim === 'idle' ? ' primary' : ''}" data-char-anim="idle" aria-pressed="${charAnim === 'idle'}">idle</button>
-          <button class="ghost tiny${charAnim === 'walk' ? ' primary' : ''}" data-char-anim="walk" aria-pressed="${charAnim === 'walk'}">walk</button>
-        </div>
-      </div>
-      <div>
-        <div class="char-sec">
-          <div class="char-sec-head">Base character <span>${sprites.length} in the catalog</span></div>
-          <div class="char-grid">
-            ${sprites.map((sprite) => `<button class="char-tile${sprite.id === charDraft.sprite ? ' on' : ''}" data-char-sprite="${esc(sprite.id)}" title="${esc(sprite.label)}" aria-pressed="${sprite.id === charDraft.sprite}">
-              <canvas data-char-sprite-tile="${esc(sprite.id)}" width="46" height="54" aria-hidden="true"></canvas>
-              <span>${esc(sprite.label)}</span>
-            </button>`).join('')}
-          </div>
-        </div>
-        <div class="char-sec">
-          <div class="char-sec-head">Palette <span>the clothing layer only</span></div>
-          <div class="char-swatches">
-            ${palettes.map((palette) => `<button class="char-swatch${palette.id === charDraft.palette ? ' on' : ''}" data-char-palette="${esc(palette.id)}" title="${esc(palette.label)}" aria-pressed="${palette.id === charDraft.palette}"><i style="background:${esc(palette.hex)}"></i>${esc(palette.label)}</button>`).join('')}
-          </div>
-        </div>
-        <div class="char-sec">
-          <div class="char-sec-head">Accessory <span>cosmetic, never a permission</span></div>
-          <div class="char-swatches">
-            ${accessories.map((accessory) => `<button class="char-chip${accessory.id === charDraft.accessory ? ' on' : ''}" data-char-accessory="${esc(accessory.id)}" aria-pressed="${accessory.id === charDraft.accessory}">${esc(accessory.label)}</button>`).join('')}
-          </div>
-        </div>
-        <div class="hint" style="margin:8px 0 0">A look changes no scope, model, skill or task. It travels in the agent backup, and the office floor, the bench card and this stage all draw it.</div>
-      </div>
-    </div>`;
-  paintCharTiles();
-  drawCharStage();
-}
-
-/** A pick changes classes and the stage in place: the control keeps focus and the page keeps its scroll. */
-function refreshCharacterCreator() {
-  const agent = charAgent();
-  if (!agent || !charDraft) return;
-  const look = officeFigureLook({ character: charDraft });
-  document.querySelectorAll('#char-body [data-char-sprite]').forEach((button) => {
-    const on = button.dataset.charSprite === charDraft.sprite;
-    button.classList.toggle('on', on);
-    button.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
-  document.querySelectorAll('#char-body [data-char-palette]').forEach((button) => {
-    const on = button.dataset.charPalette === charDraft.palette;
-    button.classList.toggle('on', on);
-    button.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
-  document.querySelectorAll('#char-body [data-char-accessory]').forEach((button) => {
-    const on = button.dataset.charAccessory === charDraft.accessory;
-    button.classList.toggle('on', on);
-    button.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
-  document.querySelectorAll('#char-body [data-char-anim]').forEach((button) => {
-    const on = button.dataset.charAnim === charAnim;
-    button.classList.toggle('primary', on);
-    button.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
-  const lookLine = $('char-plate-look');
-  if (lookLine) lookLine.textContent = `${look.spriteId} · ${look.paletteId}${look.accessory !== 'none' ? ' · ' + look.accessory : ''}`;
-  const mono = $('char-plate-mono');
-  if (mono) mono.style.background = look.hex;
-  drawCharStage();
-}
-
-function paintCharTiles() {
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  document.querySelectorAll('#char-body canvas[data-char-sprite-tile]').forEach((canvas) => {
-    const sprite = canvas.dataset.charSpriteTile;
-    const w = 46;
-    const h = 54;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    const look = { ...officeFigureLook({ character: { ...charDraft, sprite } }), paletteId: 'tile' };
-    drawOfficeFigure(ctx, w / 2, h - 4, look, { facing: 's', phase: 0.2, moving: false, scale: 1.02 });
-  });
-}
-
-function drawCharStage() {
-  const canvas = $('char-stage-canvas');
-  if (!canvas || !charDraft) return;
-  const ctx = canvas.getContext('2d');
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = 210;
-  const h = 232;
-  if (canvas.width !== Math.round(w * dpr)) {
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-  }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  const cx = w / 2;
-  const baseY = h - 30;
-  const glow = ctx.createRadialGradient(cx, baseY - 12, 4, cx, baseY - 12, 96);
-  glow.addColorStop(0, 'rgba(41,240,255,.17)');
-  glow.addColorStop(1, 'rgba(41,240,255,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, w, h);
-  ctx.save();
-  ctx.translate(cx, baseY);
-  ctx.scale(1, 0.42);
-  ctx.strokeStyle = 'rgba(41,240,255,.3)';
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(0, 0, 74, 0, Math.PI * 2); ctx.stroke();
-  ctx.strokeStyle = 'rgba(41,240,255,.12)';
-  ctx.beginPath(); ctx.arc(0, 0, 56, 0, Math.PI * 2); ctx.stroke();
-  ctx.restore();
-  const look = officeFigureLook({ character: charDraft });
-  drawOfficeFigure(ctx, cx, baseY, look, { facing: 's', phase: charPhase, moving: charAnim === 'walk', scale: 3 });
-}
-
-function startCharLoop() {
-  cancelAnimationFrame(charRaf);
-  // A still stage is the correct answer when the owner asked for less motion.
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-    drawCharStage();
-    return;
-  }
-  charLast = performance.now();
-  const tick = (now) => {
-    if (!charDraft || $('char-modal').hidden) return;
-    const dt = Math.min(0.05, (now - charLast) / 1000);
-    charLast = now;
-    charPhase = (charPhase + dt * (charAnim === 'walk' ? 1.3 : 0.45)) % 1;
-    drawCharStage();
-    charRaf = requestAnimationFrame(tick);
-  };
-  charRaf = requestAnimationFrame(tick);
-}
-
-async function saveCharacter() {
-  const agent = charAgent();
-  if (!agent || !charDraft) return;
-  const button = $('char-save');
-  if (button) button.disabled = true;
-  try {
-    await api(`/api/agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify({ character: { ...charDraft } }) });
-    toast('Character saved.');
-    closeCharacter();
-    await refreshState();
-  } catch (error) {
-    toast(error.message);
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
-function randomCharacter() {
-  const sprites = state?.characters?.sprites || [];
-  const palettes = state?.characters?.palettes || [];
-  const accessories = state?.characters?.accessories || [];
-  if (!charDraft || !sprites.length || !palettes.length || !accessories.length) return;
-  const pick = (list) => list[Math.floor(Math.random() * list.length)];
-  charDraft = { sprite: pick(sprites).id, palette: pick(palettes).id, accessory: pick(accessories).id };
-  renderCharacterCreator();
-}
-
-function resetCharacter() {
-  const agent = charAgent();
-  if (!agent) return;
-  const look = agent.character || {};
-  charDraft = { sprite: look.sprite, palette: look.palette, accessory: look.accessory || 'none' };
-  renderCharacterCreator();
-}
-
-$('char-body').addEventListener('click', (event) => {
-  const sprite = event.target.closest('[data-char-sprite]');
-  if (sprite) { charDraft.sprite = sprite.dataset.charSprite; refreshCharacterCreator(); return; }
-  const palette = event.target.closest('[data-char-palette]');
-  if (palette) { charDraft.palette = palette.dataset.charPalette; refreshCharacterCreator(); return; }
-  const accessory = event.target.closest('[data-char-accessory]');
-  if (accessory) { charDraft.accessory = accessory.dataset.charAccessory; refreshCharacterCreator(); return; }
-  const anim = event.target.closest('[data-char-anim]');
-  if (anim) { charAnim = anim.dataset.charAnim === 'walk' ? 'walk' : 'idle'; refreshCharacterCreator(); }
-});
-$('char-close').addEventListener('click', closeCharacter);
-$('char-cancel').addEventListener('click', closeCharacter);
-$('char-save').addEventListener('click', () => { void saveCharacter(); });
-$('char-random').addEventListener('click', randomCharacter);
-$('char-reset').addEventListener('click', resetCharacter);
-closeOnBackdrop($('char-modal'), closeCharacter);
-
-document.addEventListener('keydown', (event) => {
-  const modal = $('char-modal');
-  if (!modal || modal.hidden) return;
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    closeCharacter();
-    return;
-  }
-  if (event.key !== 'Tab') return;
-  // Keep Tab inside the dialog: a keyboard user must not land behind it.
-  const focusable = [...modal.querySelectorAll('button, [href], input, select, textarea')]
-    .filter((el) => !el.disabled && el.getClientRects().length);
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-});
-
 /* ------------------------------- modals --------------------------------- */
 
 function openModal(kind, id = null, profileId = null) {
@@ -11600,6 +11452,74 @@ function openModal(kind, id = null, profileId = null) {
   if (kind === 'agent') renderAgentForm(id);
   else if (kind === 'department') renderDepartmentForm(id);
   else renderWorkspaceForm(id);
+}
+
+/** Open one agent's full setup on the Agents tab, from anywhere. */
+function openAgentSetup(agentId) {
+  if (!agentOf(agentId)) return;
+  setView('agents');
+  openModal('agent', agentId);
+  [...document.querySelectorAll('#agents .agent-card')].find((card) => card.dataset.id === agentId)?.scrollIntoView({ block: 'center' });
+}
+
+// The form's character choice. `value` is what Save writes: a piece id, 'auto',
+// or '' for never chosen. `older` is a choice saved by an earlier Watch.
+let avatarDraft = { token: 0, agentId: '', value: '', older: '' };
+
+function avatarShown() {
+  if (avatarDraft.value === 'auto') return watchDefaultCharacterAsset(avatarDraft.agentId);
+  if (avatarDraft.value) return avatarDraft.value;
+  return avatarDraft.older || watchDefaultCharacterAsset(avatarDraft.agentId);
+}
+
+function syncAvatarPicker() {
+  const preview = $('a-avatar-preview');
+  if (!preview) return;
+  const automatic = avatarDraft.value === 'auto' || (!avatarDraft.value && !avatarDraft.older);
+  const selected = automatic ? 'auto' : avatarShown();
+  $('a-avatar-grid').querySelectorAll('[data-avatar]').forEach((tile) => {
+    tile.classList.toggle('on', tile.dataset.avatar === selected);
+    tile.setAttribute('aria-pressed', String(tile.dataset.avatar === selected));
+  });
+  const piece = avatarDraft.agentId || !automatic ? mbPiece(avatarShown()) : null;
+  const pack = (mb.catalogue?.packs || []).find((row) => row.id === piece?.pack);
+  preview.innerHTML = piece?.src
+    ? `<img src="/office/${esc(piece.src)}" alt="${esc(piece.label)}" /><b>${esc(piece.label)}</b><span>${automatic ? 'picked automatically · ' : ''}${esc(pack?.name || piece.pack)}</span>`
+    : `<b>Automatic</b><span>${avatarDraft.value && !automatic ? 'This install does not have ' + esc(avatarDraft.value) + '.' : 'A character is picked when the agent is created.'}</span>`;
+}
+
+async function initAvatarPicker(agent) {
+  const token = avatarDraft.token + 1;
+  avatarDraft = { token, agentId: agent.id || '', value: agent.avatar || '', older: '' };
+  const grid = $('a-avatar-grid');
+  try {
+    await mbCatalogue();
+  } catch (error) {
+    if (avatarDraft.token === token) grid.innerHTML = `<div class="tiny muted">Characters could not load: ${esc(error.message)}</div>`;
+    return;
+  }
+  if (avatarDraft.token !== token || !grid.isConnected) return;
+  grid.innerHTML = '<button type="button" class="avatar-tile" data-avatar="auto"><span>automatic</span></button>'
+    + characterPieces().map((piece) => {
+      const name = piece.label.replace(/^character\s+/i, '');
+      return `<button type="button" class="avatar-tile" data-avatar="${esc(piece.id)}" title="${esc(piece.label)} · ${esc(piece.pack)}"><img src="/office/${esc(piece.src)}" alt="" loading="lazy" /><span>${esc(name)}</span></button>`;
+    }).join('');
+  grid.onclick = (event) => {
+    const tile = event.target.closest('[data-avatar]');
+    if (!tile) return;
+    avatarDraft.value = tile.dataset.avatar;
+    syncAvatarPicker();
+  };
+  syncAvatarPicker();
+  if (!agent.id || agent.avatar) return;
+  const officeId = studios().find((row) => row.id === agent.workspaceId)?.officeId;
+  if (!officeId) return;
+  try {
+    const res = await api(`/api/offices/${encodeURIComponent(officeId)}/life`);
+    if (avatarDraft.token !== token) return;
+    const older = res.life?.sprites?.[agent.id] || '';
+    if (mbPiece(older)?.character) { avatarDraft.older = older; syncAvatarPicker(); }
+  } catch { /* no Watch scene yet: automatic is the honest answer */ }
 }
 
 function closeModal() {
@@ -11908,6 +11828,9 @@ function renderAgentForm(id) {
       <div class="field"><label for="a-category">Category <span class="tiny muted">(optional; groups the card)</span></label><input id="a-category" list="a-category-list" maxlength="40" value="${esc(a.category || '')}" placeholder="e.g. Crownsworn" /></div>
     </div>
     <datalist id="a-category-list">${[...new Set((state?.agents || []).map(agentCategory).filter(Boolean))].sort((x, y) => x.localeCompare(y, undefined, { sensitivity: 'base' })).map((name) => `<option value="${esc(name)}"></option>`).join('')}</datalist>
+    <div class="field"><label>3D character <span class="tiny muted">(how this agent looks on Watch; changes nothing else)</span></label>
+      <div class="avatar-picker"><div class="avatar-preview" id="a-avatar-preview"></div><div class="avatar-grid" id="a-avatar-grid"><div class="tiny muted">loading characters…</div></div></div>
+    </div>
     <div class="field"><label for="a-instructions">Instructions</label><textarea id="a-instructions" rows="3" placeholder="Project rules, tone, what to avoid…">${esc(a.instructions || '')}</textarea></div>
     <div class="row">
       <div class="field"><label for="a-provider">Route</label>
@@ -11958,6 +11881,7 @@ function renderAgentForm(id) {
   $('a-effort').value = a.effort || settings.defaultEffort || 'auto';
   $('a-style').value = a.style || 'normal';
   syncAgentForm(a.model || '');
+  void initAvatarPicker(a);
   newAgentWorkspaceId = '';
 }
 
@@ -11988,6 +11912,9 @@ function syncAgentModelList(preferred) {
   const models = providers?.providers?.[provider]?.models || [];
   const detected = new Set(models);
   const current = String(preferred !== undefined ? preferred : select.value || '').trim() || models[0] || '';
+  const listKey = JSON.stringify([provider, models]);
+  if (preferred === undefined && select.dataset.key === listKey) return;
+  select.dataset.key = listKey;
 
   if (provider === 'codex') {
     select.innerHTML = '<option value="">Codex default</option>';
@@ -12154,6 +12081,7 @@ async function saveModal() {
         maxSteps: Number($('a-steps').value) || 12,
         memory: $('a-memory').value,
         dailyTokens: Number($('a-budget').value) || 0,
+        avatar: avatarDraft.value,
       };
       if (modalId) await api(`/api/agents/${modalId}`, { method: 'PATCH', body: JSON.stringify(body) });
       else await api('/api/agents', { method: 'POST', body: JSON.stringify(body) });
@@ -12356,7 +12284,6 @@ document.addEventListener('click', (event) => {
       renderAgents();
     }
     else if (agentBtn.dataset.agentAct === 'retrain') openModal('agent', id);
-    else if (agentBtn.dataset.agentAct === 'character') openCharacter(id);
     else if (agentBtn.dataset.agentAct === 'edit') openModal('agent', id);
     else if (agentBtn.dataset.agentAct === 'delete') {
       if (!confirm('Delete this agent? Its tasks must be deleted or reassigned first.')) return;
@@ -12804,6 +12731,7 @@ setInterval(refreshRuntime, 15000);
 setInterval(refreshDetail, 1500);
 window.addEventListener('mb3d-ready', mbRefresh3DView);
 window.addEventListener('mb3d-update', mbRefresh3DView);
+window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open) mbRenderAutotileOrientation(); });
 </script>
 <script type="importmap">
 {"imports":{"three":"/office/vendor/three.module.js"}}
