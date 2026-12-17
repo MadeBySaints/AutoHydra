@@ -1,9 +1,10 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeTheme, safeStorage, session, shell } from 'electron';
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { closeAction, normalizeSettings, notificationsFor } from './shell-logic.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD = path.join(here, 'preload.cjs');
@@ -332,6 +333,134 @@ const LOADING_HTML = `<!doctype html>
 <body><div class="box"><div class="mark"></div><h1>AutoHydra</h1><p class="dots">Starting local services</p></div></body></html>`;
 
 let mainWindow = null;
+let dashboardLoaded = false;
+let quitting = false;
+let tray = null;
+
+/* ---- tray and notifications ---- */
+
+// The shell's own preferences. They belong to this window, not to the platform store.
+const SETTINGS_FILE = path.join(app.getPath('userData'), 'shell-settings.json');
+let shellSettings = normalizeSettings(null);
+try {
+  shellSettings = normalizeSettings(JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')));
+} catch {
+  /* first launch, or an unreadable file: the defaults */
+}
+
+function saveShellSettings(change) {
+  shellSettings = normalizeSettings({ ...shellSettings, ...change });
+  try {
+    fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
+    fs.writeFileSync(`${SETTINGS_FILE}.tmp`, JSON.stringify(shellSettings));
+    fs.renameSync(`${SETTINGS_FILE}.tmp`, SETTINGS_FILE);
+  } catch (error) {
+    log(`could not save shell settings: ${error.message}`);
+  }
+}
+
+function showMainWindow() {
+  const window = mainWindow || BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+  if (!window || window.isDestroyed()) return null;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+  return window;
+}
+
+function syncTray() {
+  if (!shellSettings.closeToTray) {
+    tray?.destroy();
+    tray = null;
+    return;
+  }
+  if (tray) return;
+  try {
+    tray = new Tray(app.isPackaged ? path.join(process.resourcesPath, 'icon.ico') : path.join(here, 'build', 'icon.ico'));
+    tray.setToolTip('AutoHydra');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open AutoHydra', click: showMainWindow },
+      { type: 'separator' },
+      { label: 'Quit AutoHydra', click: () => app.quit() },
+    ]));
+    tray.on('click', showMainWindow);
+    tray.on('double-click', showMainWindow);
+  } catch (error) {
+    // Without an icon to come back through, closing the window must keep quitting.
+    log(`tray unavailable: ${error.message}`);
+    tray = null;
+  }
+}
+
+// Held until dismissed: a collected Notification loses its click handler.
+const liveNotifications = new Set();
+
+function notifyUser(title, body, onClick) {
+  if (!Notification.isSupported()) return;
+  const notification = new Notification({ title, body });
+  liveNotifications.add(notification);
+  if (liveNotifications.size > 50) liveNotifications.delete(liveNotifications.values().next().value);
+  notification.on('click', () => {
+    liveNotifications.delete(notification);
+    onClick();
+  });
+  notification.on('failed', (_event, error) => log(`notification failed: ${error}`));
+  notification.show();
+}
+
+function openRun(runId) {
+  const window = showMainWindow();
+  if (!window || window !== mainWindow || !dashboardLoaded) return;
+  window.webContents
+    .executeJavaScript(`window.openRunFromShell?.(${JSON.stringify(String(runId))})`)
+    .catch((error) => log(`could not open run: ${error.message}`));
+}
+
+let seenRunEvents = null;
+
+async function pollRuns() {
+  const service = services.get('platform');
+  // The token only goes to a port our own child holds.
+  if (service?.ready && !service.exited) {
+    try {
+      const response = await fetch(`${PLATFORM_ORIGIN}/api/state`, {
+        headers: { [TOKEN_HEADER]: launchTokens.ui },
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      });
+      if (response.ok) {
+        const windowVisible = !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized();
+        const { seen, notices } = notificationsFor(seenRunEvents, (await response.json()).runs, { windowVisible });
+        seenRunEvents = seen;
+        if (shellSettings.notifications && !quitting) {
+          for (const notice of notices) {
+            log(`notification: ${notice.key}`);
+            notifyUser(notice.title, notice.body, () => openRun(notice.runId));
+          }
+        }
+      }
+    } catch {
+      /* the next poll tries again */
+    }
+  }
+  setTimeout(pollRuns, 3000);
+}
+
+function fromDashboard(event) {
+  return !!mainWindow && event.sender === mainWindow.webContents && event.senderFrame?.origin === PLATFORM_ORIGIN;
+}
+
+ipcMain.handle('autohydra:shell-settings', (event, change) => {
+  if (!fromDashboard(event)) return null;
+  if (change && typeof change === 'object') {
+    saveShellSettings({
+      closeToTray: change.closeToTray ?? shellSettings.closeToTray,
+      notifications: change.notifications ?? shellSettings.notifications,
+    });
+    syncTray();
+  }
+  return { closeToTray: shellSettings.closeToTray, notifications: shellSettings.notifications };
+});
 
 async function createMainWindow() {
   const window = new BrowserWindow({
@@ -348,6 +477,26 @@ async function createMainWindow() {
   mainWindow = window;
   window.on('closed', () => {
     if (mainWindow === window) mainWindow = null;
+  });
+  window.on('close', (event) => {
+    if (closeAction({ quitting, closeToTray: shellSettings.closeToTray, trayReady: !!tray, dashboardLoaded }) !== 'hide') return;
+    event.preventDefault();
+    window.hide();
+    log('window hidden to the tray');
+    if (shellSettings.trayHintShown) return;
+    saveShellSettings({ trayHintShown: true });
+    notifyUser(
+      'AutoHydra is still running',
+      'It moved to the system tray, so scheduled tasks keep running. Right-click the icon to quit, or change this in Options.',
+      showMainWindow,
+    );
+  });
+  // Windows is logging off or shutting down. Nothing here may hold that up.
+  window.on('session-end', () => {
+    log('windows session ending');
+    quitting = true;
+    stopServices();
+    app.quit();
   });
   attachWindow(window);
   await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(LOADING_HTML)}`);
@@ -373,6 +522,9 @@ async function run() {
       // loadURL also resolves for an error page, so ask the page itself.
       const status = await window.webContents.executeJavaScript("fetch('/api/state').then((r) => r.status)");
       if (status !== 200) throw new Error(`The dashboard opened but its API answered ${status}.`);
+      dashboardLoaded = true;
+      syncTray();
+      void pollRuns();
       log('dashboard loaded');
       return;
     } catch (error) {
@@ -399,21 +551,30 @@ async function run() {
   }
 }
 
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
+// `AutoHydra.exe --quit` asks the running copy to quit properly (closing its window only hides it).
+const quitRequested = process.argv.includes('--quit');
+const gotLock = app.requestSingleInstanceLock({ quit: quitRequested });
+if (!gotLock || quitRequested) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    const window = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
-    if (!window) return;
-    if (window.isMinimized()) window.restore();
-    window.focus();
+  app.on('second-instance', (_event, _argv, _cwd, data) => {
+    if (data?.quit) {
+      log('quit requested by --quit');
+      app.quit();
+      return;
+    }
+    showMainWindow();
   });
 
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', () => {
+    quitting = true;
     log('quitting; stopping services this app started');
     stopServices();
+  });
+  app.on('will-quit', () => {
+    tray?.destroy();
+    tray = null;
   });
 
   app.whenReady().then(run).catch((error) => {
