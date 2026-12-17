@@ -3205,7 +3205,7 @@ function startRun(task, trigger = 'manual', leash = null, chain = null) {
   }
   // A chain is scheduled automation too: the same switch turns it off.
   if (!auto.enabled && (trigger === 'schedule' || trigger === 'chain')) {
-    throw Object.assign(new Error('Scheduled automation is off. Turn it on in the Automation card.'), { status: 409 });
+    throw Object.assign(new Error('Scheduled tasks are paused. Resume them with the switch in the header.'), { status: 409 });
   }
   const chainDepth = Math.max(0, Number(chain && chain.depth) || 0);
   const cfg = resolveConfig(task);
