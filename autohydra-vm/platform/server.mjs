@@ -96,7 +96,7 @@ import { createMapStore } from './office-map.mjs';
 import { createOfficeLifeStore } from './office-life.mjs';
 import { createOfficeLifeBrainstorm } from './office-life-brainstorm.mjs';
 import { createOfficeLifeScheduler } from './office-life-scheduler.mjs';
-import { ASSET_ROUTE_PREFIX, assetSrcFromUrl, createAssetCatalogue } from './office-assets.mjs';
+import { ASSET_ROUTE_PREFIX, assetSrcFromUrl, createAssetCatalogue, isCharacterPiece } from './office-assets.mjs';
 import {
   MANUAL_RUN_SCOPE_ORDER,
   assertBuiltinPatchAllowed,
@@ -1379,7 +1379,18 @@ function validAgent(body, existing = {}) {
     throw Object.assign(new Error('`style` must be normal, brief or terse.'), { status: 400 });
   }
 
-  return { name, category, provider, model, baseUrl, scope, workspaceId, instructions, memory, contextTokens, maxSteps, effort, style, dailyTokens, skills };
+  // The agent's 3D body on Watch: a character piece id, 'auto', or '' when it
+  // was never chosen. A saved id survives a build that no longer ships it.
+  const avatar = String(body.avatar ?? existing.avatar ?? '');
+  if (avatar && avatar !== existing.avatar && !knownAvatar(avatar)) {
+    throw Object.assign(new Error('`avatar` must be a 3D character from the asset catalogue, or "auto".'), { status: 400 });
+  }
+
+  return { name, category, provider, model, baseUrl, scope, workspaceId, instructions, memory, contextTokens, maxSteps, effort, style, dailyTokens, skills, avatar };
+}
+
+function knownAvatar(id) {
+  return id === 'auto' || isCharacterPiece(assets.piece(id));
 }
 
 /**
@@ -1861,7 +1872,7 @@ function agentFromProfile(profile, workspace) {
 function agentFromSnapshot(snapshot, workspace) {
   const { agents } = parseAgentBackup(
     { agents: [{ ...snapshot, scope: 'workspace', workspace: workspace.name }] },
-    { workspaces: [{ id: workspace.id, name: workspace.name }] },
+    { workspaces: [{ id: workspace.id, name: workspace.name }], knownAvatar },
   );
   const fields = agents[0];
   const agent = {
@@ -1881,6 +1892,7 @@ function agentFromSnapshot(snapshot, workspace) {
     style: fields.style,
     dailyTokens: 0,
     skills: fields.skills,
+    avatar: fields.avatar,
     session: { entries: [], runs: 0, updatedAt: '' },
     stats: normalizeStats(null),
     learning: normalizeLearning(null),
@@ -5230,7 +5242,7 @@ async function handle(req, res) {
   if (req.method === 'POST' && pathname === '/api/import/agents') {
     const body = await readJson(req);
     try {
-      const parsed = parseAgentBackup(body.backup ?? body, { workspaces: store.data.workspaces });
+      const parsed = parseAgentBackup(body.backup ?? body, { workspaces: store.data.workspaces, knownAvatar });
       // A skill id this install does not have is library content, not a broken
       // agent: keep every id it does have, report the rest as `droppedSkills`,
       // and never 400 the whole backup over one missing bundle.
