@@ -1,9 +1,10 @@
 name: checks
 
+# Run by hand at milestones or before merging something risky:
+#   gh workflow run checks.yml --ref <branch>
+# Every release tag still runs the tests and installer checks in release.yml.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
