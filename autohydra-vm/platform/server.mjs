@@ -68,6 +68,7 @@ import * as WS from './workspaces.mjs';
 import { createVault } from './vault.mjs';
 import { createConnectorManager, queryPostgres } from './connectors.mjs';
 import { pickVisionModel, visionHint, describeImage, imageMediaType, seesImages } from './vision.mjs';
+import { SHOT, SHOT_IMAGE, toScreen } from './screen.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
 import { createOllamaManager, hubRepoFiles, hubSearch, probeHardware } from './ollama.mjs';
 import { createTelegramManager } from './telegram.mjs';
@@ -2122,9 +2123,14 @@ const VISION_MAX_BYTES = 8 * 1024 * 1024;
 async function readImageSource(cfg, source) {
   const target = String(source || '').trim();
   if (target === 'vm') {
-    const shot = await vm.screenshot(1200);
+    const shot = await vm.screenshot(SHOT.width);
     if (!shot.ok) throw new Error('Screenshot failed.');
-    return { bytes: shot.buffer, mediaType: 'image/png', label: 'the desktop screen' };
+    return {
+      bytes: shot.buffer,
+      mediaType: 'image/png',
+      label: 'the desktop screen',
+      note: `This image is ${SHOT.width}x${SHOT.height} pixels. Report any position as x,y in those pixels, from the top-left corner.`,
+    };
   }
   if (/^https?:\/\//i.test(target)) {
     const res = await fetch(target, { signal: AbortSignal.timeout(20000), redirect: 'follow' });
@@ -2424,8 +2430,15 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
 
         case 'open_url':
           return cleanResult(await vm.post('/open', { url: args.url }));
-        case 'click':
-          return cleanResult(await vm.post('/click', { x: args.x, y: args.y, button: args.button, click_count: args.click_count }));
+        case 'click': {
+          // The model points at its 1280x800 screenshot; the desktop is 1440x900.
+          if (![args.x, args.y].every((n) => n !== null && n !== '' && Number.isFinite(Number(n)))) {
+            return { ok: false, error: '`x` and `y` are required numbers.' };
+          }
+          const result = await vm.post('/click', { ...toScreen(args.x, args.y), button: args.button, click_count: args.click_count });
+          // Answer in the space the model asked in, not in desktop pixels.
+          return cleanResult(result.ok ? { ...result, x: Number(args.x), y: Number(args.y) } : result);
+        }
         case 'type_text':
           return cleanResult(await vm.post('/type', { text: args.text, press_enter: args.press_enter }));
         case 'key':
@@ -2502,12 +2515,15 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
         }
 
         case 'screenshot': {
-          const shot = await vm.screenshot(Number(args.width) || 900);
+          const shot = await vm.screenshot(SHOT.width);
           if (!shot.ok) return { ok: false, error: 'Screenshot failed.' };
           const file = `shot-${run.steps.length + 1}.png`;
           fs.mkdirSync(runDir, { recursive: true });
           fs.writeFileSync(path.join(runDir, file), shot.buffer);
-          return { ok: true, screenshot: file, bytes: shot.buffer.length };
+          return {
+            ok: true, screenshot: file, bytes: shot.buffer.length, width: SHOT.width, height: SHOT.height,
+            [SHOT_IMAGE]: { mediaType: 'image/png', data: shot.buffer.toString('base64') },
+          };
         }
         case 'vm_status': {
           const health = await vm.health();
@@ -2521,12 +2537,15 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
         }
 
         case 'vm_screenshot': {
-          const shot = await vm.screenshot(Number(args.width) || 900);
+          const shot = await vm.screenshot(SHOT.width);
           if (!shot.ok) return { ok: false, error: 'Screenshot failed.' };
           const file = `shot-${run.steps.length + 1}.png`;
           fs.mkdirSync(runDir, { recursive: true });
           fs.writeFileSync(path.join(runDir, file), shot.buffer);
-          return { ok: true, screenshot: file, bytes: shot.buffer.length };
+          return {
+            ok: true, screenshot: file, bytes: shot.buffer.length, width: SHOT.width, height: SHOT.height,
+            [SHOT_IMAGE]: { mediaType: 'image/png', data: shot.buffer.toString('base64') },
+          };
         }
 
         case 'fetch_url': {
@@ -2585,6 +2604,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
               bytes: image.bytes,
               mediaType: image.mediaType,
               question: args.question,
+              note: image.note,
             });
             return { ok: true, source: image.label, model: pick.model, seenBy: pick.source, description: words.slice(0, 6000) };
           } catch (error) {

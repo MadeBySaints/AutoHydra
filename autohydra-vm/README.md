@@ -129,6 +129,11 @@ The MCP server is a thin client of the control API, so the API must be running
 Typical loop: `vm_status` → `vm_screenshot` → `vm_click` on what you saw → `vm_type` →
 `vm_screenshot` again to confirm.
 
+Agents work in one coordinate space: `vm_screenshot` is always 1280×800, and the `x`/`y` given to
+`vm_click` and `vm_scroll` are pixels of that image (the tools map them to the 1440×900 display).
+The same holds for the platform's own `screenshot` and `click` tools. The HTTP control API above
+is not scaled: it takes desktop pixels.
+
 ## Platform (agents, workspaces, tasks, runs)
 
 `start.sh` also launches the control plane at <http://127.0.0.1:8791>.
