@@ -3530,6 +3530,24 @@ async function saveRunLimit() {
 $('auto-limit')?.addEventListener('change', () => { void saveRunLimit(); });
 $('auto-unlimited')?.addEventListener('change', () => { void saveRunLimit(); });
 
+// The chain picker lists the tasks in view, including the one being edited: a task
+// may link to itself and repeat until automation is stopped. A link to a task
+// outside the view is listed too, or saving the form would clear it.
+function fillChainPicker(picked) {
+  const chain = $('f-next');
+  if (!chain) return;
+  const all = state?.tasks || [];
+  const listed = visibleTasks().map((row) => row.task);
+  for (const id of [all.find((t) => t.id === editingTaskId)?.nextTaskId, picked]) {
+    const outside = !listed.some((t) => t.id === id) && all.find((t) => t.id === id);
+    if (outside) listed.push(outside);
+  }
+  chain.innerHTML = '<option value="">— nothing —</option>' + listed.map((t) =>
+    '<option value="' + esc(t.id) + '">' + esc(t.title || t.name)
+      + (editingTaskId && t.id === editingTaskId ? ' — this task (repeats)' : '') + '</option>').join('');
+  chain.value = listed.some((t) => t.id === picked) ? picked : '';
+}
+
 function renderTasks() {
   const all = state?.tasks || [];
   const rows = visibleTasks();
@@ -3549,16 +3567,7 @@ function renderTasks() {
   // The form's department picker follows the open studio and the chosen agent, so
   // a task cannot be created with a group from another studio.
   populateDepartments();
-  // The chain picker lists every task, including the one being edited: a task
-  // may link to itself and repeat until automation is stopped.
-  const chain = $('f-next');
-  if (chain) {
-    const picked = chain.value;
-    chain.innerHTML = '<option value="">— nothing —</option>' + tasks.map((t) =>
-      '<option value="' + esc(t.id) + '">' + esc(t.title || t.name)
-        + (editingTaskId && t.id === editingTaskId ? ' — this task (repeats)' : '') + '</option>').join('');
-    chain.value = tasks.some((t) => t.id === picked) ? picked : '';
-  }
+  fillChainPicker($('f-next')?.value || '');
   if (!tasks.length) {
     $('tasks').innerHTML = all.length
       ? `<div class="empty">no task in this ${activeStudio() ? 'studio' : 'office'} — press show all, or open another one</div>`
@@ -4758,7 +4767,7 @@ function startTaskEdit(task) {
   $('f-every').value = Number(task.everyMinutes) || '';
   $('f-enabled').value = taskScheduled(task) ? '1' : '0';
   syncTaskSchedule();
-  $('f-next').value = task.nextTaskId || '';
+  fillChainPicker(task.nextTaskId || '');
   $('f-steps').value = Number(task.maxSteps) || '';
   $('task-more').open = taskUsesMoreOptions(task, agentOf(task.agentId));
   $('f-goal').scrollIntoView({ block: 'center' });
