@@ -68,6 +68,8 @@ import * as WS from './workspaces.mjs';
 import { createVault } from './vault.mjs';
 import { createConnectorManager, queryPostgres } from './connectors.mjs';
 import { memoryUsage, modelLocations } from './machine-usage.mjs';
+import { bringsOutsideContent, outboundReason, publicGet, wrapUntrusted } from './web-guard.mjs';
+import { VERDICT_RULE, completeText, parseVerdict, shownTaskName, titleFromGoal, titleFromReply, titleQuestion, verdictQuestion } from './verdict.mjs';
 import { pickVisionModel, visionHint, describeImage, imageMediaType, seesImages } from './vision.mjs';
 import { SHOT, SHOT_IMAGE, toScreen } from './screen.mjs';
 import { agentBackup, parseAgentBackup } from './agent-backup.mjs';
@@ -280,6 +282,24 @@ store.data.customSkills = Array.isArray(store.data.customSkills)
   : [];
 pruneCustomSkills(store);
 store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
+// Named chats from the dashboard's chat dock. A store from before the dock has
+// none, and a chat whose agent is gone goes with it. The per-agent chats in
+// `chats` are untouched.
+store.data.dockChats = (Array.isArray(store.data.dockChats) ? store.data.dockChats : [])
+  .filter((chat) => chat && typeof chat === 'object' && typeof chat.id === 'string' && chat.id
+    && (store.data.agents || []).some((agent) => agent.id === chat.agentId))
+  .slice(0, 50)
+  .map((chat) => ({
+    id: chat.id,
+    agentId: String(chat.agentId),
+    title: String(chat.title || '').trim().slice(0, 80) || 'chat',
+    messages: (Array.isArray(chat.messages) ? chat.messages : [])
+      .filter((entry) => entry && ['user', 'assistant'].includes(entry.role) && typeof entry.content === 'string')
+      .slice(-40)
+      .map((entry) => ({ role: entry.role, content: entry.content.slice(0, 32000), at: String(entry.at || '') })),
+    createdAt: String(chat.createdAt || ''),
+    updatedAt: String(chat.updatedAt || ''),
+  }));
 store.data.workspaces = Array.isArray(store.data.workspaces) ? store.data.workspaces : [];
 // A workspace is a studio when the owner works in it: `desc` says what it makes,
 // `skills` narrows its agents' stations (only while `studioSkills` is on), and
@@ -455,6 +475,17 @@ store.data.settings.onboarding = {
   step: Math.max(0, Number(store.data.settings.onboarding?.step) || 0),
   tourVersion: Math.max(0, Number(store.data.settings.onboarding?.tourVersion) || 0),
 };
+// The first-run screen is only for a store that was empty when this field first
+// appeared, so an existing owner never sees it, not even after deleting everything.
+// `workspaceId` is the folder its starter helper works in.
+const savedFirstRun = store.data.settings.firstRun;
+store.data.settings.firstRun = savedFirstRun && typeof savedFirstRun === 'object'
+  ? { done: savedFirstRun.done === true, workspaceId: String(savedFirstRun.workspaceId || '') }
+  : {
+    done: Boolean(store.recovered.length || store.data.settings.onboarding.done
+      || ['agents', 'tasks', 'runs', 'workspaces'].some((key) => (store.data[key] || []).length)),
+    workspaceId: '',
+  };
 // Automation is one brake and one switch: `enabled` gates the scheduler, and
 // `stopped` is the owner's emergency stop, which only the owner resets.
 store.data.settings.automation = {
@@ -702,6 +733,115 @@ function chatFor(agentId) {
   return chat;
 }
 
+// The chat dock keeps any number of named conversations (bounded), each with one
+// agent. Same rules as the per-agent chat: talk only, no tools, never a run.
+const DOCK_CHATS_MAX = 50;
+const DOCK_TITLE_MAX = 80;
+const DOCK_REPLY_MAX = 32000;
+const dockChatting = new Set();
+
+function dockChatSummary(chat) {
+  return {
+    id: chat.id,
+    agentId: chat.agentId,
+    title: chat.title,
+    count: chat.messages.length,
+    createdAt: chat.createdAt,
+    updatedAt: chat.updatedAt,
+    busy: dockChatting.has(chat.id),
+  };
+}
+
+function validDockTitle(value, fallback = '') {
+  if (value !== undefined && value !== null && typeof value !== 'string') {
+    throw Object.assign(new Error('A chat name must be text.'), { status: 400 });
+  }
+  const title = String(value || '').replace(/\s+/g, ' ').trim() || fallback;
+  if (!title) throw Object.assign(new Error('Give the chat a name.'), { status: 400 });
+  if (title.length > DOCK_TITLE_MAX) throw Object.assign(new Error('Chat names are limited to ' + DOCK_TITLE_MAX + ' characters.'), { status: 400 });
+  return title;
+}
+
+async function dockChatRoute(req, res, id, messages) {
+  const list = store.data.dockChats;
+  if (!id) {
+    if (req.method === 'GET') {
+      return sendJson(res, 200, {
+        ok: true,
+        chats: list.map(dockChatSummary),
+        agentChats: (store.data.chats || [])
+          .filter((entry) => agentById(entry.agentId) && Array.isArray(entry.messages) && entry.messages.length)
+          .map((entry) => ({ agentId: entry.agentId, count: entry.messages.length, updatedAt: entry.updatedAt })),
+      });
+    }
+    if (req.method === 'POST') {
+      const body = await readJson(req);
+      const agent = agentById(String(body.agentId || ''));
+      if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
+      if (list.length >= DOCK_CHATS_MAX) {
+        return sendJson(res, 409, { ok: false, error: 'There are already ' + DOCK_CHATS_MAX + ' chats. Delete one first.' });
+      }
+      const title = validDockTitle(body.title, String(agent.name || 'chat').slice(0, DOCK_TITLE_MAX));
+      const chat = { id: newId('chat'), agentId: agent.id, title, messages: [], createdAt: now(), updatedAt: now() };
+      list.push(chat);
+      store.save();
+      return sendJson(res, 201, { ok: true, chat: { ...dockChatSummary(chat), messages: [] } });
+    }
+    return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+  }
+
+  const chat = list.find((entry) => entry.id === id);
+  if (!chat) return sendJson(res, 404, { ok: false, error: 'Chat not found.' });
+  const full = () => ({ ...dockChatSummary(chat), messages: chat.messages });
+
+  if (!messages) {
+    if (req.method === 'GET') return sendJson(res, 200, { ok: true, chat: full() });
+    if (req.method === 'PATCH') {
+      const body = await readJson(req);
+      chat.title = validDockTitle(body.title);
+      store.save();
+      return sendJson(res, 200, { ok: true, chat: full() });
+    }
+    if (req.method === 'DELETE') {
+      store.data.dockChats = list.filter((entry) => entry !== chat);
+      store.save();
+      return sendJson(res, 200, { ok: true });
+    }
+    return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+  }
+
+  if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+  const body = await readJson(req);
+  const message = String(body.message || '').trim();
+  if (!message) return sendJson(res, 400, { ok: false, error: 'Write a message first.' });
+  if (message.length > CHAT_MESSAGE_MAX) {
+    return sendJson(res, 400, { ok: false, error: 'Messages are limited to ' + CHAT_MESSAGE_MAX + ' characters.' });
+  }
+  const agent = agentById(chat.agentId);
+  if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
+  if (dockChatting.has(chat.id)) {
+    return sendJson(res, 409, { ok: false, error: 'This chat is still answering the previous message.' });
+  }
+  dockChatting.add(chat.id);
+  // The turn is stored only once it has a reply, so a failed send leaves nothing behind.
+  const asked = { role: 'user', content: message, at: now() };
+  try {
+    const reply = await chatCompletion(agent, [...chat.messages, asked]);
+    if (!store.data.dockChats.includes(chat)) {
+      return sendJson(res, 404, { ok: false, error: 'This chat was deleted while the agent was answering.' });
+    }
+    chat.messages = [...chat.messages, asked, { role: 'assistant', content: String(reply.text).slice(0, DOCK_REPLY_MAX), at: now() }].slice(-CHAT_MESSAGES);
+    chat.updatedAt = now();
+    store.save();
+    dockChatting.delete(chat.id);
+    return sendJson(res, 200, { ok: true, chat: full(), usage: reply.usage });
+  } catch (error) {
+    return sendJson(res, error.status || 502, { ok: false, error: error.message });
+  } finally {
+    dockChatting.delete(chat.id);
+  }
+}
+
 function chatSystemPrompt(agent) {
   const workspace = agent.workspaceId ? workspaceById(agent.workspaceId) : null;
   const feedback = preferencesText(agent);
@@ -714,6 +854,7 @@ function chatSystemPrompt(agent) {
     agent.instructions ? 'Your standing instructions:\n' + agent.instructions : '',
     feedback ? 'Feedback from the user on earlier work (apply it):\n' + feedback : '',
     'Answer in plain text. Be concrete, and keep it short unless the user asks for depth.',
+    'When the user should pick between a few answers, you may end your reply with a choice block: a line with ```choices, then 2 to 6 options, one per line and each under 120 characters, then a line with ```. The chat shows the options as buttons, and a click sends that option as the user\'s next message. Use it only for a real choice.',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -1994,7 +2135,8 @@ function settleApproval(runId, approved, reason = '') {
 }
 
 function askApproval(run, request) {
-  if (run.autoApprove) return Promise.resolve({ approved: true, reason: '' });
+  // "Approve all" given before the run read outside content does not cover what it asks after.
+  if (run.autoApprove && (!run.tainted || run.autoApproveTainted)) return Promise.resolve({ approved: true, reason: '' });
   if (run.cancelRequested) return Promise.resolve({ approved: false, reason: 'Run cancelled.' });
   return new Promise((resolve) => {
     const id = newId('ask');
@@ -2006,7 +2148,7 @@ function askApproval(run, request) {
     run.status = 'waiting_approval';
     store.save();
     void telegram.notify(
-      `Approval needed · ${run.taskName}\n${request.kind}: ${trim(request.command || request.path || request.tool || '', 300)}\nReply /approve, /approve all or /deny.`,
+      `Approval needed · ${run.taskName}\n${request.riskLabel ? request.riskLabel + '\n' : ''}${request.kind}: ${trim(request.command || request.path || [request.tool, request.args].filter(Boolean).join(' '), 300)}\nReply /approve, /approve all or /deny.`,
     );
   });
 }
@@ -2055,7 +2197,10 @@ function telegramApproval(approve, all = false) {
   const run = [...activeRuns.values()].map((entry) => entry.run)
     .find((candidate) => candidate.status === 'waiting_approval' && candidate.pendingApproval);
   if (!run) return { ok: false, error: 'No run is waiting for approval. /status shows what is active.' };
-  if (all) run.autoApprove = true;
+  if (all) {
+    run.autoApprove = true;
+    run.autoApproveTainted = Boolean(run.tainted);
+  }
   if (!settleApproval(run.id, approve, approve ? '' : 'The user denied this action from Telegram.')) {
     return { ok: false, error: 'That approval was already settled.' };
   }
@@ -2087,14 +2232,10 @@ function telegramCancel() {
 
 /** A URL as readable text: HTML is stripped, everything is capped. */
 async function fetchReadable(url) {
-  const res = await fetch(url, {
-    redirect: 'follow',
-    headers: { 'user-agent': 'AutoHydra/0.15 (+local)' },
-    signal: AbortSignal.timeout(25000),
-  });
-  const type = res.headers.get('content-type') || '';
-  const buf = Buffer.from(await res.arrayBuffer());
-  const raw = buf.subarray(0, 2 * 1024 * 1024).toString('utf8');
+  const res = await publicGet(url, { headers: { 'user-agent': 'AutoHydra/0.15 (+local)' } });
+  const type = res.contentType;
+  const buf = res.body;
+  const raw = buf.toString('utf8');
   const html = /html|xml/i.test(type) || /^\s*</.test(raw);
   const text = html
     ? raw
@@ -2134,12 +2275,12 @@ async function readImageSource(cfg, source) {
     };
   }
   if (/^https?:\/\//i.test(target)) {
-    const res = await fetch(target, { signal: AbortSignal.timeout(20000), redirect: 'follow' });
+    const res = await publicGet(target, { timeoutMs: 20000, maxBytes: VISION_MAX_BYTES });
     if (!res.ok) throw new Error(`The image URL answered ${res.status}.`);
-    const type = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const type = String(res.contentType || '').split(';')[0].trim().toLowerCase();
     if (!/^image\//.test(type)) throw new Error('That URL is not an image.');
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.length > VISION_MAX_BYTES) throw new Error(`The image is too large (${bytes.length} bytes).`);
+    if (res.truncated) throw new Error(`The image is too large (over ${VISION_MAX_BYTES} bytes).`);
+    const bytes = res.body;
     return { bytes, mediaType: type, label: target };
   }
   if (isVirtualPath(target)) {
@@ -2263,6 +2404,65 @@ function lineDiff(before, after) {
   return { added: came.length, removed: gone.length, text: lines.join('\n'), same: head + tail };
 }
 
+/* ---------------------------- untrusted content -------------------------- */
+
+// Once a run has read text somebody else wrote (a web page, a service), that
+// text may be steering the model. From then on the run asks the owner before
+// anything that could read private files, send data out or outlive the run.
+// Only the tool-loop routes pass through here: Codex and OpenCode are not given
+// fetch_url, remember or schedule_task, and their file tools are already
+// confined to the run's scratch folder and workspace.
+const fetchedUrls = new WeakMap(); // run -> Set of URLs it already asked for
+
+function taintedReason(run, cfg, name, args) {
+  if (!run.tainted) return '';
+  const hostPath = (value) => cfg.scope === 'machine' && value && !isVirtualPath(value);
+  const target = String(args.path || '').trim();
+  switch (name) {
+    case 'schedule_task':
+      return Math.round(Number(args.everyMinutes) || 0) > 0 ? 'create a task that runs by itself on a schedule' : '';
+    case 'remember':
+      return 'save a note to the agent\'s memory, which every later run reads';
+    case 'read_file':
+    case 'list_files':
+    case 'deliver':
+    case 'replace_in_file':
+      return hostPath(target) ? `read ${trim(target, 300)}, outside the agent's workspace` : '';
+    case 'git': {
+      const argv = (Array.isArray(args.args) ? args.args : []).map(String);
+      if (!GIT_READ.has(String(argv[0] || '').toLowerCase())) return '';
+      const outside = cfg.scope !== 'workspace'
+        || argv.some((arg) => /no-index|--output|\.\.[\\/]|^\.\.$|^[\\/~]|^[a-z]:|=[\\/~]|=[a-z]:/i.test(arg));
+      return outside ? `run git ${trim(argv.join(' '), 300)}, which can read files outside the agent's workspace` : '';
+    }
+    case 'look': {
+      const source = String(args.source || '').trim();
+      if (source === 'vm') return '';
+      if (/^https?:\/\//i.test(source)) {
+        const why = outboundReason(source, run.goal, fetchedUrls.get(run));
+        return why ? `open ${trim(source, 500)} (${why})` : '';
+      }
+      return hostPath(source) ? `read ${trim(source, 300)}, outside the agent's workspace` : '';
+    }
+    case 'fetch_url': {
+      const url = String(args.url || '').trim();
+      const why = outboundReason(url, run.goal, fetchedUrls.get(run));
+      return why ? `open ${trim(url, 500)} (${why})` : '';
+    }
+    default:
+      return '';
+  }
+}
+
+function noteFetched(run, value) {
+  try {
+    const url = new URL(value);
+    url.hash = '';
+    if (!fetchedUrls.has(run)) fetchedUrls.set(run, new Set());
+    fetchedUrls.get(run).add(url.href);
+  } catch { /* not a URL: the tool refuses it */ }
+}
+
 function makeExecutor(run, runDir, cfg, handlers = new Map()) {
   return async (name, args = {}) => {
     checkLeash(run);
@@ -2285,6 +2485,23 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
         ok: false,
         error: `This agent's ${label} skill is switched off, so ${name} is unavailable. Ask the user to enable one of them under Skills.`,
       };
+    }
+    const guarded = handler ? '' : taintedReason(run, cfg, name, args);
+    if (guarded) {
+      const decision = await askApproval(run, {
+        kind: 'untrusted_content',
+        risk: 'untrusted',
+        riskLabel: `This run has read content from the web or another service, which can contain instructions for the agent. It now wants to ${guarded}.`,
+        tool: name,
+        args: trim(JSON.stringify(args || {}), 1200),
+      });
+      if (!decision.approved) {
+        return { ok: false, denied: true, error: `The user did not approve this. After reading outside content, this run needs approval to ${guarded}. ${decision.reason || ''}`.trim() };
+      }
+    }
+    if (!run.tainted && bringsOutsideContent(name, args, { connector: Boolean(handler) })) {
+      run.tainted = true;
+      store.saveSoon();
     }
     if (handler) {
       try {
@@ -2552,7 +2769,14 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
         case 'fetch_url': {
           const target = String(args.url || '').trim();
           if (!/^https?:\/\//i.test(target)) return { ok: false, error: '`url` must start with http:// or https://.' };
-          return cleanResult(await fetchReadable(target));
+          noteFetched(run, target);
+          const page = await fetchReadable(target);
+          // cleanResult keeps `content`, not `text`. The loops cut a result at 8000
+          // characters, so the page is cut first and the closing marker survives.
+          for (let max = 7400; ; max = Math.floor(max * 0.8)) {
+            const out = cleanResult({ ok: page.ok, bytes: page.bytes, content: wrapUntrusted(trim(page.text, max), target) });
+            if (max < 500 || JSON.stringify(out).length < 7900) return out;
+          }
         }
 
         case 'git': {
@@ -2572,6 +2796,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           const target = String(args.source || '').trim();
           if (!target) return { ok: false, error: '`source` is required.' };
           let image;
+          if (/^https?:\/\//i.test(target)) noteFetched(run, target);
           try {
             image = await readImageSource(cfg, target);
           } catch (error) {
@@ -2607,7 +2832,8 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
               question: args.question,
               note: image.note,
             });
-            return { ok: true, source: image.label, model: pick.model, seenBy: pick.source, description: words.slice(0, 6000) };
+            const description = /^(?:https?:\/\/|vm$)/i.test(target) ? wrapUntrusted(words.slice(0, 6000), image.label) : words.slice(0, 6000);
+            return { ok: true, source: image.label, model: pick.model, seenBy: pick.source, description };
           } catch (error) {
             return { ok: false, error: error.message };
           }
@@ -2841,7 +3067,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           return {
             ok: true,
             script: { id: script.id, name: script.name, runtime: script.runtime, scopes: script.scopes, doc: script.doc },
-            note: `Drafted and saved, but switched off — review it in Acquire → Scripts and enable it when you're ready.`,
+            note: `Drafted and saved, but switched off — review it in Agents → Browse → Scripts and enable it when you're ready.`,
           };
         }
 
@@ -2914,8 +3140,9 @@ function summarize(run) {
   return {
     id: run.id,
     taskId: run.taskId,
-    taskName: run.taskName,
+    taskName: shownTaskName(run.taskName, run.goal),
     status: run.status,
+    verdict: run.verdict || null,
     provider: run.provider,
     model: run.model,
     effort: run.effort || 'auto',
@@ -3075,7 +3302,7 @@ function startRun(task, trigger = 'manual', leash = null, chain = null) {
   }
   // A chain is scheduled automation too: the same switch turns it off.
   if (!auto.enabled && (trigger === 'schedule' || trigger === 'chain')) {
-    throw Object.assign(new Error('Scheduled automation is off. Turn it on in the Automation card.'), { status: 409 });
+    throw Object.assign(new Error('Scheduled tasks are paused. Resume them with the switch in the header.'), { status: 409 });
   }
   const chainDepth = Math.max(0, Number(chain && chain.depth) || 0);
   const cfg = resolveConfig(task);
@@ -3162,7 +3389,9 @@ function launchRun(run, task, cfg) {
     if (safe.text) safe.text = redact(safe.text);
     if (safe.result) safe.result = redactDeep(safe.result);
     run.steps.push(safe);
-    store.save();
+    // Steps arrive in bursts and each save rewrites the whole store, so they are
+    // coalesced. Start, finish, approvals, questions and the stop still save at once.
+    store.saveSoon();
     checkLeash(run);
   };
 
@@ -3186,7 +3415,7 @@ function launchRun(run, task, cfg) {
       if (cfg.provider === 'opencode') {
         const result = await withVmGrant(run.id, (vmTokenFile) => runOpencode({
           vmTokenFile,
-          task: { ...task, goal: run.goal },
+          task: { ...task, goal: `${run.goal}\n\n${VERDICT_RULE}` },
           run,
           record,
           runDir,
@@ -3207,7 +3436,7 @@ function launchRun(run, task, cfg) {
       } else if (cfg.provider === 'codex') {
         const result = await withVmGrant(run.id, (vmTokenFile) => runCodex({
           vmTokenFile,
-          task: { ...task, goal: run.goal },
+          task: { ...task, goal: `${run.goal}\n\n${VERDICT_RULE}` },
           run,
           record,
           runDir,
@@ -3225,6 +3454,12 @@ function launchRun(run, task, cfg) {
         run.output = result.output;
         run.usage = result.usage;
       } else {
+        // A cloud route gets the goal for a title only now that it gets it for the run.
+        const unnamed = taskById(run.taskId);
+        if (unnamed?.autoName && unnamed.titlePending) {
+          delete unnamed.titlePending;
+          void nameTaskLater(unnamed);
+        }
         const anthropicApiKey = anthropicKey(store).key;
         const openRouterApiKey = openRouterKey(store).key;
         const compatibleApiKey = compatibleKey(store).key;
@@ -3266,6 +3501,11 @@ function launchRun(run, task, cfg) {
         run.usage = result.usage;
       }
       checkLeash(run);
+      if (!run.cancelRequested) {
+        // The work is over, so the wall-clock leash no longer applies to the self-check.
+        clearTimeout(handle.leashTimer);
+        await settleVerdict(run, cfg);
+      }
       // A cancel that lands while the model is still answering has no child
       // process to kill, so the run must not be recorded as a completed success.
       run.status = run.leash && run.leash.hit ? 'capped' : run.cancelRequested ? 'cancelled' : 'completed';
@@ -3286,6 +3526,104 @@ function launchRun(run, task, cfg) {
       finishRun(run);
     }
   })();
+}
+
+/** The route key a tool-loop call uses. */
+function routeKey(provider) {
+  return provider === 'openrouter' ? openRouterKey(store).key
+    : provider === 'compatible' ? compatibleKey(store).key
+      : provider === 'anthropic' ? anthropicKey(store).key : '';
+}
+
+/**
+ * Sets `run.verdict` from the agent's own last line, or from one short follow-up
+ * call on a tool-loop route. Never throws and never changes `run.status`: a model
+ * that will not judge itself leaves the verdict `unknown`.
+ */
+async function settleVerdict(run, cfg) {
+  const own = parseVerdict(run.output);
+  if (own.verdict) {
+    run.verdict = own.verdict;
+    run.verdictOwn = true;
+    run.output = own.text || run.verdict.reason || '(the model returned no text)';
+    return;
+  }
+  run.verdict = { result: 'unknown', reason: '' };
+  if (modelOptional(cfg.provider)) return;
+  // The run keeps its slot while this waits, so the whole check gets one short deadline.
+  const deadlineMs = Number(process.env.PLATFORM_VERDICT_TIMEOUT_MS) || 15000;
+  let poll = null;
+  let timer = null;
+  try {
+    // Stop must not wait for a slow model, so the call races the cancel flag.
+    const reply = await Promise.race([
+      completeText({ provider: cfg.provider, baseUrl: cfg.baseUrl, model: cfg.model, key: routeKey(cfg.provider), timeoutMs: deadlineMs, ...verdictQuestion(run) }),
+      new Promise((resolve) => {
+        poll = setInterval(() => { if (run.cancelRequested) resolve(null); }, 250);
+        timer = setTimeout(() => resolve(null), deadlineMs);
+      }),
+    ]);
+    if (!reply) return;
+    const before = run.usage || {};
+    const prompt_tokens = (Number(before.prompt_tokens) || 0) + reply.usage.prompt_tokens;
+    const completion_tokens = (Number(before.completion_tokens) || 0) + reply.usage.completion_tokens;
+    run.usage = { ...before, prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
+    const parsed = parseVerdict(reply.text);
+    if (parsed.verdict) run.verdict = { ...parsed.verdict, reason: redact(parsed.verdict.reason) };
+  } catch (e) {
+    log(`verdict check failed for ${run.id}: ${e.message}`);
+  } finally {
+    clearInterval(poll);
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Ask the task's model for a short title, in the background. The deterministic
+ * name is already saved, so every failure here simply leaves that one in place.
+ */
+/** Does this route keep a prompt on this computer? A gateway on loopback may still forward it. */
+function staysLocal(cfg) {
+  if (!['local', 'llamacpp'].includes(cfg.provider) || /[:-]cloud$/i.test(String(cfg.model || ''))) return false;
+  try {
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(cfg.baseUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Title an unnamed task: at once on a local route, otherwise when it first runs. */
+function nameTask(task) {
+  delete task.titlePending;
+  let local = false;
+  try { local = staysLocal(resolveConfig(task)); } catch { /* unresolved routes wait for a run */ }
+  if (local) return void nameTaskLater(task);
+  task.titlePending = true;
+  store.save();
+}
+
+async function nameTaskLater(task) {
+  const before = task.name;
+  const goal = task.goal;
+  try {
+    const cfg = resolveConfig(task);
+    if (modelOptional(cfg.provider) || !cfg.model) return;
+    // A local model serves runs too; do not make one wait behind a title.
+    if (['local', 'llamacpp'].includes(cfg.provider) && activeRuns.size) return;
+    const key = routeKey(cfg.provider);
+    if (['anthropic', 'openrouter'].includes(cfg.provider) && !key) return;
+    const reply = await completeText({ provider: cfg.provider, baseUrl: cfg.baseUrl, model: cfg.model, key, timeoutMs: 30000, ...titleQuestion(task.goal) });
+    const title = redact(titleFromReply(reply.text));
+    const current = taskById(task.id);
+    if (!title || !current || !current.autoName || current.name !== before || current.goal !== goal) return;
+    current.name = title;
+    for (const run of store.data.runs) {
+      if (run.taskId === task.id && run.taskName === before) run.taskName = title;
+    }
+    store.save();
+  } catch (e) {
+    log(`task title skipped for ${task.id}: ${e.message}`);
+  }
 }
 
 function finishRun(run) {
@@ -3314,7 +3652,7 @@ function finishRun(run) {
   }
   if (run.trigger === 'telegram') {
     void telegram.notify(
-      `Run "${run.taskName}" ${run.status}${run.error ? ': ' + run.error : ''}${run.output ? '\n\n' + trim(run.output, 1200) : ''}`,
+      `Run "${run.taskName}" ${run.status}${run.verdict && run.verdict.result !== 'unknown' ? ` (${run.verdict.result === 'couldnt' ? "couldn't" : run.verdict.result})` : ''}${run.error ? ': ' + run.error : ''}${run.output ? '\n\n' + trim(run.output, 1200) : ''}`,
     );
   }
   // A finished run may hand off to the next task in its chain. The "then run"
@@ -3325,7 +3663,13 @@ function finishRun(run) {
   if (run.status === 'completed' && ['schedule', 'chain', 'manual'].includes(run.trigger)) {
     const finished = taskById(run.taskId);
     const nextId = finished ? String(finished.nextTaskId || '').trim() : '';
-    if (nextId) {
+    // Only the agent's own word stops a chain: a follow-up judge saw no transcript.
+    if (nextId && run.verdictOwn && run.verdict?.result === 'couldnt') {
+      run.steps.push({ type: 'notice', at: now(), text: 'Chain stopped: the agent reported that it could not do this task, so the next task was not started.' });
+      store.save();
+      void telegram.notify(`Chain stopped after "${run.taskName}": the agent reported that it could not do this task${run.verdict.reason ? ` (${trim(run.verdict.reason, 240)})` : ''}. The next task was not started.`);
+      log(`chain stopped after ${finished.name}: verdict couldn't`);
+    } else if (nextId) {
       const next = taskById(nextId);
       if (!next) {
         log(`chain stopped: ${finished.name} points at a task that no longer exists`);
@@ -3462,6 +3806,8 @@ function sendJson(res, status, value) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(JSON.stringify(value, null, 2));
 }
+
+const contentTag = (value) => crypto.createHash('sha1').update(JSON.stringify(value)).digest('base64url');
 
 function readJson(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -3614,7 +3960,7 @@ function validTask(body, existing = {}) {
 
   const everyMinutes = Math.max(0, Math.min(1440, Number(body.everyMinutes ?? existing.everyMinutes ?? 0) || 0));
   const enabled = Boolean(body.enabled ?? existing.enabled ?? false);
-  const name = String(body.name ?? existing.name ?? '').trim() || goal.slice(0, 60);
+  const name = String(body.name ?? existing.name ?? '').trim() || titleFromGoal(goal);
   // `departmentId` groups the task on the Tasks tab. It is a label, never a
   // scope: a missing department simply leaves the task ungrouped.
   const departmentId = String(body.departmentId ?? existing.departmentId ?? '').trim();
@@ -4021,7 +4367,7 @@ async function handle(req, res) {
     } catch (e) {
       vmHealth = { ok: false, container_running: false, error: e.message };
     }
-    sendJson(res, 200, {
+    const payload = {
       ok: true,
       activeRunId: activeRuns.size ? activeRuns.values().next().value.run.id : null,
       activeRunIds: [...activeRuns.keys()],
@@ -4047,7 +4393,7 @@ async function handle(req, res) {
       offices: store.data.offices,
       crews: store.data.crews,
       workspaces: store.data.workspaces,
-      tasks: store.data.tasks,
+      tasks: store.data.tasks.map((task) => ({ ...task, title: shownTaskName(task.name, task.goal) })),
       unemployed: unemployedAgents(),
       departments: store.data.departments,
       runs: store.data.runs.map(summarize),
@@ -4060,7 +4406,19 @@ async function handle(req, res) {
         contextTokens: 32768,
       },
       efforts: EFFORTS,
-    });
+    };
+    // An unchanged poll is a 304, and a dashboard that already holds this
+    // profile catalog (?profiles=<profilesTag>) is not sent it again.
+    payload.profilesTag = contentTag(payload.profiles);
+    const etag = `"${contentTag(payload)}"`;
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { etag, 'cache-control': 'no-store' });
+      res.end();
+      return;
+    }
+    if (url.searchParams.get('profiles') === payload.profilesTag) delete payload.profiles;
+    res.setHeader('etag', etag);
+    sendJson(res, 200, payload);
     return;
   }
 
@@ -4112,6 +4470,16 @@ async function handle(req, res) {
       const tourVersion = patch.tourVersion === undefined ? current.tourVersion : patch.tourVersion;
       if (!Number.isInteger(tourVersion) || tourVersion < 0 || tourVersion > 99) return sendJson(res, 400, { ok: false, error: 'onboarding.tourVersion must be a whole number between 0 and 99.' });
       store.data.settings.onboarding = { done, step, tourVersion };
+    }
+
+    if (body.firstRun !== undefined) {
+      const patch = body.firstRun && typeof body.firstRun === 'object' ? body.firstRun : {};
+      const current = store.data.settings.firstRun;
+      const done = patch.done === undefined ? current.done : patch.done;
+      if (typeof done !== 'boolean') return sendJson(res, 400, { ok: false, error: 'firstRun.done must be true or false.' });
+      const workspaceId = patch.workspaceId === undefined ? current.workspaceId : String(patch.workspaceId || '');
+      if (patch.workspaceId && !workspaceById(workspaceId)) return sendJson(res, 400, { ok: false, error: 'That workspace does not exist.' });
+      store.data.settings.firstRun = { done, workspaceId };
     }
 
     if (body.defaultRoute !== undefined || body.defaultModel !== undefined || body.defaultEffort !== undefined) {
@@ -5857,6 +6225,7 @@ async function handle(req, res) {
         entry.invitedAgentIds = (entry.invitedAgentIds || []).filter((id) => id !== agent.id);
       }
       store.data.chats = (store.data.chats || []).filter((entry) => entry.agentId !== agent.id);
+      store.data.dockChats = store.data.dockChats.filter((entry) => entry.agentId !== agent.id);
       store.save();
       return sendJson(res, 200, { ok: true });
     }
@@ -5877,6 +6246,9 @@ async function handle(req, res) {
   }
 
   /* --------------------------------- chat --------------------------------- */
+
+  const dockMatch = pathname.match(/^\/api\/dock\/chats(?:\/([^/]+)(\/messages)?)?$/);
+  if (dockMatch) return await dockChatRoute(req, res, dockMatch[1], Boolean(dockMatch[2]));
 
   const chatMatch = pathname.match(/^\/api\/agents\/([^/]+)\/chat$/);
   if (chatMatch) {
@@ -6198,6 +6570,7 @@ async function handle(req, res) {
     const body = await readJson(req);
     const fields = validTask(body);
     const task = { id: newId('task'), ...fields, createdAt: now(), lastRunAt: null };
+    if (!String(body.name ?? '').trim()) task.autoName = true;
     store.data.tasks.unshift(task);
     // A studio whose hiring manager is on staffs the task itself. When it cannot,
     // the task is saved unassigned instead of failing, so the owner is asked
@@ -6217,6 +6590,7 @@ async function handle(req, res) {
     }
     store.save();
     sendJson(res, 201, { ok: true, task });
+    if (task.autoName) nameTask(task);
     return;
   }
 
@@ -6227,8 +6601,14 @@ async function handle(req, res) {
 
     if (req.method === 'PATCH') {
       const body = await readJson(req);
+      const previousName = task.name;
+      const previousGoal = task.goal;
       Object.assign(task, validTask(body, task));
+      if (String(body.name ?? '').trim() && task.name !== previousName) delete task.autoName;
+      const retitle = task.autoName && task.goal !== previousGoal;
+      if (retitle) task.name = titleFromGoal(task.goal);
       store.save();
+      if (retitle) nameTask(task);
       return sendJson(res, 200, { ok: true, task });
     }
     if (req.method === 'DELETE') {
@@ -6279,7 +6659,7 @@ async function handle(req, res) {
   if (req.method === 'GET' && runMatch) {
     const run = runById(runMatch[1]);
     if (!run) return sendJson(res, 404, { ok: false, error: 'Run not found.' });
-    return sendJson(res, 200, { ok: true, run });
+    return sendJson(res, 200, { ok: true, run: { ...run, taskName: shownTaskName(run.taskName, run.goal) } });
   }
 
   const cancelMatch = pathname.match(/^\/api\/runs\/([^/]+)\/cancel$/);
@@ -6327,7 +6707,10 @@ async function handle(req, res) {
       return sendJson(res, 409, { ok: false, error: 'This run is not waiting for approval.' });
     }
     const body = await readJson(req);
-    if (body.all === true) run.autoApprove = true;
+    if (body.all === true) {
+      run.autoApprove = true;
+      run.autoApproveTainted = Boolean(run.tainted);
+    }
     const approved = body.approve === true;
     const settled = settleApproval(run.id, approved, approved ? '' : 'The user denied this action.');
     if (!settled) return sendJson(res, 409, { ok: false, error: 'Approval was already settled.' });
@@ -6377,6 +6760,19 @@ async function handle(req, res) {
 
   sendJson(res, 404, { ok: false, error: `No route for ${req.method} ${pathname}` });
 }
+
+// Any way out of the process (a signal below, a crash) writes a pending step save first.
+process.on('exit', () => store.flush());
+// On Windows the desktop app stops us with `taskkill /F`, which skips that. It asks first.
+launchSecrets.onMessage?.((message) => {
+  if (typeof message.flush !== 'string') return;
+  store.flush();
+  try {
+    writeSecretFile(path.join(DATA, 'flush.ack'), message.flush);
+  } catch (error) {
+    log(`could not acknowledge a flush request: ${error.message}`);
+  }
+});
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {

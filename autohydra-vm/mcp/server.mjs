@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { SHOT, toScreen } from '../platform/screen.mjs';
 
 const API = (process.env.VM_API_URL || 'http://127.0.0.1:8790').replace(/\/$/, '');
-const SERVER_INFO = { name: 'autohydra-vm', version: '0.49.1' };
+const SERVER_INFO = { name: 'autohydra-vm', version: '0.50.0' };
 const LATEST_PROTOCOL = '2025-06-18';
 const SUPPORTED = new Set(['2024-11-05', '2025-03-26', '2025-06-18']);
 const PROTO_RE = /^\d{4}-\d{2}-\d{2}$/;
