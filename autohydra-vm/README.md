@@ -189,8 +189,15 @@ clicking a station badge opens the station panel with its name, type, agent stat
 deleted agent shows an amber **agent missing** badge with no token; an agent in another office
 shows **agent in another office**; and a duplicate shows **also assigned here** with **use this
 station** after a confirm. The HUD never writes the map on load or poll; explicit panel actions
-save through the map builder's normal path. Runs do not read or claim stations yet. Tests are in
-`platform/office-stations.test.mjs`.
+save through the map builder's normal path.
+
+When a run starts, the platform reads the run's office map once and snapshots the agent's assigned
+station on the run as a small `run.station` object (`officeId`, `itemId`, `name`, `type`,
+`interactive`, `claimedAt`). A missing or corrupt map, no station, a duplicate assignment or an
+unreadable file gives no claim and the run still continues with one log line. The claim writes
+neither the map nor the agent. The run detail shows the snapshot line, and the HUD uses the
+snapshot name for the label while taking the position from the current map item. Tests are in
+`platform/office-stations.test.mjs` and `platform/office-run-claim.test.mjs`.
 
 ### Agent profiles
 

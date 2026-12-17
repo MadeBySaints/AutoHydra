@@ -107,7 +107,7 @@ import { createDockerManager, createToolsManager } from './runtime.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
 import { CHARACTER_CATALOG, normalizeCharacter, validCharacter } from './characters.mjs';
-import { createMapStore } from './office-map.mjs';
+import { createMapStore, stationClaimForAgent } from './office-map.mjs';
 import { createOfficeLifeStore } from './office-life.mjs';
 import { createOfficeLifeBrainstorm } from './office-life-brainstorm.mjs';
 import { createOfficeLifeScheduler } from './office-life-scheduler.mjs';
@@ -3404,6 +3404,7 @@ function summarize(run) {
     pendingApproval: run.pendingApproval || null,
     pendingQuestion: run.pendingQuestion || null,
     leash: run.leash || null,
+    station: run.station || null,
     error: run.error || null,
   };
 }
@@ -3533,6 +3534,42 @@ function automationPayload() {
   };
 }
 
+/**
+ * Snapshot the agent's station once when a run starts. A missing, corrupt or
+ * absent map never fails a run; one log line records the claim or its reason.
+ */
+function claimRunStation(run, cfg) {
+  if (!cfg.agentId) return null;
+  const officeId = String(cfg.workspace?.officeId || store.data.settings.activeOfficeId || store.data.offices[0]?.id || '');
+  if (!officeId) {
+    log(`station claim for ${run.id}: none (no office)`);
+    return null;
+  }
+  try {
+    const read = maps.read(officeId);
+    if (!read.exists) {
+      log(`station claim for ${run.id}: none (no map in ${officeId})`);
+      return null;
+    }
+    const claim = stationClaimForAgent(read.map, officeId, cfg.agentId, now());
+    if (!claim) {
+      const items = Array.isArray(read.map?.items) ? read.map.items : [];
+      const count = items.filter((item) => item && typeof item === 'object'
+        && item.station && typeof item.station === 'object' && !Array.isArray(item.station)
+        && item.station.agentId === cfg.agentId).length;
+      const reason = count > 1 ? 'duplicate assignment' : 'no station';
+      log(`station claim for ${run.id}: none (${reason} in ${officeId})`);
+      return null;
+    }
+    log(`station claim for ${run.id}: ${claim.name || claim.type} (${claim.itemId}) in ${officeId}`);
+    return claim;
+  } catch (error) {
+    const reason = String(error?.message || 'unreadable map').replace(/\s+/g, ' ').trim().slice(0, 200);
+    log(`station claim for ${run.id}: none (${reason})`);
+    return null;
+  }
+}
+
 function startRun(task, trigger = 'manual', leash = null, chain = null) {
   const auto = automationState();
   if (auto.stopped && trigger !== 'manual') {
@@ -3593,6 +3630,9 @@ function startRun(task, trigger = 'manual', leash = null, chain = null) {
       ? { ...leash, startedAt: null, hit: null, at: null }
       : null,
   };
+
+  const station = claimRunStation(run, cfg);
+  if (station) run.station = station;
 
   store.data.runs.unshift(run);
   store.data.runs = store.data.runs.slice(0, 50);

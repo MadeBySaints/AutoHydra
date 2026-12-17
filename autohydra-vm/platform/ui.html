@@ -4225,6 +4225,18 @@ function leashLine(run) {
   return `<div class="hint">Night Shift leash: ${esc(parts.join(' · '))}${run.leash.hit ? ` · stopped by ${esc(run.leash.hit)}` : ''}</div>`;
 }
 
+function runStationLine(run) {
+  const station = run?.station;
+  if (!station || typeof station !== 'object' || Array.isArray(station)) return '';
+  if (!station.itemId && !station.officeId && !station.name && !station.type) return '';
+  const name = String(station.name || '').trim() || 'Station';
+  const type = String(station.type || '').trim() || 'generic';
+  const office = (state?.offices || []).find((row) => row.id === station.officeId);
+  const parts = [esc(name), esc(type), station.interactive === false ? 'not interactive' : 'interactive'];
+  if (office?.name) parts.push(esc(office.name));
+  return `<div class="hint">station: ${parts.join(' · ')}</div>`;
+}
+
 // One plain log for the whole run: the list view gives every step its own card
 // and scroller, which is slow to read when a run is long.
 function runTerminalText(run) {
@@ -4378,6 +4390,7 @@ function renderDetail() {
     <div class="goal">${esc(run.goal || '')}</div>
     ${run.status === 'queued' ? '<div class="hint">Queued — it will start when the run limit has room.</div>' : ''}
     ${leashLine(run)}
+    ${runStationLine(run)}
     ${verdictLine(run)}
     ${approvalBlock(run)}
     ${questionBlock(run)}
@@ -7986,10 +7999,25 @@ function hudAgentAtStation(view, agent) {
   return state.kind === 'assigned' ? item : null;
 }
 
+function hudStationLabel(view, item) {
+  const fallback = mbStationLabel(item);
+  const station = mbStation(item);
+  const agentId = String(station?.agentId || '');
+  const officeId = String(view?.office?.id || '');
+  if (!agentId || !officeId) return fallback;
+  const live = (state?.runs || []).find((run) => run.agentId === agentId
+    && HUD_LIVE.includes(run.status)
+    && run.station && typeof run.station === 'object' && !Array.isArray(run.station)
+    && String(run.station.officeId || '') === officeId
+    && String(run.station.itemId || '') === String(item?.id || ''));
+  const snapshot = String(live?.station?.name || '').trim();
+  return snapshot || fallback;
+}
+
 function hudStationLinkHtml(agent, view) {
   const item = hudAgentAtStation(view, agent);
   if (!item) return '';
-  const label = mbStationLabel(item);
+  const label = hudStationLabel(view, item);
   return `<button class="ghost tiny hud-at-station" data-hud-kind="agent" data-hud-id="${esc(agent.id)}" title="${esc(agent.name)} · at ${esc(label)}">${esc(agent.name)} · at station</button>`;
 }
 
@@ -8164,7 +8192,7 @@ function paintHudMap(view = null) {
     const x = transform.offsetX + point.x * transform.scale + 14;
     const y = transform.offsetY + point.y * transform.scale - 14;
     const on = hudSel?.kind === 'station' && hudSel.id === item.id;
-    const label = mbStationLabel(item);
+    const label = hudStationLabel(currentView, item);
     const title = `${label} · ${state.label}`;
     badgeHtml.push(`<button class="hud-map-badge ${esc(state.kind)}${station?.interactive !== false ? ' interactive' : ''}${on ? ' on' : ''}" data-hud-kind="station" data-hud-id="${esc(item.id)}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" title="${esc(title)}" aria-label="${esc(title)}" aria-pressed="${on ? 'true' : 'false'}"><span class="hud-map-badge-dot" aria-hidden="true"></span></button>`);
   }
@@ -8250,7 +8278,7 @@ function hudSignature(view) {
     machine: view.machine.map((agent) => [agent.id, agent.name, agent.avatar]),
     tasks: view.tasks.map((task) => [task.id, task.agentId, task.departmentId, task.name, task.enabled, task.everyMinutes]),
     bench: view.bench.map(({ agent, reason }) => [agent.id, reason, agent.avatar]),
-    runs: (state?.runs || []).map((run) => [run.agentId, run.status, run.startedAt || '']),
+    runs: (state?.runs || []).map((run) => [run.agentId, run.status, run.startedAt || '', run.station?.officeId || '', run.station?.itemId || '', run.station?.name || '', run.station?.type || '', run.station?.interactive ?? '']),
     status: view.status,
     simple: view.simple,
     list: hudList,
@@ -8482,7 +8510,7 @@ function hudPanelHtml(view) {
       ${hudFacts([
         !view.simple && ['place', studio ? esc(studio.name) + (dept ? ' · ' + esc(dept.name) : '') : '<span class="muted">works everywhere</span>'],
         !view.simple && ['crew', crew ? esc(crew.name) : '<span class="muted">no crew</span>'],
-        stationItem && ['station', `${esc(mbStationLabel(stationItem))} <span class="muted">· ${esc(station?.type || 'generic')}</span>`],
+        stationItem && ['station', `${esc(hudStationLabel(view, stationItem))} <span class="muted">· ${esc(station?.type || 'generic')}</span>`],
         ['character', agent.avatar && agent.avatar !== 'auto' ? esc(mbPiece(agent.avatar)?.label || agent.avatar) : '<span class="muted">automatic</span>'],
         ['level', 'lv ' + level],
       ])}
@@ -8505,7 +8533,7 @@ function hudPanelHtml(view) {
     const station = mbStation(item);
     if (!item || !station) return '';
     const state = hudStationState(view, item);
-    const label = mbStationLabel(item);
+    const label = hudStationLabel(view, item);
     const agent = state.agent || null;
     let agentText = '<span class="muted">unassigned</span>';
     if (state.kind === 'missing') agentText = '<span class="hud-warn">agent missing</span>';

@@ -301,6 +301,30 @@ export function normalizeMap(body, officeId, knownAsset, options = {}) {
   };
 }
 
+/**
+ * The one small station snapshot a run carries, or null when it has no claim.
+ * Missing or malformed maps, no matching station and duplicate assignments
+ * all yield null. Pure: never writes the map, store or agent.
+ */
+export function stationClaimForAgent(map, officeId, agentId, claimedAt) {
+  const wanted = String(agentId || '');
+  if (!wanted || !map || !Array.isArray(map.items)) return null;
+  const matches = map.items.filter((item) => item && typeof item === 'object'
+    && item.station && typeof item.station === 'object' && !Array.isArray(item.station)
+    && item.station.agentId === wanted);
+  if (matches.length !== 1 || !matches[0].id) return null;
+  const item = matches[0];
+  const station = item.station;
+  return {
+    officeId: String(officeId || map.officeId || ''),
+    itemId: String(item.id),
+    name: typeof station.name === 'string' ? station.name.trim() : '',
+    type: STATION_TYPES.includes(station.type) ? station.type : 'generic',
+    interactive: station.interactive !== false,
+    claimedAt: String(claimedAt || new Date().toISOString()),
+  };
+}
+
 /** Copy unreadable bytes aside; the original file is never touched. */
 function keepCorrupt(file) {
   const dir = path.dirname(file);

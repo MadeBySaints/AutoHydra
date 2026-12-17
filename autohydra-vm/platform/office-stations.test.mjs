@@ -3,7 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createMapStore, normalizeMap, MAP_VERSION, STATION_TYPES } from './office-map.mjs';
+import { createMapStore, normalizeMap, MAP_VERSION, STATION_TYPES, stationClaimForAgent } from './office-map.mjs';
 
 const knownAsset = (id) => [
   'mini-shop/cash-register',
@@ -303,4 +303,82 @@ test('stationForAgent allows a station on the ground layer', () => {
   const found = stationForAgent(map, 'agent_1');
   assert.equal(found.id, '00000001');
   assert.equal(found.station.name, 'Floor mark');
+});
+
+const claimItem = (id, station) => ({
+  id,
+  asset: 'mini-shop/cash-register',
+  u: 1,
+  v: 1,
+  layer: 'props',
+  ...(station ? { station } : {}),
+});
+
+test('stationClaimForAgent snapshots one assigned station in a small shape', () => {
+  const map = stationMap([
+    claimItem('00000001', { name: '  Front counter  ', type: 'counter', agentId: 'agent_1', interactive: false }),
+    claimItem('00000002', { name: 'Other desk', type: 'desk', agentId: 'agent_2' }),
+  ]);
+  const claim = stationClaimForAgent(map, 'office_a', 'agent_1', '2026-12-17T10:00:00.000Z');
+  assert.deepEqual(claim, {
+    officeId: 'office_a',
+    itemId: '00000001',
+    name: 'Front counter',
+    type: 'counter',
+    interactive: false,
+    claimedAt: '2026-12-17T10:00:00.000Z',
+  });
+  assert.deepEqual(Object.keys(claim), ['officeId', 'itemId', 'name', 'type', 'interactive', 'claimedAt']);
+});
+
+test('stationClaimForAgent defaults name, type, interactive and office cleanly', () => {
+  const bare = stationMap([claimItem('00000001', { agentId: 'agent_1' })]);
+  assert.deepEqual(stationClaimForAgent(bare, 'office_a', 'agent_1', 'stamp'), {
+    officeId: 'office_a',
+    itemId: '00000001',
+    name: '',
+    type: 'generic',
+    interactive: true,
+    claimedAt: 'stamp',
+  });
+  const fallbackOffice = stationMap([claimItem('00000002', { agentId: 'agent_1' })]);
+  fallbackOffice.officeId = 'office_map';
+  assert.equal(stationClaimForAgent(fallbackOffice, '', 'agent_1', 'stamp').officeId, 'office_map');
+  const loose = stationMap([claimItem('00000003', {
+    agentId: 'agent_1', name: '   ', type: 'spaceship', interactive: 'no',
+  })]);
+  const claim = stationClaimForAgent(loose, 'office_a', 'agent_1', 'stamp');
+  assert.equal(claim.name, '', 'blank names normalize to empty');
+  assert.equal(claim.type, 'generic', 'unknown types fall back to generic');
+  assert.equal(claim.interactive, true, 'only explicit false is non-interactive');
+  const stamped = stationClaimForAgent(bare, 'office_a', 'agent_1');
+  assert.match(stamped.claimedAt, /^\d{4}-\d{2}-\d{2}T/, 'a missing claimedAt gets an ISO stamp');
+});
+
+test('stationClaimForAgent makes no claim for absent, malformed, other-agent or duplicate stations', () => {
+  const valid = stationMap([claimItem('00000001', { type: 'desk', agentId: 'agent_1' })]);
+  assert.equal(stationClaimForAgent(null, 'office_a', 'agent_1', 't'), null);
+  assert.equal(stationClaimForAgent(undefined, 'office_a', 'agent_1', 't'), null);
+  assert.equal(stationClaimForAgent({}, 'office_a', 'agent_1', 't'), null);
+  assert.equal(stationClaimForAgent({ items: null }, 'office_a', 'agent_1', 't'), null);
+  assert.equal(stationClaimForAgent({ items: [] }, 'office_a', 'agent_1', 't'), null);
+  assert.equal(stationClaimForAgent(valid, 'office_a', '', 't'), null);
+  assert.equal(stationClaimForAgent(valid, 'office_a', null, 't'), null);
+  assert.equal(stationClaimForAgent(valid, 'office_a', 'agent_2', 't'), null);
+  const ignored = stationMap([
+    claimItem('00000001'),
+    claimItem('00000002', { type: 'desk' }),
+    claimItem('00000003', { type: 'desk', agentId: 'agent_2' }),
+    { id: '00000004', u: 0, v: 0, layer: 'props', station: null },
+    { id: '00000005', u: 0, v: 0, layer: 'props', station: [] },
+    { id: '00000006', u: 0, v: 0, layer: 'props', station: 'agent_1' },
+  ]);
+  assert.equal(stationClaimForAgent(ignored, 'office_a', 'agent_1', 't'), null);
+  const duplicate = stationMap([
+    claimItem('00000001', { name: 'Desk A', type: 'desk', agentId: 'agent_1' }),
+    claimItem('00000002', { name: 'Desk B', type: 'desk', agentId: 'agent_1' }),
+  ]);
+  assert.equal(stationClaimForAgent(duplicate, 'office_a', 'agent_1', 't'), null, 'two stations for one agent make no claim');
+  const missingId = { items: [{ station: { type: 'desk', agentId: 'agent_1' } }] };
+  assert.equal(stationClaimForAgent(missingId, 'office_a', 'agent_1', 't'), null, 'an item without an id cannot be claimed');
 });
