@@ -25,6 +25,7 @@ async function serve(reply) {
       const body = JSON.parse(raw || '{}');
       requests.push({ path: req.url, body });
       const out = reply(body, req.url);
+      if (out === null) return; // a model that never answers
       res.writeHead(out.status || 200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(out));
     });
@@ -96,7 +97,12 @@ test('titles: a model reply is used only when it looks like a title', () => {
 
 test('platform: verdicts on runs, the chain rule and background titles', async (t) => {
   const calls = [];
-  const model = await serve((body) => {
+  const phone = [];
+  const model = await serve((body, url) => {
+    if (url.startsWith('/bot')) {
+      if (url.endsWith('/sendMessage')) phone.push(String(body.text || ''));
+      return { ok: true, result: {} };
+    }
     const system = String(body.messages?.[0]?.content || '');
     const user = String(body.messages?.find((m) => m.role === 'user')?.content || '');
     let kind = 'run';
@@ -105,7 +111,11 @@ test('platform: verdicts on runs, the chain rule and background titles', async (
     calls.push({ kind, user, tools: body.tools });
     let content = 'Plain answer.';
     if (kind === 'title') content = 'Water the office plants';
-    else if (kind === 'verdict') content = user.includes('ASK LATER') ? 'VERDICT: partly - only the first page was read' : 'I would rather not say.';
+    else if (kind === 'verdict') {
+      if (user.includes('JUDGE HANGS')) return null;
+      content = user.includes('ASK LATER') ? 'VERDICT: partly - only the first page was read'
+        : user.includes('JUDGE SAYS NO') ? 'VERDICT: couldn\'t - nothing shows it was' : 'I would rather not say.';
+    }
     else if (user.includes('SAYS DONE')) content = 'Sent it.\nVERDICT: done - the page confirmed it';
     else if (user.includes('SAYS COULDNT')) content = 'Blocked.\nVERDICT: couldn\'t - the site wants a login';
     return { choices: [{ message: { role: 'assistant', content } }], usage: { prompt_tokens: 10, completion_tokens: 2 } };
@@ -118,7 +128,7 @@ test('platform: verdicts on runs, the chain rule and background titles', async (
   const legacyGoal = 'You are a browser agent completing a survey strictly as me. Answer every question.';
   fs.writeFileSync(path.join(data, 'platform.json'), JSON.stringify({
     version: 2,
-    settings: {},
+    settings: { telegram: { enabled: true, chatIds: [4242] } },
     tasks: [{ id: 'task_legacy', name: legacyGoal.slice(0, 60), goal: legacyGoal, provider: 'local', model: 'fake' }],
   }));
   fs.writeFileSync(path.join(dir, 'auth.json'), JSON.stringify({ ui: 'verdict-test', vm: 'verdict-vm' }));
@@ -140,6 +150,9 @@ test('platform: verdicts on runs, the chain rule and background titles', async (
       PLATFORM_NO_VM: '1',
       PLATFORM_DISABLE_SCHEDULER: '1',
       PLATFORM_DISABLE_TELEGRAM: '1',
+      TELEGRAM_BOT_TOKEN: '123456:test-token',
+      TELEGRAM_API_BASE: model.url,
+      PLATFORM_OLLAMA_NATIVE: '0',
       PLATFORM_AUTOSTART_DOCKER: '0',
       AUTOHYDRA_AUTH_FILE: path.join(dir, 'auth.json'),
       FREELLMAPI_DB: path.join(dir, 'no-freellmapi.db'),
@@ -217,16 +230,68 @@ test('platform: verdicts on runs, the chain rule and background titles', async (
     const after = await api(`/api/runs/${stuck.id}`);
     assert.ok(after.run.steps.some((s) => s.type === 'notice' && /Chain stopped/.test(s.text)));
     assert.equal((await runsOf(next.id)).length, 0);
+    await waitFor(async () => phone.some((text) => /Chain stopped after "SAYS COULDNT".*the site wants a login/.test(text)), 'telegram notice');
     await run(await make('SAYS DONE first', { nextTaskId: next.id }));
     const chained = await waitFor(async () => (await runsOf(next.id))[0], 'chained run');
     assert.equal(chained.trigger, 'chain');
   });
 
-  await t.test('an unnamed task is titled by the model in the background', async () => {
-    const created = await api('/api/tasks', { goal: 'You are a gardener. Water every plant in the office and report back.', ...route });
+  await t.test('a couldn\'t from the follow-up judge does not stop a chain', async () => {
+    const next = await make('SAYS DONE after judge');
+    const judged = await run(await make('JUDGE SAYS NO', { nextTaskId: next.id }));
+    assert.equal(judged.verdict.result, 'couldnt');
+    await waitFor(async () => (await api('/api/state')).runs.find((r) => r.taskId === next.id && r.trigger === 'chain' && r.endedAt), 'chained run');
+  });
+
+  await t.test('a follow-up judge that never answers is dropped after about 15 seconds', async () => {
+    const started = Date.now();
+    const task = await make('JUDGE HANGS');
+    const begun = await api(`/api/tasks/${task.id}/run`, {});
+    let done = null;
+    while (!done && Date.now() - started < 40000) {
+      const got = await api(`/api/runs/${begun.run_id}`);
+      if (got.run?.endedAt) done = got.run;
+      else await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    assert.ok(done, 'the run ended');
+    assert.equal(done.status, 'completed');
+    assert.deepEqual(done.verdict, { result: 'unknown', reason: '' });
+    assert.ok(Date.now() - started < 25000, `took ${Date.now() - started} ms`);
+  });
+
+  const local = { provider: 'local', model: 'fake' };
+  const nameOf = async (id) => (await api('/api/tasks')).tasks.find((x) => x.id === id).name;
+
+  await t.test('an unnamed task on a local route is titled by the model in the background', async () => {
+    const created = await api('/api/tasks', { goal: 'You are a gardener. Water every plant in the office and report back.', ...local });
     assert.equal(created.task.autoName, true);
     assert.equal(created.task.name, 'Water every plant in the office');
-    await waitFor(async () => (await api('/api/tasks')).tasks.find((x) => x.id === created.task.id).name === 'Water the office plants', 'title');
+    await waitFor(async () => (await nameOf(created.task.id)) === 'Water the office plants', 'title');
+  });
+
+  await t.test('an unnamed task on a cloud route is not sent anywhere until it first runs', async () => {
+    calls.length = 0;
+    const created = await api('/api/tasks', { goal: 'Draft a letter to my doctor about my diagnosis', ...route });
+    await api(`/api/tasks/${created.task.id}`, { goal: 'Draft a letter to my dentist about my teeth' }, 'PATCH');
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    assert.deepEqual(calls, []);
+    await run(created.task);
+    await waitFor(async () => (await nameOf(created.task.id)) === 'Water the office plants', 'title at first run');
+    assert.equal(calls.filter((c) => c.kind === 'title').length, 1);
+  });
+
+  await t.test('editing the goal of an auto-named task retitles it, a typed name stays', async () => {
+    const created = await api('/api/tasks', { goal: 'Sweep the front porch today', ...local });
+    await waitFor(async () => (await nameOf(created.task.id)) === 'Water the office plants', 'first title');
+    calls.length = 0;
+    await api(`/api/tasks/${created.task.id}`, { goal: 'Repaint the garden fence' }, 'PATCH');
+    await waitFor(async () => calls.some((c) => c.kind === 'title' && c.user.includes('garden fence')), 'title refresh');
+    await api(`/api/tasks/${created.task.id}`, { name: 'Fence day' }, 'PATCH');
+    calls.length = 0;
+    const kept = await api(`/api/tasks/${created.task.id}`, { goal: 'Mow the lawn instead' }, 'PATCH');
+    assert.equal(kept.task.name, 'Fence day');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.ok(!calls.some((c) => c.kind === 'title'));
   });
 
   await t.test('a typed name is never sent for a title or replaced', async () => {
