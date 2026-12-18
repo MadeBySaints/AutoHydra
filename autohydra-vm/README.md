@@ -224,13 +224,24 @@ instructions and are marked **role only**; write the rest before saving. An agen
 carry the full prompts. Nothing is imported until you press Save, and AutoHydra never runs or
 connects to StarNet.
 
-### Workspace chat
+### Workspace chat and agent chats
 
 Every workspace has a **chat** button. It opens a room for that workspace: tick the agents you
 want in it (only agents assigned to that workspace can be invited), then ask a question and each
-invited agent answers in turn with its own model, seeing what the earlier ones said. It is a
-conversation, not a run: no tools are attached and nothing on the computer changes. Each agent
-keeps a separate one-to-one chat of its own (**chat** on the agent card), and the two never mix.
+invited agent answers in turn with its own model, seeing what the earlier ones said. The room is
+conversation only: no tools are attached except the optional coordinator's `create_task`, which
+creates task cards and never starts a run itself.
+
+Each agent's own one-to-one chat (**chat** on the agent card) and each named conversation in the
+chat dock are different: a message starts a real one-shot run for that agent with its skills,
+permissions, approvals, questions, danger checks, token budget and tool-step limit (trigger
+`chat`, treated as owner-present like `manual` for the emergency stop). The goal carries the last
+12 chat messages, capped. The reply is posted back into the conversation with its run id; each
+turn appears in Activity → Runs and counts in the agent's stats. A conversation accepts one active
+run at a time (409 otherwise). Codex and OpenCode agents cannot chat. `POST /api/agents/:id/chat`
+and `POST /api/dock/chats/:id/messages` return as soon as the run starts; `GET` reports `busy` and
+the active run, and a deleted or cleared chat drops its late reply. The workspace room and the
+one-to-one chats never mix.
 
 | Scope | Tools | Edits |
 | --- | --- | --- |
@@ -291,7 +302,9 @@ alternatives list keeps at least one model available to download.
 - The **Skills** tab sets which tool packs each agent is given: `terminal`, `files`, `browser`,
   `desktop`, `ask`, `memory`, `deliver` and `connectors`. The list lives on the agent
   (`agent.skills`, catalog order, no field means all of them), the run is given only those tools,
-  and `makeExecutor()` refuses a tool from a station that is off. Chat never gets tools.
+  and `makeExecutor()` refuses a tool from a station that is off. Chat runs use the same grant and
+  gates; the system prompt lists open and closed skills so an agent tells you what is missing
+  instead of pretending to act.
 
 ### Connectors
 
@@ -372,6 +385,20 @@ A run can carry a **Night Shift leash**: a wall-clock limit (`--minutes`), a tok
 (`--tokens`) or both. The clock starts when the run starts, so queue time is free; it is checked
 before every tool and after every step, and a spent leash stops the run as `capped` with a note
 in the log and on the dashboard.
+
+### Phone link (Telegram)
+
+The platform can link a phone through a Telegram bot you own, without any inbound port: it only
+polls the Bot API outbound. `POST /api/telegram/pair` makes a one-time 10-minute code and a
+`https://t.me/<bot>?start=pair_<code>` link (shown as a QR code in the dashboard's Office → phone
+window). `/start pair_<code>` or `/pair <code>` from a chat adds it to `settings.telegram.chatIds`;
+the old first `/start` still works only when no code is active and no chat is paired. The settings
+also hold `agentId`, the phone agent. From a paired chat, `/agents` lists agents, `/agent
+<number|name>` selects one, and any plain message starts a one-shot task for that agent (trigger
+`telegram`, hidden task, result notice sent back); a waiting question is answered first. `/tasks`,
+`/run <number>`, `/status`, `/runs`, `/approve [all]`, `/deny`, `/answer <text>` and `/cancel` work
+as before. Pairing, polling and notices stay outbound-only; the token is never returned by the API.
+
 ### The Models tab
 
 Everything about models lives in one place:
@@ -482,7 +509,7 @@ for saved keys before it reaches the run log.
 
 | Method | Path | |
 | --- | --- | --- |
-| GET | `/api/state` | tasks, runs, agents, offices, workspaces, departments, crews, settings, VM status |
+| GET | `/api/state` | tasks (one-shot chat, phone and CLI tasks are hidden), runs, agents, offices, workspaces, departments, crews, settings, VM status |
 | GET/PATCH | `/api/settings` | `{maxConcurrentRuns (1–100, 0 = unlimited), defaultRoute, defaultModel, defaultEffort}` |
 | GET | `/api/providers` | provider health, key presence, models |
 | POST | `/api/providers/test` | list models / Codex status |
@@ -515,15 +542,19 @@ for saved keys before it reaches the run log.
 | GET/POST | `/api/workspaces/:id/chat` | read the room chat / send a message (every invited agent answers) |
 | PATCH | `/api/workspaces/:id/chat` | `{invitedAgentIds}` — invite agents assigned to this workspace |
 | DELETE | `/api/workspaces/:id/chat` | clear the room chat (invites stay) |
+| GET/POST | `/api/dock/chats` | list named dock chats (each summary has `busy`, plus `agentChats`) / create one with `{agentId, title?}` |
+| GET/PATCH/DELETE | `/api/dock/chats/:id` | read one chat (`busy`, messages), rename with `{title}`, or delete it |
+| POST | `/api/dock/chats/:id/messages` | `{message}` — start a chat run; returns `{ok, chat, run_id, status}` at once, 409 while a run is active |
+| GET/POST/DELETE | `/api/agents/:id/chat` | read the agent's chat (`busy`, plus `run_id` and `run` while active) / send `{message}` to start a chat run (same prompt return and 409 rules) / clear it |
 | GET | `/api/profiles` | read-only agent profile catalog (creates nothing) |
 | GET/POST | `/api/agents` | list / create |
 | PATCH/DELETE | `/api/agents/:id` | edit / remove |
 | DELETE | `/api/agents/:id/session` | forget the runs the agent carries into its next run |
 | POST | `/api/import/starnet` | `{backup}` — read a StarNet export and return its agent definitions (writes nothing) |
-| GET/POST | `/api/tasks` | list / create |
+| GET/POST | `/api/tasks` | list (hidden one-shot tasks omitted) / create |
 | PATCH/DELETE | `/api/tasks/:id` | edit / remove |
 | POST | `/api/tasks/:id/run` | queue or start a run |
-| POST | `/api/runs` | `{goal, agentId?, provider?, model?, maxSteps?, leash?: {minutes, tokens}}` — one-shot run; its task is deleted when the run ends |
+| POST | `/api/runs` | `{goal, agentId?, provider?, model?, maxSteps?, leash?: {minutes, tokens}}` — one-shot run (trigger `cli`); its hidden task is deleted when the run ends |
 | GET | `/api/runs/:id` | full run with steps and any pending approval |
 | POST | `/api/runs/:id/cancel` | stop one queued/running run (not the emergency stop; returns the run) |
 | POST | `/api/runs/:id/approval` | `{approve, all}` for a waiting run |
@@ -532,6 +563,18 @@ for saved keys before it reaches the run log.
 | POST | `/api/connections/:id/test` | check credentials and list tools |
 | POST | `/api/connections/:id/oauth/start` | begin Drive/OneDrive authorization |
 | DELETE | `/api/connections/:id` | remove a connection and its credentials |
+| GET | `/api/telegram` | bot status: `configured`, `tokenSource`, `enabled`, `running`, `chatIds`, `agentId`, `pairing` (`{active, code, expiresAt, url}`), `bot`, `error`; the token is never returned |
+| POST | `/api/telegram` | `{token?, enabled?, chatIds?, agentId?}` — save the bot token or update the phone settings; an invalid `agentId` is 400 |
+| POST | `/api/telegram/pair` | make a one-time 10-minute pairing code (enables polling); returns `{code, expiresAt, url}`, where `url` is the `t.me` deep link when the bot username is known |
+| POST | `/api/telegram/unpair` | `{chatId}` — forget one paired chat |
+| POST | `/api/telegram/test` | send a test message to the paired chats |
+
+Run triggers are `manual`, `schedule`, `chain`, `cli`, `telegram` and `chat`. Chat messages and
+plain messages from a paired phone create hidden one-shot tasks and start runs with trigger `chat`
+or `telegram`; `finishRun` removes those tasks, appends the reply to a chat run and sends the
+Telegram notice for a phone run. One-shot tasks (`oneshot: true`) are hidden from `/api/tasks` and
+`/api/state` and swept on boot. The emergency stop blocks every trigger except `manual` and `chat`,
+which need the owner present; every permission, approval and budget gate still applies.
 
 Data lives in `platform/data/` (gitignored): `platform.json`, `secrets.json`,
 `connections.enc` (encrypted connector credentials), `ollama.log` (server output after a

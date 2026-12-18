@@ -875,6 +875,14 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
     modelCalls++;
     modelPrompts.push(String((json.messages && json.messages[0] && json.messages[0].content) || ''));
     modelToolSets.push((json.tools || []).map((tool) => tool.function && tool.function.name));
+    const chatGoal = String((json.messages || []).find((m) => m.role === 'user')?.content || '');
+    if (/^This is a chat message from the owner\./.test(chatGoal)) {
+      res.end(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: 'Chat reply from the model.\nVERDICT: done - replied' } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      }));
+      return;
+    }
     const seenTool = (json.messages || []).some((m) => m.role === 'tool');
     if (!seenTool) {
       res.end(JSON.stringify({
@@ -1035,11 +1043,17 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
     body: JSON.stringify({ message: 'hello there' }),
   });
   assert.equal(said.status, 200, JSON.stringify(said.json));
-  assert.equal(said.json.chat.messages.length, 2, 'message and reply are stored');
+  assert.ok(said.json.run_id, 'the message starts a run');
+  assert.equal(said.json.chat.messages.length, 1, 'the message is stored at once');
   assert.equal(said.json.chat.messages[0].role, 'user');
   assert.equal(said.json.chat.messages[0].content, 'hello there');
-  assert.equal(said.json.chat.messages[1].role, 'assistant');
-  assert.match(said.json.chat.messages[1].content, /Chat reply/);
+  const replied = await waitFor(async () => {
+    const got = await fetchJson(base + '/api/agents/' + chatAgentId + '/chat');
+    return got.json.chat.messages.length === 2 && !got.json.busy ? got.json.chat : null;
+  }, 15000, 'chat reply');
+  assert.equal(replied.messages[1].role, 'assistant');
+  assert.match(replied.messages[1].content, /Chat reply/);
+  assert.equal(replied.messages[1].runId, said.json.run_id);
 
   const keptChat = await fetchJson(base + '/api/agents/' + chatAgentId + '/chat');
   assert.equal(keptChat.json.chat.messages.length, 2, 'the conversation is persisted');
@@ -1062,7 +1076,10 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
   assert.equal(missingChat.status, 404, 'chat for an unknown agent is a 404');
 
   // Learning: four ratings; puke asks one question and any answer comes back as
-  // a plan, never as work.
+  // a plan, never as work. The chat run above already earned work XP, so check
+  // the rating's own gain.
+  const xpBeforeRating = ((await fetchJson(base + '/api/state')).json.agents || [])
+    .find((agent) => agent.id === chatAgentId)?.learning?.xp || 0;
   const starred = await fetchJson(base + '/api/agents/' + chatAgentId + '/feedback', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -1071,7 +1088,7 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
   assert.equal(starred.status, 200, JSON.stringify(starred.json));
   assert.equal(starred.json.learning.ratings.star, 1, 'ratings are counted');
   assert.equal(starred.json.learning.last.rating, 'star', 'the last rating is kept for the UI');
-  assert.equal(starred.json.learning.xp, 25, 'a star rating earns experience');
+  assert.equal(starred.json.learning.xp - xpBeforeRating, 25, 'a star rating earns experience');
 
   const unknownRating = await fetchJson(base + '/api/agents/' + chatAgentId + '/feedback', {
     method: 'POST',
@@ -1087,7 +1104,7 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
   });
   assert.equal(puked.status, 200, JSON.stringify(puked.json));
   assert.equal(puked.json.learning.ratings.puke, 1);
-  assert.equal(puked.json.learning.xp, 25, 'a puke rating earns no experience');
+  assert.equal(puked.json.learning.xp, starred.json.learning.xp, 'a puke rating earns no experience');
   assert.ok(puked.json.reflection, 'puke asks the user a question');
   assert.ok(puked.json.reflection.question.length > 0);
   assert.ok(puked.json.reflection.options.length >= 2, 'prefilled answers are offered');
@@ -1112,7 +1129,7 @@ test('platform: local and Claude loops complete and record steps', async (t) => 
 
   const preferences = fs.readFileSync(path.join(dataDir, 'preferences.md'), 'utf8');
   assert.match(preferences, /## chat agent/, 'the preferences file lists each agent');
-  assert.match(preferences, /Level 1 · 25 XP/, 'the preferences file carries the level');
+  assert.match(preferences, new RegExp('Level \\d+ · ' + starred.json.learning.xp + ' XP'), 'the preferences file carries the level');
   assert.match(preferences, /It claimed success without checking the output\./, 'the preferences file carries the lesson');
 
   const afterAnswer = await fetchJson(base + '/api/state');
@@ -3561,7 +3578,11 @@ test('workspace chat: assigned agents join a room chat and answer in turn', asyn
   // Individual chats stay per agent and never touch the room.
   const personal = await send('/api/agents/' + alpha + '/chat', { message: 'hi alpha' });
   assert.equal(personal.status, 200, JSON.stringify(personal.json));
-  assert.equal(personal.json.chat.messages.length, 2, 'the agent keeps its own conversation');
+  const personalChat = await waitFor(async () => {
+    const got = await send('/api/agents/' + alpha + '/chat', undefined, 'GET');
+    return got.json.chat.messages.length === 2 && !got.json.busy ? got.json.chat : null;
+  }, 15000, 'personal chat reply');
+  assert.equal(personalChat.messages.length, 2, 'the agent keeps its own conversation');
   const stillRoom = await send('/api/workspaces/' + roomId + '/chat', undefined, 'GET');
   assert.equal(stillRoom.json.chat.messages.length, 8, 'an agent chat does not change the workspace chat');
 
@@ -4235,7 +4256,7 @@ test('compatible: finds the FreeLLMAPI desktop app without a saved base URL', as
     const json = JSON.parse((await body(req)) || '{}');
     asked.push(json.model);
     res.end(JSON.stringify({
-      choices: [{ message: { role: 'assistant', content: 'found you' } }],
+      choices: [{ message: { role: 'assistant', content: 'found you\nVERDICT: done - replied' } }],
       usage: { prompt_tokens: 2, completion_tokens: 1 },
     }));
   });
@@ -4316,7 +4337,11 @@ test('compatible: finds the FreeLLMAPI desktop app without a saved base URL', as
     body: JSON.stringify({ message: 'hi' }),
   });
   assert.equal(said.status, 200, JSON.stringify(said.json));
-  assert.match(said.json.chat.messages[1].content, /found you/);
+  const chat = await waitFor(async () => {
+    const got = await fetchJson(base + '/api/agents/' + agent.json.agent.id + '/chat');
+    return got.json.chat.messages.length === 2 && !got.json.busy ? got.json.chat : null;
+  }, 15000, 'detected endpoint chat reply');
+  assert.match(chat.messages[1].content, /found you/);
   assert.deepEqual(asked, ['desk-a'], 'the chat used the detected endpoint and its model');
 
   // A saved URL always wins over the search, even when it is the dead port.
