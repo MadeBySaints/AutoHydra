@@ -190,13 +190,17 @@
   #projects-card{margin-top:14px}
   .screen-off{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;aspect-ratio:16/10;background:#05070a;color:var(--muted)}
   #runtime-card,#profiler-card{grid-column:1/-1}
-  .proj-list{display:flex;flex-direction:column;gap:8px}
+  .proj-group + .proj-group{margin-top:14px}
+  .proj-group-head{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  .proj-group-head .rule{flex:1;height:1px;background:var(--line)}
+  .proj-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .proj{display:flex;align-items:center;gap:10px;min-width:0;background:#0d1017;border:1px solid var(--line);border-radius:9px;padding:9px 11px;color:var(--text);text-decoration:none}
   .proj:hover{border-color:#3a4a6b;text-decoration:none}
   .proj-text{min-width:0}
   .proj .name{font-weight:600}
   .proj .where{color:var(--muted);font-size:12px}
   .proj .go{margin-left:auto;color:var(--dim);font-size:12px}
+  @media (max-width:560px){.proj-list{grid-template-columns:1fr}}
   @media (max-width:820px){.dash-grid{grid-template-columns:1fr}#runtime-card,#profiler-card{grid-column:auto}}
   #store-warn{margin-bottom:14px}
   /* The Agents tab: one card per agent, grouped under the owner's own categories. */
@@ -1569,19 +1573,63 @@ body:not(.simple-office) .simple-only{display:none !important}
     <section class="card" id="projects-card">
       <h2>Other projects <span class="spacer"></span><span class="tiny muted">by the Hydra team</span></h2>
       <div class="body">
-        <div class="proj-list">
-          <a class="proj" href="https://github.com/MadeBySaints/GameHydra" target="_blank" rel="noreferrer" title="GameHydra on GitHub">
-            <div class="proj-text"><div class="name">GameHydra</div><div class="where">no-code 2D game engine · GitHub</div></div>
-            <span class="go">↗</span>
-          </a>
-          <a class="proj" href="https://boardhydra.com" target="_blank" rel="noreferrer" title="BoardHydra on boardhydra.com">
-            <div class="proj-text"><div class="name">BoardHydra</div><div class="where">kanban boards · boardhydra.com</div></div>
-            <span class="go">↗</span>
-          </a>
-          <a class="proj" href="https://github.com/MadeBySaints/githydra" target="_blank" rel="noreferrer" title="GitHydra on GitHub">
-            <div class="proj-text"><div class="name">GitHydra</div><div class="where">local-first git client · GitHub</div></div>
-            <span class="go">↗</span>
-          </a>
+        <div class="proj-group">
+          <div class="proj-group-head">Hydra Software <span class="rule"></span></div>
+          <div class="proj-list">
+            <a class="proj" href="https://boardhydra.com" target="_blank" rel="noopener noreferrer" title="BoardHydra on boardhydra.com">
+              <div class="proj-text"><div class="name">BoardHydra</div><div class="where">kanban boards and team chat · boardhydra.com</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/githydra" target="_blank" rel="noopener noreferrer" title="GitHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">GitHydra</div><div class="where">local-first git client · hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/gamehydra" target="_blank" rel="noopener noreferrer" title="GameHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">GameHydra</div><div class="where">no-code 2D game engine · in development</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/officehydra" target="_blank" rel="noopener noreferrer" title="OfficeHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">OfficeHydra</div><div class="where">docs, sheets, slides and photos · hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/scribehydra" target="_blank" rel="noopener noreferrer" title="ScribeHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">ScribeHydra</div><div class="where">dictation and notetaker · hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/brainhydra" target="_blank" rel="noopener noreferrer" title="BrainHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">BrainHydra</div><div class="where">local memory for coding agents · hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://weather.hydrasoftware.dev" target="_blank" rel="noopener noreferrer" title="WeatherHydra on weather.hydrasoftware.dev">
+              <div class="proj-text"><div class="name">WeatherHydra</div><div class="where">forecast site and API · weather.hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/boardhydra-obsidian" target="_blank" rel="noopener noreferrer" title="BoardHydra for Obsidian on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">BoardHydra for Obsidian</div><div class="where">two-way sync for your vault · hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/omarchy-boardhydra" target="_blank" rel="noopener noreferrer" title="Omarchy BoardHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">Omarchy BoardHydra</div><div class="where">desktop kanban board and theme · hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+          </div>
+        </div>
+        <div class="proj-group" id="projects-in-dev">
+          <div class="proj-group-head">In development <span class="rule"></span></div>
+          <div class="proj-list">
+            <a class="proj" href="https://hydrasoftware.dev/flowhydra" target="_blank" rel="noopener noreferrer" title="FlowHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">FlowHydra</div><div class="where">workflow automation, every workflow feature free · in development</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/mcphydra" target="_blank" rel="noopener noreferrer" title="MCPHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">MCPHydra</div><div class="where">one MCP server for the Hydra family · in development</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/resumehydra" target="_blank" rel="noopener noreferrer" title="ResumeHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">ResumeHydra</div><div class="where">free self-hosted resume builder · in development</div></div>
+              <span class="go">↗</span>
+            </a>
+          </div>
         </div>
       </div>
     </section>
