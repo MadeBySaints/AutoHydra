@@ -486,13 +486,18 @@ export function chooseToolMethod(methods = [], requested = '', toolName = '') {
       const label = toolName ? ` for ${toolName}` : '';
       return { method: null, error: `Unknown update method${label}: ${wanted}.` };
     }
-    if (!method.installed && !method.canInstall) {
+    if (method.installed) {
+      if (method.canUpdate === false) {
+        return { method: null, error: method.note || `${method.label || method.id} cannot update this copy.` };
+      }
+    } else if (!method.canInstall) {
       const label = toolName || 'This tool';
       return { method: null, error: method.note || `${method.label || method.id} setup is not available for ${label}.` };
     }
     return { method, error: '' };
   }
-  const chosen = list.find((method) => method.installed)
+  const chosen = list.find((method) => method.installed && method.canUpdate !== false)
+    || list.find((method) => method.installed)
     || list.find((method) => method.id === 'winget' && method.canInstall)
     || list.find((method) => method.canInstall)
     || list[0]
@@ -500,6 +505,9 @@ export function chooseToolMethod(methods = [], requested = '', toolName = '') {
   if (!chosen) {
     const label = toolName ? ` for ${toolName}` : '';
     return { method: null, error: `No update method is available${label}.` };
+  }
+  if (chosen.installed && chosen.canUpdate === false) {
+    return { method: null, error: chosen.note || `${chosen.label || chosen.id} cannot update this copy.` };
   }
   if (!chosen.installed && !chosen.canInstall) {
     const label = toolName || 'This tool';
@@ -1470,7 +1478,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
           version,
           latest: update.latest,
           canInstall: win32,
-          canUpdate: win32,
+          canUpdate: win32 && update.known,
           updateAvailable: update.available,
           updateKnown: update.known,
           note: row.version || !installed ? 'Ollama.Ollama' : 'Update method unknown.',
@@ -1536,8 +1544,8 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
 
   const item = async (key) => (await probe()).find((tool) => tool.key === key) || null;
 
-  function outcome({ key, name, method = '', methodLabel = '', from = '', to = '', detail = '', ok = true }) {
-    return { key, name, method, methodLabel, from, to, detail, ok, changed: Boolean(to) && to !== from, at: new Date().toISOString() };
+  function outcome({ key, name, method = '', methodLabel = '', from = '', to = '', detail = '', ok = true, warning = '' }) {
+    return { key, name, method, methodLabel, from, to, detail, ok, changed: Boolean(to) && to !== from, warning: String(warning || ''), at: new Date().toISOString() };
   }
 
   async function opencodeServerFresh() {
@@ -1592,6 +1600,13 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
     const tracker = createProgress({ key, name: def.name });
     progress = tracker.job;
     const { setStage, onChunk } = tracker;
+    // A response built while this job still owns `installing` would tell the
+    // caller the tool is busy after it just finished, so clear it first.
+    const finalStatus = async () => {
+      installing = '';
+      progress = null;
+      return status({ fresh: true });
+    };
     let fromVersion = '';
     let methodId = String(method || '').trim();
     let methodLabel = '';
@@ -1643,7 +1658,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
             detail: 'already the latest version',
             method: selected.id,
             methodLabel: selected.label,
-            tools: await status(),
+            tools: await finalStatus(),
           };
         }
         const serviceCli = findOpencodeCli() || await findPathOpencodeCli() || await commandExe('opencode');
@@ -1696,26 +1711,35 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
           if (!landed) {
             throw Object.assign(new Error(`OpenCode is still on ${newVersion || previousVersion || 'its old version'}: the installer finished without changing the version.`), { status: 502 });
           }
+          let warning = '';
           if (wasRunning) {
-            const newCli = findOpencodeCli() || serviceCli;
-            await startOpencodeService(newCli);
+            // 2.6 moved the CLI to the install root, so the pre-update path may
+            // be gone; always restart with the copy that is there now.
+            const newCli = findOpencodeCli() || await findPathOpencodeCli() || serviceCli;
+            const restarted = newCli ? await startOpencodeService(newCli) : false;
+            stoppedService = false;
+            if (!restarted) {
+              warning = 'OpenCode background server did not restart; run "opencode service start".';
+              log(warning);
+            }
           }
-          stoppedService = false;
-          const detail = `${methodInstalled ? 'updated' : 'installed'} desktop app to ${feed.version}`;
-          last = outcome({ key, name: def.name, method: selected.id, methodLabel: selected.label, from: previousVersion, to: newVersion, detail });
+          const detail = `${methodInstalled ? 'updated' : 'installed'} desktop app to ${feed.version}${warning ? ` (${warning})` : ''}`;
+          last = outcome({ key, name: def.name, method: selected.id, methodLabel: selected.label, from: previousVersion, to: newVersion, detail, warning });
           return {
             installed: true,
             updated: Boolean(methodInstalled),
             current: false,
             version: newVersion,
             detail,
+            warning,
             method: selected.id,
             methodLabel: selected.label,
-            tools: await status({ fresh: true }),
+            tools: await finalStatus(),
           };
         } catch (error) {
           if (stoppedService) {
-            await startOpencodeService(serviceCli || findOpencodeCli());
+            const recoveryCli = findOpencodeCli() || await findPathOpencodeCli() || serviceCli;
+            await startOpencodeService(recoveryCli);
           }
           throw error;
         } finally {
@@ -1758,7 +1782,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
             detail,
             method: selected.id,
             methodLabel: selected.label,
-            tools: await status({ fresh: true }),
+            tools: await finalStatus(),
           };
         }
         if (def.key === 'opencode') {
@@ -1790,7 +1814,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
               detail,
               method: selected.id,
               methodLabel: selected.label,
-              tools: await status({ fresh: true }),
+              tools: await finalStatus(),
             };
           }
           const npm = await commandExe('npm');
@@ -1829,7 +1853,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
             detail,
             method: selected.id,
             methodLabel: selected.label,
-            tools: await status({ fresh: true }),
+            tools: await finalStatus(),
           };
         }
         throw Object.assign(new Error(`${def.name} has no CLI update.`), { status: 400 });
@@ -1849,7 +1873,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
           detail: 'already the latest version',
           method: selected.id,
           methodLabel: selected.label,
-          tools: await status(),
+          tools: await finalStatus(),
         };
       }
 
@@ -1915,7 +1939,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
         detail: result.detail,
         method: selected.id,
         methodLabel: selected.label,
-        tools: await status({ fresh: true }),
+        tools: await finalStatus(),
       };
     } catch (error) {
       // A failed update is part of the same record: the card keeps saying why the

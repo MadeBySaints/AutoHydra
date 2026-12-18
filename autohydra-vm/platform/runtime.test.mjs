@@ -84,6 +84,29 @@ test('runtime: chooseToolMethod accepts only valid explicit methods', () => {
   assert.equal(unavailable.error, 'Needs Node.js (npm).');
 });
 
+test('runtime: chooseToolMethod refuses a copy that cannot be updated', () => {
+  const locked = [
+    buildMethod({
+      id: 'winget', label: 'winget', installed: true, version: '0.40.21', updateKnown: false,
+      canUpdate: false, canInstall: true, note: 'Update method unknown.',
+    }),
+  ];
+  const explicit = chooseToolMethod(locked, 'winget', 'Ollama');
+  assert.equal(explicit.method, null);
+  assert.equal(explicit.error, 'Update method unknown.');
+  const implicit = chooseToolMethod(locked, '', 'Ollama');
+  assert.equal(implicit.method, null);
+  assert.equal(implicit.error, 'Update method unknown.');
+  // A copy that can update is still picked when another installed copy cannot.
+  const mixed = [
+    buildMethod({ id: 'desktop', label: 'desktop app', installed: true, version: '2.4.6', canUpdate: false, note: 'Update method unknown.' }),
+    buildMethod({ id: 'cli', label: 'CLI', installed: true, version: '2.4.6', latest: '2.6.4', canUpdate: true }),
+  ];
+  const picked = chooseToolMethod(mixed, '', 'OpenCode');
+  assert.equal(picked.error, '');
+  assert.equal(picked.method.id, 'cli');
+});
+
 test('runtime: OpenCode detection covers the 2.5 resources layout and the 2.6 root layout', () => {
   const savedCli = process.env.OPENCODE_CLI;
   delete process.env.OPENCODE_CLI;

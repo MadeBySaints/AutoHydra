@@ -102,6 +102,8 @@ test('runtime UI: every Runtime card uses the same structure and CSS', () => {
   assert.match(render, /data-rt="ollama-install"/);
   assert.match(render, /data-rt="ollama-update"/);
   assert.match(render, /data-rt="ollama-stop"/);
+  assert.match(render, /dockerUnknown/, 'Docker shows update unknown when the update state is unknown');
+  assert.match(render, /running · update unknown/);
 });
 
 test('runtime UI: all three install modes have their own labels', () => {
@@ -267,6 +269,10 @@ test('runtime UI: last result names the method, including failures', () => {
   assert.match(helpers.rtLastLine('opencode'), /OpenCode is already current \(2\.5\.1\) via winget/);
   helpers.setRuntimeData({ tools: { last: { key: 'opencode', name: 'OpenCode', methodLabel: 'winget', ok: true, changed: true, from: '2.4.6', to: '2.5.1' } } });
   assert.match(helpers.rtLastLine('opencode'), /OpenCode updated 2\.4\.6 → 2\.5\.1 via winget/);
+  helpers.setRuntimeData({ tools: { last: { key: 'opencode', name: 'OpenCode', methodLabel: 'desktop app', ok: true, changed: true, from: '', to: '2.6.4' } } });
+  assert.match(helpers.rtLastLine('opencode'), /OpenCode desktop app installed 2\.6\.4/);
+  helpers.setRuntimeData({ tools: { last: { key: 'opencode', name: 'OpenCode', methodLabel: 'desktop app', ok: true, changed: true, from: '2.4.6', to: '2.6.4', warning: 'OpenCode background server did not restart; run "opencode service start".' } } });
+  assert.match(helpers.rtLastLine('opencode'), /OpenCode desktop app updated 2\.4\.6 → 2\.6\.4 · OpenCode background server did not restart/);
 });
 
 test('runtime UI: install request carries the chosen method and keeps existing guards', () => {
@@ -281,6 +287,7 @@ test('runtime UI: install request carries the chosen method and keeps existing g
   assert.match(action, /key === 'codex' \? 'codex update' : 'opencode upgrade'/);
   assert.match(action, /npm install -g @opencode\/cli@latest/);
   assert.match(action, /result\.methodLabel/);
+  assert.match(action, /result\.warning/);
   assert.match(html, /const button = event\.target\.closest\('\[data-rt\]'\);/);
   assert.match(html, /if \(!button \|\| button\.disabled\) return;/);
   assert.match(html, /const view = event\.target\.closest\('button\[data-view\]'\);/);
