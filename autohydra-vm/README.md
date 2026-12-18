@@ -433,8 +433,8 @@ offered; two installed copies each get their own option. When the tool is missin
 setup mode is offered. OpenCode has all three: **winget** (`Anomaly.OpenCode`, the CLI package),
 **CLI** (`npm install -g @opencode/cli@latest`, which needs Node.js and npm) and **desktop app**
 (`opencode-desktop-win-x64.exe` or the arm64 build from OpenCode's feed). Codex offers winget setup
-and its CLI update mode. Claude, Ollama, LlamaApp and FreeLLMAPI list only the modes they really
-support; an install found outside those modes says **update method unknown** instead of guessing.
+and its CLI update mode. Claude and LlamaApp list only winget. Ollama and FreeLLMAPI also list
+only winget, and an install found outside winget says **update method unknown** instead of guessing.
 
 A missing tool with one mode shows a direct **Set up** button. When there is more than one choice,
 a compact menu names the mode and target version. An installed card shows **up to date**,

@@ -5474,8 +5474,12 @@ function rtLastLine(key) {
   const repeated = raw.match(/^(.+?) did not update:\s*(.*)$/i);
   const detail = (repeated && repeated[1].toLowerCase() === String(last.name || '').toLowerCase() ? repeated[2] : raw)
     || 'the update reported no change';
+  const warning = String(last.warning || '').trim();
+  const suffix = `${via}${warning ? ` · ${warning}` : ''}`;
   const line = last.ok
-    ? (last.changed ? `${who} updated ${last.from} → ${last.to}${via}` : `${who} is already current${last.to ? ` (${last.to})` : ''}${via}`)
+    ? (last.changed
+      ? (last.from ? `${who} updated ${last.from} → ${last.to}${suffix}` : `${who} installed ${last.to}${suffix}`)
+      : `${who} is already current${last.to ? ` (${last.to})` : ''}${suffix}`)
     : `${last.name} did not update${method ? ` (${method})` : ''}: ${detail}`;
   return `<div class="pmeta rt-meta" data-rt-last="${esc(key)}">${esc(line)}</div>`;
 }
@@ -5568,10 +5572,13 @@ function renderRuntime() {
   const dockerProgress = runtimeData?.docker?.progress
     || (working ? { name: 'Docker', action: 'working', stage: phase, percent: null, startedAt: d.since || d.updatedAt } : null);
   const dockerBar = dockerProgress ? runtimeProgressRow(dockerProgress, { bare: true }) : '';
+  const dockerUnknown = d.installed && !d.updateAvailable && d.updateKnown === false;
   const dockerFields = [
     rtField(d.version ? `v${d.version}` : '', 'ver'),
     rtField(d.containerName ? `container ${d.containerName}` : 'container runtime', 'addr'),
-    rtField(d.installed ? (d.updateAvailable && d.latest ? `update ${d.latest} available` : (d.updateAvailable ? 'update available' : 'up to date')) : 'not installed', d.installed ? (d.updateAvailable ? 'upd' : 'cur') : 'kind'),
+    rtField(d.installed
+      ? (d.updateAvailable && d.latest ? `update ${d.latest} available` : (d.updateAvailable ? 'update available' : (dockerUnknown ? 'update unknown' : 'up to date')))
+      : 'not installed', d.installed ? (d.updateAvailable ? 'upd' : (dockerUnknown ? '' : 'cur')) : 'kind'),
     rtField('docker desktop', 'kind'),
   ];
   const dockerUpdate = d.installed && !working && d.updateAvailable && d.latest
@@ -5597,7 +5604,7 @@ function renderRuntime() {
     // A restart is the normal cycle: `docker restart` keeps the home volume.
     rows.push(runtimeCard({
       name: 'Docker', dot: 'on',
-      status: d.updateAvailable && d.latest ? `update ${d.latest} available` : 'running · up to date',
+      status: d.updateAvailable && d.latest ? `update ${d.latest} available` : (dockerUnknown ? 'running · update unknown' : 'running · up to date'),
       fields: dockerFields,
       buttons: `<button class="ghost tiny" data-rt="docker-restart">Restart VM</button>${dockerUpdate}`,
       extra: `${d.message || d.error ? `<div class="pmeta">${esc(d.message || d.error)}</div>` : ''}${dockerBar}`,
@@ -5959,11 +5966,12 @@ async function runtimeAction(button) {
         const returnedLabel = String(result.methodLabel || methodLabel || '').trim();
         const who = returnedLabel && returnedLabel !== 'winget' ? `${name} ${returnedLabel}` : name;
         const via = returnedLabel === 'winget' && methodId ? ' via winget' : '';
-        toast(result.current
+        const warn = String(result.warning || '').trim();
+        toast(`${result.current
           ? `${who} is already on the latest version${shown ? ' (' + shown + ')' : ''}.`
           : result.updated
             ? `${who} updated${shown ? ' to ' + shown : ''}${via}.`
-            : `${who} is installed${shown ? ' (' + shown + ')' : ''}${via}.`);
+            : `${who} is installed${shown ? ' (' + shown + ')' : ''}${via}.`}${warn ? ` ${warn}` : ''}`);
       } else {
         await api(`/api/runtime/tools/${toolAction === 'tool-launch' ? 'launch' : 'stop'}`, { method: 'POST', body: JSON.stringify({ key }) });
         const opened = key === 'freellmapi' || key === 'llamacpp' ? `${name} is running.` : `${name} opened in its own window.`;
