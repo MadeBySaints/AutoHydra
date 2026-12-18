@@ -13,6 +13,12 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  downloadOpencodeInstaller,
+  fetchOpencodeDesktopFeed,
+  opencodeCliLatest,
+  pickOpencodeInstaller,
+} from './opencode-desktop.mjs';
 
 export const CONTAINER = 'autohydra-vm';
 export const IMAGE = 'autohydra-vm:latest';
@@ -57,20 +63,30 @@ export function childEnv(base = process.env) {
 }
 
 // OpenCode installs as a desktop app as well as a CLI, and the app bundles the
-// CLI in resources/opencode-cli.exe. A desktop-only install therefore has no
-// `opencode` on PATH yet still answers --version there.
+// CLI: up to 2.5 in resources/opencode-cli.exe beside OpenCode.exe, and from
+// 2.6 at the install root as opencode-cli.exe beside opencode-desktop.exe. A
+// desktop-only install therefore has no `opencode` on PATH yet still answers
+// --version there.
 const OPENCODE_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs', 'ai.opencode.desktop');
+export const OPENCODE_GUI_NAMES = ['OpenCode', 'opencode-desktop'];
 
 /** The bundled OpenCode CLI (a desktop install), or '' when there is none. */
-export function findOpencodeCli() {
+export function findOpencodeCli(dir = OPENCODE_DIR) {
   const configured = String(process.env.OPENCODE_CLI || '').trim();
   if (configured && exists(configured)) return configured;
-  return [path.join(OPENCODE_DIR, 'resources', 'opencode-cli.exe')].find(exists) || '';
+  return [
+    path.join(dir, 'resources', 'opencode-cli.exe'),
+    path.join(dir, 'opencode-cli.exe'),
+  ].find(exists) || '';
 }
 
 /** The OpenCode desktop app itself, or '' when it is not installed. */
-export function findOpencodeApp() {
-  return [path.join(OPENCODE_DIR, 'OpenCode.exe'), 'C:\\Program Files\\OpenCode\\OpenCode.exe'].find(exists) || '';
+export function findOpencodeApp(dir = OPENCODE_DIR) {
+  return [
+    path.join(dir, 'OpenCode.exe'),
+    path.join(dir, 'opencode-desktop.exe'),
+    'C:\\Program Files\\OpenCode\\OpenCode.exe',
+  ].find(exists) || '';
 }
 
 // OpenCode 2 keeps one shared background server per user account. Its port is
@@ -87,10 +103,10 @@ let opencodeServerCache = { at: 0, value: null };
 async function opencodeServer() {
   const fallback = String(process.env.OPENCODE_URL || '').trim() || opencodeDefaultUrl();
   if (opencodeServerCache.value && Date.now() - opencodeServerCache.at < 10000) return opencodeServerCache.value;
-  const exe = await commandExe('opencode') || findOpencodeCli();
+  const exe = await findPathOpencodeCli() || findOpencodeCli();
   let result = { url: fallback, running: false };
   if (exe) {
-    const got = await runCommand(exe, ['service', 'status'], 5000);
+    const got = await runCli(exe, ['service', 'status'], 5000);
     const text = String(got.stdout || '').trim();
     if (got.code === 0 && !/^stopped/i.test(text)) {
       const match = text.match(/\d{1,3}(?:\.\d{1,3}){3}:\d+/);
@@ -296,12 +312,12 @@ export function dockerRunArgs({
   ];
 }
 
-export function runCommand(file, args, timeout = 30000) {
+export function runCommand(file, args, timeout = 30000, { windowsVerbatimArguments = false } = {}) {
   return new Promise((resolve) => {
     execFile(
       file,
       args,
-      { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+      { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024, windowsVerbatimArguments },
       (error, stdout, stderr) => {
         resolve({
           code: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
@@ -318,13 +334,13 @@ export function runCommand(file, args, timeout = 30000) {
  * minutes and prints its own bar, so the caller gets the chunks while the tool
  * is still running. The result has the same shape as runCommand.
  */
-export function runStreaming(file, args, { timeout = 30 * 60 * 1000, onChunk = () => {} } = {}) {
+export function runStreaming(file, args, { timeout = 30 * 60 * 1000, onChunk = () => {}, windowsVerbatimArguments = false } = {}) {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
     let settled = false;
     let timer = null;
-    const child = spawn(file, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(file, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], windowsVerbatimArguments });
     const finish = (code, fallback = '') => {
       if (settled) return;
       settled = true;
@@ -356,6 +372,148 @@ export function runStreaming(file, args, { timeout = 30 * 60 * 1000, onChunk = (
     child.on('error', (error) => finish(1, error.message));
     child.on('close', (code) => finish(typeof code === 'number' ? code : 1));
   });
+}
+
+/* --------------------------- CLI runner and modes -------------------------- */
+
+const isBatchFile = (file) => /\.(cmd|bat)$/i.test(String(file || ''));
+
+// npm installs a `.cmd` shim on Windows; child_process cannot run that directly,
+// so wrap only batch files through cmd.exe and leave .exe calls untouched.
+function cliInvocation(file, args = []) {
+  if (process.platform !== 'win32' || !isBatchFile(file)) return { file, args, verbatim: false };
+  const quote = (value) => `"${String(value).replace(/"/g, '\\"')}"`;
+  const argLine = args.map(quote).join(' ');
+  const line = argLine
+    ? `""${String(file).replace(/"/g, '\\"')}" ${argLine}"`
+    : `""${String(file).replace(/"/g, '\\"')}""`;
+  return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', line], verbatim: true };
+}
+
+function runCli(file, args, timeout = 30000) {
+  const call = cliInvocation(file, args);
+  return runCommand(call.file, call.args, timeout, { windowsVerbatimArguments: call.verbatim });
+}
+
+function runCliStreaming(file, args, opts = {}) {
+  const call = cliInvocation(file, args);
+  return runStreaming(call.file, call.args, { ...opts, windowsVerbatimArguments: call.verbatim });
+}
+
+// A standalone OpenCode CLI can come from npm or a manual install on PATH. The
+// desktop bundle's resources/opencode-cli.exe is not a second CLI copy, but a
+// real PATH entry that happens to point there is still a PATH install.
+async function findPathOpencodeCli(desktopCli = findOpencodeCli()) {
+  const onPath = await commandExe('opencode');
+  if (onPath) return onPath;
+  const npmDir = path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'npm');
+  const bundled = desktopCli ? path.resolve(desktopCli).toLowerCase() : '';
+  for (const name of ['opencode.exe', 'opencode.cmd', 'opencode']) {
+    const candidate = path.join(npmDir, name);
+    if (!exists(candidate)) continue;
+    if (bundled && path.resolve(candidate).toLowerCase() === bundled) continue;
+    return candidate;
+  }
+  return '';
+}
+
+export function opencodeDesktopVersionFile(appPath) {
+  if (!appPath) return '';
+  const dir = path.dirname(appPath);
+  for (const file of [
+    path.join(dir, 'resources', 'opencode-cli.version'),
+    path.join(dir, 'opencode-cli.version'),
+  ]) {
+    try {
+      const text = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/)[0] || '';
+      return text.match(/\d+\.\d+[^\s]*/)?.[0] || text;
+    } catch {
+      /* try the next layout */
+    }
+  }
+  return '';
+}
+
+/** One update/setup mode for a tool. Exported for tests and the Runtime card. */
+export function buildMethod({
+  id = '',
+  label = '',
+  installed = false,
+  version = '',
+  latest = '',
+  path: cliPath = '',
+  canInstall = false,
+  canUpdate = false,
+  note = '',
+  updateAvailable = undefined,
+  updateKnown = undefined,
+} = {}) {
+  const isInstalled = Boolean(installed);
+  const installedVersion = isInstalled ? String(version || '') : '';
+  const latestVersion = String(latest || '');
+  const known = isInstalled && (updateKnown === undefined
+    ? Boolean(installedVersion && latestVersion)
+    : Boolean(updateKnown));
+  const available = isInstalled && (updateAvailable === undefined
+    ? (known && newerVersion(latestVersion, installedVersion))
+    : Boolean(updateAvailable));
+  return {
+    id: String(id || ''),
+    label: String(label || ''),
+    installed: isInstalled,
+    version: installedVersion,
+    latest: latestVersion,
+    updateAvailable: available,
+    updateKnown: known,
+    path: isInstalled ? String(cliPath || '') : '',
+    canInstall: Boolean(canInstall),
+    canUpdate: Boolean(isInstalled && canUpdate),
+    note: String(note || ''),
+  };
+}
+
+/**
+ * Choose the one explicit update/setup mode. Installed copies win; an explicit
+ * request must exist and be usable; with nothing installed, winget is the
+ * legacy default before the remaining installable modes.
+ */
+export function chooseToolMethod(methods = [], requested = '', toolName = '') {
+  const list = Array.isArray(methods) ? methods.filter((method) => method && method.id) : [];
+  const wanted = String(requested || '').trim();
+  if (wanted) {
+    const method = list.find((entry) => entry.id === wanted);
+    if (!method) {
+      const label = toolName ? ` for ${toolName}` : '';
+      return { method: null, error: `Unknown update method${label}: ${wanted}.` };
+    }
+    if (method.installed) {
+      if (method.canUpdate === false) {
+        return { method: null, error: method.note || `${method.label || method.id} cannot update this copy.` };
+      }
+    } else if (!method.canInstall) {
+      const label = toolName || 'This tool';
+      return { method: null, error: method.note || `${method.label || method.id} setup is not available for ${label}.` };
+    }
+    return { method, error: '' };
+  }
+  const chosen = list.find((method) => method.installed && method.canUpdate !== false)
+    || list.find((method) => method.installed)
+    || list.find((method) => method.id === 'winget' && method.canInstall)
+    || list.find((method) => method.canInstall)
+    || list[0]
+    || null;
+  if (!chosen) {
+    const label = toolName ? ` for ${toolName}` : '';
+    return { method: null, error: `No update method is available${label}.` };
+  }
+  if (chosen.installed && chosen.canUpdate === false) {
+    return { method: null, error: chosen.note || `${chosen.label || chosen.id} cannot update this copy.` };
+  }
+  if (!chosen.installed && !chosen.canInstall) {
+    const label = toolName || 'This tool';
+    return { method: null, error: chosen.note || `${chosen.label || chosen.id} setup is not available for ${label}.` };
+  }
+  return { method: chosen, error: '' };
 }
 
 const BYTE_UNITS = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3 };
@@ -567,7 +725,7 @@ export function hasWingetUpdate(row) {
  * row is not called current either.
  */
 /** True when `latest` is a strictly newer version than `current`, by number segments. */
-function newerVersion(latest, current) {
+export function newerVersion(latest, current) {
   const parse = (value) => String(value || '').split(/[^0-9]+/).filter(Boolean).map(Number);
   const a = parse(latest);
   const b = parse(current);
@@ -1069,6 +1227,34 @@ async function wingetLatest(id) {
   return version;
 }
 
+async function opencodeDesktopLatest(appPath = '') {
+  const key = 'opencode-desktop';
+  const hit = latestCache.get(key);
+  if (hit && Date.now() - hit.at < TOOL_REGISTRY_TTL) return hit.version;
+  let version = '';
+  try {
+    version = String((await fetchOpencodeDesktopFeed({ appPath })).version || '');
+  } catch {
+    version = '';
+  }
+  latestCache.set(key, { at: Date.now(), version });
+  return version;
+}
+
+async function opencodeCliLatestCached() {
+  const key = 'opencode-cli';
+  const hit = latestCache.get(key);
+  if (hit && Date.now() - hit.at < TOOL_REGISTRY_TTL) return hit.version;
+  let version = '';
+  try {
+    version = String((await opencodeCliLatest()) || '');
+  } catch {
+    version = '';
+  }
+  latestCache.set(key, { at: Date.now(), version });
+  return version;
+}
+
 // A CLI can be installed outside winget (Codex often is), so PATH is asked too.
 // Cached like the registry: probing a CLI costs a process start.
 let commandCache = { at: 0, value: new Map() };
@@ -1076,15 +1262,22 @@ let commandCache = { at: 0, value: new Map() };
 /** The absolute path of a CLI on PATH, or '' when it is not installed there. */
 async function commandExe(name) {
   const found = await runCommand('where.exe', [name], 5000);
-  return String(found.stdout || '')
+  const lines = String(found.stdout || '')
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .find((line) => line && exists(line)) || '';
+    .filter((line) => line && exists(line));
+  // npm writes both an extensionless sh script and a .cmd shim; Windows can
+  // only execute the .cmd one, so prefer it over the extensionless file.
+  return lines.find((line) => /\.exe$/i.test(line))
+    || lines.find((line) => /\.(cmd|bat|com)$/i.test(line))
+    || lines[0]
+    || '';
 }
 
 /** Is an app with this process name running? An app package cannot be replaced while it is. */
 async function appRunning(name) {
-  const script = `$p = Get-Process -Name ${psQuote(name)} -ErrorAction SilentlyContinue; if ($p) { 'running' }`;
+  const names = (Array.isArray(name) ? name : [name]).map(psQuote).join(',');
+  const script = `$p = Get-Process -Name ${names} -ErrorAction SilentlyContinue; if ($p) { 'running' }`;
   const got = await runCommand('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], 15000);
   return got.stdout.trim() === 'running';
 }
@@ -1095,7 +1288,7 @@ async function commandVersionAt(exe) {
   if (Date.now() - commandCache.at > TOOL_REGISTRY_TTL) commandCache = { at: Date.now(), value: new Map() };
   if (commandCache.value.has(exe)) return commandCache.value.get(exe);
   let version = '';
-  const got = await runCommand(exe, ['--version'], 8000);
+  const got = await runCli(exe, ['--version'], 8000);
   const text = String(got.stdout || got.stderr || '').trim().split(/\r?\n/)[0] || '';
   if (got.code === 0) version = text.match(/\d+\.\d+[^\s]*/)?.[0] || text;
   commandCache.value.set(exe, version);
@@ -1108,7 +1301,7 @@ async function commandVersion(name) {
   let version = '';
   const exe = await commandExe(name);
   if (exe) {
-    const got = await runCommand(exe, ['--version'], 8000);
+    const got = await runCli(exe, ['--version'], 8000);
     const text = String(got.stdout || got.stderr || '').trim().split(/\r?\n/)[0] || '';
     version = got.code === 0 ? (text.match(/\d+\.\d+[^\s]*/)?.[0] || text) : '';
   }
@@ -1127,8 +1320,8 @@ const TOOL_DEFS = [
   // Claude is an app package: Windows refuses to replace it while it is open.
   { key: 'claude', name: 'Claude', wingetId: WINGET_IDS.claude, processName: 'Claude', note: 'the Claude route itself needs an API key' },
   // OpenCode is a terminal agent whose Console models include a rotating free
-  // set. An npm or scoop install leaves no winget row, so `opencode upgrade` is
-  // the updater that knows those builds; launch opens its own console window.
+  // set. It can be a winget CLI package, an npm/standalone CLI, or the desktop
+  // app; each copy updates through its own mode (`winget`, `cli`, `desktop`).
   { key: 'opencode', name: 'OpenCode', wingetId: WINGET_IDS.opencode, command: 'opencode', selfUpdate: ['upgrade'], launch: true, note: 'terminal agent · free Console models' },
 ];
 
@@ -1164,45 +1357,178 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       ollamaInfo ? ollamaInfo().catch(() => null) : Promise.resolve(null),
       TOOL_DEFS.some((def) => def.key === 'opencode') ? opencodeServer() : Promise.resolve(null),
     ]);
-    const cliVersions = {};
-    await Promise.all(TOOL_DEFS
-      .filter((def) => def.command)
-      .map(async (def) => {
-        cliVersions[def.key] = await commandVersion(def.command);
-      }));
-    // A desktop install answers --version from its bundled CLI, not from PATH.
-    if (!cliVersions.opencode) cliVersions.opencode = await commandVersionAt(findOpencodeCli());
+    const win32 = process.platform === 'win32';
+    const codexExe = await commandExe('codex');
+    const codexCliVersion = codexExe ? await commandVersionAt(codexExe) : '';
+    const desktopApp = findOpencodeApp();
+    const desktopCli = findOpencodeCli();
+    const opencodePathExe = await findPathOpencodeCli(desktopCli);
+    const opencodePathVersion = opencodePathExe ? await commandVersionAt(opencodePathExe) : '';
+    const desktopVersion = desktopApp
+      ? ((desktopCli ? await commandVersionAt(desktopCli) : '') || opencodeDesktopVersionFile(desktopApp))
+      : '';
+    const npmExe = await commandExe('npm');
+    const opencodeRow = registry[WINGET_IDS.opencode] || {};
+    const [opencodeDesktopLatestVersion, opencodeCliLatestVersion, opencodeWingetLatest] = await Promise.all([
+      opencodeDesktopLatest(desktopApp),
+      opencodeCliLatestCached(),
+      opencodeRow.version ? Promise.resolve(String(opencodeRow.latest || '')) : wingetLatest(WINGET_IDS.opencode),
+    ]);
     return Promise.all(TOOL_DEFS.map(async (def) => {
       const row = registry[def.wingetId] || {};
       const isOllama = def.key === 'ollama';
-      const exePath = def.key === 'freellmapi' ? findFreeLLMAPI()
-        : def.key === 'opencode' ? (findOpencodeCli() || findOpencodeApp())
-          : '';
-      const cli = cliVersions[def.key] || '';
-      const installed = isOllama
-        ? Boolean(ollamaState?.installed || row.version)
-        : Boolean(row.version || exePath || cli);
-      const version = (isOllama ? ollamaState?.version : '') || row.version || cli || '';
-      // winget has no row for a CLI installed by its own installer, so the
-      // version the winget source offers is what tells whether it is behind.
-      const sourceLatest = !row.version && def.selfUpdate && installed ? await wingetLatest(def.wingetId) : '';
-      const update = resolveUpdate({ row, installedVersion: version, sourceLatest });
+      let methods = [];
+      let primary = null;
+      let exePath = '';
+      if (def.key === 'opencode') {
+        const desktop = buildMethod({
+          id: 'desktop',
+          label: 'desktop app',
+          installed: Boolean(desktopApp),
+          version: desktopVersion,
+          latest: opencodeDesktopLatestVersion,
+          path: desktopApp,
+          canInstall: win32,
+          canUpdate: win32,
+          note: 'OpenCode desktop app',
+        });
+        const wingetInstalled = Boolean(row.version);
+        const wingetMethod = buildMethod({
+          id: 'winget',
+          label: 'winget',
+          installed: wingetInstalled,
+          version: row.version || '',
+          latest: wingetInstalled ? String(row.latest || '') : opencodeWingetLatest,
+          canInstall: win32,
+          canUpdate: win32,
+          updateAvailable: wingetInstalled ? hasWingetUpdate(row) : false,
+          updateKnown: wingetInstalled ? true : undefined,
+          note: 'Anomaly.OpenCode',
+        });
+        const cliInstalled = Boolean(opencodePathExe) && !row.version;
+        const cli = buildMethod({
+          id: 'cli',
+          label: 'CLI',
+          installed: cliInstalled,
+          version: opencodePathVersion,
+          latest: opencodeCliLatestVersion,
+          path: opencodePathExe,
+          canInstall: win32 && Boolean(npmExe),
+          canUpdate: win32,
+          note: npmExe ? '' : 'Needs Node.js (npm).',
+        });
+        methods = [desktop, wingetMethod, cli];
+        primary = desktop.installed ? desktop : wingetMethod.installed ? wingetMethod : cli.installed ? cli : null;
+        exePath = primary
+          ? (primary.id === 'desktop' ? (desktopCli || desktopApp) : primary.path)
+          : (desktopCli || desktopApp || opencodePathExe || '');
+      } else if (def.key === 'codex') {
+        const wingetInstalled = Boolean(row.version);
+        const cliInstalled = Boolean(codexExe) && !wingetInstalled;
+        const sourceLatest = cliInstalled ? await wingetLatest(def.wingetId) : '';
+        const wingetMethod = buildMethod({
+          id: 'winget',
+          label: 'winget',
+          installed: wingetInstalled,
+          version: row.version || '',
+          latest: row.latest || '',
+          canInstall: win32,
+          canUpdate: win32,
+          updateAvailable: wingetInstalled ? hasWingetUpdate(row) : false,
+          updateKnown: wingetInstalled ? true : undefined,
+          note: 'OpenAI.Codex',
+        });
+        const cli = buildMethod({
+          id: 'cli',
+          label: 'CLI',
+          installed: cliInstalled,
+          version: codexCliVersion,
+          latest: sourceLatest,
+          path: codexExe,
+          canInstall: false,
+          canUpdate: win32,
+          note: cliInstalled ? 'codex update' : 'CLI update only',
+        });
+        methods = [wingetMethod, cli];
+        primary = wingetMethod.installed ? wingetMethod : cli.installed ? cli : null;
+      } else if (def.key === 'claude' || def.key === 'llamacpp') {
+        const installed = Boolean(row.version);
+        const method = buildMethod({
+          id: 'winget',
+          label: 'winget',
+          installed,
+          version: row.version || '',
+          latest: row.latest || '',
+          canInstall: win32,
+          canUpdate: win32,
+          updateAvailable: installed ? hasWingetUpdate(row) : false,
+          updateKnown: installed ? true : undefined,
+          note: def.wingetId,
+        });
+        methods = [method];
+        primary = installed ? method : null;
+      } else if (def.key === 'ollama') {
+        const installed = Boolean(ollamaState?.installed || row.version);
+        const version = String(ollamaState?.version || row.version || '');
+        const update = resolveUpdate({ row });
+        const method = buildMethod({
+          id: 'winget',
+          label: 'winget',
+          installed,
+          version,
+          latest: update.latest,
+          canInstall: win32,
+          canUpdate: win32 && update.known,
+          updateAvailable: update.available,
+          updateKnown: update.known,
+          note: row.version || !installed ? 'Ollama.Ollama' : 'Update method unknown.',
+        });
+        methods = [method];
+        primary = installed ? method : null;
+      } else if (def.key === 'freellmapi') {
+        const appExe = findFreeLLMAPI();
+        exePath = appExe;
+        const rowInstalled = Boolean(row.version);
+        const installed = Boolean(row.version || appExe);
+        const method = buildMethod({
+          id: 'winget',
+          label: 'winget',
+          installed,
+          version: row.version || '',
+          latest: row.version ? String(row.latest || '') : '',
+          path: appExe,
+          canInstall: win32,
+          canUpdate: rowInstalled && win32,
+          updateAvailable: rowInstalled ? hasWingetUpdate(row) : false,
+          updateKnown: rowInstalled ? true : undefined,
+          note: rowInstalled ? 'TashfeenAhmed.FreeLLMAPI' : (appExe ? 'Update method unknown.' : 'TashfeenAhmed.FreeLLMAPI'),
+        });
+        methods = [method];
+        primary = installed ? method : null;
+      }
+      const installed = Boolean(primary);
+      const version = primary ? primary.version : '';
+      const latest = primary ? primary.latest : '';
+      const updateAvailable = primary ? primary.updateAvailable : false;
+      const updateKnown = primary ? primary.updateKnown : false;
       return {
         ...def,
         installed,
         version,
-        latest: update.latest,
-        updateAvailable: update.available,
-        updateKnown: update.known,
+        latest,
+        updateAvailable,
+        updateKnown,
+        primaryMethod: primary?.id || '',
+        methods,
         running: isOllama ? Boolean(ollamaState?.running)
           : def.key === 'freellmapi' ? running
             : def.key === 'opencode' ? Boolean(opencode?.running)
-            : def.key === 'llamacpp' && process.platform === 'win32' ? await appRunning(def.processName)
+            : def.key === 'llamacpp' && win32 ? await appRunning(def.processName)
               : false,
         // The local address an installed server answers on, shown like FreeLLMAPI's router.
         url: def.key === 'opencode' ? String(opencode?.url || opencodeDefaultUrl()) : '',
         exePath,
-        installable: process.platform === 'win32',
+        installable: win32,
       };
     }));
   }
@@ -1218,17 +1544,50 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
 
   const item = async (key) => (await probe()).find((tool) => tool.key === key) || null;
 
-  function outcome({ key, name, from = '', to = '', detail = '', ok = true }) {
-    return { key, name, from, to, detail, ok, changed: Boolean(to) && to !== from, at: new Date().toISOString() };
+  function outcome({ key, name, method = '', methodLabel = '', from = '', to = '', detail = '', ok = true, warning = '' }) {
+    return { key, name, method, methodLabel, from, to, detail, ok, changed: Boolean(to) && to !== from, warning: String(warning || ''), at: new Date().toISOString() };
+  }
+
+  async function opencodeServerFresh() {
+    opencodeServerCache = { at: 0, value: null };
+    return opencodeServer();
+  }
+
+  async function stopOpencodeService(cli) {
+    if (!cli) return false;
+    log('stopping OpenCode background server for update');
+    await runCli(cli, ['service', 'stop'], 15000);
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      if (!(await opencodeServerFresh()).running) return true;
+      await sleep(500);
+    }
+    return false;
+  }
+
+  async function startOpencodeService(cli) {
+    if (!cli) return false;
+    log('restarting OpenCode background server');
+    const got = await runCli(cli, ['service', 'start'], 30000);
+    if (got.code !== 0) {
+      log(`could not restart OpenCode server: ${lastLine(got.stderr || got.stdout) || `exit ${got.code}`}`);
+      return false;
+    }
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      if ((await opencodeServerFresh()).running) return true;
+      await sleep(500);
+    }
+    log('OpenCode server did not report running after restart');
+    return false;
   }
 
   /**
-   * Install a missing package, or update an installed one, then re-probe. An
-   * installed package with nothing newer in winget is reported as current
-   * without running winget, and a CLI winget does not track (Codex) updates
-   * through its own `update`.
+   * Install or update one explicit mode of a tool, then re-probe. Installed
+   * copies update only through their own mode; a missing tool can be set up
+   * through any mode that is installable on this machine.
    */
-  async function install(key) {
+  async function install(key, method = '') {
     const def = TOOL_DEFS.find((tool) => tool.key === key);
     if (!def) throw Object.assign(new Error(`Unknown tool: ${key || '(none)'}.`), { status: 404 });
     if (installing) throw Object.assign(new Error(`${installing} is already being installed.`), { status: 409 });
@@ -1241,71 +1600,286 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
     const tracker = createProgress({ key, name: def.name });
     progress = tracker.job;
     const { setStage, onChunk } = tracker;
+    // A response built while this job still owns `installing` would tell the
+    // caller the tool is busy after it just finished, so clear it first.
+    const finalStatus = async () => {
+      installing = '';
+      progress = null;
+      return status({ fresh: true });
+    };
     let fromVersion = '';
+    let methodId = String(method || '').trim();
+    let methodLabel = '';
     try {
       // The last probe is reused while winget runs: `winget list` in the middle
       // of an upgrade waits on the very job the card is watching.
       if (!lastItems) lastItems = await probe();
       const before = lastItems.find((tool) => tool.key === key) || null;
-      const wasInstalled = Boolean(before?.installed);
-      tracker.setAction(wasInstalled ? 'updating' : 'installing');
-      const previousVersion = String(before?.version || '');
+      const picked = chooseToolMethod(before?.methods || [], method, def.name);
+      if (picked.error) throw Object.assign(new Error(picked.error), { status: 400 });
+      const selected = picked.method;
+      methodId = selected.id;
+      methodLabel = selected.label;
+      const methodInstalled = selected.installed !== undefined ? Boolean(selected.installed) : Boolean(before?.installed);
+      const previousVersion = methodInstalled ? String(selected.version || '') : '';
       fromVersion = previousVersion;
+      tracker.setAction(methodInstalled ? 'updating' : 'installing');
       const row = (await toolRegistry({ fresh: true }))[def.wingetId] || {};
-      // Both caches are dropped before every re-probe: `winget list` and a CLI
-      // version are exactly what the upgrade changed.
+      // Every cache is dropped before each re-probe: the registry row, CLI
+      // versions, remote latest versions and the OpenCode server state are
+      // exactly what an update changes.
       const recheck = async () => {
         toolRegistryCache = { at: 0, value: null };
         commandCache = { at: 0, value: new Map() };
         latestCache.clear();
+        opencodeServerCache = { at: 0, value: null };
         return item(key);
       };
       const registryVersion = async () => ((await toolRegistry({ fresh: true }))[def.wingetId] || {}).version || '';
 
-      // winget only knows what it installed. When the CLI came from its own
-      // installer there is no row to upgrade, so ask the CLI.
-      if (wasInstalled && !row.version && def.selfUpdate) {
-        const exe = await commandExe(def.command);
-        if (!exe) {
-          throw Object.assign(new Error(def.key === 'opencode'
-            ? 'OpenCode is the desktop app here, and it updates itself: use its own update menu, then press Launch here.'
-            : `${def.name} is not on PATH. Install it again from its own site, then press Update.`), { status: 400 });
+      if (selected.id === 'desktop') {
+        if (def.key !== 'opencode') throw Object.assign(new Error(`${def.name} has no desktop update.`), { status: 400 });
+        if (await appRunning(OPENCODE_GUI_NAMES)) {
+          throw Object.assign(
+            new Error('OpenCode is open. Quit it from its window, then press Update again — Windows cannot replace a running app.'),
+            { status: 409 },
+          );
         }
-        log(`updating ${key} with ${def.command} ${def.selfUpdate.join(' ')} (${exe})`);
-        setStage('installing');
-        // `codex update` prints its own download bar: streaming it is what keeps
-        // the stage and clock moving for the one tool winget does not track.
-        const got = await runStreaming(exe, def.selfUpdate, { timeout: 10 * 60 * 1000, onChunk });
-        setStage('verifying');
-        const after = await recheck();
-        onChanged();
-        if (got.code !== 0) {
-          const detail = lastLine(got.stderr || got.stdout) || `\`${def.command} ${def.selfUpdate[0]}\` exited with ${got.code}`;
-          throw Object.assign(new Error(`${def.name} did not update: ${detail}.`), { status: 502 });
+        const app = findOpencodeApp();
+        const feed = await fetchOpencodeDesktopFeed({ appPath: app });
+        const asset = pickOpencodeInstaller(feed, { arch: process.arch, feedUrl: feed.url });
+        if (methodInstalled && previousVersion && !newerVersion(feed.version, previousVersion)) {
+          last = outcome({ key, name: def.name, method: selected.id, methodLabel: selected.label, from: previousVersion, to: previousVersion, detail: 'already the latest version' });
+          return {
+            installed: true,
+            updated: false,
+            current: true,
+            version: previousVersion,
+            detail: 'already the latest version',
+            method: selected.id,
+            methodLabel: selected.label,
+            tools: await finalStatus(),
+          };
         }
-        const updated = Boolean(after?.version) && after.version !== previousVersion;
-        last = outcome({ key, name: def.name, from: previousVersion, to: String(after?.version || ''), detail: lastLine(got.stdout) || 'already the latest version' });
-        return {
-          installed: true,
-          updated,
-          // `codex update` on the newest build reinstalls the same version.
-          current: !updated && Boolean(after?.version),
-          version: String(after?.version || ''),
-          detail: lastLine(got.stdout) || 'already the latest version',
-          tools: await status({ fresh: true }),
-        };
+        const serviceCli = findOpencodeCli() || await findPathOpencodeCli() || await commandExe('opencode');
+        let download = null;
+        let stoppedService = false;
+        let wasRunning = false;
+        try {
+          setStage('downloading');
+          tracker.job.percent = null;
+          tracker.job.done = 0;
+          tracker.job.total = 0;
+          log(`downloading OpenCode ${feed.version} desktop app`);
+          download = await downloadOpencodeInstaller(asset, {
+            onProgress: ({ done = 0, total = 0 } = {}) => {
+              tracker.job.done = done;
+              tracker.job.total = total;
+              tracker.job.percent = total > 0 ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : null;
+              tracker.touch();
+            },
+          });
+          setStage('installing');
+          tracker.job.percent = null;
+          tracker.job.done = 0;
+          tracker.job.total = 0;
+          tracker.touch();
+          // Keep the background server up while the download runs, then stop it
+          // only for the file replacement the installer needs.
+          if (methodInstalled && serviceCli) {
+            wasRunning = Boolean((await opencodeServerFresh()).running);
+            if (wasRunning) {
+              stoppedService = await stopOpencodeService(serviceCli);
+              if (!stoppedService) {
+                throw Object.assign(new Error('OpenCode did not update: its background server did not stop. Close OpenCode and try again.'), { status: 502 });
+              }
+            }
+          }
+          log(`installing OpenCode ${feed.version} desktop app`);
+          const got = await runCommand(download.file, ['/S'], 10 * 60 * 1000);
+          if (got.code !== 0) {
+            const detail = lastLine(got.stderr || got.stdout) || `the installer exited with ${got.code}`;
+            throw Object.assign(new Error(`OpenCode did not update: ${detail}.`), { status: 502 });
+          }
+          setStage('verifying');
+          const after = await recheck();
+          onChanged();
+          const afterDesktop = (after?.methods || []).find((entry) => entry.id === 'desktop');
+          const newVersion = String(afterDesktop?.version || '');
+          const landed = Boolean(afterDesktop?.installed)
+            && (methodInstalled ? Boolean(newVersion) && newVersion !== previousVersion : Boolean(newVersion));
+          if (!landed) {
+            throw Object.assign(new Error(`OpenCode is still on ${newVersion || previousVersion || 'its old version'}: the installer finished without changing the version.`), { status: 502 });
+          }
+          let warning = '';
+          if (wasRunning) {
+            // 2.6 moved the CLI to the install root, so the pre-update path may
+            // be gone; always restart with the copy that is there now.
+            const newCli = findOpencodeCli() || await findPathOpencodeCli() || serviceCli;
+            const restarted = newCli ? await startOpencodeService(newCli) : false;
+            stoppedService = false;
+            if (!restarted) {
+              warning = 'OpenCode background server did not restart; run "opencode service start".';
+              log(warning);
+            }
+          }
+          const detail = `${methodInstalled ? 'updated' : 'installed'} desktop app to ${feed.version}${warning ? ` (${warning})` : ''}`;
+          last = outcome({ key, name: def.name, method: selected.id, methodLabel: selected.label, from: previousVersion, to: newVersion, detail, warning });
+          return {
+            installed: true,
+            updated: Boolean(methodInstalled),
+            current: false,
+            version: newVersion,
+            detail,
+            warning,
+            method: selected.id,
+            methodLabel: selected.label,
+            tools: await finalStatus(),
+          };
+        } catch (error) {
+          if (stoppedService) {
+            const recoveryCli = findOpencodeCli() || await findPathOpencodeCli() || serviceCli;
+            await startOpencodeService(recoveryCli);
+          }
+          throw error;
+        } finally {
+          if (download?.dir) {
+            try {
+              fs.rmSync(download.dir, { recursive: true, force: true });
+            } catch {
+              /* best-effort cleanup of the temp installer */
+            }
+          }
+        }
       }
 
-      // An installed row with no available version is already the latest
+      if (selected.id === 'cli') {
+        if (def.key === 'codex') {
+          const exe = await commandExe('codex');
+          if (!exe) {
+            throw Object.assign(new Error(`${def.name} is not on PATH. Install it again from its own site, then press Update.`), { status: 400 });
+          }
+          log(`updating ${key} with codex update (${exe})`);
+          setStage('installing');
+          const got = await runCliStreaming(exe, ['update'], { timeout: 10 * 60 * 1000, onChunk });
+          setStage('verifying');
+          const after = await recheck();
+          onChanged();
+          if (got.code !== 0) {
+            const detail = lastLine(got.stderr || got.stdout) || `\`codex update\` exited with ${got.code}`;
+            throw Object.assign(new Error(`${def.name} did not update: ${detail}.`), { status: 502 });
+          }
+          const afterCli = (after?.methods || []).find((entry) => entry.id === 'cli');
+          const newVersion = String(afterCli?.version || '');
+          const updated = Boolean(newVersion) && newVersion !== previousVersion;
+          const detail = lastLine(got.stdout) || 'already the latest version';
+          last = outcome({ key, name: def.name, method: selected.id, methodLabel: selected.label, from: previousVersion, to: newVersion, detail });
+          return {
+            installed: true,
+            updated,
+            current: !updated && Boolean(newVersion),
+            version: newVersion,
+            detail,
+            method: selected.id,
+            methodLabel: selected.label,
+            tools: await finalStatus(),
+          };
+        }
+        if (def.key === 'opencode') {
+          if (methodInstalled) {
+            const exe = selected.path || await findPathOpencodeCli();
+            if (!exe) {
+              throw Object.assign(new Error('OpenCode CLI is not on PATH. Install it again from npm, then press Update.'), { status: 400 });
+            }
+            log(`updating opencode with opencode upgrade (${exe})`);
+            setStage('installing');
+            const got = await runCliStreaming(exe, ['upgrade'], { timeout: 10 * 60 * 1000, onChunk });
+            setStage('verifying');
+            const after = await recheck();
+            onChanged();
+            if (got.code !== 0) {
+              const detail = lastLine(got.stderr || got.stdout) || `\`opencode upgrade\` exited with ${got.code}`;
+              throw Object.assign(new Error(`${def.name} did not update: ${detail}.`), { status: 502 });
+            }
+            const afterCli = (after?.methods || []).find((entry) => entry.id === 'cli');
+            const newVersion = String(afterCli?.version || '');
+            const updated = Boolean(newVersion) && newVersion !== previousVersion;
+            const detail = lastLine(got.stdout) || 'already the latest version';
+            last = outcome({ key, name: def.name, method: selected.id, methodLabel: selected.label, from: previousVersion, to: newVersion, detail });
+            return {
+              installed: true,
+              updated,
+              current: !updated && Boolean(newVersion),
+              version: newVersion,
+              detail,
+              method: selected.id,
+              methodLabel: selected.label,
+              tools: await finalStatus(),
+            };
+          }
+          const npm = await commandExe('npm');
+          if (!npm) {
+            throw Object.assign(new Error('OpenCode CLI setup needs Node.js (npm). Install Node.js, or use winget or the desktop app.'), { status: 400 });
+          }
+          log(`installing opencode CLI with npm (${npm})`);
+          setStage('installing');
+          tracker.job.percent = null;
+          tracker.job.done = 0;
+          tracker.job.total = 0;
+          tracker.touch();
+          const got = await runCliStreaming(npm, ['install', '-g', '@opencode/cli@latest'], {
+            timeout: 10 * 60 * 1000,
+            onChunk: () => tracker.touch(),
+          });
+          setStage('verifying');
+          const after = await recheck();
+          onChanged();
+          if (got.code !== 0) {
+            const detail = lastLine(got.stderr || got.stdout) || `npm install exited with ${got.code}`;
+            throw Object.assign(new Error(`OpenCode CLI was not installed: ${detail}.`), { status: 502 });
+          }
+          const afterCli = (after?.methods || []).find((entry) => entry.id === 'cli');
+          const newVersion = String(afterCli?.version || '');
+          if (!afterCli?.installed) {
+            throw Object.assign(new Error('OpenCode CLI was installed, but `opencode` was not found yet. Open a new terminal, run `opencode --version`, then press Update again.'), { status: 502 });
+          }
+          const detail = lastLine(got.stdout) || `installed OpenCode CLI ${newVersion}`;
+          last = outcome({ key, name: def.name, method: selected.id, methodLabel: selected.label, from: '', to: newVersion, detail });
+          return {
+            installed: true,
+            updated: false,
+            current: false,
+            version: newVersion,
+            detail,
+            method: selected.id,
+            methodLabel: selected.label,
+            tools: await finalStatus(),
+          };
+        }
+        throw Object.assign(new Error(`${def.name} has no CLI update.`), { status: 400 });
+      }
+
+      if (selected.id !== 'winget') throw Object.assign(new Error(`${def.name} has no update method: ${selected.id}.`), { status: 400 });
+
+      // An installed winget row with no available version is already the latest
       // build, and running winget would report that no-op as a failure.
-      if (wasInstalled && row.version && !hasWingetUpdate(row)) {
-        last = outcome({ key, name: def.name, from: previousVersion, to: previousVersion, detail: 'already the latest version' });
-        return { installed: true, updated: false, current: true, detail: 'already the latest version', tools: await status() };
+      if (methodInstalled && row.version && !hasWingetUpdate(row)) {
+        last = outcome({ key, name: def.name, method: selected.id, methodLabel: selected.label, from: previousVersion, to: previousVersion, detail: 'already the latest version' });
+        return {
+          installed: true,
+          updated: false,
+          current: true,
+          version: previousVersion,
+          detail: 'already the latest version',
+          method: selected.id,
+          methodLabel: selected.label,
+          tools: await finalStatus(),
+        };
       }
 
       // An app package cannot be replaced while its app runs and winget still
       // exits 0, so say it before trying instead of guessing afterwards.
-      if (wasInstalled && def.processName && await appRunning(def.processName)) {
+      if (methodInstalled && def.processName && await appRunning(def.processName)) {
         throw Object.assign(
           new Error(`${def.name} is open. Quit it from its window, then press Update again — Windows cannot replace a running app.`),
           { status: 409 },
@@ -1321,23 +1895,27 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
         if (!now) return false;
         return beforeWinget ? now !== beforeWinget : true;
       };
-      log(`${wasInstalled ? 'updating' : 'installing'} ${key} with winget (${def.wingetId})`);
+      log(`${methodInstalled ? 'updating' : 'installing'} ${key} with winget (${def.wingetId})`);
       setStage('downloading');
-      const result = wasInstalled
+      const result = methodInstalled
         ? await wingetUpgradeWithRetry(def.wingetId, { log, verify, onChunk, onStage: setStage })
         : await wingetInstallWithRetry(def.wingetId, { log, verify, onChunk, onStage: setStage });
       setStage('verifying');
       const after = await recheck();
       onChanged();
-      if (!after?.installed) {
+      const afterMethod = (after?.methods || []).find((entry) => entry.id === 'winget');
+      if (!afterMethod?.installed) {
         throw Object.assign(
-          new Error(`${def.name} is still not installed: ${result.detail || 'winget did not finish'}. Install it by hand, then press Launch.`),
+          new Error(methodInstalled
+            ? `${def.name} is still on ${previousVersion || 'its old version'}: ${result.detail || 'winget did not finish'}.`
+            : `${def.name} is still not installed: ${result.detail || 'winget did not finish'}. Install it by hand, then press Launch.`),
           { status: 502 },
         );
       }
-      const finalWinget = wasInstalled ? await registryVersion() : '';
-      const landed = wasInstalled
-        ? (beforeWinget ? finalWinget !== beforeWinget : upgradeLanded(previousVersion, after))
+      const afterVersion = String(afterMethod.version || after?.version || '');
+      const finalWinget = methodInstalled ? await registryVersion() : afterVersion;
+      const landed = methodInstalled
+        ? (beforeWinget ? finalWinget !== beforeWinget : upgradeLanded(previousVersion, afterMethod))
         : true;
       if (!landed) {
         throw Object.assign(
@@ -1345,18 +1923,28 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
           { status: 502 },
         );
       }
-      last = outcome({ key, name: def.name, from: previousVersion, to: finalWinget || String(after.version || ''), detail: result.detail });
+      last = outcome({
+        key,
+        name: def.name,
+        method: selected.id,
+        methodLabel: selected.label,
+        from: previousVersion,
+        to: finalWinget || afterVersion,
+        detail: result.detail,
+      });
       return {
         installed: true,
-        updated: wasInstalled && (beforeWinget ? finalWinget !== beforeWinget : Boolean(after.version) && after.version !== previousVersion),
-        version: finalWinget || String(after.version || ''),
+        updated: methodInstalled && (beforeWinget ? finalWinget !== beforeWinget : Boolean(finalWinget) && finalWinget !== previousVersion),
+        version: finalWinget || afterVersion,
         detail: result.detail,
-        tools: await status({ fresh: true }),
+        method: selected.id,
+        methodLabel: selected.label,
+        tools: await finalStatus(),
       };
     } catch (error) {
       // A failed update is part of the same record: the card keeps saying why the
       // version did not move after the toast is gone.
-      last = outcome({ key, name: def.name, from: fromVersion, to: '', detail: error.message, ok: false });
+      last = outcome({ key, name: def.name, method: methodId, methodLabel, from: fromVersion, to: '', detail: error.message, ok: false });
       throw error;
     } finally {
       installing = '';
@@ -1372,7 +1960,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
   async function launchOpencode() {
     const tool = await item('opencode');
     if (!tool?.installed) {
-      throw Object.assign(new Error('OpenCode is not installed. Press Set up OpenCode on the Runtime card to install it with winget.'), { status: 400 });
+      throw Object.assign(new Error('OpenCode is not installed. Press Set up OpenCode on the Runtime card, then choose winget, the CLI or the desktop app.'), { status: 400 });
     }
     const app = findOpencodeApp();
     if (app) {
