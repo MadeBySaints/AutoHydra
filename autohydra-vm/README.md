@@ -420,13 +420,31 @@ a default or per agent.
 
 ### Installing and updating the tools
 
-The **Runtime** card in **Options** handles the programs around the routes. **Set up** installs a
-missing package with winget; **Update** refreshes an installed one (`winget upgrade`) and says when
-a newer version exists. An update only counts when the installed version actually changes — a
-winget run that leaves the old build says so instead of claiming success. It covers Ollama, FreeLLMAPI, the Codex CLI and the Claude app, and shows
-the installed version of each. FreeLLMAPI also gets **Launch** and **Stop** there — and on the
-Models tab's FreeLLMAPI card — so the router can come up without leaving the dashboard. Nothing is
-installed, upgraded or launched unless you press the button, and AutoHydra stays unsigned.
+The **Runtime** card under **Models → Runtime** handles the programs around the routes: Docker,
+Ollama, LlamaApp, FreeLLMAPI, the Codex CLI, the Claude app and OpenCode. Every card has the same
+layout: status dot, name and current state; version, update and address chips; the installed path;
+an aligned action row; the progress bar; and the last result for that tool.
+
+Each tool reports each copy it finds and how that copy is installed. The supported update modes
+are **winget** (`winget upgrade`), **CLI** (the tool's own updater, such as `codex update` or
+`opencode upgrade`) and **desktop app** (OpenCode desktop, using OpenCode's own update feed and
+official Windows installer). When a copy is installed, only that copy's matching update option is
+offered; two installed copies each get their own option. When the tool is missing, every supported
+setup mode is offered. OpenCode has all three: **winget** (`Anomaly.OpenCode`, the CLI package),
+**CLI** (`npm install -g @opencode/cli@latest`, which needs Node.js and npm) and **desktop app**
+(`opencode-desktop-win-x64.exe` or the arm64 build from OpenCode's feed). Codex offers winget setup
+and its CLI update mode. Claude, Ollama, LlamaApp and FreeLLMAPI list only the modes they really
+support; an install found outside those modes says **update method unknown** instead of guessing.
+
+A missing tool with one mode shows a direct **Set up** button. When there is more than one choice,
+a compact menu names the mode and target version. An installed card shows **up to date**,
+**update X available** or **update unknown** next to its version, and an update only counts when
+the installed version actually changes. The OpenCode desktop update checks the feed's SHA-512
+hash, stops OpenCode's background server, runs the installer silently, verifies the new version
+and restarts the server if it was running. FreeLLMAPI also gets **Launch** and **Stop** there — and
+on the Models tab's FreeLLMAPI card — so the router can come up without leaving the dashboard.
+Nothing is installed, upgraded or launched unless you press the button, and AutoHydra stays
+unsigned. Install and update are Windows-only; winget may ask for permission.
 
 ### Why AutoHydra can run gpt-oss:20b
 
@@ -466,7 +484,8 @@ for saved keys before it reaches the run log.
 | POST | `/api/providers/llamacpp` | `{baseUrl?}` — save or clear the keyless llama.cpp endpoint URL |
 | GET | `/api/freellmapi` | detected router URL and its source, key presence, latency, and every `{id, owner}` it lists |
 | POST | `/api/freellmapi/refresh` | re-run the port search and re-read the model list |
-| POST | `/api/runtime/tools/install` | `{key}` — `ollama`, `freellmapi`, `codex` or `claude`; installs when missing, `winget upgrade` when installed |
+| GET | `/api/runtime` | runtime status; `tools.items[]` keeps the existing fields and adds `primaryMethod` and `methods[]` (`{id, label, installed, version, latest, updateAvailable, updateKnown, path, canInstall, canUpdate, note}`) |
+| POST | `/api/runtime/tools/install` | `{key, method?}` — `method` is `winget`, `cli` or `desktop`; installs or updates that mode for the tool. Without `method`, uses the detected primary method, otherwise winget. Returns `{installed, updated, current?, version, detail, method, methodLabel, tools}` |
 | POST | `/api/runtime/tools/launch` | `{key: "freellmapi"}` — start the router and wait for 31415 |
 | POST | `/api/runtime/tools/stop` | `{key: "freellmapi"}` — quit the router and wait for the port to close |
 | GET | `/api/ollama` | hardware, Ollama models, recommendation, download progress |

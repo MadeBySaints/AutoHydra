@@ -5220,7 +5220,7 @@ async function handle(req, res) {
   if (req.method === 'POST' && pathname === '/api/runtime/tools/install') {
     const body = await readJson(req);
     try {
-      sendJson(res, 200, { ok: true, ...(await tools.install(String(body.key || ''))) });
+      sendJson(res, 200, { ok: true, ...(await tools.install(String(body.key || ''), String(body.method || ''))) });
     } catch (error) {
       sendJson(res, error.status || 502, { ok: false, error: error.message });
     }
