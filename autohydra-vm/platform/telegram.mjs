@@ -481,19 +481,20 @@ export function createTelegramManager({ store, log = () => {}, actions = {}, api
   async function pair() {
     if (!token().value) throw Object.assign(new Error('Save a Telegram bot token first.'), { status: 400 });
     const config = settings();
-    if (!config.enabled) {
-      config.enabled = true;
-      store.save();
-    }
-    start();
     if (!state.bot?.username) {
       try {
         const me = await call('getMe');
         if (me && me.username) state.bot = { username: me.username, name: me.first_name || '' };
       } catch (error) {
+        // Do not leave a bad token enabled and polling after a failed pair.
         throw Object.assign(new Error(error.message), { status: error.status || 502 });
       }
     }
+    if (!config.enabled) {
+      config.enabled = true;
+      store.save();
+    }
+    start();
     pairing = { code: makePairCode(), expiresAt: Date.now() + PAIR_TTL_MS };
     return { code: pairing.code, expiresAt: new Date(pairing.expiresAt).toISOString(), url: pairUrl(pairing.code) };
   }
