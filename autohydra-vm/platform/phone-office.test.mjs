@@ -432,10 +432,26 @@ test('phone: pair from Office, pick an agent, text a task, approve it and unpair
   }, 12000, 'phone shell approval');
   assert.equal(pending.trigger, 'telegram');
   assert.equal(pending.agentId, agentA.json.agent.id);
-  const pendingTask = (await call('/api/tasks')).json.tasks.find((task) => task.id === pending.taskId);
+  const savedTasks = () => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(dataDir, 'platform.json'), 'utf8')).tasks || [];
+    } catch {
+      return [];
+    }
+  };
+  const pendingTask = await waitFor(
+    async () => savedTasks().find((task) => task.id === pending.taskId),
+    5000,
+    'hidden phone one-shot task',
+  );
   assert.equal(pendingTask.oneshot, true);
   assert.equal(pendingTask.enabled, false);
   assert.equal(pendingTask.everyMinutes, 0);
+  assert.equal(
+    (await call('/api/tasks')).json.tasks.some((task) => task.id === pending.taskId),
+    false,
+    'the one-shot task stays hidden from the tasks list',
+  );
 
   // /approve from the phone continues the run and sends the result back.
   const approveFrom = sent.length;
@@ -459,7 +475,7 @@ test('phone: pair from Office, pick an agent, text a task, approve it and unpair
     'phone result notice',
   );
   assert.equal(
-    (await call('/api/tasks')).json.tasks.some((task) => task.id === shellDone.taskId),
+    savedTasks().some((task) => task.id === shellDone.taskId),
     false,
     'the one-shot task is removed when the run ends',
   );

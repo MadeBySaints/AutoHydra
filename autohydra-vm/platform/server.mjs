@@ -918,6 +918,11 @@ function recoverChatRuns() {
       if (appendChatReply(run)) changed = true;
     }
   }
+  // Hidden one-shot tasks only live as long as their run. A crash can leave one
+  // behind; at boot no run is active, so drop any that remain.
+  const before = (store.data.tasks || []).length;
+  store.data.tasks = (store.data.tasks || []).filter((task) => !task.oneshot);
+  if (store.data.tasks.length !== before) changed = true;
   if (changed) store.save();
 }
 
