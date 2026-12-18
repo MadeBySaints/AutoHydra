@@ -130,7 +130,7 @@
   .rt-menu>summary::after{content:'▾';font-size:9px;opacity:.75}
   .rt-menu>summary:hover,.rt-menu[open]>summary{border-color:#3a4a6b;background:var(--panel2);color:var(--text)}
   .rt-menu>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .rt-menu-panel{position:absolute;z-index:30;top:calc(100% + 5px);right:0;min-width:220px;max-width:min(300px,calc(100vw - 40px));display:flex;flex-direction:column;gap:3px;padding:5px;border:1px solid #2f3a51;border-radius:9px;background:#111722;box-shadow:0 10px 24px rgba(0,0,0,.45)}
+  .rt-menu-panel{position:absolute;z-index:30;top:calc(100% + 5px);left:0;min-width:220px;max-width:min(300px,calc(100vw - 40px));display:flex;flex-direction:column;gap:3px;padding:5px;border:1px solid #2f3a51;border-radius:9px;background:#111722;box-shadow:0 10px 24px rgba(0,0,0,.45)}
   .rt-menu-item{display:block;width:100%;text-align:left;white-space:normal;line-height:1.35;border:1px solid transparent;background:transparent;color:var(--text);border-radius:6px;padding:5px 7px;font:inherit;font-size:11px;cursor:pointer}
   .rt-menu-item:hover:not(:disabled),.rt-menu-item:focus-visible{background:#1a2233;border-color:#33456f;outline:none}
   .rt-menu-item:disabled{color:var(--dim);cursor:not-allowed;opacity:.72}
@@ -5421,6 +5421,14 @@ function rtMethodLabel(method) {
 // and a standalone CLI). Each copy has its own version and update state, so the
 // chip says which copy the update belongs to. When no copy is installed the
 // card offers setup modes instead and keeps the update field empty.
+// A method note is often its package id or updater ("OpenCode desktop app",
+// "codex update"), which is not an update state. Only keep a note here when it
+// really names an unknown or unavailable updater; otherwise say the state.
+function rtUnknownState(note, fallback) {
+  const text = String(note || '').trim();
+  return /unknown|unavailable/i.test(text) ? text : fallback;
+}
+
 function rtUpdateField(tool) {
   if (!tool) return '';
   const methods = Array.isArray(tool.methods) ? tool.methods : null;
@@ -5430,21 +5438,21 @@ function rtUpdateField(tool) {
     if (installed.length === 1) {
       const method = installed[0];
       if (method.updateAvailable && method.latest) {
-        if (method.canUpdate === false) return rtField(method.note || `update ${method.latest} unavailable`, '');
+        if (method.canUpdate === false) return rtField(rtUnknownState(method.note, `update ${method.latest} unavailable`), '');
         return rtField(`update ${method.latest} available`, 'upd');
       }
       if (method.updateKnown) return rtField('up to date', 'cur');
-      return rtField(method.note || 'update unknown', '');
+      return rtField(rtUnknownState(method.note, 'update unknown'), '');
     }
     return installed.map((method) => {
       const label = rtMethodLabel(method);
       const version = method.version ? ` v${method.version}` : '';
       if (method.updateAvailable && method.latest) {
-        if (method.canUpdate === false) return rtField(`${label}${version} · ${method.note || 'update unavailable'}`, '');
+        if (method.canUpdate === false) return rtField(`${label}${version} · ${rtUnknownState(method.note, 'update unavailable')}`, '');
         return rtField(`${label}${version} → ${method.latest}`, 'upd');
       }
       if (method.updateKnown) return rtField(`${label}${version} · up to date`, 'cur');
-      return rtField(`${label}${version} · ${method.note || 'update unknown'}`, '');
+      return rtField(`${label}${version} · ${rtUnknownState(method.note, 'update unknown')}`, '');
     }).join('');
   }
   if (tool.updateAvailable && tool.latest) return rtField(`update ${tool.latest} available`, 'upd');
@@ -5460,9 +5468,15 @@ function rtLastLine(key) {
   const method = String(last.methodLabel || '').trim();
   const who = method && method !== 'winget' ? `${last.name} ${method}` : last.name;
   const via = method === 'winget' ? ' via winget' : '';
+  // Backend errors often start with the same "<name> did not update:"; keep it
+  // once so the line reads plainly.
+  const raw = String(last.detail || '').trim();
+  const repeated = raw.match(/^(.+?) did not update:\s*(.*)$/i);
+  const detail = (repeated && repeated[1].toLowerCase() === String(last.name || '').toLowerCase() ? repeated[2] : raw)
+    || 'the update reported no change';
   const line = last.ok
     ? (last.changed ? `${who} updated ${last.from} → ${last.to}${via}` : `${who} is already current${last.to ? ` (${last.to})` : ''}${via}`)
-    : `${last.name} did not update${method ? ` (${method})` : ''}: ${last.detail || 'the update reported no change'}`;
+    : `${last.name} did not update${method ? ` (${method})` : ''}: ${detail}`;
   return `<div class="pmeta rt-meta" data-rt-last="${esc(key)}">${esc(line)}</div>`;
 }
 
@@ -5759,7 +5773,7 @@ function renderRuntime() {
         rtUpdateField(ocTool),
         rtField('terminal agent', 'kind'),
       ],
-      path: ocTool.exePath || '',
+      path: ocTool.installed ? (ocTool.exePath || '') : '',
       buttons: buttons.join(''),
       extra: barFor('opencode') + lastFor('opencode'),
     }));
@@ -5911,10 +5925,12 @@ async function runtimeAction(button) {
     if (toolAction === 'tool-install') {
       const target = String(method?.latest || tool.latest || '').trim();
       if (methodId === 'desktop') {
-        ask = `${updating ? 'Update' : 'Install'} ${name} desktop app${target ? ` to ${target}` : ''}?\n\nOpenCode's background server restarts, and the OpenCode window must be closed.`;
+        ask = updating
+          ? `Update ${name} desktop app${target ? ` to ${target}` : ''}?\n\nOpenCode's background server restarts, and the OpenCode window must be closed.`
+          : `Install ${name} desktop app${target ? ` to ${target}` : ''}?\n\nThis downloads OpenCode's official installer and verifies its checksum before running it.`;
       } else if (methodId === 'cli') {
         ask = updating
-          ? `Update ${name} CLI${target ? ` to ${target}` : ''}?\n\nThis runs opencode upgrade.`
+          ? `Update ${name} CLI${target ? ` to ${target}` : ''}?\n\nThis runs ${key === 'codex' ? 'codex update' : 'opencode upgrade'}.`
           : `Set up ${name} CLI${target ? ` (${target})` : ''}?\n\nRuns npm install -g @opencode/cli@latest. Node.js is required.`;
       } else if (methodId === 'winget') {
         ask = `${updating ? 'Update' : 'Install'} ${name} with winget${target ? ` to ${target}` : ''}? Windows may ask for permission.`;

@@ -85,6 +85,7 @@ test('runtime UI: every Runtime card uses the same structure and CSS', () => {
   assert.match(html, /#runtime\{[^}]*align-items:stretch/);
   assert.match(html, /\.rt-actions\{[^}]*margin-top:auto/);
   assert.match(html, /\.rt-menu-panel\{[^}]*position:absolute/);
+  assert.match(html, /\.rt-menu-panel\{[^}]*left:0/, 'the menu opens to the right of its button so first-column cards keep it on screen');
   assert.match(html, /#runtime>\.provider\{[^}]*overflow:visible/);
   const card = sourceOf('runtimeCard');
   assert.match(card, /class="prow rt-head"/);
@@ -222,6 +223,23 @@ test('runtime UI: busy state and up-to-date/unknown states stay honest', () => {
   };
   assert.equal(helpers.rtInstallActions(unknown, false), '', 'unknown install method offers no guessed update');
   assert.match(helpers.rtUpdateField(unknown), /Update method unknown\./);
+  // A method note that is only a package/updater name must not read as the state.
+  const desktopUnknown = {
+    key: 'opencode',
+    name: 'OpenCode',
+    installed: true,
+    methods: [method({ id: 'desktop', label: 'desktop app', installed: true, version: '2.4.6', updateKnown: false, note: 'OpenCode desktop app' })],
+  };
+  assert.match(helpers.rtUpdateField(desktopUnknown), /update unknown/);
+  assert.doesNotMatch(helpers.rtUpdateField(desktopUnknown), /OpenCode desktop app/);
+  const codexUnknown = {
+    key: 'codex',
+    name: 'Codex',
+    installed: true,
+    methods: [method({ id: 'cli', label: 'CLI', installed: true, version: '0.174.0', updateKnown: false, note: 'codex update' })],
+  };
+  assert.match(helpers.rtUpdateField(codexUnknown), /update unknown/);
+  assert.doesNotMatch(helpers.rtUpdateField(codexUnknown), /codex update/);
 });
 
 test('runtime UI: legacy server responses without methods keep a single button', () => {
@@ -241,6 +259,10 @@ test('runtime UI: last result names the method, including failures', () => {
   helpers.setRuntimeData({ tools: { last: { key: 'opencode', name: 'OpenCode', methodLabel: 'desktop app', ok: false, detail: 'the installer exited with 1' } } });
   const failed = helpers.rtLastLine('opencode');
   assert.match(failed, /OpenCode did not update \(desktop app\): the installer exited with 1/);
+  helpers.setRuntimeData({ tools: { last: { key: 'opencode', name: 'OpenCode', methodLabel: 'desktop app', ok: false, detail: 'OpenCode did not update: the installer exited with 1.' } } });
+  const repeated = helpers.rtLastLine('opencode');
+  assert.equal((repeated.match(/did not update/g) || []).length, 1, 'the failure line says did not update once');
+  assert.match(repeated, /OpenCode did not update \(desktop app\): the installer exited with 1\./);
   helpers.setRuntimeData({ tools: { last: { key: 'opencode', name: 'OpenCode', methodLabel: 'winget', ok: true, changed: false, to: '2.5.1' } } });
   assert.match(helpers.rtLastLine('opencode'), /OpenCode is already current \(2\.5\.1\) via winget/);
   helpers.setRuntimeData({ tools: { last: { key: 'opencode', name: 'OpenCode', methodLabel: 'winget', ok: true, changed: true, from: '2.4.6', to: '2.5.1' } } });
@@ -255,6 +277,8 @@ test('runtime UI: install request carries the chosen method and keeps existing g
   assert.match(action, /if \(kind === 'claude-disconnect' \|\| kind === 'codex-disconnect'\)/);
   assert.match(action, /if \(kind === 'providers-refresh'\)/);
   assert.match(action, /OpenCode's background server restarts/);
+  assert.match(action, /verifies its checksum before running it/);
+  assert.match(action, /key === 'codex' \? 'codex update' : 'opencode upgrade'/);
   assert.match(action, /npm install -g @opencode\/cli@latest/);
   assert.match(action, /result\.methodLabel/);
   assert.match(html, /const button = event\.target\.closest\('\[data-rt\]'\);/);
