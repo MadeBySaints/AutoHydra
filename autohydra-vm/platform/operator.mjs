@@ -127,11 +127,12 @@ export function buildSystemPrompt({
       '',
       open.length
         ? 'Skills you were given: ' + open.map((skill) => skill.name).join(', ') + '.'
-        : 'You were given no skills, so you have no tools at all: answer from what you already know.',
+        : 'You were given no skills, so you have no tools at all: answer from what you already know, and tell the user plainly what is missing instead of pretending to act.',
       shut.length
         ? 'Not given to you: ' + shut.map((skill) => skill.name).join(', ')
-          + '. If the goal needs one of them, say which and stop; never pretend to use it.'
+          + '. If the goal needs one of them, tell the user plainly which skill is missing and that they can enable it under Skills; never pretend to use it or claim the work is done.'
         : '',
+      'If a tool call is refused or a permission blocks it, tell the user which tool or permission is missing and where to change it (Skills, or the agent\'s Permissions). Never pretend a tool ran or that a task was completed when it was not.',
       'The Desktop VM station is always yours: vm_status, vm_shell and the GUI tools act on the VM, never on this host\'s own files.',
       open.some((skill) => skill.id === 'vision')
         ? (vision

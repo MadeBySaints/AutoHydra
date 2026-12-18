@@ -657,7 +657,14 @@
   .src-row button.on{border-color:#3d5a8c;background:#182338;color:#cfe0ff}
   .chat-card{width:min(760px,100%);display:flex;flex-direction:column;max-height:90vh}
   .chat-log{flex:1;min-height:200px;max-height:56vh;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;background:#0a0d13}
+  .chat-needs{display:flex;flex-direction:column;gap:8px;padding:10px 16px;border-top:1px solid var(--line, #1c2230);max-height:42vh;overflow:auto;background:#14110a}
+  .chat-needs .approval{margin:0}
+  .chat-needs .approval pre{max-height:170px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+  .chat-need-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .chat-need-actions input[type=text]{flex:1;min-width:0}
   .msg{max-width:86%;padding:9px 12px;border:1px solid var(--line, #1c2230);border-radius:10px;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+  .msg.failed{border-color:#5a2b2b;background:#1b1113}
+  .msg-role .msg-run{margin-left:6px;padding:1px 6px;font-size:10px;vertical-align:1px}
   .msg.user{align-self:flex-end;background:#17233a;border-color:#243a5e}
   .msg.agent{align-self:flex-start;background:#10141c}
   .msg-role{font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim, #8b93a7);margin-bottom:4px}
@@ -1672,6 +1679,7 @@ body:not(.simple-office) .simple-only{display:none !important}
   <div class="modal-card chat-card">
     <div class="head"><h3 id="chat-title">Chat</h3><span class="tiny muted" id="chat-meta"></span><span class="spacer"></span><button class="ghost tiny" id="chat-clear" title="Clear this conversation">clear</button><button class="ghost" id="chat-close" title="Close">✕</button></div>
     <div class="chat-log" id="chat-log"></div>
+    <div class="chat-needs" id="chat-needs" hidden></div>
     <div class="rate-row" id="chat-rate" hidden></div>
     <div class="chat-compose">
       <textarea id="chat-input" rows="2" placeholder="Message this agent… (Enter sends, Shift+Enter adds a line)" spellcheck="true"></textarea>
@@ -4627,73 +4635,262 @@ if (window.autohydra?.shellSettings) {
 
 let chatAgentId = null;
 let chatSending = false;
+let chatBusy = false;
+let chatRunId = '';
+let chatRun = null;
 let chatMessages = [];
+let chatTimer = null;
+let chatSig = '';
+let chatNeedsSig = '';
+let chatAnswerDraft = '';
+let chatAnswerDraftId = '';
+let chatSettling = false;
+
+function chatAgent() { return (state?.agents || []).find((a) => a.id === chatAgentId) || null; }
+
+function chatRunNow() {
+  if (chatRun && chatRun.id === chatRunId) return chatRun;
+  return (state?.runs || []).find((r) => r.id === chatRunId) || null;
+}
+
+function renderChatControls() {
+  const button = $('chat-send');
+  if (!button) return;
+  button.disabled = chatSending || chatBusy;
+  button.textContent = chatSending ? 'Sending…' : chatBusy ? 'Working…' : 'Send';
+}
+
+function renderChat(messages) {
+  if (messages) chatMessages = Array.isArray(messages) ? messages : [];
+  const log = $('chat-log');
+  const agent = chatAgent();
+  const agentName = agent?.name || 'agent';
+  const run = chatRunNow();
+  const working = chatBusy && !chatSending;
+  const statusText = !working ? ''
+    : run?.status === 'waiting_approval' ? 'is waiting for your approval below'
+      : run?.status === 'awaiting_input' ? 'needs an answer below'
+        : run?.status === 'queued' ? 'is queued…'
+          : 'is working…';
+  const list = chatMessages.map((m) => {
+    const role = m.role === 'user' ? 'user' : 'agent';
+    const runBtn = role === 'agent' && m.runId
+      ? `<button type="button" class="ghost tiny msg-run" data-chat-run-link="${esc(m.runId)}" title="Open this run">view run</button>` : '';
+    return '<div class="msg ' + role + (m.error ? ' failed' : '') + '"><div class="msg-role">' + role + runBtn + '</div><div class="msg-text">' + esc(m.content) + '</div></div>';
+  }).join('');
+  log.innerHTML = (list || (working ? '' : '<div class="tiny muted">No messages yet. Say something.</div>'))
+    + (working ? `<div class="tiny muted" id="chat-working">${esc(agentName)} ${esc(statusText)}</div>` : '');
+  log.scrollTop = log.scrollHeight;
+  renderChatRate();
+  renderChatControls();
+}
+
+function chatNeedHtml(run) {
+  const agent = chatAgent();
+  const who = `<div class="tiny muted">${esc(agent?.name || run.agentName || 'agent')} · ${esc(run.taskName || 'chat')}</div>`;
+  if (run.status === 'waiting_approval' && run.pendingApproval) {
+    const p = run.pendingApproval;
+    const box = document.createElement('template');
+    box.innerHTML = approvalBlock(run);
+    box.content.querySelector('.actions')?.remove();
+    const always = p.canAlwaysAllow && p.permissionAction
+      ? '<button type="button" class="ghost tiny" data-chat-always="1">always allow this for this agent</button>' : '';
+    return `<div class="chat-need" data-chat-pending="${esc(p.id)}">${who}${box.innerHTML}`
+      + '<div class="chat-need-actions"><button type="button" class="primary tiny" data-chat-approve="1">Approve</button>'
+      + '<button type="button" class="danger tiny" data-chat-approve="0">Deny</button>'
+      + always
+      + '<label class="tiny muted"><input type="checkbox" data-chat-all style="width:auto;margin-right:4px" /> approve all for this run</label></div></div>';
+  }
+  if (run.status === 'awaiting_input' && run.pendingQuestion) {
+    const q = run.pendingQuestion;
+    const draft = chatAnswerDraftId === q.id ? chatAnswerDraft : '';
+    return `<div class="chat-need" data-chat-pending="${esc(q.id)}">${who}`
+      + `<div style="white-space:pre-wrap;margin:8px 0">${esc(q.question)}</div>`
+      + `<div class="chat-need-actions">${(q.options || []).map((option) => `<button type="button" class="primary tiny" data-chat-answer="${esc(option)}">${esc(option)}</button>`).join('')}</div>`
+      + (q.allowFreeText === false ? '' : `<div class="chat-need-actions"><input type="text" data-chat-free placeholder="type an answer…" value="${esc(draft)}" style="flex:1;min-width:0" /><button type="button" class="tiny" data-chat-answer-send>send</button></div>`)
+      + '</div>';
+  }
+  return '';
+}
+
+function renderChatNeeds() {
+  const el = $('chat-needs');
+  if (!el) return;
+  const run = chatRunNow();
+  const html = run ? chatNeedHtml(run) : '';
+  if (html === chatNeedsSig) return;
+  chatNeedsSig = html;
+  const focused = document.activeElement?.matches?.('#chat-needs [data-chat-free]');
+  const pos = focused ? document.activeElement.selectionStart : null;
+  el.hidden = !html;
+  el.innerHTML = html;
+  if (focused) {
+    const input = el.querySelector('[data-chat-free]');
+    if (input) {
+      input.focus();
+      try { const p = pos ?? input.value.length; input.setSelectionRange(p, p); } catch { /* not a text input */ }
+    }
+  }
+}
+
+function pollChat(force = false) {
+  if (!chatAgentId) return Promise.resolve();
+  const id = chatAgentId;
+  return api('/api/agents/' + encodeURIComponent(id) + '/chat').then((res) => {
+    if (chatAgentId !== id) return;
+    const messages = res.chat?.messages || [];
+    chatBusy = Boolean(res.busy);
+    chatRunId = res.run_id || res.run?.id || '';
+    chatRun = res.run || null;
+    const sig = JSON.stringify([messages, chatBusy, chatRunId, chatRun?.status, chatRun?.pendingApproval?.id, chatRun?.pendingQuestion?.id]);
+    if (force || sig !== chatSig) {
+      chatSig = sig;
+      renderChat(messages);
+    } else {
+      renderChatControls();
+    }
+    renderChatNeeds();
+  }).catch(() => {});
+}
 
 async function openChat(agentId) {
   const agent = (state?.agents || []).find((a) => a.id === agentId);
   if (!agent) return;
+  if (chatTimer) { clearInterval(chatTimer); chatTimer = null; }
   chatAgentId = agentId;
+  chatSending = false; chatBusy = false; chatRunId = ''; chatRun = null; chatMessages = [];
+  chatSig = ''; chatNeedsSig = ''; chatAnswerDraft = ''; chatAnswerDraftId = ''; chatSettling = false;
   $('chat-title').textContent = 'Chat · ' + agent.name;
-  $('chat-meta').textContent = agent.provider + (agent.model ? ' · ' + agent.model : '')
-    + (agent.workspaceId ? ' · ' + workspaceName(agent.workspaceId) : '');
   $('chat-meta').textContent = agent.provider + (agent.model ? ' · ' + agent.model : '');
   $('chat-modal').hidden = false;
+  $('chat-needs').hidden = true;
+  $('chat-needs').innerHTML = '';
   $('chat-log').innerHTML = '<div class="tiny muted">loading…</div>';
-  try {
-    const res = await api('/api/agents/' + agentId + '/chat');
-    renderChat((res.chat && res.chat.messages) || []);
-  } catch (e) {
-    $('chat-log').innerHTML = '<div class="tiny muted">' + esc(e.message) + '</div>';
-  }
+  renderChatControls();
+  await pollChat(true);
+  if (chatAgentId !== agentId) return;
   $('chat-input').focus();
-}
-
-function renderChat(messages) {
-  chatMessages = Array.isArray(messages) ? messages : [];
-  const log = $('chat-log');
-  log.innerHTML = messages.length ? messages.map((m) => {
-    const role = m.role === 'user' ? 'user' : 'agent';
-    return '<div class="msg ' + role + '"><div class="msg-role">' + role + '</div><div class="msg-text">' + esc(m.content) + '</div></div>';
-  }).join('') : '<div class="tiny muted">No messages yet. Say something.</div>';
-  log.scrollTop = log.scrollHeight;
-  renderChatRate();
+  chatTimer = setInterval(() => { if (!document.hidden) void pollChat(); }, 1000);
 }
 
 async function sendChat() {
-  if (chatSending || !chatAgentId) return;
+  if (chatSending || chatBusy || !chatAgentId) return;
   const input = $('chat-input');
   const message = input.value.trim();
   if (!message) return;
+  const id = chatAgentId;
   chatSending = true;
   input.value = '';
-  const button = $('chat-send');
-  button.disabled = true;
-  button.textContent = 'Sending…';
+  chatSig = '';
+  renderChatControls();
   try {
-    const res = await api('/api/agents/' + chatAgentId + '/chat', { method: 'POST', body: JSON.stringify({ message }) });
-    renderChat((res.chat && res.chat.messages) || []);
+    const res = await api('/api/agents/' + encodeURIComponent(id) + '/chat', { method: 'POST', body: JSON.stringify({ message }) });
+    if (chatAgentId !== id) return;
+    chatMessages = (res.chat && res.chat.messages) || [];
+    chatBusy = res.busy !== false;
+    chatRunId = res.run_id || '';
+    chatRun = null;
+    chatSig = JSON.stringify([chatMessages, chatBusy, chatRunId, '', null, null]);
+    renderChat(chatMessages);
+    renderChatNeeds();
+    void refreshState(true);
   } catch (e) {
-    input.value = message; // give the text back so nothing is lost
+    if (chatAgentId === id && !$('chat-input').value.trim()) $('chat-input').value = message;
     toast(e.message);
+    void pollChat(true);
   } finally {
     chatSending = false;
-    button.disabled = false;
-    button.textContent = 'Send';
+    renderChatControls();
   }
 }
 
 async function clearChat() {
   if (!chatAgentId || !confirm('Clear this conversation? The agent starts fresh; nothing else is deleted.')) return;
+  const id = chatAgentId;
   try {
-    await api('/api/agents/' + chatAgentId + '/chat', { method: 'DELETE' });
+    await api('/api/agents/' + encodeURIComponent(id) + '/chat', { method: 'DELETE' });
+    if (chatAgentId !== id) return;
+    chatMessages = [];
+    chatSig = '';
     renderChat([]);
     toast('Conversation cleared.');
+    void pollChat(true);
   } catch (e) { toast(e.message); }
 }
 
+async function chatSettle(path, body, done) {
+  const run = chatRunNow();
+  if (!run || chatSettling) return;
+  chatSettling = true;
+  try {
+    await api('/api/runs/' + encodeURIComponent(run.id) + path, { method: 'POST', body: JSON.stringify(body) });
+    chatAnswerDraft = '';
+    chatAnswerDraftId = '';
+    toast(done);
+    await refreshState(true);
+    await pollChat(true);
+  } catch (e) {
+    toast(e.message);
+    void pollChat(true);
+  } finally {
+    chatSettling = false;
+  }
+}
+
+$('chat-needs').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  const card = event.target.closest('[data-chat-pending]');
+  if (!button || !card) return;
+  if (button.dataset.chatAnswer !== undefined) {
+    void chatSettle('/answer', { answer: button.dataset.chatAnswer }, 'Answer sent.');
+  } else if (button.matches('[data-chat-answer-send]')) {
+    const text = String(card.querySelector('[data-chat-free]')?.value || '').trim();
+    if (!text) { toast('Type an answer first.'); return; }
+    void chatSettle('/answer', { answer: text }, 'Answer sent.');
+  } else if (button.dataset.chatApprove !== undefined) {
+    const approve = button.dataset.chatApprove === '1';
+    void chatSettle('/approval', { approve, all: !!card.querySelector('[data-chat-all]')?.checked }, approve ? 'Approved.' : 'Denied.');
+  } else if (button.matches('[data-chat-always]')) {
+    void chatSettle('/approval', { approve: true, all: false, alwaysAllow: true }, 'Always allowed for this agent.');
+  }
+});
+$('chat-needs').addEventListener('input', (event) => {
+  if (!event.target.matches('[data-chat-free]')) return;
+  const card = event.target.closest('[data-chat-pending]');
+  chatAnswerDraft = event.target.value;
+  chatAnswerDraftId = card?.dataset.chatPending || '';
+});
+$('chat-needs').addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.isComposing || !event.target.matches('[data-chat-free]')) return;
+  event.preventDefault();
+  const text = event.target.value.trim();
+  if (text) void chatSettle('/answer', { answer: text }, 'Answer sent.');
+});
+$('chat-log').addEventListener('click', (event) => {
+  const link = event.target.closest('[data-chat-run-link]');
+  if (!link) return;
+  const id = link.dataset.chatRunLink;
+  closeChat();
+  selected = id;
+  detail = null;
+  runsSignature = '';
+  setView('runs');
+});
+
 function closeChat() {
+  if (chatTimer) { clearInterval(chatTimer); chatTimer = null; }
   $('chat-modal').hidden = true;
+  $('chat-needs').hidden = true;
   chatAgentId = null;
+  chatSending = false;
+  chatBusy = false;
+  chatRunId = '';
+  chatRun = null;
+  chatSig = '';
+  chatNeedsSig = '';
+  chatMessages = [];
+  chatAnswerDraft = '';
+  chatAnswerDraftId = '';
 }
 
 $('chat-close').addEventListener('click', closeChat);
@@ -15480,6 +15677,8 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
   #chat-dock .dock-msg.user{align-self:flex-end;background:#182338;border-color:#33456f}
   #chat-dock .dock-msg .dock-role{font-size:10px;color:var(--dim);margin-bottom:3px}
   #chat-dock .dock-msg .dock-text{white-space:pre-wrap;overflow-wrap:anywhere}
+  #chat-dock .dock-msg.failed .dock-text{opacity:.75;font-style:italic}
+  #chat-dock .dock-run-link{margin-left:5px;font-size:10px;padding:0 5px;color:var(--dim);border:1px solid var(--line);border-radius:5px;background:transparent}
   #chat-dock .dock-compose{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line);align-items:flex-end}
   #chat-dock .dock-compose textarea{flex:1;min-width:0;min-height:52px;max-height:220px;resize:vertical}
   #chat-dock .dock-empty{padding:16px 12px;color:var(--muted);font-size:12px;flex:1}
@@ -15552,11 +15751,17 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
   const answers = new Map();   // question id -> unsent answer
   const settled = new Set();   // approval/question ids answered here, until the poll catches up
   const approveAll = new Set();
+  const busyLocal = new Set(); // chats with a just-started run, until the poll sees the server state
+  let busyKeys = new Set();
   let needsSig = '';
 
   const agentOf = (id) => (state?.agents || []).find((a) => a.id === id);
   const chattable = (agent) => agent && !['codex', 'opencode'].includes(agent.provider);
   const chatOf = (key) => (key.startsWith('d:') ? chats.find((c) => 'd:' + c.id === key) : null);
+  const serverBusy = (key) => (key.startsWith('d:')
+    ? !!chatOf(key)?.busy
+    : !!agentChats.find((entry) => 'a:' + entry.agentId === key)?.busy);
+  const busyOf = (key) => busyLocal.has(key) || serverBusy(key);
   const exists = (key) => (key.startsWith('d:') ? !!chatOf(key) : key.startsWith('a:') && (!state || !!agentOf(key.slice(2))));
   const titleOf = (key) => (key.startsWith('d:') ? chatOf(key)?.title || 'chat' : agentOf(key.slice(2))?.name || 'agent');
   const agentIdOf = (key) => (key.startsWith('d:') ? chatOf(key)?.agentId || '' : key.slice(2));
@@ -15616,7 +15821,8 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
     const key = ui.active;
     const list = messages.get(key);
     const log = $('dock-log');
-    const pending = sending.get(key) ?? (chatOf(key)?.busy ? '' : null);
+    const inFlight = sending.get(key);
+    const busy = busyOf(key);
     const name = agentOf(agentIdOf(key))?.name || 'agent';
     let html = '';
     if (!list) html = '<div class="tiny muted">loading…</div>';
@@ -15624,14 +15830,26 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
       html = list.map((m, i) => {
         const user = m.role === 'user';
         const choice = user ? null : parseChoices(m.content);
-        const live = choice && i === list.length - 1 && pending === null;
-        return `<div class="dock-msg${user ? ' user' : ''}"><div class="dock-role">${user ? 'you' : esc(name)}</div>`
+        const live = choice && i === list.length - 1 && !busy && inFlight === undefined;
+        const runLink = !user && m.runId
+          ? `<button type="button" class="dock-run-link" data-dock-run-link="${esc(m.runId)}" title="Open this run">view run</button>` : '';
+        return `<div class="dock-msg${user ? ' user' : ''}${m.error ? ' failed' : ''}"><div class="dock-role">${user ? 'you' : esc(name)}${runLink}</div>`
           + `<div class="dock-text">${esc(choice ? choice.text : m.content)}</div>`
           + (choice ? `<div class="dock-opts">${choice.options.map((o) => `<button type="button" class="primary tiny" data-dock-choice="${esc(o)}"${live ? '' : ' disabled'}>${esc(o)}</button>`).join('')}</div>` : '')
           + '</div>';
       }).join('');
-      if (pending) html += `<div class="dock-msg user"><div class="dock-role">you</div><div class="dock-text">${esc(pending)}</div></div>`;
-      if (pending !== null) html += `<div class="tiny muted">${esc(name)} is answering…</div>`;
+      if (inFlight !== undefined) {
+        html += `<div class="dock-msg user"><div class="dock-role">you</div><div class="dock-text">${esc(inFlight)}</div></div>`;
+        html += `<div class="tiny muted">${esc(name)} is starting…</div>`;
+      } else if (busy) {
+        const lastRunId = [...list].reverse().find((m) => m.runId)?.runId || '';
+        const run = (state?.runs || []).find((entry) => entry.id === lastRunId);
+        const status = run?.status === 'waiting_approval' ? 'is waiting for your approval — answer in the box above.'
+          : run?.status === 'awaiting_input' ? 'needs an answer — answer in the box above.'
+            : run?.status === 'queued' ? 'is queued…'
+              : 'is working…';
+        html += `<div class="tiny muted" data-dock-working="1">${esc(name)} ${esc(status)}</div>`;
+      }
       if (!html) html = '<div class="tiny muted">no messages yet. say something.</div>';
     }
     if (log.dataset.html === html) return;
@@ -15650,7 +15868,7 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
     $('dock-meta').textContent = agent ? agent.name + (agent.model ? ' · ' + agent.model : '') : '';
     $('dock-rename').hidden = !key.startsWith('d:');
     $('dock-delete').textContent = key.startsWith('d:') ? 'delete' : 'clear';
-    $('dock-send').disabled = sending.has(key) || !!chatOf(key)?.busy;
+    $('dock-send').disabled = sending.has(key) || busyOf(key);
     renderLog();
   }
 
@@ -15685,35 +15903,55 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
   }
 
   async function refreshList() {
+    const beforeBusy = new Set(busyKeys);
     try {
       const res = await api('/api/dock/chats');
-      const wasBusy = chats.filter((c) => c.busy).map((c) => c.id);
       chats = res.chats || [];
       agentChats = res.agentChats || [];
-      for (const id of wasBusy) {
-        const now = chats.find((c) => c.id === id);
-        if (now && !now.busy) {
-          if (!sending.has('d:' + id) && !seeing('d:' + id)) unread.add('d:' + id);
-          void load('d:' + id);
-        }
-      }
     } catch { return; }
+    for (const key of [...busyLocal]) if (!serverBusy(key)) busyLocal.delete(key);
     const first = !loaded;
     loaded = true;
     if (!ui.active || !exists(ui.active)) ui.active = keys()[0] || '';
+    const visible = new Set(keys());
+    for (const key of beforeBusy) {
+      if (!exists(key) || busyOf(key)) continue;
+      if (visible.has(key)) {
+        if (!sending.has(key) && !seeing(key)) unread.add(key);
+        void load(key);
+      }
+    }
+    // A chat run started in the modal or another view still refreshes its dock tab.
+    for (const key of visible) {
+      if (!key.startsWith('a:') || busyOf(key) || sending.has(key)) continue;
+      const summary = agentChats.find((entry) => entry.agentId === key.slice(2));
+      const cached = messages.get(key);
+      if (summary && cached && cached.length !== summary.count) {
+        if (!seeing(key)) unread.add(key);
+        void load(key);
+      }
+    }
+    busyKeys = new Set([
+      ...chats.map((c) => 'd:' + c.id),
+      ...agentChats.map((entry) => 'a:' + entry.agentId),
+      ...busyLocal,
+    ].filter((key) => busyOf(key)));
     if (first && ui.active) { $('dock-input').value = drafts.get(ui.active) || ''; void load(ui.active); }
     renderAll();
   }
 
   async function send(key, text) {
     const message = String(text || '').trim();
-    if (!key || !message || sending.has(key) || chatOf(key)?.busy) return false;
+    if (!key || !message || sending.has(key) || busyOf(key)) return false;
     sending.set(key, message);
     renderAll();
     try {
       const res = await api(url(key) + (key.startsWith('d:') ? '/messages' : ''), { method: 'POST', body: JSON.stringify({ message }) });
       messages.set(key, res.chat?.messages || []);
-      if (!seeing(key)) unread.add(key);
+      if (res.busy !== false) {
+        busyLocal.add(key);
+        busyKeys.add(key);
+      }
     } catch (e) {
       // Give the text back to the chat it was typed in, unless something newer is there.
       const current = ui.active === key ? $('dock-input').value : drafts.get(key) || '';
@@ -15722,6 +15960,7 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
         if (ui.active === key) $('dock-input').value = message;
       }
       toast(e.message);
+      void refreshList();
     }
     sending.delete(key);
     renderAll();
@@ -15731,7 +15970,7 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
   function sendDraft() {
     const key = ui.active;
     const input = $('dock-input');
-    if (!input.value.trim() || sending.has(key) || chatOf(key)?.busy) return;
+    if (!input.value.trim() || sending.has(key) || busyOf(key)) return;
     const text = input.value;
     input.value = '';
     drafts.delete(key);
@@ -15755,6 +15994,8 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
       chats = chats.filter((c) => 'd:' + c.id !== key);
       messages.delete(key);
       drafts.delete(key);
+      busyLocal.delete(key);
+      busyKeys.delete(key);
     }
     unread.delete(key);
     if (ui.active === key) { ui.active = ''; activate(keys()[0] || ''); return; }
@@ -15977,6 +16218,14 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
   });
   $('dock-send').addEventListener('click', sendDraft);
   $('dock-log').addEventListener('click', (event) => {
+    const runLink = event.target.closest('[data-dock-run-link]');
+    if (runLink) {
+      selected = runLink.dataset.dockRunLink;
+      detail = null;
+      runsSignature = '';
+      setView('runs');
+      return;
+    }
     const choice = event.target.closest('[data-dock-choice]');
     if (choice && !choice.disabled) void send(ui.active, choice.dataset.dockChoice);
   });
@@ -16013,7 +16262,7 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
     if (!state) return;
     ui.mains = ui.mains.filter((id) => agentOf(id));
     ticks += 1;
-    if (!loaded || chats.some((c) => c.busy) ? ticks % 2 === 0 : ticks % 15 === 0) void refreshList();
+    if (!loaded || busyKeys.size ? ticks % 2 === 0 : ticks % 15 === 0) void refreshList();
     renderTabs();
   }, 1000);
 
