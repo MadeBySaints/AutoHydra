@@ -53,6 +53,19 @@ test('app-update.yml parses and drives the feed URL', () => {
 
   fs.writeFileSync(path.join(dir, 'resources', 'app-update.yml'), 'provider: github\nurl: http://insecure.example/\nchannel: beta\n');
   assert.equal(opencodeDesktopFeedUrl(app), `${OPENCODE_DESKTOP_FEED_URL}latest.yml`, 'non-generic or insecure configs use the official feed');
+
+  // OpenCode 2.6 keeps no resources folder; a root app-update.yml is read too.
+  const rootDir = temp('oc-app-root-');
+  test.after(() => rm(rootDir));
+  fs.writeFileSync(path.join(rootDir, 'app-update.yml'), [
+    'provider: generic',
+    'url: https://updates.example.com/root/',
+    'channel: stable',
+    '',
+  ].join('\n'));
+  assert.equal(opencodeDesktopFeedUrl(path.join(rootDir, 'opencode-desktop.exe')), 'https://updates.example.com/root/stable.yml');
+  fs.rmSync(path.join(rootDir, 'app-update.yml'));
+  assert.equal(opencodeDesktopFeedUrl(path.join(rootDir, 'opencode-desktop.exe')), `${OPENCODE_DESKTOP_FEED_URL}latest.yml`, 'the 2.6 layout without app-update.yml uses the official feed');
 });
 
 test('desktop feed parser reads both installers and rejects incomplete feeds', () => {

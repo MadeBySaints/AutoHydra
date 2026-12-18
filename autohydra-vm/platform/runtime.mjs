@@ -63,20 +63,30 @@ export function childEnv(base = process.env) {
 }
 
 // OpenCode installs as a desktop app as well as a CLI, and the app bundles the
-// CLI in resources/opencode-cli.exe. A desktop-only install therefore has no
-// `opencode` on PATH yet still answers --version there.
+// CLI: up to 2.5 in resources/opencode-cli.exe beside OpenCode.exe, and from
+// 2.6 at the install root as opencode-cli.exe beside opencode-desktop.exe. A
+// desktop-only install therefore has no `opencode` on PATH yet still answers
+// --version there.
 const OPENCODE_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs', 'ai.opencode.desktop');
+export const OPENCODE_GUI_NAMES = ['OpenCode', 'opencode-desktop'];
 
 /** The bundled OpenCode CLI (a desktop install), or '' when there is none. */
-export function findOpencodeCli() {
+export function findOpencodeCli(dir = OPENCODE_DIR) {
   const configured = String(process.env.OPENCODE_CLI || '').trim();
   if (configured && exists(configured)) return configured;
-  return [path.join(OPENCODE_DIR, 'resources', 'opencode-cli.exe')].find(exists) || '';
+  return [
+    path.join(dir, 'resources', 'opencode-cli.exe'),
+    path.join(dir, 'opencode-cli.exe'),
+  ].find(exists) || '';
 }
 
 /** The OpenCode desktop app itself, or '' when it is not installed. */
-export function findOpencodeApp() {
-  return [path.join(OPENCODE_DIR, 'OpenCode.exe'), 'C:\\Program Files\\OpenCode\\OpenCode.exe'].find(exists) || '';
+export function findOpencodeApp(dir = OPENCODE_DIR) {
+  return [
+    path.join(dir, 'OpenCode.exe'),
+    path.join(dir, 'opencode-desktop.exe'),
+    'C:\\Program Files\\OpenCode\\OpenCode.exe',
+  ].find(exists) || '';
 }
 
 // OpenCode 2 keeps one shared background server per user account. Its port is
@@ -407,15 +417,21 @@ async function findPathOpencodeCli(desktopCli = findOpencodeCli()) {
   return '';
 }
 
-function opencodeDesktopVersionFile(appPath) {
+export function opencodeDesktopVersionFile(appPath) {
   if (!appPath) return '';
-  try {
-    const file = path.join(path.dirname(appPath), 'resources', 'opencode-cli.version');
-    const text = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/)[0] || '';
-    return text.match(/\d+\.\d+[^\s]*/)?.[0] || text;
-  } catch {
-    return '';
+  const dir = path.dirname(appPath);
+  for (const file of [
+    path.join(dir, 'resources', 'opencode-cli.version'),
+    path.join(dir, 'opencode-cli.version'),
+  ]) {
+    try {
+      const text = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/)[0] || '';
+      return text.match(/\d+\.\d+[^\s]*/)?.[0] || text;
+    } catch {
+      /* try the next layout */
+    }
   }
+  return '';
 }
 
 /** One update/setup mode for a tool. Exported for tests and the Runtime card. */
@@ -1252,7 +1268,8 @@ async function commandExe(name) {
 
 /** Is an app with this process name running? An app package cannot be replaced while it is. */
 async function appRunning(name) {
-  const script = `$p = Get-Process -Name ${psQuote(name)} -ErrorAction SilentlyContinue; if ($p) { 'running' }`;
+  const names = (Array.isArray(name) ? name : [name]).map(psQuote).join(',');
+  const script = `$p = Get-Process -Name ${names} -ErrorAction SilentlyContinue; if ($p) { 'running' }`;
   const got = await runCommand('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], 15000);
   return got.stdout.trim() === 'running';
 }
@@ -1607,7 +1624,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
 
       if (selected.id === 'desktop') {
         if (def.key !== 'opencode') throw Object.assign(new Error(`${def.name} has no desktop update.`), { status: 400 });
-        if (await appRunning('OpenCode')) {
+        if (await appRunning(OPENCODE_GUI_NAMES)) {
           throw Object.assign(
             new Error('OpenCode is open. Quit it from its window, then press Update again — Windows cannot replace a running app.'),
             { status: 409 },
