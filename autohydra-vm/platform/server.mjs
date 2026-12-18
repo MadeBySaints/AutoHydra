@@ -1305,7 +1305,7 @@ const telegram = createTelegramManager({
   store,
   log,
   actions: {
-    tasks: () => store.data.tasks,
+    tasks: () => store.data.tasks.filter((task) => !task.oneshot),
     runs: () => store.data.runs.slice(0, 5),
     active: () => [...activeRuns.values()].map((entry) => entry.run)[0] || null,
     start: (taskId) => {

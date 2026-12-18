@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { createTelegramManager } from './telegram.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -143,6 +144,145 @@ test('phone: pairing codes expire and work once; legacy /start still pairs a fre
   t.after(() => fresh.stop());
   await fresh.handleUpdate({ update_id: 5, message: { chat: { id: 2001 }, text: '/start' } });
   assert.deepEqual(freshStore.data.settings.telegram.chatIds, ['2001']);
+});
+
+test('phone: a failed getMe check does not enable or start polling', async (t) => {
+  let updates = 0;
+  const fake = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    await body(req).catch(() => '');
+    if (url.pathname.endsWith('/getMe')) {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, description: 'Unauthorized' }));
+      return;
+    }
+    if (url.pathname.endsWith('/getUpdates')) {
+      updates += 1;
+      res.end(JSON.stringify({ ok: true, result: [] }));
+      return;
+    }
+    res.writeHead(404);
+    res.end('{}');
+  });
+  t.after(() => closeServer(fake));
+  const store = {
+    data: { settings: {}, agents: [] },
+    secrets: { telegramToken: '123456:bad-token' },
+    save() {},
+    saveSecrets() {},
+  };
+  const manager = createTelegramManager({
+    store,
+    apiBase: `http://127.0.0.1:${fake.address().port}`,
+    actions: { agents: () => [] },
+  });
+  t.after(() => manager.stop());
+  await assert.rejects(() => manager.pair(), /Telegram rejected getMe: Unauthorized/);
+  assert.equal(store.data.settings.telegram.enabled, false, 'a bad token is not left enabled');
+  assert.equal(manager.status().running, false, 'polling never starts');
+  assert.equal(manager.status().pairing.active, false, 'no pairing code is issued');
+  assert.equal(JSON.stringify(manager.status()).includes('bad-token'), false, 'the token is not exposed');
+  await sleep(50);
+  assert.equal(updates, 0, 'the Bot API was never polled');
+});
+
+// The QR encoder is pure logic inside ui.html. These two matrices were decoded
+// back to their URL with jsQR 1.4.0 before being pinned here.
+test('phone: the embedded QR encoder produces the expected pairing matrices', () => {
+  const html = fs.readFileSync(new URL('./ui.html', import.meta.url), 'utf8');
+  const start = html.indexOf('function qrMatrix(text) {');
+  assert.ok(start > 0, 'qrMatrix exists in ui.html');
+  let depth = 0;
+  let end = -1;
+  for (let i = html.indexOf('{', start); i < html.length; i += 1) {
+    if (html[i] === '{') depth += 1;
+    else if (html[i] === '}') {
+      depth -= 1;
+      if (depth === 0) { end = i + 1; break; }
+    }
+  }
+  assert.ok(end > start, 'qrMatrix has a complete body');
+  const ctx = { TextEncoder };
+  vm.createContext(ctx);
+  vm.runInContext(html.slice(start, end), ctx);
+  const qrMatrix = ctx.qrMatrix;
+  assert.equal(typeof qrMatrix, 'function');
+  const golden = {
+    'https://t.me/autohydra_test_bot?start=pair_ABCDEFGH': [
+      '111111101011000010111101001111111',
+      '100000101100101001001101101000001',
+      '101110100010011110100011101011101',
+      '101110101101100100100111101011101',
+      '101110100011010011100001101011101',
+      '100000100001101110000010101000001',
+      '111111101010101010101010101111111',
+      '000000001100100111110011000000000',
+      '101101110101101110101100001001011',
+      '101101000101111011011111101101111',
+      '111001111110110010101101101111011',
+      '101000011011000101011000110101001',
+      '100000100111101010000110110011000',
+      '111011011101001000001001100100010',
+      '011100111001001001110000101110000',
+      '110001000011000100000111011011100',
+      '100111111001010010111110011011100',
+      '000011000111000000101001101011001',
+      '101001111111001100101110000110110',
+      '010101000101111011101001111010010',
+      '001011100100000010000001100101101',
+      '101010000100101110001100001100101',
+      '000100111011010101100011011000011',
+      '010100000100000100001011010111001',
+      '100010100100011011001010111111000',
+      '000000001100000110010001100011010',
+      '111111101111001001110001101010010',
+      '100000101010000001100111100011100',
+      '101110100011011011111011111110111',
+      '101110101000001010011110110100001',
+      '101110101010010110000011001100000',
+      '100000100100011001110010100110001',
+      '111111101100001001110101000011100',
+    ],
+    'https://t.me/x?start=pair_ZZZZ9999': [
+      '11111110011111110011101111111',
+      '10000010011001111010001000001',
+      '10111010100101010000001011101',
+      '10111010111010110100101011101',
+      '10111010100000011111101011101',
+      '10000010111110000010101000001',
+      '11111110101010101010101111111',
+      '00000000101100101000100000000',
+      '10111110001010000101101111100',
+      '00000101010001110001011010001',
+      '11111110011111111110001110000',
+      '10111001000101010010101111010',
+      '00100010100110101000100001100',
+      '10111001100010000101101110001',
+      '10101111101010011100011111100',
+      '01110001000010110001010100010',
+      '11010110000110001000110001100',
+      '10001000000001100101101110101',
+      '10110110101001111110101000100',
+      '10101000001001010010001100010',
+      '10010010011110101000111110111',
+      '00000000101110000100100011111',
+      '11111110000000011111101011100',
+      '10000010101100110011100010011',
+      '10111010101100001000111110110',
+      '10111010101101100100000001111',
+      '10111010100000110111001011110',
+      '10000010001100100011110011010',
+      '11111110111001101001001111100',
+    ],
+  };
+  for (const [url, rows] of Object.entries(golden)) {
+    const matrix = qrMatrix(url);
+    assert.ok(matrix, 'a matrix was made');
+    // Array.from makes host-realm arrays so strict deepEqual compares contents, not realms.
+    const got = Array.from(matrix, (row) => Array.from(row, (cell) => (cell ? '1' : '0')).join(''));
+    assert.deepEqual(got, rows, url);
+  }
+  assert.equal(qrMatrix('x'.repeat(107)), null, 'a URL longer than the encoder supports returns null');
 });
 
 test('phone: pair from Office, pick an agent, text a task, approve it and unpair', async (t) => {
@@ -452,6 +592,13 @@ test('phone: pair from Office, pick an agent, text a task, approve it and unpair
     false,
     'the one-shot task stays hidden from the tasks list',
   );
+
+  // Hidden one-shot tasks stay out of the phone task list and /run numbers too.
+  const visibleTasks = await sendAndHear(700001, '/tasks', /Tasks:/);
+  assert.match(visibleTasks.text, /1\. phone ask/);
+  assert.doesNotMatch(visibleTasks.text, /PHONE SHELL check/);
+  const noSecond = await sendAndHear(700001, '/run 2', /No task matches that/);
+  assert.match(noSecond.text, /No task matches that/);
 
   // /approve from the phone continues the run and sends the result back.
   const approveFrom = sent.length;
