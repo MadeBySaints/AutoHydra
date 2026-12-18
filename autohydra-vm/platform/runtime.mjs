@@ -19,6 +19,14 @@ import {
   opencodeCliLatest,
   pickOpencodeInstaller,
 } from './opencode-desktop.mjs';
+import {
+  OLLAMA_SILENT_ARGS,
+  elevatedInstallerScript,
+  fetchOllamaUpdate,
+  ollamaUpdateChoice,
+  ollamaVerifyScript,
+  runOllamaOfficialUpdate,
+} from './ollama-update.mjs';
 
 export const CONTAINER = 'autohydra-vm';
 export const IMAGE = 'autohydra-vm:latest';
@@ -1227,6 +1235,26 @@ async function wingetLatest(id) {
   return version;
 }
 
+async function ollamaOfficialLatest(version) {
+  if (!version) return { ok: false, version: '' };
+  const key = `ollama-feed:${version}`;
+  const hit = latestCache.get(key);
+  if (hit && typeof hit.ok === 'boolean' && Date.now() - hit.at < (hit.ok ? TOOL_REGISTRY_TTL : 15000)) {
+    return { ok: hit.ok, version: hit.version };
+  }
+  let ok = false;
+  let latest = '';
+  try {
+    const got = await fetchOllamaUpdate({ version });
+    ok = true;
+    latest = got.current ? version : got.version;
+  } catch {
+    ok = false;
+  }
+  latestCache.set(key, { at: Date.now(), version: latest, ok });
+  return { ok, version: latest };
+}
+
 async function opencodeDesktopLatest(appPath = '') {
   const key = 'opencode-desktop';
   const hit = latestCache.get(key);
@@ -1331,7 +1359,7 @@ const TOOL_DEFS = [
  * version and upgrades the package, so the two never disagree about models.
  * Every action starts from a dashboard button; nothing runs on boot.
  */
-export function createToolsManager({ log = () => {}, ollamaInfo = null, onChanged = () => {} } = {}) {
+export function createToolsManager({ log = () => {}, ollamaInfo = null, ollamaVersion = null, restartOllama = null, ollamaBusyError = null, onChanged = () => {} } = {}) {
   let installing = '';
   // Live progress for the dashboard, cleared the moment the job ends. A winget
   // install prints its own bar, and nothing else would show while it runs.
@@ -1470,21 +1498,71 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
       } else if (def.key === 'ollama') {
         const installed = Boolean(ollamaState?.installed || row.version);
         const version = String(ollamaState?.version || row.version || '');
-        const update = resolveUpdate({ row });
-        const method = buildMethod({
-          id: 'winget',
-          label: 'winget',
-          installed,
-          version,
-          latest: update.latest,
-          canInstall: win32,
-          canUpdate: win32 && update.known,
-          updateAvailable: update.available,
-          updateKnown: update.known,
-          note: row.version || !installed ? 'Ollama.Ollama' : 'Update method unknown.',
-        });
-        methods = [method];
-        primary = installed ? method : null;
+        exePath = String(ollamaState?.exePath || '');
+        if (row.version) {
+          // winget's Ollama manifest can lag Ollama's own feed (0.40.23 while
+          // Ollama offers 0.40.24). Ask the feed the tray app uses so the card
+          // does not call a build current while Ollama asks to restart and update.
+          const official = await ollamaOfficialLatest(version);
+          const wingetHasNew = hasWingetUpdate(row);
+          if (!official.ok && !wingetHasNew) {
+            // Neither winget nor Ollama's feed could name a newer build: do
+            // not claim this copy is current.
+            const method = buildMethod({
+              id: 'winget',
+              label: 'winget',
+              installed,
+              version,
+              latest: String(row.version || ''),
+              canInstall: win32,
+              canUpdate: false,
+              updateAvailable: false,
+              updateKnown: false,
+              note: 'Update feed unavailable.',
+            });
+            method.updateRoute = 'winget';
+            methods = [method];
+            primary = method;
+          } else {
+            const choice = ollamaUpdateChoice({
+              installedVersion: version,
+              wingetVersion: row.version || '',
+              wingetLatest: row.latest || '',
+              officialLatest: official.ok ? official.version : '',
+            });
+            const method = buildMethod({
+              id: 'winget',
+              label: 'winget',
+              installed,
+              version,
+              latest: choice.latest,
+              canInstall: win32,
+              canUpdate: win32,
+              updateAvailable: choice.updateAvailable,
+              updateKnown: true,
+              note: 'Ollama.Ollama',
+            });
+            method.updateRoute = choice.updateRoute;
+            methods = [method];
+            primary = method;
+          }
+        } else {
+          const update = resolveUpdate({ row });
+          const method = buildMethod({
+            id: 'winget',
+            label: 'winget',
+            installed,
+            version,
+            latest: update.latest,
+            canInstall: win32,
+            canUpdate: false,
+            updateAvailable: false,
+            updateKnown: false,
+            note: installed ? 'Update method unknown.' : 'Ollama.Ollama',
+          });
+          methods = [method];
+          primary = installed ? method : null;
+        }
       } else if (def.key === 'freellmapi') {
         const appExe = findFreeLLMAPI();
         exePath = appExe;
@@ -1544,8 +1622,27 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
 
   const item = async (key) => (await probe()).find((tool) => tool.key === key) || null;
 
-  function outcome({ key, name, method = '', methodLabel = '', from = '', to = '', detail = '', ok = true, warning = '' }) {
-    return { key, name, method, methodLabel, from, to, detail, ok, changed: Boolean(to) && to !== from, warning: String(warning || ''), at: new Date().toISOString() };
+  function outcome({ key, name, method = '', methodLabel = '', route = '', routeLabel = '', from = '', to = '', detail = '', ok = true, warning = '' }) {
+    return { key, name, method, methodLabel, route, routeLabel, from, to, detail, ok, changed: Boolean(to) && to !== from, warning: String(warning || ''), at: new Date().toISOString() };
+  }
+
+  async function currentOllamaApiVersion() {
+    if (ollamaVersion) {
+      try {
+        const got = await ollamaVersion();
+        if (got?.ok) return String(got.version || '');
+      } catch {
+        /* not answering */
+      }
+    }
+    return '';
+  }
+
+  async function ollamaExeVersion(exe) {
+    if (!exe) return '';
+    const got = await runCli(exe, ['--version'], 8000);
+    const text = String(got.stdout || got.stderr || '').trim();
+    return got.code === 0 ? (text.match(/\d+\.\d+[^\s]*/)?.[0] || '') : '';
   }
 
   async function opencodeServerFresh() {
@@ -1610,6 +1707,8 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
     let fromVersion = '';
     let methodId = String(method || '').trim();
     let methodLabel = '';
+    let route = '';
+    let routeLabel = '';
     try {
       // The last probe is reused while winget runs: `winget list` in the middle
       // of an upgrade waits on the very job the card is watching.
@@ -1636,6 +1735,91 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
         return item(key);
       };
       const registryVersion = async () => ((await toolRegistry({ fresh: true }))[def.wingetId] || {}).version || '';
+
+      if (def.key === 'ollama' && methodInstalled) {
+        let feed = null;
+        try {
+          feed = await fetchOllamaUpdate({ version: previousVersion });
+        } catch (error) {
+          log(`could not check Ollama's update feed: ${error.message}`);
+        }
+        const wingetHasNew = Boolean(row.latest && row.version && newerVersion(row.latest, row.version));
+        if (!feed && !wingetHasNew) {
+          throw Object.assign(
+            new Error("Ollama did not update: could not check Ollama's update feed and winget has no newer version."),
+            { status: 502 },
+          );
+        }
+        const officialLatest = feed ? (feed.current ? previousVersion : feed.version) : '';
+        const choice = ollamaUpdateChoice({
+          installedVersion: previousVersion,
+          wingetVersion: row.version || '',
+          wingetLatest: row.latest || '',
+          officialLatest,
+        });
+        if (choice.updateRoute === 'official' && choice.updateAvailable && feed && !feed.current) {
+          route = 'official';
+          routeLabel = 'official installer';
+          const exePath = String(before?.exePath || (ollamaInfo ? (await ollamaInfo().catch(() => null))?.exePath : '') || '');
+          const installedUpdate = await runOllamaOfficialUpdate({
+            previousVersion,
+            feed,
+            tracker,
+            wasRunning: Boolean(before?.running),
+            exePath,
+            log,
+            setStage,
+            verifyInstaller: (file, expected) => runCommand(
+              'powershell.exe',
+              ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ollamaVerifyScript(file, expected)],
+              60000,
+            ),
+            installDirect: (file) => runCli(file, OLLAMA_SILENT_ARGS, 30 * 60 * 1000),
+            installElevated: (file) => runCommand(
+              'powershell.exe',
+              ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', elevatedInstallerScript(file)],
+              30 * 60 * 1000,
+            ),
+            readExeVersion: ollamaExeVersion,
+            apiVersion: currentOllamaApiVersion,
+            restartOllama: restartOllama ? () => restartOllama() : null,
+            checkBusy: () => (ollamaBusyError ? ollamaBusyError() : ''),
+          });
+          setStage('verifying');
+          const after = await recheck();
+          onChanged();
+          const afterMethod = (after?.methods || []).find((entry) => entry.id === 'winget');
+          const afterVersion = String(afterMethod?.version || '');
+          const reported = afterVersion && afterVersion !== previousVersion ? afterVersion : installedUpdate.newVersion;
+          const warning = installedUpdate.warning || '';
+          const detail = `updated via official installer to ${installedUpdate.newVersion}${warning ? ` (${warning})` : ''}`;
+          last = outcome({
+            key,
+            name: def.name,
+            method: selected.id,
+            methodLabel: selected.label,
+            route,
+            routeLabel,
+            from: previousVersion,
+            to: reported,
+            detail,
+            warning,
+          });
+          return {
+            installed: true,
+            updated: true,
+            current: false,
+            version: reported,
+            detail,
+            warning,
+            method: selected.id,
+            methodLabel: selected.label,
+            route,
+            routeLabel,
+            tools: await finalStatus(),
+          };
+        }
+      }
 
       if (selected.id === 'desktop') {
         if (def.key !== 'opencode') throw Object.assign(new Error(`${def.name} has no desktop update.`), { status: 400 });
@@ -1944,7 +2128,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
     } catch (error) {
       // A failed update is part of the same record: the card keeps saying why the
       // version did not move after the toast is gone.
-      last = outcome({ key, name: def.name, method: methodId, methodLabel, from: fromVersion, to: '', detail: error.message, ok: false });
+      last = outcome({ key, name: def.name, method: methodId, methodLabel, route, routeLabel, from: fromVersion, to: '', detail: error.message, ok: false });
       throw error;
     } finally {
       installing = '';
