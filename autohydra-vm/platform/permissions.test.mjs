@@ -746,7 +746,8 @@ test('permissions: an old store migrates to Normal defaults, validation is stric
   assert.equal(kept.agent.permissions.shell_vm, 'block', 'a PATCH without permissions keeps them');
   assert.equal(kept.agent.strictAfterWeb, false);
 
-  // Chat is talk only: a permissions field in the chat body changes nothing.
+  // Chat starts a run with the agent's saved access: a permissions field in the
+  // chat body changes nothing.
   const chat = await r.api(`/api/agents/${good.agent.id}/chat`, { message: 'hello', permissions: { shell_host: 'auto' } });
   assert.ok(chat.ok, JSON.stringify(chat));
   const afterChat = await r.api('/api/state');
