@@ -986,5 +986,5 @@ export function createOllamaManager({ store, dataDir, log = () => {}, onModelsCh
     return pullState;
   }
 
-  return { info, models, pull, restart, start, stop, install, getPull, currentModelsDir, defaultModelsDir };
+  return { info, models, version, pull, restart, start, stop, install, getPull, currentModelsDir, defaultModelsDir };
 }

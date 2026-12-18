@@ -5465,9 +5465,10 @@ function rtUpdateField(tool) {
 function rtLastLine(key) {
   const last = runtimeData?.tools?.last;
   if (!last || last.key !== key) return '';
-  const method = String(last.methodLabel || '').trim();
-  const who = method && method !== 'winget' ? `${last.name} ${method}` : last.name;
-  const via = method === 'winget' ? ' via winget' : '';
+  const method = String(last.routeLabel || last.methodLabel || '').trim();
+  const routed = Boolean(last.routeLabel);
+  const who = !routed && method && method !== 'winget' ? `${last.name} ${method}` : last.name;
+  const via = method === 'winget' ? ' via winget' : (routed && method ? ` via ${method}` : '');
   // Backend errors often start with the same "<name> did not update:"; keep it
   // once so the line reads plainly.
   const raw = String(last.detail || '').trim();
@@ -5544,6 +5545,14 @@ function rtInstallActions(tool, busy = false) {
   if (!methods.length || !methods.some((method) => method.canInstall !== false)) return '';
   if (methods.length === 1) return rtMethodButton(tool, methods[0], 'install', { busy, direct: true });
   return rtInstallMenu(tool, methods, 'install', busy);
+}
+
+// Ollama's update button names the route the server chose: winget normally,
+// or Ollama's official installer when winget's manifest lags the feed.
+function rtOllamaUpdateButton(tool, installedMethod, busy = false) {
+  if (busy || !tool?.updateAvailable || !tool.latest || installedMethod?.canUpdate === false) return '';
+  const via = installedMethod?.updateRoute === 'official' ? 'official installer' : 'winget';
+  return `<button class="ghost tiny" data-rt="ollama-update">Update via ${via} to ${esc(tool.latest)}</button>`;
 }
 
 function runtimeCard({ name, dot, status, fields = [], path = '', buttons = '', extra = '' }) {
@@ -5658,9 +5667,8 @@ function renderRuntime() {
 
   const ollamaTool = toolBy('ollama');
   const ollamaBusy = toolBusy === 'ollama';
-  const ollamaUpdate = ollamaTool?.updateAvailable && ollamaTool.latest && !ollamaBusy
-    ? `<button class="ghost tiny" data-rt="ollama-update">Update via winget to ${esc(ollamaTool.latest)}</button>`
-    : '';
+  const ollamaMethod = (ollamaTool?.methods || []).find((method) => method && method.installed) || null;
+  const ollamaUpdate = rtOllamaUpdateButton(ollamaTool, ollamaMethod, ollamaBusy);
 
   if (o.installing) {
     rows.push(runtimeCard({
@@ -5926,12 +5934,17 @@ async function runtimeAction(button) {
     const method = methodId && Array.isArray(tool.methods)
       ? tool.methods.find((entry) => entry.id === methodId) || null
       : null;
+    const ollamaMethod = kind === 'ollama-update' && Array.isArray(tool.methods)
+      ? tool.methods.find((entry) => entry.installed) || null
+      : null;
     const methodLabel = method ? rtMethodLabel(method) : '';
     const updating = method ? Boolean(method.installed) : Boolean(tool.installed);
     let ask = '';
     if (toolAction === 'tool-install') {
       const target = String(method?.latest || tool.latest || '').trim();
-      if (methodId === 'desktop') {
+      if (kind === 'ollama-update' && ollamaMethod?.updateRoute === 'official') {
+        ask = `Update ${name} to ${target || 'the latest version'}?\n\nThis downloads Ollama's official installer (or uses one Ollama already downloaded), verifies its signature, and restarts Ollama. Windows may ask for permission.`;
+      } else if (methodId === 'desktop') {
         ask = updating
           ? `Update ${name} desktop app${target ? ` to ${target}` : ''}?\n\nOpenCode's background server restarts, and the OpenCode window must be closed.`
           : `Install ${name} desktop app${target ? ` to ${target}` : ''}?\n\nThis downloads OpenCode's official installer and verifies its checksum before running it.`;
@@ -5963,9 +5976,10 @@ async function runtimeAction(button) {
         const payload = methodId ? { key, method: methodId } : { key };
         const result = await api('/api/runtime/tools/install', { method: 'POST', body: JSON.stringify(payload) });
         const shown = result.version || (result.tools?.items || []).find((item) => item.key === key)?.version;
-        const returnedLabel = String(result.methodLabel || methodLabel || '').trim();
-        const who = returnedLabel && returnedLabel !== 'winget' ? `${name} ${returnedLabel}` : name;
-        const via = returnedLabel === 'winget' && methodId ? ' via winget' : '';
+        const returnedLabel = String(result.routeLabel || result.methodLabel || methodLabel || '').trim();
+        const routed = Boolean(result.routeLabel);
+        const who = !routed && returnedLabel && returnedLabel !== 'winget' ? `${name} ${returnedLabel}` : name;
+        const via = routed && returnedLabel ? ` via ${returnedLabel}` : (returnedLabel === 'winget' && methodId ? ' via winget' : '');
         const warn = String(result.warning || '').trim();
         toast(`${result.current
           ? `${who} is already on the latest version${shown ? ' (' + shown + ')' : ''}.`
