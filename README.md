@@ -6,8 +6,10 @@ crew of agents works through it on your own computer while you watch.
 You write the instructions, pick a model and a scope, and give the work to an agent. It runs on a
 schedule, asks you before anything risky, and leaves a step-by-step log with screenshots and the
 finished files. Ten agents, each with its own memory, skills and level, can hold a whole job — a
-novel series, a support queue, a release train — and keep going while you do something else. A
-workspace chat lets them plan together, and a coordinator can turn that plan into task cards.
+novel series, a support queue, a release train — and keep going while you do something else. Ask an
+agent in chat and it can do the work with its own tools, or text it from your phone through
+Telegram; a workspace chat lets a team plan together, and a coordinator can turn that plan into
+task cards.
 
 AutoHydra is two things in one window:
 
@@ -24,8 +26,9 @@ endpoint (FreeLLMAPI, LM Studio, vLLM), the **llama.cpp** server or the **Codex*
 CLIs.
 
 Six tabs — **Office**, **Agents**, **Tasks**, **Activity**, **Models** and **Settings** — keep each
-job in one place. A chat dock sits beside every tab, running agents can be checked or approved from
-it, and every finished run carries its own self-check verdict.
+job in one place. A chat dock sits beside every tab, chat messages can start real runs, running
+agents can be checked or approved from it, and every finished run carries its own self-check
+verdict.
 
 ---
 
@@ -187,6 +190,8 @@ under the header.
     crew holds agents. The **office** and **studio** switches in the header are filters: they
     narrow Tasks, Activity and Agents without moving a record, so every studio keeps its schedule.
     **Set as active** sets the office filter; the studio switch narrows it further.
+  - The **phone** button beside the **Office** heading links your phone to your Office on Telegram
+    (see [Telegram and your phone](#telegram-and-your-phone)).
 
   ![The Office Build view: an isometric bakery built from Mini Shop pieces, with the piece palette and layers](docs/screenshots/office.png)
 
@@ -201,7 +206,7 @@ under the header.
   - **Browse** holds four sub-tabs: **Office prefabs**, **Agent profiles**, **Skills** and
     **Scripts**, described below.
 
-  ![The Agents tab: six agents grouped under two categories, with their characters, models, levels and daily token budgets](docs/screenshots/agents.png)
+  ![The Agents tab: front-of-house and back-office agents grouped by category, with their characters, models, levels and daily token budgets](docs/screenshots/agents.png)
 
 - **Tasks**: the *New task* form on the left, one card per task on the right. A card holds the name,
   the goal, the agent and model, the tool-step budget, the cadence, when it ran last, and **Run**,
@@ -221,7 +226,7 @@ under the header.
   - **Machine** is the live Linux desktop at full size, with *open full screen* for the desktop's
     own window. Every GUI step saves its own screenshot into the run.
 
-  ![Activity → Runs: completed runs with done and partly verdicts, and one opened run with its self-check and steps](docs/screenshots/activity.png)
+  ![Activity → Runs: an opened run with its done verdict, self-check line, goal, token counts and steps](docs/screenshots/activity.png)
 
 - **Models** has two views: **Models** and **Runtime**.
   - **Models** holds the endpoint cards, the FreeLLMAPI card, the model browser, Ollama runtime and
@@ -234,9 +239,12 @@ under the header.
   - **General** holds **Automation** (the scheduled-task switch, **Emergency stop**, a separate
     **Reset stop**, and **Models at once**), the **Profiler**, the **Desktop app** card (tray close
     behaviour and Windows notifications, in the packaged app), **Telegram**, **Platform export**
-    (one file with everything on this machine and no keys), other projects, and a note on how
-    defaults apply.
+    (one file with everything on this machine and no keys), **Other projects** (every Hydra
+    Software project, with a separate **In development** group for FlowHydra, MCPHydra and
+    ResumeHydra), and a note on how defaults apply.
   - **Connectors** holds every outside service connection (see [Connectors](#connectors)).
+
+  ![Settings → General: the Other projects card with the Hydra Software projects and an In development group](docs/screenshots/projects.png)
 
 ### Create an agent
 
@@ -248,7 +256,7 @@ An agent is a **name**, **instructions**, a **model** and a **scope**. It also h
 - a **reply style** — *normal* (full sentences), *brief* (answer first, fewer words) or *terse*
   (the shortest accurate wording). A shorter style adds a short rules block to the run's system
   prompt, so it saves output tokens without editing the agent's instructions. Every style keeps
-  code, commands, paths, numbers, errors and negations exact. Chat replies are not changed;
+  code, commands, paths, numbers, errors and negations exact, and chat replies follow it too;
 - **effort**, **context tokens** (4096–131072), **max tool steps** (1–1000), a **daily token budget**
   (0 means no cap) and **memory** (durable facts carried into every run and appended by the
   `remember` tool).
@@ -404,7 +412,7 @@ from the built-ins.
 
 ### Choose a model
 
-![Models: CPU, memory, GPU and disk, memory in use, model folders, and installed model cards](docs/screenshots/models.png)
+![Models: the endpoint cards for Local LLM, llama.cpp, Claude, OpenRouter, OpenAI-compatible and Codex, with model counts, keys and context settings](docs/screenshots/models.png)
 
 Open **Models → Models**. Every route is a card that answers the same four questions: how many
 models it lists, which model is the default, whether a key is saved or you are signed in (green or
@@ -509,28 +517,36 @@ retraining and opens the editor for you.
 
 ### Chat dock and workspaces
 
-![The chat dock open beside the Agents tab, with three conversations and four clickable suggested answers](docs/screenshots/chat.png)
+![The chat dock open beside the Agents tab: Cardamom bun launch, where Biscuit read the checklist and replied, plus Winter menu and December numbers tabs](docs/screenshots/chat.png)
 
 The right edge of every tab has a **chat** rail. Open it for a dock that sits beside your work:
 
 - **Multiple conversations**: press **+ new chat** to start a named conversation with any agent, or
-  press **chat** on an agent card to open its own chat. Each appears as a tab with an unread dot;
-  named chats can be renamed and deleted. The dock can be resized and hidden.
-- **Clickable answers**: a reply may end with a `choices` block of 2 to 6 short options. The chat
-  shows them as buttons, and clicking one sends that option as your next message.
-- **Waiting runs**: approvals and agent questions from running tasks appear at the top of the dock,
-  so you can approve, deny or answer without leaving the tab you are on. The rail badge counts those
-  plus unread replies.
+  press **chat** on an agent card to open its own chat window. Each appears as a tab with an unread
+  dot; named chats can be renamed and deleted. The dock can be resized and hidden.
+- **Acting chats**: a message in an agent's own chat or a named dock conversation starts a real
+  one-shot run for that agent, with its own skills, permissions and approvals, questions, danger
+  checks, token budget and tool steps. The reply comes back into the conversation with a **view
+  run** button; each turn appears in **Activity → Runs** and counts for the agent's stats and XP.
+  Only one run can be active in a conversation at a time.
+- **Missing tools**: if the job needs a skill, permission or tool the agent does not have, it says
+  what is missing and where to switch it on (Skills, or the agent's Permissions) instead of
+  pretending to act. Skills that are off are not offered to the model, and a refused tool call
+  comes back to it as an error naming what was refused.
+- **Clickable answers**: a reply may end with a `choices` block of 2 to 6 short options. The
+  chat dock shows them as buttons, and clicking one sends that option as your next message.
+- **Waiting runs**: approvals and agent questions from running tasks or chats appear at the top of
+  the dock, and inside an agent's chat window for that chat's run, so you can approve, deny or
+  answer without leaving the tab you are on. The rail badge counts those plus unread replies.
 
-Chat is talk only: nothing said there runs a tool or changes your computer — use a task for that.
 **Codex** and **OpenCode** agents run through their own CLI and have no chat.
 
 A workspace also has its own **chat** room. Tick the agents you want in it (only agents assigned to
 that workspace can be invited) and each answers in turn with its own model, seeing what the earlier
-ones said. One invited agent can be set as the **coordinator**: it may create task cards with the
-`create_task` tool (manual, or repeating when you asked for a repeat), but it never starts a run
-itself. A task card still waits for you to press **Run** unless you asked the coordinator to
-schedule it.
+ones said. The room is conversation only: no agent in it gets tools except the optional
+**coordinator**, whose `create_task` tool creates task cards (manual, or repeating when you asked
+for a repeat) and never starts a run itself. A task card still waits for you to press **Run** unless
+you asked the coordinator to schedule it.
 
 ### Workspaces
 
@@ -566,11 +582,31 @@ custom API's write tool, which ask for your approval call by call. A call the da
 upload tool refuses credential files and files whose contents look like a key or token, so a secret
 cannot be posted to a board by accident.
 
-### Telegram
+### Telegram and your phone
 
-Pair a bot you own in **Settings → General → Telegram** and a run can message your phone. AutoHydra
-only polls outbound — there is no webhook and no inbound port. While a run waits for approval you
-can also reply `/approve`, `/approve all` or `/deny` from the paired chat.
+AutoHydra can link your phone to your Office so you can text an agent from anywhere. It uses a
+Telegram bot you own and only polls the Telegram Bot API outbound from this computer: there is no
+webhook, no inbound port and no relay.
+
+![The Office phone window: a one-time QR code and link, the selected agent for phone tasks, and a paired phone](docs/screenshots/phone.png)
+
+1. Create a bot with **@BotFather** in Telegram.
+2. In AutoHydra press **phone** beside the **Office** heading (the **Telegram** card under
+   **Settings → General** holds the same bot token and paired chat ids) and paste the bot token. It
+   is saved locally and never shown again.
+3. Press **Pair phone** and scan the QR code, open the `t.me` link, or send `/pair <code>` to the
+   bot. The code is one-time and lasts 10 minutes. Each paired phone appears in the window and can
+   be unpaired there.
+4. Choose the **Agent for phone tasks** and press **Save**. Any plain message from a paired chat
+   then starts a one-shot task for that agent. The task is removed when the run ends and the
+   result, approval prompts and questions come back to the paired chat.
+
+From the phone: `/agents` lists agents, `/agent <number|name>` chooses the phone agent, `/tasks`
+lists tasks, `/run <number>` starts a task, `/status` shows the active run and phone agent,
+`/runs` shows the last five runs, `/approve [all]` and `/deny` settle an approval, `/answer <text>`
+answers a question (plain text answers one that is waiting first), and `/cancel` stops the active
+run. On a fresh bot with no pairing code active and no chat paired yet, the first `/start` still
+pairs the chat.
 
 ### One-shot runs from a terminal
 

@@ -65,3 +65,39 @@ test('ui: every old view is reachable from the six-tab nav', () => {
   const reachable = new Set(Object.values(nav).flat().map(([key]) => (['hud', 'build', 'setup'].includes(key) ? 'office' : key)));
   for (const [, id] of html.matchAll(/<main id="view-([a-z-]+)"/g)) assert.ok(reachable.has(id), `view-${id} is reachable`);
 });
+
+// Settings -> General -> Other projects: every Hydra project is listed, the
+// in-development projects sit in their own group, and the broken GameHydra
+// GitHub link stays gone.
+test('ui: Other projects card lists Hydra projects and an In development group', () => {
+  const html = fs.readFileSync(new URL('./ui.html', import.meta.url), 'utf8');
+  const start = html.indexOf('<section class="card" id="projects-card">');
+  assert.ok(start > 0, '#projects-card exists');
+  const card = html.slice(start, html.indexOf('</section>', start));
+  const links = [...card.matchAll(/<a class="proj" href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)]
+    .map((m) => ({ href: m[1], name: m[2].match(/class="name">([^<]+)</)?.[1] }));
+  const expected = {
+    BoardHydra: 'https://boardhydra.com',
+    GitHydra: 'https://hydrasoftware.dev/githydra',
+    GameHydra: 'https://hydrasoftware.dev/gamehydra',
+    OfficeHydra: 'https://hydrasoftware.dev/officehydra',
+    ScribeHydra: 'https://hydrasoftware.dev/scribehydra',
+    BrainHydra: 'https://hydrasoftware.dev/brainhydra',
+    WeatherHydra: 'https://weather.hydrasoftware.dev',
+    'BoardHydra for Obsidian': 'https://hydrasoftware.dev/boardhydra-obsidian',
+    'Omarchy BoardHydra': 'https://hydrasoftware.dev/omarchy-boardhydra',
+    FlowHydra: 'https://hydrasoftware.dev/flowhydra',
+    MCPHydra: 'https://hydrasoftware.dev/mcphydra',
+    ResumeHydra: 'https://hydrasoftware.dev/resumehydra',
+  };
+  assert.equal(links.length, Object.keys(expected).length);
+  assert.deepEqual(Object.fromEntries(links.map((l) => [l.name, l.href])), expected);
+  assert.match(card, /class="proj-group-head">In development /);
+  assert.equal(card.slice(card.indexOf('id="projects-in-dev"')).match(/<a class="proj"/g).length, 3);
+  assert.doesNotMatch(card, /github\.com\/MadeBySaints\/GameHydra/i);
+  assert.doesNotMatch(card, /no-code 2D game engine · GitHub/i);
+  for (const m of card.matchAll(/<a class="proj"[^>]*>/g)) {
+    assert.match(m[0], /target="_blank"/);
+    assert.match(m[0], /rel="noopener noreferrer"/);
+  }
+});

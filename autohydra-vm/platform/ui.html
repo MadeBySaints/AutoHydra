@@ -190,13 +190,17 @@
   #projects-card{margin-top:14px}
   .screen-off{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;aspect-ratio:16/10;background:#05070a;color:var(--muted)}
   #runtime-card,#profiler-card{grid-column:1/-1}
-  .proj-list{display:flex;flex-direction:column;gap:8px}
+  .proj-group + .proj-group{margin-top:14px}
+  .proj-group-head{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  .proj-group-head .rule{flex:1;height:1px;background:var(--line)}
+  .proj-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .proj{display:flex;align-items:center;gap:10px;min-width:0;background:#0d1017;border:1px solid var(--line);border-radius:9px;padding:9px 11px;color:var(--text);text-decoration:none}
   .proj:hover{border-color:#3a4a6b;text-decoration:none}
   .proj-text{min-width:0}
   .proj .name{font-weight:600}
   .proj .where{color:var(--muted);font-size:12px}
   .proj .go{margin-left:auto;color:var(--dim);font-size:12px}
+  @media (max-width:560px){.proj-list{grid-template-columns:1fr}}
   @media (max-width:820px){.dash-grid{grid-template-columns:1fr}#runtime-card,#profiler-card{grid-column:auto}}
   #store-warn{margin-bottom:14px}
   /* The Agents tab: one card per agent, grouped under the owner's own categories. */
@@ -292,6 +296,17 @@
   #view-office{max-width:1560px}
   #view-office .card>h2{flex-wrap:wrap;row-gap:6px}
   #office-create{display:inline-flex;gap:6px;flex-wrap:wrap}
+  #office-phone{margin-left:2px}
+  .phone-pair{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-top:10px;padding:12px;border:1px solid var(--line);border-radius:10px;background:#0d1017}
+  .phone-qr-wrap{background:#fff;padding:8px;border-radius:8px;line-height:0;flex:none}
+  .phone-qr{display:block;image-rendering:pixelated}
+  .phone-pair-info{flex:1;min-width:190px;display:flex;flex-direction:column;gap:6px}
+  .phone-code{font:700 22px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.14em;color:var(--gold)}
+  .phone-link{word-break:break-all;font-size:12px;color:#9db8ff}
+  .phone-section{margin-top:14px}
+  .phone-section h4{margin:0 0 8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  .phone-chat-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid var(--line);font-size:12px}
+  .phone-chat-row:first-of-type{border-top:0}
   .seg{display:inline-flex;gap:2px;padding:2px;background:#0d1017;border:1px solid var(--line);border-radius:7px;text-transform:none;letter-spacing:0}
   .seg button{border:0;background:transparent;padding:3px 9px;border-radius:5px;color:var(--muted);font-size:11px}
   .seg button.primary{background:#22304f;color:#dbe6ff}
@@ -653,7 +668,14 @@
   .src-row button.on{border-color:#3d5a8c;background:#182338;color:#cfe0ff}
   .chat-card{width:min(760px,100%);display:flex;flex-direction:column;max-height:90vh}
   .chat-log{flex:1;min-height:200px;max-height:56vh;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;background:#0a0d13}
+  .chat-needs{display:flex;flex-direction:column;gap:8px;padding:10px 16px;border-top:1px solid var(--line, #1c2230);max-height:42vh;overflow:auto;background:#14110a}
+  .chat-needs .approval{margin:0}
+  .chat-needs .approval pre{max-height:170px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+  .chat-need-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .chat-need-actions input[type=text]{flex:1;min-width:0}
   .msg{max-width:86%;padding:9px 12px;border:1px solid var(--line, #1c2230);border-radius:10px;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+  .msg.failed{border-color:#5a2b2b;background:#1b1113}
+  .msg-role .msg-run{margin-left:6px;padding:1px 6px;font-size:10px;vertical-align:1px}
   .msg.user{align-self:flex-end;background:#17233a;border-color:#243a5e}
   .msg.agent{align-self:flex-start;background:#10141c}
   .msg-role{font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim, #8b93a7);margin-bottom:4px}
@@ -1006,7 +1028,7 @@ body:not(.simple-office) .simple-only{display:none !important}
 
 <main id="view-office" class="options wide" hidden>
   <section class="card">
-    <h2>Office <span class="spacer"></span><span class="tiny muted" id="office-note"></span>
+    <h2>Office <button class="ghost tiny" id="office-phone" type="button" title="Link your phone to text agents">phone</button> <span class="spacer"></span><span class="tiny muted" id="office-note"></span>
       <span id="office-create">
         <button class="ghost tiny" id="new-office">+ office</button>
         <button class="ghost tiny" id="new-workspace">+ studio</button>
@@ -1533,7 +1555,7 @@ body:not(.simple-office) .simple-only{display:none !important}
   <section class="card" style="margin-top:14px">
     <h2>Telegram <span class="spacer"></span><span class="tiny muted" id="tg-state"></span></h2>
     <div class="body">
-      <div class="hint">Create a bot with <strong>@BotFather</strong>, paste its token, then send it <code>/start</code>.</div>
+      <div class="hint">Create a bot with <strong>@BotFather</strong>, paste its token, then pair your phone from <strong>Office → phone</strong> (QR code or link).</div>
       <div class="field"><label for="tg-token">Bot token</label>
         <div class="inline">
           <input id="tg-token" type="password" autocomplete="off" placeholder="123456789:ABC…" />
@@ -1569,19 +1591,63 @@ body:not(.simple-office) .simple-only{display:none !important}
     <section class="card" id="projects-card">
       <h2>Other projects <span class="spacer"></span><span class="tiny muted">by the Hydra team</span></h2>
       <div class="body">
-        <div class="proj-list">
-          <a class="proj" href="https://github.com/MadeBySaints/GameHydra" target="_blank" rel="noreferrer" title="GameHydra on GitHub">
-            <div class="proj-text"><div class="name">GameHydra</div><div class="where">no-code 2D game engine · GitHub</div></div>
-            <span class="go">↗</span>
-          </a>
-          <a class="proj" href="https://boardhydra.com" target="_blank" rel="noreferrer" title="BoardHydra on boardhydra.com">
-            <div class="proj-text"><div class="name">BoardHydra</div><div class="where">kanban boards · boardhydra.com</div></div>
-            <span class="go">↗</span>
-          </a>
-          <a class="proj" href="https://github.com/MadeBySaints/githydra" target="_blank" rel="noreferrer" title="GitHydra on GitHub">
-            <div class="proj-text"><div class="name">GitHydra</div><div class="where">local-first git client · GitHub</div></div>
-            <span class="go">↗</span>
-          </a>
+        <div class="proj-group">
+          <div class="proj-group-head">Hydra Software <span class="rule"></span></div>
+          <div class="proj-list">
+            <a class="proj" href="https://boardhydra.com" target="_blank" rel="noopener noreferrer" title="BoardHydra on boardhydra.com">
+              <div class="proj-text"><div class="name">BoardHydra</div><div class="where">kanban boards and team chat · boardhydra.com</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/githydra" target="_blank" rel="noopener noreferrer" title="GitHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">GitHydra</div><div class="where">local-first git client · hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/gamehydra" target="_blank" rel="noopener noreferrer" title="GameHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">GameHydra</div><div class="where">no-code 2D game engine · in development</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/officehydra" target="_blank" rel="noopener noreferrer" title="OfficeHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">OfficeHydra</div><div class="where">docs, sheets, slides and photos · hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/scribehydra" target="_blank" rel="noopener noreferrer" title="ScribeHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">ScribeHydra</div><div class="where">dictation and notetaker · hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/brainhydra" target="_blank" rel="noopener noreferrer" title="BrainHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">BrainHydra</div><div class="where">local memory for coding agents · hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://weather.hydrasoftware.dev" target="_blank" rel="noopener noreferrer" title="WeatherHydra on weather.hydrasoftware.dev">
+              <div class="proj-text"><div class="name">WeatherHydra</div><div class="where">forecast site and API · weather.hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/boardhydra-obsidian" target="_blank" rel="noopener noreferrer" title="BoardHydra for Obsidian on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">BoardHydra for Obsidian</div><div class="where">two-way sync for your vault · hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/omarchy-boardhydra" target="_blank" rel="noopener noreferrer" title="Omarchy BoardHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">Omarchy BoardHydra</div><div class="where">desktop kanban board and theme · hydrasoftware.dev</div></div>
+              <span class="go">↗</span>
+            </a>
+          </div>
+        </div>
+        <div class="proj-group" id="projects-in-dev">
+          <div class="proj-group-head">In development <span class="rule"></span></div>
+          <div class="proj-list">
+            <a class="proj" href="https://hydrasoftware.dev/flowhydra" target="_blank" rel="noopener noreferrer" title="FlowHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">FlowHydra</div><div class="where">workflow automation, every workflow feature free · in development</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/mcphydra" target="_blank" rel="noopener noreferrer" title="MCPHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">MCPHydra</div><div class="where">one MCP server for the Hydra family · in development</div></div>
+              <span class="go">↗</span>
+            </a>
+            <a class="proj" href="https://hydrasoftware.dev/resumehydra" target="_blank" rel="noopener noreferrer" title="ResumeHydra on hydrasoftware.dev">
+              <div class="proj-text"><div class="name">ResumeHydra</div><div class="where">free self-hosted resume builder · in development</div></div>
+              <span class="go">↗</span>
+            </a>
+          </div>
         </div>
       </div>
     </section>
@@ -1624,6 +1690,7 @@ body:not(.simple-office) .simple-only{display:none !important}
   <div class="modal-card chat-card">
     <div class="head"><h3 id="chat-title">Chat</h3><span class="tiny muted" id="chat-meta"></span><span class="spacer"></span><button class="ghost tiny" id="chat-clear" title="Clear this conversation">clear</button><button class="ghost" id="chat-close" title="Close">✕</button></div>
     <div class="chat-log" id="chat-log"></div>
+    <div class="chat-needs" id="chat-needs" hidden></div>
     <div class="rate-row" id="chat-rate" hidden></div>
     <div class="chat-compose">
       <textarea id="chat-input" rows="2" placeholder="Message this agent… (Enter sends, Shift+Enter adds a line)" spellcheck="true"></textarea>
@@ -1799,6 +1866,13 @@ body:not(.simple-office) .simple-only{display:none !important}
   </div>
 </div>
 
+<div class="modal" id="phone-modal" hidden>
+  <div class="modal-card" style="width:min(560px,100%)">
+    <div class="head"><h3>Phone</h3><span class="tiny muted">text your agents from Telegram</span><span class="spacer"></span><button class="ghost" id="phone-close" title="Close">✕</button></div>
+    <div class="body" id="phone-body"></div>
+  </div>
+</div>
+
 <section class="fr" id="first-run" hidden aria-label="Your first task">
   <div class="fr-top"><span class="brand">AutoHydra</span><button class="fr-link" type="button" data-fr="skip" id="fr-skip">I'll do this later</button></div>
   <div class="fr-body">
@@ -1875,6 +1949,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':
 const vmBase = 'http://127.0.0.1:8790';
 
 let state = null;
+let phoneOpen = false;
+let phoneTimer = null;
+let phoneSig = '';
+let phonePairBusy = false;
+let phonePairingRefreshed = '';
 let providers = null;
 let connectorData = null;
 let ollamaData = null;
@@ -4548,7 +4627,7 @@ async function refreshState(poll) {
       tourWasShown = true;
       openTour(Number(state?.settings?.onboarding?.step) || 0);
     }
-    renderHeader(); renderOfficeSwitcher(); populateAgents(); renderTasks(); renderOffice(false); renderAgents(); renderProfiles(); renderRuns(); if (activeView === 'summary') renderSummary(); renderOptions(); renderTelegram(); renderSkills(); renderSkillsBrowse(); renderStudioSkills(); renderLibrary();
+    renderHeader(); renderOfficeSwitcher(); populateAgents(); renderTasks(); renderOffice(false); renderAgents(); renderProfiles(); renderRuns(); if (activeView === 'summary') renderSummary(); renderOptions(); renderTelegram(); if (phoneOpen) renderPhone(); renderSkills(); renderSkillsBrowse(); renderStudioSkills(); renderLibrary();
     if (activeView === 'watch') { if (watch.officeId !== (activeOfficeId() || offices()[0]?.id || '')) void watchOpenOffice(activeOfficeId() || offices()[0]?.id || ''); else watchRender(); }
     renderAutomation(state?.automation);
     if (tourOpen()) placeTour();
@@ -4579,73 +4658,269 @@ if (window.autohydra?.shellSettings) {
 
 let chatAgentId = null;
 let chatSending = false;
+let chatBusy = false;
+let chatRunId = '';
+let chatRun = null;
 let chatMessages = [];
+let chatTimer = null;
+let chatSig = '';
+let chatNeedsSig = '';
+let chatAnswerDraft = '';
+let chatAnswerDraftId = '';
+let chatSettling = false;
+
+function chatAgent() { return (state?.agents || []).find((a) => a.id === chatAgentId) || null; }
+
+function chatRunNow() {
+  if (chatRun && chatRun.id === chatRunId) return chatRun;
+  return (state?.runs || []).find((r) => r.id === chatRunId) || null;
+}
+
+function renderChatControls() {
+  const button = $('chat-send');
+  if (!button) return;
+  button.disabled = chatSending || chatBusy;
+  button.textContent = chatSending ? 'Sending…' : chatBusy ? 'Working…' : 'Send';
+}
+
+function renderChat(messages) {
+  if (messages) chatMessages = Array.isArray(messages) ? messages : [];
+  const log = $('chat-log');
+  const agent = chatAgent();
+  const agentName = agent?.name || 'agent';
+  const run = chatRunNow();
+  const working = chatBusy && !chatSending;
+  const statusText = !working ? ''
+    : run?.status === 'waiting_approval' ? 'is waiting for your approval below'
+      : run?.status === 'awaiting_input' ? 'needs an answer below'
+        : run?.status === 'queued' ? 'is queued…'
+          : 'is working…';
+  const list = chatMessages.map((m) => {
+    const role = m.role === 'user' ? 'user' : 'agent';
+    const runBtn = role === 'agent' && m.runId
+      ? `<button type="button" class="ghost tiny msg-run" data-chat-run-link="${esc(m.runId)}" title="Open this run">view run</button>` : '';
+    return '<div class="msg ' + role + (m.error ? ' failed' : '') + '"><div class="msg-role">' + role + runBtn + '</div><div class="msg-text">' + esc(m.content) + '</div></div>';
+  }).join('');
+  log.innerHTML = (list || (working ? '' : '<div class="tiny muted">No messages yet. Say something.</div>'))
+    + (working ? `<div class="tiny muted" id="chat-working">${esc(agentName)} ${esc(statusText)}</div>` : '');
+  log.scrollTop = log.scrollHeight;
+  renderChatRate();
+  renderChatControls();
+}
+
+function chatNeedHtml(run) {
+  const agent = chatAgent();
+  const who = `<div class="tiny muted">${esc(agent?.name || run.agentName || 'agent')} · ${esc(run.taskName || 'chat')}</div>`;
+  if (run.status === 'waiting_approval' && run.pendingApproval) {
+    const p = run.pendingApproval;
+    const box = document.createElement('template');
+    box.innerHTML = approvalBlock(run);
+    box.content.querySelector('.actions')?.remove();
+    const always = p.canAlwaysAllow && p.permissionAction
+      ? '<button type="button" class="ghost tiny" data-chat-always="1">always allow this for this agent</button>' : '';
+    return `<div class="chat-need" data-chat-pending="${esc(p.id)}">${who}${box.innerHTML}`
+      + '<div class="chat-need-actions"><button type="button" class="primary tiny" data-chat-approve="1">Approve</button>'
+      + '<button type="button" class="danger tiny" data-chat-approve="0">Deny</button>'
+      + always
+      + '<label class="tiny muted"><input type="checkbox" data-chat-all style="width:auto;margin-right:4px" /> approve all for this run</label></div></div>';
+  }
+  if (run.status === 'awaiting_input' && run.pendingQuestion) {
+    const q = run.pendingQuestion;
+    const draft = chatAnswerDraftId === q.id ? chatAnswerDraft : '';
+    return `<div class="chat-need" data-chat-pending="${esc(q.id)}">${who}`
+      + `<div style="white-space:pre-wrap;margin:8px 0">${esc(q.question)}</div>`
+      + `<div class="chat-need-actions">${(q.options || []).map((option) => `<button type="button" class="primary tiny" data-chat-answer="${esc(option)}">${esc(option)}</button>`).join('')}</div>`
+      + (q.allowFreeText === false ? '' : `<div class="chat-need-actions"><input type="text" data-chat-free placeholder="type an answer…" value="${esc(draft)}" style="flex:1;min-width:0" /><button type="button" class="tiny" data-chat-answer-send>send</button></div>`)
+      + '</div>';
+  }
+  return '';
+}
+
+function renderChatNeeds() {
+  const el = $('chat-needs');
+  if (!el) return;
+  const run = chatRunNow();
+  const html = run ? chatNeedHtml(run) : '';
+  if (html === chatNeedsSig) return;
+  chatNeedsSig = html;
+  const focused = document.activeElement?.matches?.('#chat-needs [data-chat-free]');
+  const pos = focused ? document.activeElement.selectionStart : null;
+  el.hidden = !html;
+  el.innerHTML = html;
+  if (focused) {
+    const input = el.querySelector('[data-chat-free]');
+    if (input) {
+      input.focus();
+      try { const p = pos ?? input.value.length; input.setSelectionRange(p, p); } catch { /* not a text input */ }
+    }
+  }
+}
+
+function pollChat(force = false) {
+  if (!chatAgentId) return Promise.resolve();
+  const id = chatAgentId;
+  return api('/api/agents/' + encodeURIComponent(id) + '/chat').then((res) => {
+    if (chatAgentId !== id) return;
+    const messages = res.chat?.messages || [];
+    chatBusy = Boolean(res.busy);
+    chatRunId = res.run_id || res.run?.id || '';
+    chatRun = res.run || null;
+    const sig = JSON.stringify([messages, chatBusy, chatRunId, chatRun?.status, chatRun?.pendingApproval?.id, chatRun?.pendingQuestion?.id]);
+    if (force || sig !== chatSig) {
+      chatSig = sig;
+      renderChat(messages);
+    } else {
+      renderChatControls();
+    }
+    renderChatNeeds();
+  }).catch(() => {});
+}
 
 async function openChat(agentId) {
   const agent = (state?.agents || []).find((a) => a.id === agentId);
   if (!agent) return;
+  if (chatTimer) { clearInterval(chatTimer); chatTimer = null; }
   chatAgentId = agentId;
+  chatSending = false; chatBusy = false; chatRunId = ''; chatRun = null; chatMessages = [];
+  chatSig = ''; chatNeedsSig = ''; chatAnswerDraft = ''; chatAnswerDraftId = ''; chatSettling = false;
   $('chat-title').textContent = 'Chat · ' + agent.name;
-  $('chat-meta').textContent = agent.provider + (agent.model ? ' · ' + agent.model : '')
-    + (agent.workspaceId ? ' · ' + workspaceName(agent.workspaceId) : '');
   $('chat-meta').textContent = agent.provider + (agent.model ? ' · ' + agent.model : '');
   $('chat-modal').hidden = false;
+  $('chat-needs').hidden = true;
+  $('chat-needs').innerHTML = '';
   $('chat-log').innerHTML = '<div class="tiny muted">loading…</div>';
-  try {
-    const res = await api('/api/agents/' + agentId + '/chat');
-    renderChat((res.chat && res.chat.messages) || []);
-  } catch (e) {
-    $('chat-log').innerHTML = '<div class="tiny muted">' + esc(e.message) + '</div>';
-  }
+  renderChatControls();
+  await pollChat(true);
+  if (chatAgentId !== agentId) return;
   $('chat-input').focus();
-}
-
-function renderChat(messages) {
-  chatMessages = Array.isArray(messages) ? messages : [];
-  const log = $('chat-log');
-  log.innerHTML = messages.length ? messages.map((m) => {
-    const role = m.role === 'user' ? 'user' : 'agent';
-    return '<div class="msg ' + role + '"><div class="msg-role">' + role + '</div><div class="msg-text">' + esc(m.content) + '</div></div>';
-  }).join('') : '<div class="tiny muted">No messages yet. Say something.</div>';
-  log.scrollTop = log.scrollHeight;
-  renderChatRate();
+  chatTimer = setInterval(() => { if (!document.hidden) void pollChat(); }, 1000);
 }
 
 async function sendChat() {
-  if (chatSending || !chatAgentId) return;
+  if (chatSending || chatBusy || !chatAgentId) return;
   const input = $('chat-input');
   const message = input.value.trim();
   if (!message) return;
+  const id = chatAgentId;
   chatSending = true;
   input.value = '';
-  const button = $('chat-send');
-  button.disabled = true;
-  button.textContent = 'Sending…';
+  chatSig = '';
+  renderChatControls();
   try {
-    const res = await api('/api/agents/' + chatAgentId + '/chat', { method: 'POST', body: JSON.stringify({ message }) });
-    renderChat((res.chat && res.chat.messages) || []);
+    const res = await api('/api/agents/' + encodeURIComponent(id) + '/chat', { method: 'POST', body: JSON.stringify({ message }) });
+    if (chatAgentId !== id) return;
+    chatMessages = (res.chat && res.chat.messages) || [];
+    chatBusy = res.busy !== false;
+    chatRunId = res.run_id || '';
+    chatRun = null;
+    chatSig = JSON.stringify([chatMessages, chatBusy, chatRunId, '', null, null]);
+    renderChat(chatMessages);
+    renderChatNeeds();
+    void refreshState(true);
   } catch (e) {
-    input.value = message; // give the text back so nothing is lost
+    if (chatAgentId === id && !$('chat-input').value.trim()) $('chat-input').value = message;
     toast(e.message);
+    void pollChat(true);
   } finally {
     chatSending = false;
-    button.disabled = false;
-    button.textContent = 'Send';
+    renderChatControls();
   }
 }
 
 async function clearChat() {
   if (!chatAgentId || !confirm('Clear this conversation? The agent starts fresh; nothing else is deleted.')) return;
+  const id = chatAgentId;
   try {
-    await api('/api/agents/' + chatAgentId + '/chat', { method: 'DELETE' });
+    await api('/api/agents/' + encodeURIComponent(id) + '/chat', { method: 'DELETE' });
+    if (chatAgentId !== id) return;
+    chatMessages = [];
+    chatSig = '';
     renderChat([]);
     toast('Conversation cleared.');
+    void pollChat(true);
   } catch (e) { toast(e.message); }
 }
 
+async function chatSettle(card, path, body, done) {
+  const run = chatRunNow();
+  if (!run || chatSettling) return;
+  chatSettling = true;
+  try {
+    // The poll can be a moment old: never answer a newer prompt than the one on screen.
+    const pending = card?.dataset.chatPending || '';
+    const field = path === '/answer' ? 'pendingQuestion' : 'pendingApproval';
+    if (pending) {
+      const fresh = await api('/api/runs/' + encodeURIComponent(run.id));
+      if (fresh.run?.[field]?.id !== pending) throw new Error('That is no longer waiting for you.');
+    }
+    await api('/api/runs/' + encodeURIComponent(run.id) + path, { method: 'POST', body: JSON.stringify(body) });
+    chatAnswerDraft = '';
+    chatAnswerDraftId = '';
+    toast(done);
+    await refreshState(true);
+    await pollChat(true);
+  } catch (e) {
+    toast(e.message);
+    void pollChat(true);
+  } finally {
+    chatSettling = false;
+  }
+}
+
+$('chat-needs').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  const card = event.target.closest('[data-chat-pending]');
+  if (!button || !card) return;
+  if (button.dataset.chatAnswer !== undefined) {
+    void chatSettle(card, '/answer', { answer: button.dataset.chatAnswer }, 'Answer sent.');
+  } else if (button.matches('[data-chat-answer-send]')) {
+    const text = String(card.querySelector('[data-chat-free]')?.value || '').trim();
+    if (!text) { toast('Type an answer first.'); return; }
+    void chatSettle(card, '/answer', { answer: text }, 'Answer sent.');
+  } else if (button.dataset.chatApprove !== undefined) {
+    const approve = button.dataset.chatApprove === '1';
+    void chatSettle(card, '/approval', { approve, all: !!card.querySelector('[data-chat-all]')?.checked }, approve ? 'Approved.' : 'Denied.');
+  } else if (button.matches('[data-chat-always]')) {
+    void chatSettle(card, '/approval', { approve: true, all: false, alwaysAllow: true }, 'Always allowed for this agent.');
+  }
+});
+$('chat-needs').addEventListener('input', (event) => {
+  if (!event.target.matches('[data-chat-free]')) return;
+  const card = event.target.closest('[data-chat-pending]');
+  chatAnswerDraft = event.target.value;
+  chatAnswerDraftId = card?.dataset.chatPending || '';
+});
+$('chat-needs').addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.isComposing || !event.target.matches('[data-chat-free]')) return;
+  event.preventDefault();
+  const text = event.target.value.trim();
+  if (text) void chatSettle(event.target.closest('[data-chat-pending]'), '/answer', { answer: text }, 'Answer sent.');
+});
+$('chat-log').addEventListener('click', (event) => {
+  const link = event.target.closest('[data-chat-run-link]');
+  if (!link) return;
+  const id = link.dataset.chatRunLink;
+  closeChat();
+  selected = id;
+  detail = null;
+  runsSignature = '';
+  setView('runs');
+});
+
 function closeChat() {
+  if (chatTimer) { clearInterval(chatTimer); chatTimer = null; }
   $('chat-modal').hidden = true;
+  $('chat-needs').hidden = true;
   chatAgentId = null;
+  chatSending = false;
+  chatBusy = false;
+  chatRunId = '';
+  chatRun = null;
+  chatSig = '';
+  chatNeedsSig = '';
+  chatMessages = [];
+  chatAnswerDraft = '';
+  chatAnswerDraftId = '';
 }
 
 $('chat-close').addEventListener('click', closeChat);
@@ -5335,6 +5610,383 @@ async function telegramAction(body, message) {
     await refreshState();
   } catch (error) { toast(error.message); }
 }
+
+/* --------------------------------- phone --------------------------------- */
+
+// A small standards-compliant QR encoder for the Telegram deep link: byte mode,
+// versions 1 to 6, error correction M. It is embedded so pairing shows a code
+// without any CDN, image request or new dependency. The algorithm follows the
+// ISO QR Code specification (Reed-Solomon over GF(256), masking and format bits).
+function qrMatrix(text) {
+  const bytes = [...new TextEncoder().encode(String(text))];
+  const CAPS = [null, 14, 26, 42, 62, 84, 106];
+  let version = 0;
+  for (let v = 1; v <= 6; v++) if (bytes.length <= CAPS[v]) { version = v; break; }
+  if (!version) return null;
+  const size = version * 4 + 17;
+  const bits = [];
+  const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+  pushBits(0b0100, 4);
+  pushBits(bytes.length, 8);
+  for (const b of bytes) pushBits(b, 8);
+  const dataCw = [0, 16, 28, 44, 64, 86, 108][version];
+  const totalCw = [0, 26, 44, 70, 100, 134, 172][version];
+  const eccCw = totalCw - dataCw;
+  const capBits = dataCw * 8;
+  for (let i = 0; i < 4 && bits.length < capBits; i++) bits.push(0);
+  while (bits.length % 8) bits.push(0);
+  const data = [];
+  for (let i = 0; i < bits.length; i += 8) {
+    let b = 0;
+    for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
+    data.push(b);
+  }
+  const pads = [0xEC, 0x11];
+  let pi = 0;
+  while (data.length < dataCw) data.push(pads[pi++ % 2]);
+  const specs = [null, [1, 16, 10], [1, 28, 16], [1, 44, 26], [2, 32, 18], [2, 43, 24], [4, 27, 16]][version];
+  const [blockCount, blockData, blockEcc] = specs;
+  const exp = new Array(512);
+  const log = new Array(256);
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    exp[i] = x;
+    log[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i++) exp[i] = exp[i - 255];
+  const gfMul = (a, b) => (a && b ? exp[log[a] + log[b]] : 0);
+  const gen = [1];
+  for (let i = 0; i < blockEcc; i++) {
+    const next = new Array(gen.length + 1).fill(0);
+    for (let j = 0; j < gen.length; j++) {
+      next[j] ^= gen[j];
+      next[j + 1] ^= gfMul(gen[j], exp[i]);
+    }
+    gen.splice(0, gen.length, ...next);
+  }
+  const blocksData = [];
+  const blocksEcc = [];
+  for (let b = 0; b < blockCount; b++) {
+    const chunk = data.slice(b * blockData, (b + 1) * blockData);
+    const rem = chunk.concat(new Array(blockEcc).fill(0));
+    for (let i = 0; i < chunk.length; i++) {
+      const factor = rem[i];
+      if (!factor) continue;
+      for (let j = 0; j < gen.length; j++) rem[i + j] ^= gfMul(gen[j], factor);
+    }
+    blocksData.push(chunk);
+    blocksEcc.push(rem.slice(chunk.length));
+  }
+  const all = [];
+  for (let i = 0; i < blockData; i++) for (let b = 0; b < blockCount; b++) all.push(blocksData[b][i]);
+  for (let i = 0; i < blockEcc; i++) for (let b = 0; b < blockCount; b++) all.push(blocksEcc[b][i]);
+  const allBits = [];
+  for (const byte of all) for (let i = 7; i >= 0; i--) allBits.push((byte >>> i) & 1);
+
+  const base = Array.from({ length: size }, () => new Array(size).fill(false));
+  const fn = Array.from({ length: size }, () => new Array(size).fill(false));
+  const setFn = (xx, yy, dark) => {
+    if (xx < 0 || yy < 0 || xx >= size || yy >= size) return;
+    base[yy][xx] = !!dark;
+    fn[yy][xx] = true;
+  };
+  for (const [ox, oy] of [[0, 0], [size - 7, 0], [0, size - 7]]) {
+    for (let dy = -1; dy <= 7; dy++) {
+      for (let dx = -1; dx <= 7; dx++) {
+        const inner = dx >= 0 && dx <= 6 && dy >= 0 && dy <= 6;
+        const dark = inner && (dx === 0 || dx === 6 || dy === 0 || dy === 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4));
+        if (dx === -1 || dx === 7 || dy === -1 || dy === 7) setFn(ox + dx, oy + dy, false);
+        else setFn(ox + dx, oy + dy, dark);
+      }
+    }
+  }
+  for (let i = 8; i < size - 8; i++) {
+    if (!fn[6][i]) setFn(i, 6, i % 2 === 0);
+    if (!fn[i][6]) setFn(6, i, i % 2 === 0);
+  }
+  if (version >= 2) {
+    const last = size - 7;
+    for (const cy of [6, last]) {
+      for (const cx of [6, last]) {
+        if ((cy === 6 && cx === 6) || (cy === 6 && cx === last) || (cy === last && cx === 6)) continue;
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) setFn(cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+        }
+      }
+    }
+  }
+  const formatBitsFor = (mask) => {
+    const dataBits = (0 << 3) | mask;
+    let rem = dataBits;
+    for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+    return ((dataBits << 10) | rem) ^ 0x5412;
+  };
+  const drawFormat = (matrix, mask) => {
+    const bitsVal = formatBitsFor(mask);
+    const bit = (i) => ((bitsVal >>> i) & 1) === 1;
+    for (let i = 0; i <= 5; i++) { matrix[i][8] = bit(i); fn[i][8] = true; }
+    matrix[7][8] = bit(6); fn[7][8] = true;
+    matrix[8][8] = bit(7); fn[8][8] = true;
+    matrix[8][7] = bit(8); fn[8][7] = true;
+    for (let i = 9; i < 15; i++) { matrix[8][14 - i] = bit(i); fn[8][14 - i] = true; }
+    for (let i = 0; i < 8; i++) { matrix[8][size - 1 - i] = bit(i); fn[8][size - 1 - i] = true; }
+    for (let i = 8; i < 15; i++) { matrix[size - 15 + i][8] = bit(i); fn[size - 15 + i][8] = true; }
+    matrix[size - 8][8] = true; fn[size - 8][8] = true;
+  };
+  drawFormat(base, 0);
+  let bi = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    const upward = ((right + 1) & 2) === 0;
+    for (let vert = 0; vert < size; vert++) {
+      for (let j = 0; j < 2; j++) {
+        const cx = right - j;
+        const cy = upward ? size - 1 - vert : vert;
+        if (!fn[cy][cx] && bi < allBits.length) {
+          base[cy][cx] = allBits[bi] === 1;
+          bi++;
+        }
+      }
+    }
+  }
+  const maskFn = [
+    (xx, yy) => (xx + yy) % 2 === 0,
+    (xx, yy) => yy % 2 === 0,
+    (xx, yy) => xx % 3 === 0,
+    (xx, yy) => (xx + yy) % 3 === 0,
+    (xx, yy) => (Math.floor(xx / 3) + Math.floor(yy / 2)) % 2 === 0,
+    (xx, yy) => ((xx * yy) % 2) + ((xx * yy) % 3) === 0,
+    (xx, yy) => (((xx * yy) % 2) + ((xx * yy) % 3)) % 2 === 0,
+    (xx, yy) => (((xx + yy) % 2) + ((xx * yy) % 3)) % 2 === 0,
+  ];
+  const penalty = (matrix) => {
+    let score = 0;
+    for (let y = 0; y < size; y++) {
+      let run = 1;
+      for (let xx = 1; xx <= size; xx++) {
+        if (xx < size && matrix[y][xx] === matrix[y][xx - 1]) run++;
+        else { if (run >= 5) score += 3 + run - 5; run = 1; }
+      }
+    }
+    for (let xx = 0; xx < size; xx++) {
+      let run = 1;
+      for (let y = 1; y <= size; y++) {
+        if (y < size && matrix[y][xx] === matrix[y - 1][xx]) run++;
+        else { if (run >= 5) score += 3 + run - 5; run = 1; }
+      }
+    }
+    for (let y = 0; y < size - 1; y++) {
+      for (let xx = 0; xx < size - 1; xx++) {
+        const c = matrix[y][xx];
+        if (matrix[y][xx + 1] === c && matrix[y + 1][xx] === c && matrix[y + 1][xx + 1] === c) score += 3;
+      }
+    }
+    const pat1 = [true, false, true, true, true, false, true, false, false, false, false];
+    const pat2 = [...pat1].reverse();
+    const matchesAt = (get, pos) => {
+      let m1 = true;
+      let m2 = true;
+      for (let i = 0; i < 11; i++) {
+        const value = get(pos + i);
+        if (value !== pat1[i]) m1 = false;
+        if (value !== pat2[i]) m2 = false;
+      }
+      return (m1 ? 1 : 0) + (m2 ? 1 : 0);
+    };
+    for (let y = 0; y < size; y++) {
+      for (let xx = 0; xx <= size - 11; xx++) score += 40 * matchesAt((i) => matrix[y][i], xx);
+    }
+    for (let xx = 0; xx < size; xx++) {
+      for (let y = 0; y <= size - 11; y++) score += 40 * matchesAt((i) => matrix[i][xx], y);
+    }
+    let dark = 0;
+    for (const row of matrix) for (const cell of row) if (cell) dark++;
+    const percent = (dark * 100) / (size * size);
+    score += 10 * Math.floor(Math.abs(percent - 50) / 5);
+    return score;
+  };
+  let best = null;
+  let bestScore = Infinity;
+  for (let mask = 0; mask < 8; mask++) {
+    const matrix = base.map((row) => row.slice());
+    for (let y = 0; y < size; y++) {
+      for (let xx = 0; xx < size; xx++) {
+        if (!fn[y][xx] && maskFn[mask](xx, y)) matrix[y][xx] = !matrix[y][xx];
+      }
+    }
+    drawFormat(matrix, mask);
+    const score = penalty(matrix);
+    if (score < bestScore) { bestScore = score; best = matrix; }
+  }
+  return best;
+}
+
+function qrSvg(text) {
+  const matrix = qrMatrix(text);
+  if (!matrix) return '';
+  const n = matrix.length;
+  const quiet = 4;
+  const total = n + quiet * 2;
+  let d = '';
+  for (let y = 0; y < n; y++) {
+    for (let xx = 0; xx < n; xx++) {
+      if (matrix[y][xx]) d += `M${xx + quiet},${y + quiet}h1v1h-1z`;
+    }
+  }
+  return `<svg class="phone-qr" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="216" height="216" shape-rendering="crispEdges" role="img" aria-label="QR code to pair your phone on Telegram"><rect width="${total}" height="${total}" fill="#fff"/><path d="${d}" fill="#0b0f16"/></svg>`;
+}
+
+function phoneTick() {
+  const pairing = state?.telegram?.pairing;
+  if (!pairing || !pairing.active) return;
+  const el = $('phone-pair-expiry');
+  if (!el) return;
+  const left = Math.max(0, Math.floor((Date.parse(pairing.expiresAt) - Date.now()) / 1000));
+  el.textContent = left > 0
+    ? `Code expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+    : 'Code expired. Make a new code.';
+  if (left <= 0 && phonePairingRefreshed !== pairing.code) {
+    phonePairingRefreshed = pairing.code;
+    void refreshState().then(() => { if (phoneOpen) { phoneSig = ''; renderPhone(); } }).catch(() => {});
+  }
+}
+
+function renderPhone() {
+  const body = $('phone-body');
+  if (!body || !phoneOpen) return;
+  const tg = state?.telegram || {};
+  const agents = state?.agents || [];
+  const sig = JSON.stringify({ tg, agents: agents.map((agent) => [agent.id, agent.name]) });
+  if (sig === phoneSig && body.dataset.ready === '1') { phoneTick(); return; }
+  const oldToken = $('phone-token')?.value || '';
+  const tokenFocused = document.activeElement?.id === 'phone-token';
+  phoneSig = sig;
+  body.dataset.ready = '1';
+  const pairing = tg.pairing && tg.pairing.active ? tg.pairing : null;
+  const selectedAgent = tg.agentId || '';
+  const sections = [];
+  if (!tg.configured) {
+    sections.push(`<div class="hint">To link your phone, create a bot with <strong>@BotFather</strong> in Telegram and paste its token here. AutoHydra only polls Telegram from this computer; it opens no port.</div>
+      <div class="field"><label for="phone-token">Bot token</label>
+      <div class="inline"><input id="phone-token" type="password" autocomplete="off" spellcheck="false" placeholder="123456789:ABC…" /><button class="primary" id="phone-token-save">Save token</button></div></div>`);
+  } else {
+    const status = tg.error
+      ? `<span style="color:#ffb3b3">${esc(tg.error)}</span>`
+      : esc(tg.running ? 'listening' : (tg.enabled ? 'starting…' : 'paused'));
+    sections.push(`<div class="hint">Telegram bot ${tg.bot?.username ? `<strong>@${esc(tg.bot.username)}</strong>` : 'connected'} · ${status}${tg.tokenSource === 'env' ? ' · token from TELEGRAM_BOT_TOKEN' : ''}</div>`);
+    if (pairing) {
+      const url = pairing.url || '';
+      sections.push(`<div class="phone-pair">
+        ${url ? `<div class="phone-qr-wrap">${qrSvg(url)}</div>` : ''}
+        <div class="phone-pair-info">
+          <div class="tiny muted">Scan in Telegram, or open the link on your phone. You can also send the bot:</div>
+          <div class="tiny"><code>${esc(`/pair ${pairing.code}`)}</code></div>
+          <div class="phone-code">${esc(pairing.code)}</div>
+          ${url ? `<a class="phone-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>` : '<div class="hint">The bot username is not known yet, so there is no QR yet. Wait a moment and make a new code.</div>'}
+          <div class="tiny muted" id="phone-pair-expiry"></div>
+          <div><button type="button" class="ghost tiny" id="phone-pair-new">new code</button></div>
+        </div>
+      </div>`);
+    } else {
+      sections.push(`<div class="hint">Pair your phone to text agents from Telegram. The code is one-time and lasts 10 minutes.</div>
+        <div style="margin-top:8px"><button type="button" class="primary" id="phone-pair-btn"${phonePairBusy ? ' disabled' : ''}>${phonePairBusy ? 'Making code…' : 'Pair phone'}</button></div>`);
+    }
+    sections.push(`<div class="phone-section"><h4>Agent for phone tasks</h4>
+      <div class="inline"><select id="phone-agent"><option value="">— choose an agent —</option>${agents.map((agent) => `<option value="${esc(agent.id)}"${agent.id === selectedAgent ? ' selected' : ''}>${esc(agent.name)}</option>`).join('')}</select><button type="button" id="phone-agent-save"${agents.length ? '' : ' disabled'}>Save</button></div>
+      <div class="hint">${agents.length ? 'A message from your paired phone starts a one-shot task for this agent.' : 'Create an agent first; then you can pick it here.'}</div></div>`);
+    sections.push(`<div class="phone-section"><h4>Paired chats</h4>
+      ${(tg.chatIds || []).length
+        ? tg.chatIds.map((id, index) => `<div class="phone-chat-row"><span>Phone ${index + 1} · <code>${esc(id)}</code></span><button type="button" class="ghost tiny" data-phone-unpair="${esc(id)}">unpair</button></div>`).join('')
+        : '<div class="hint">No phone paired yet.</div>'}</div>`);
+    sections.push(`<div class="phone-section"><h4>From the phone</h4>
+      <div class="hint">Send any message to start a task for the selected agent. Commands: <code>/agents</code>, <code>/agent &lt;number|name&gt;</code>, <code>/tasks</code>, <code>/run &lt;number&gt;</code>, <code>/status</code>, <code>/approve</code>, <code>/deny</code>, <code>/answer &lt;text&gt;</code>, <code>/cancel</code>.</div></div>`);
+  }
+  body.innerHTML = sections.join('');
+  if (oldToken) { const input = $('phone-token'); if (input) input.value = oldToken; }
+  if (tokenFocused) $('phone-token')?.focus();
+  phoneTick();
+}
+
+async function openPhone() {
+  phoneOpen = true;
+  phoneSig = '';
+  $('phone-modal').hidden = false;
+  renderPhone();
+  clearInterval(phoneTimer);
+  phoneTimer = setInterval(phoneTick, 1000);
+  try { await refreshState(); } catch { /* keep the last state */ }
+  if (phoneOpen) renderPhone();
+}
+
+function closePhone() {
+  phoneOpen = false;
+  $('phone-modal').hidden = true;
+  clearInterval(phoneTimer);
+  phoneTimer = null;
+}
+
+$('office-phone').addEventListener('click', () => { void openPhone(); });
+$('phone-close').addEventListener('click', closePhone);
+closeOnBackdrop($('phone-modal'), closePhone);
+$('phone-body').addEventListener('click', async (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.id === 'phone-token-save') {
+    const input = $('phone-token');
+    const token = input?.value.trim() || '';
+    if (!token) { toast('Paste a bot token first.'); return; }
+    button.disabled = true;
+    try {
+      await api('/api/telegram', { method: 'POST', body: JSON.stringify({ token }) });
+      if (input) input.value = '';
+      phoneSig = '';
+      toast('Telegram token saved.');
+      await refreshState();
+      renderPhone();
+    } catch (error) { toast(error.message); button.disabled = false; }
+    return;
+  }
+  if (button.id === 'phone-pair-btn' || button.id === 'phone-pair-new') {
+    if (phonePairBusy) return;
+    phonePairBusy = true;
+    button.disabled = true;
+    try {
+      const res = await api('/api/telegram/pair', { method: 'POST', body: '{}' });
+      phoneSig = '';
+      phonePairingRefreshed = '';
+      toast(res.url ? 'Pairing code ready — scan the QR code.' : `Pairing code ${res.code} ready.`);
+      await refreshState();
+      renderPhone();
+    } catch (error) { toast(error.message); }
+    finally { phonePairBusy = false; if (phoneOpen) { phoneSig = ''; renderPhone(); } }
+    return;
+  }
+  if (button.id === 'phone-agent-save') {
+    const agentId = $('phone-agent')?.value || '';
+    button.disabled = true;
+    try {
+      await api('/api/telegram', { method: 'POST', body: JSON.stringify({ agentId }) });
+      phoneSig = '';
+      toast(agentId ? 'Phone agent saved.' : 'Phone agent cleared.');
+      await refreshState();
+      renderPhone();
+    } catch (error) { toast(error.message); button.disabled = false; }
+    return;
+  }
+  const unpair = button.dataset.phoneUnpair;
+  if (unpair) {
+    button.disabled = true;
+    try {
+      await api('/api/telegram/unpair', { method: 'POST', body: JSON.stringify({ chatId: unpair }) });
+      phoneSig = '';
+      toast('Phone unlinked.');
+      await refreshState();
+      renderPhone();
+    } catch (error) { toast(error.message); button.disabled = false; }
+  }
+});
 
 
 /* ------------------------------- runtime -------------------------------- */
@@ -14825,6 +15477,7 @@ document.addEventListener('keydown', (e) => {
   if (!$('studio-logs-modal').hidden) { closeStudioLogs(); return; }
   if (!$('prefab-apply-modal').hidden) { closePrefabApplyModal(); return; }
   if (!$('office-export-modal').hidden) { closeOfficeExportModal(); return; }
+  if (!$('phone-modal').hidden) { closePhone(); return; }
   if (!$('modal').hidden) closeModal();
 });
 document.addEventListener('change', (e) => {
@@ -15432,6 +16085,8 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
   #chat-dock .dock-msg.user{align-self:flex-end;background:#182338;border-color:#33456f}
   #chat-dock .dock-msg .dock-role{font-size:10px;color:var(--dim);margin-bottom:3px}
   #chat-dock .dock-msg .dock-text{white-space:pre-wrap;overflow-wrap:anywhere}
+  #chat-dock .dock-msg.failed .dock-text{opacity:.75;font-style:italic}
+  #chat-dock .dock-run-link{margin-left:5px;font-size:10px;padding:0 5px;color:var(--dim);border:1px solid var(--line);border-radius:5px;background:transparent}
   #chat-dock .dock-compose{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line);align-items:flex-end}
   #chat-dock .dock-compose textarea{flex:1;min-width:0;min-height:52px;max-height:220px;resize:vertical}
   #chat-dock .dock-empty{padding:16px 12px;color:var(--muted);font-size:12px;flex:1}
@@ -15504,11 +16159,17 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
   const answers = new Map();   // question id -> unsent answer
   const settled = new Set();   // approval/question ids answered here, until the poll catches up
   const approveAll = new Set();
+  const busyLocal = new Set(); // chats with a just-started run, until the poll sees the server state
+  let busyKeys = new Set();
   let needsSig = '';
 
   const agentOf = (id) => (state?.agents || []).find((a) => a.id === id);
   const chattable = (agent) => agent && !['codex', 'opencode'].includes(agent.provider);
   const chatOf = (key) => (key.startsWith('d:') ? chats.find((c) => 'd:' + c.id === key) : null);
+  const serverBusy = (key) => (key.startsWith('d:')
+    ? !!chatOf(key)?.busy
+    : !!agentChats.find((entry) => 'a:' + entry.agentId === key)?.busy);
+  const busyOf = (key) => busyLocal.has(key) || serverBusy(key);
   const exists = (key) => (key.startsWith('d:') ? !!chatOf(key) : key.startsWith('a:') && (!state || !!agentOf(key.slice(2))));
   const titleOf = (key) => (key.startsWith('d:') ? chatOf(key)?.title || 'chat' : agentOf(key.slice(2))?.name || 'agent');
   const agentIdOf = (key) => (key.startsWith('d:') ? chatOf(key)?.agentId || '' : key.slice(2));
@@ -15568,7 +16229,8 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
     const key = ui.active;
     const list = messages.get(key);
     const log = $('dock-log');
-    const pending = sending.get(key) ?? (chatOf(key)?.busy ? '' : null);
+    const inFlight = sending.get(key);
+    const busy = busyOf(key);
     const name = agentOf(agentIdOf(key))?.name || 'agent';
     let html = '';
     if (!list) html = '<div class="tiny muted">loading…</div>';
@@ -15576,14 +16238,26 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
       html = list.map((m, i) => {
         const user = m.role === 'user';
         const choice = user ? null : parseChoices(m.content);
-        const live = choice && i === list.length - 1 && pending === null;
-        return `<div class="dock-msg${user ? ' user' : ''}"><div class="dock-role">${user ? 'you' : esc(name)}</div>`
+        const live = choice && i === list.length - 1 && !busy && inFlight === undefined;
+        const runLink = !user && m.runId
+          ? `<button type="button" class="dock-run-link" data-dock-run-link="${esc(m.runId)}" title="Open this run">view run</button>` : '';
+        return `<div class="dock-msg${user ? ' user' : ''}${m.error ? ' failed' : ''}"><div class="dock-role">${user ? 'you' : esc(name)}${runLink}</div>`
           + `<div class="dock-text">${esc(choice ? choice.text : m.content)}</div>`
           + (choice ? `<div class="dock-opts">${choice.options.map((o) => `<button type="button" class="primary tiny" data-dock-choice="${esc(o)}"${live ? '' : ' disabled'}>${esc(o)}</button>`).join('')}</div>` : '')
           + '</div>';
       }).join('');
-      if (pending) html += `<div class="dock-msg user"><div class="dock-role">you</div><div class="dock-text">${esc(pending)}</div></div>`;
-      if (pending !== null) html += `<div class="tiny muted">${esc(name)} is answering…</div>`;
+      if (inFlight !== undefined) {
+        html += `<div class="dock-msg user"><div class="dock-role">you</div><div class="dock-text">${esc(inFlight)}</div></div>`;
+        html += `<div class="tiny muted">${esc(name)} is starting…</div>`;
+      } else if (busy) {
+        const lastRunId = [...list].reverse().find((m) => m.runId)?.runId || '';
+        const run = (state?.runs || []).find((entry) => entry.id === lastRunId);
+        const status = run?.status === 'waiting_approval' ? 'is waiting for your approval — answer in the box above.'
+          : run?.status === 'awaiting_input' ? 'needs an answer — answer in the box above.'
+            : run?.status === 'queued' ? 'is queued…'
+              : 'is working…';
+        html += `<div class="tiny muted" data-dock-working="1">${esc(name)} ${esc(status)}</div>`;
+      }
       if (!html) html = '<div class="tiny muted">no messages yet. say something.</div>';
     }
     if (log.dataset.html === html) return;
@@ -15602,7 +16276,7 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
     $('dock-meta').textContent = agent ? agent.name + (agent.model ? ' · ' + agent.model : '') : '';
     $('dock-rename').hidden = !key.startsWith('d:');
     $('dock-delete').textContent = key.startsWith('d:') ? 'delete' : 'clear';
-    $('dock-send').disabled = sending.has(key) || !!chatOf(key)?.busy;
+    $('dock-send').disabled = sending.has(key) || busyOf(key);
     renderLog();
   }
 
@@ -15637,35 +16311,55 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
   }
 
   async function refreshList() {
+    const beforeBusy = new Set(busyKeys);
     try {
       const res = await api('/api/dock/chats');
-      const wasBusy = chats.filter((c) => c.busy).map((c) => c.id);
       chats = res.chats || [];
       agentChats = res.agentChats || [];
-      for (const id of wasBusy) {
-        const now = chats.find((c) => c.id === id);
-        if (now && !now.busy) {
-          if (!sending.has('d:' + id) && !seeing('d:' + id)) unread.add('d:' + id);
-          void load('d:' + id);
-        }
-      }
     } catch { return; }
+    for (const key of [...busyLocal]) if (!serverBusy(key)) busyLocal.delete(key);
     const first = !loaded;
     loaded = true;
     if (!ui.active || !exists(ui.active)) ui.active = keys()[0] || '';
+    const visible = new Set(keys());
+    for (const key of beforeBusy) {
+      if (!exists(key) || busyOf(key)) continue;
+      if (visible.has(key)) {
+        if (!sending.has(key) && !seeing(key)) unread.add(key);
+        void load(key);
+      }
+    }
+    // A chat run started in the modal or another view still refreshes its dock tab.
+    for (const key of visible) {
+      if (!key.startsWith('a:') || busyOf(key) || sending.has(key)) continue;
+      const summary = agentChats.find((entry) => entry.agentId === key.slice(2));
+      const cached = messages.get(key);
+      if (summary && cached && cached.length !== summary.count) {
+        if (!seeing(key)) unread.add(key);
+        void load(key);
+      }
+    }
+    busyKeys = new Set([
+      ...chats.map((c) => 'd:' + c.id),
+      ...agentChats.map((entry) => 'a:' + entry.agentId),
+      ...busyLocal,
+    ].filter((key) => busyOf(key)));
     if (first && ui.active) { $('dock-input').value = drafts.get(ui.active) || ''; void load(ui.active); }
     renderAll();
   }
 
   async function send(key, text) {
     const message = String(text || '').trim();
-    if (!key || !message || sending.has(key) || chatOf(key)?.busy) return false;
+    if (!key || !message || sending.has(key) || busyOf(key)) return false;
     sending.set(key, message);
     renderAll();
     try {
       const res = await api(url(key) + (key.startsWith('d:') ? '/messages' : ''), { method: 'POST', body: JSON.stringify({ message }) });
       messages.set(key, res.chat?.messages || []);
-      if (!seeing(key)) unread.add(key);
+      if (res.busy !== false) {
+        busyLocal.add(key);
+        busyKeys.add(key);
+      }
     } catch (e) {
       // Give the text back to the chat it was typed in, unless something newer is there.
       const current = ui.active === key ? $('dock-input').value : drafts.get(key) || '';
@@ -15674,6 +16368,7 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
         if (ui.active === key) $('dock-input').value = message;
       }
       toast(e.message);
+      void refreshList();
     }
     sending.delete(key);
     renderAll();
@@ -15683,7 +16378,7 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
   function sendDraft() {
     const key = ui.active;
     const input = $('dock-input');
-    if (!input.value.trim() || sending.has(key) || chatOf(key)?.busy) return;
+    if (!input.value.trim() || sending.has(key) || busyOf(key)) return;
     const text = input.value;
     input.value = '';
     drafts.delete(key);
@@ -15707,6 +16402,8 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
       chats = chats.filter((c) => 'd:' + c.id !== key);
       messages.delete(key);
       drafts.delete(key);
+      busyLocal.delete(key);
+      busyKeys.delete(key);
     }
     unread.delete(key);
     if (ui.active === key) { ui.active = ''; activate(keys()[0] || ''); return; }
@@ -15929,6 +16626,14 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
   });
   $('dock-send').addEventListener('click', sendDraft);
   $('dock-log').addEventListener('click', (event) => {
+    const runLink = event.target.closest('[data-dock-run-link]');
+    if (runLink) {
+      selected = runLink.dataset.dockRunLink;
+      detail = null;
+      runsSignature = '';
+      setView('runs');
+      return;
+    }
     const choice = event.target.closest('[data-dock-choice]');
     if (choice && !choice.disabled) void send(ui.active, choice.dataset.dockChoice);
   });
@@ -15965,7 +16670,7 @@ window.addEventListener('mb3d-update', () => { if ($('mb-autotile-dialog').open)
     if (!state) return;
     ui.mains = ui.mains.filter((id) => agentOf(id));
     ticks += 1;
-    if (!loaded || chats.some((c) => c.busy) ? ticks % 2 === 0 : ticks % 15 === 0) void refreshList();
+    if (!loaded || busyKeys.size ? ticks % 2 === 0 : ticks % 15 === 0) void refreshList();
     renderTabs();
   }, 1000);
 

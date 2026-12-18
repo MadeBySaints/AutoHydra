@@ -223,6 +223,27 @@ function runLimit() {
   return Number.isInteger(value) && value >= 0 && value <= 100 ? value : 1;
 }
 
+/* --------------------------------- chat ---------------------------------- */
+
+// Per-agent chat and dock chat share the same bounds. Chat messages start real
+// one-shot runs (trigger 'chat') with the agent's own tools and permissions.
+const CHAT_MESSAGES = 40;
+const CHAT_MESSAGE_MAX = 8000;
+const DOCK_REPLY_MAX = 32000;
+const CHAT_CONTEXT_MESSAGES = 12;
+const CHAT_CONTEXT_EACH = 1000;
+const CHAT_CONTEXT_TOTAL = 6000;
+const CHAT_RUN_ACTIVE = ['queued', 'running', 'waiting_approval', 'awaiting_input'];
+const CHAT_FINAL = ['completed', 'failed', 'cancelled', 'capped'];
+
+function normalizeChatMessage(entry, maxLen = DOCK_REPLY_MAX) {
+  if (!entry || typeof entry !== 'object' || !['user', 'assistant'].includes(entry.role) || typeof entry.content !== 'string') return null;
+  const message = { role: entry.role, content: entry.content.slice(0, maxLen), at: String(entry.at || '') };
+  if (entry.runId) message.runId = String(entry.runId).slice(0, 80);
+  if (entry.error) message.error = true;
+  return message;
+}
+
 /* ------------------------------- migration ------------------------------- */
 
 store.data.version = 2;
@@ -298,9 +319,19 @@ store.data.customSkills = Array.isArray(store.data.customSkills)
   : [];
 pruneCustomSkills(store);
 store.data.workspaceChats = Array.isArray(store.data.workspaceChats) ? store.data.workspaceChats : [];
+// Per-agent chats stay bounded and keep the run id and error mark of each turn.
+store.data.chats = (Array.isArray(store.data.chats) ? store.data.chats : [])
+  .filter((chat) => chat && typeof chat === 'object' && chat.agentId)
+  .map((chat) => ({
+    agentId: String(chat.agentId),
+    messages: (Array.isArray(chat.messages) ? chat.messages : [])
+      .map((entry) => normalizeChatMessage(entry))
+      .filter(Boolean)
+      .slice(-CHAT_MESSAGES),
+    updatedAt: chat.updatedAt ? String(chat.updatedAt) : null,
+  }));
 // Named chats from the dashboard's chat dock. A store from before the dock has
-// none, and a chat whose agent is gone goes with it. The per-agent chats in
-// `chats` are untouched.
+// none, and a chat whose agent is gone goes with it.
 store.data.dockChats = (Array.isArray(store.data.dockChats) ? store.data.dockChats : [])
   .filter((chat) => chat && typeof chat === 'object' && typeof chat.id === 'string' && chat.id
     && (store.data.agents || []).some((agent) => agent.id === chat.agentId))
@@ -310,9 +341,9 @@ store.data.dockChats = (Array.isArray(store.data.dockChats) ? store.data.dockCha
     agentId: String(chat.agentId),
     title: String(chat.title || '').trim().slice(0, 80) || 'chat',
     messages: (Array.isArray(chat.messages) ? chat.messages : [])
-      .filter((entry) => entry && ['user', 'assistant'].includes(entry.role) && typeof entry.content === 'string')
-      .slice(-40)
-      .map((entry) => ({ role: entry.role, content: entry.content.slice(0, 32000), at: String(entry.at || '') })),
+      .map((entry) => normalizeChatMessage(entry))
+      .filter(Boolean)
+      .slice(-CHAT_MESSAGES),
     createdAt: String(chat.createdAt || ''),
     updatedAt: String(chat.updatedAt || ''),
   }));
@@ -529,6 +560,7 @@ store.data.settings.telegram = {
   chatIds: Array.isArray(store.data.settings.telegram?.chatIds)
     ? store.data.settings.telegram.chatIds.map(String).slice(0, 10)
     : [],
+  agentId: String(store.data.settings.telegram?.agentId || ''),
 };
 // The OpenAI-compatible route is BYOK and user-addressed: an empty base URL means
 // the default (FreeLLMAPI's self-hosted port).
@@ -732,11 +764,7 @@ async function withVmGrant(runId, work) {
   }
 }
 
-/* ---------------------------------- chat --------------------------------- */
-
-const CHAT_MESSAGES = 40;
-const CHAT_MESSAGE_MAX = 8000;
-const chatting = new Set();
+/* -------------------------- per-agent and dock chat ----------------------- */
 
 function chatFor(agentId) {
   if (!Array.isArray(store.data.chats)) store.data.chats = [];
@@ -750,11 +778,21 @@ function chatFor(agentId) {
 }
 
 // The chat dock keeps any number of named conversations (bounded), each with one
-// agent. Same rules as the per-agent chat: talk only, no tools, never a run.
+// agent. Per-agent chat and dock chat share the same acting run path.
 const DOCK_CHATS_MAX = 50;
 const DOCK_TITLE_MAX = 80;
-const DOCK_REPLY_MAX = 32000;
-const dockChatting = new Set();
+
+/** The live chat run for a chat reference, if one is queued, running or waiting. */
+function chatRunFor(ref) {
+  if (!ref) return null;
+  const runs = Array.isArray(store.data.runs) ? store.data.runs : [];
+  return runs.find((run) => {
+    if (!run || run.trigger !== 'chat' || !run.chat || !CHAT_RUN_ACTIVE.includes(run.status)) return false;
+    if (ref.kind === 'dock') return run.chat.kind === 'dock' && run.chat.chatId === ref.chatId;
+    if (ref.kind === 'agent') return run.chat.kind === 'agent' && run.chat.agentId === ref.agentId;
+    return false;
+  }) || null;
+}
 
 function dockChatSummary(chat) {
   return {
@@ -764,8 +802,128 @@ function dockChatSummary(chat) {
     count: chat.messages.length,
     createdAt: chat.createdAt,
     updatedAt: chat.updatedAt,
-    busy: dockChatting.has(chat.id),
+    busy: Boolean(chatRunFor({ kind: 'dock', chatId: chat.id })),
   };
+}
+
+function agentChatSummary(entry) {
+  const active = chatRunFor({ kind: 'agent', agentId: entry.agentId });
+  return {
+    agentId: entry.agentId,
+    count: Array.isArray(entry.messages) ? entry.messages.length : 0,
+    updatedAt: entry.updatedAt,
+    busy: Boolean(active),
+    ...(active ? { runId: active.id, runStatus: active.status } : {}),
+  };
+}
+
+function assertChattable(agent) {
+  if (agent.provider === 'codex' || agent.provider === 'opencode') {
+    throw Object.assign(
+      new Error(`${PROVIDERS[agent.provider].label} agents run through their own CLI; chat is available for local, Claude, OpenRouter and OpenAI-compatible agents.`),
+      { status: 400 },
+    );
+  }
+}
+
+/** The goal of one chat run: recent transcript plus the owner's new message. */
+function chatGoalText(chat, message, agentName) {
+  const recent = (Array.isArray(chat.messages) ? chat.messages : [])
+    .slice(-CHAT_CONTEXT_MESSAGES)
+    .map((entry) => (entry.role === 'user' ? 'Owner' : (agentName || 'Agent'))
+      + ': ' + String(entry.content || '').replace(/\s+/g, ' ').trim().slice(0, CHAT_CONTEXT_EACH));
+  let context = recent.join('\n');
+  if (context.length > CHAT_CONTEXT_TOTAL) context = context.slice(-CHAT_CONTEXT_TOTAL);
+  const intro = 'This is a chat message from the owner. Carry out what they ask using the tools and access you have, and reply briefly in plain text when done. If the job needs a tool, skill or permission you do not have, say which one is missing and where the owner can enable it (Skills, or the agent\'s Permissions); never pretend you used a tool or did the work.';
+  return [
+    intro,
+    context ? 'Earlier in this chat:\n' + context : '',
+    "Owner's new message:\n" + message,
+  ].filter(Boolean).join('\n\n').slice(0, 12000);
+}
+
+/** Start one chat message as a real one-shot run, using the agent's own config. */
+function startChatRun(chat, agent, message, ref) {
+  assertChattable(agent);
+  const active = chatRunFor(ref);
+  if (active) {
+    throw Object.assign(
+      new Error('This chat is still working on the previous message. Wait for the reply or stop the run.'),
+      { status: 409 },
+    );
+  }
+  const goal = chatGoalText(chat, message, agent.name);
+  const fields = validTask({ name: titleFromGoal(message) || ('Chat with ' + agent.name), goal, agentId: agent.id });
+  const task = { id: newId('task'), ...fields, oneshot: true, createdAt: now(), lastRunAt: null };
+  store.data.tasks.unshift(task);
+  let run;
+  try {
+    run = startRun(task, 'chat', null, null, { chat: ref });
+  } catch (error) {
+    store.data.tasks = store.data.tasks.filter((entry) => entry.id !== task.id);
+    store.save();
+    throw error;
+  }
+  chat.messages = [
+    ...(Array.isArray(chat.messages) ? chat.messages : []),
+    { role: 'user', content: message, at: now(), runId: run.id },
+  ].slice(-CHAT_MESSAGES);
+  chat.updatedAt = now();
+  store.save();
+  return run;
+}
+
+function chatReplyFor(run) {
+  if (run.status === 'completed') {
+    const text = String(run.output || '').trim();
+    return text || '(the agent returned no text)';
+  }
+  if (run.status === 'cancelled') return 'Stopped: ' + (run.error || 'Stopped before it finished.');
+  if (run.status === 'capped') return 'Stopped: ' + (run.error || 'The run hit its limit.');
+  return 'The run failed: ' + (run.error || 'unknown error');
+}
+
+/** Append the final chat reply once, if the chat and its pending turn still exist. */
+function appendChatReply(run) {
+  if (!run || run.trigger !== 'chat' || !run.chat || !CHAT_FINAL.includes(run.status)) return false;
+  const ref = run.chat;
+  let chat = null;
+  if (ref.kind === 'dock') {
+    chat = (store.data.dockChats || []).find((entry) => entry.id === ref.chatId);
+  } else if (ref.kind === 'agent') {
+    chat = (store.data.chats || []).find((entry) => entry.agentId === ref.agentId);
+  }
+  if (!chat || !Array.isArray(chat.messages)) return false;
+  if (!chat.messages.some((entry) => entry.role === 'user' && entry.runId === run.id)) return false;
+  if (chat.messages.some((entry) => entry.role === 'assistant' && entry.runId === run.id)) return false;
+  const reply = {
+    role: 'assistant',
+    content: redact(chatReplyFor(run)).slice(0, DOCK_REPLY_MAX),
+    at: now(),
+    runId: run.id,
+  };
+  if (run.status !== 'completed') reply.error = true;
+  chat.messages = [...chat.messages, reply].slice(-CHAT_MESSAGES);
+  chat.updatedAt = now();
+  return true;
+}
+
+// A restarted platform leaves old chat runs failed; give those chats their error
+// reply now (after redaction is available) so no conversation stays stuck
+// waiting for a run that is gone.
+function recoverChatRuns() {
+  let changed = false;
+  for (const run of store.data.runs || []) {
+    if (run && run.trigger === 'chat' && run.chat && run.endedAt && CHAT_FINAL.includes(run.status)) {
+      if (appendChatReply(run)) changed = true;
+    }
+  }
+  // Hidden one-shot tasks only live as long as their run. A crash can leave one
+  // behind; at boot no run is active, so drop any that remain.
+  const before = (store.data.tasks || []).length;
+  store.data.tasks = (store.data.tasks || []).filter((task) => !task.oneshot);
+  if (store.data.tasks.length !== before) changed = true;
+  if (changed) store.save();
 }
 
 function validDockTitle(value, fallback = '') {
@@ -786,8 +944,9 @@ async function dockChatRoute(req, res, id, messages) {
         ok: true,
         chats: list.map(dockChatSummary),
         agentChats: (store.data.chats || [])
-          .filter((entry) => agentById(entry.agentId) && Array.isArray(entry.messages) && entry.messages.length)
-          .map((entry) => ({ agentId: entry.agentId, count: entry.messages.length, updatedAt: entry.updatedAt })),
+          .filter((entry) => agentById(entry.agentId)
+            && ((Array.isArray(entry.messages) && entry.messages.length) || chatRunFor({ kind: 'agent', agentId: entry.agentId })))
+          .map(agentChatSummary),
       });
     }
     if (req.method === 'POST') {
@@ -835,43 +994,12 @@ async function dockChatRoute(req, res, id, messages) {
   }
   const agent = agentById(chat.agentId);
   if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
-  if (dockChatting.has(chat.id)) {
-    return sendJson(res, 409, { ok: false, error: 'This chat is still answering the previous message.' });
-  }
-  dockChatting.add(chat.id);
-  // The turn is stored only once it has a reply, so a failed send leaves nothing behind.
-  const asked = { role: 'user', content: message, at: now() };
   try {
-    const reply = await chatCompletion(agent, [...chat.messages, asked]);
-    if (!store.data.dockChats.includes(chat)) {
-      return sendJson(res, 404, { ok: false, error: 'This chat was deleted while the agent was answering.' });
-    }
-    chat.messages = [...chat.messages, asked, { role: 'assistant', content: String(reply.text).slice(0, DOCK_REPLY_MAX), at: now() }].slice(-CHAT_MESSAGES);
-    chat.updatedAt = now();
-    store.save();
-    dockChatting.delete(chat.id);
-    return sendJson(res, 200, { ok: true, chat: full(), usage: reply.usage });
+    const run = startChatRun(chat, agent, message, { kind: 'dock', chatId: chat.id });
+    return sendJson(res, 200, { ok: true, chat: full(), run_id: run.id, status: run.status });
   } catch (error) {
-    return sendJson(res, error.status || 502, { ok: false, error: error.message });
-  } finally {
-    dockChatting.delete(chat.id);
+    return sendJson(res, error.status || 500, { ok: false, error: error.message });
   }
-}
-
-function chatSystemPrompt(agent) {
-  const workspace = agent.workspaceId ? workspaceById(agent.workspaceId) : null;
-  const feedback = preferencesText(agent);
-  return [
-    'You are chatting with the user inside AutoHydra. This is a conversation, not a run: no tools are attached and nothing on their computer changes because of what you say here.',
-    'Agent name: ' + agent.name,
-    'Scope: ' + (agent.scope === 'workspace'
-      ? 'workspace ' + (workspace ? workspace.name : '(missing)')
-      : 'this machine') + '.',
-    agent.instructions ? 'Your standing instructions:\n' + agent.instructions : '',
-    feedback ? 'Feedback from the user on earlier work (apply it):\n' + feedback : '',
-    'Answer in plain text. Be concrete, and keep it short unless the user asks for depth.',
-    'When the user should pick between a few answers, you may end your reply with a choice block: a line with ```choices, then 2 to 6 options, one per line and each under 120 characters, then a line with ```. The chat shows the options as buttons, and a click sends that option as the user\'s next message. Use it only for a real choice.',
-  ].filter(Boolean).join('\n\n');
 }
 
 /* --------------------------- workspace group chat -------------------------- */
@@ -1087,7 +1215,7 @@ function workspaceChatSystemPrompt(agent, workspace, participants) {
 }
 // Routes that are an agent CLI of their own: they take the model from their own
 // config, and chat has nothing to talk to.
-async function chatCompletion(agent, messages, system = chatSystemPrompt(agent)) {
+async function chatCompletion(agent, messages, system) {
   if (agent.provider === 'codex' || agent.provider === 'opencode') {
     throw Object.assign(new Error(`${PROVIDERS[agent.provider].label} agents run through their own CLI; chat is available for local, Claude, OpenRouter and OpenAI-compatible agents.`), { status: 400 });
   }
@@ -1169,6 +1297,7 @@ function trim(value, max = 4000) {
 }
 
 const connectors = createConnectorManager({ store, vault, log });
+recoverChatRuns();
 
 // The phone channel is outbound only: it polls the Bot API, so the platform
 // opens no new port. Its commands reuse the same run/approval/question paths.
@@ -1176,7 +1305,7 @@ const telegram = createTelegramManager({
   store,
   log,
   actions: {
-    tasks: () => store.data.tasks,
+    tasks: () => store.data.tasks.filter((task) => !task.oneshot),
     runs: () => store.data.runs.slice(0, 5),
     active: () => [...activeRuns.values()].map((entry) => entry.run)[0] || null,
     start: (taskId) => {
@@ -1187,6 +1316,8 @@ const telegram = createTelegramManager({
     approve: telegramApproval,
     answer: telegramAnswer,
     cancel: telegramCancel,
+    agents: () => store.data.agents,
+    message: (text, agentId) => startPhoneTask(text, agentId),
   },
 });
 
@@ -2245,11 +2376,38 @@ function telegramApproval(approve, all = false) {
 function telegramAnswer(text) {
   const run = [...activeRuns.values()].map((entry) => entry.run)
     .find((candidate) => candidate.status === 'awaiting_input' && candidate.pendingQuestion);
-  if (!run) return { ok: false, error: 'No run is waiting for an answer.' };
+  if (!run) return { ok: false, none: true, error: 'No run is waiting for an answer.' };
   const answer = String(text || '').trim().slice(0, 4000);
-  if (!answer) return { ok: false, error: 'The answer was empty.' };
-  if (!settleQuestion(run.id, answer)) return { ok: false, error: 'That question was already answered.' };
+  if (!answer) return { ok: false, none: false, error: 'The answer was empty.' };
+  if (!settleQuestion(run.id, answer)) return { ok: false, none: false, error: 'That question was already answered.' };
   return { ok: true, taskName: run.taskName };
+}
+
+// A plain message from a paired phone starts a one-shot task for its selected
+// agent. The task is removed when the run ends (finishRun drops oneshot tasks),
+// so texting an agent never fills the Tasks tab with leftovers.
+function startPhoneTask(text, agentId) {
+  const goal = String(text || '').trim();
+  if (!goal) throw Object.assign(new Error('The message was empty.'), { status: 400 });
+  const agent = agentById(agentId);
+  if (!agent) throw Object.assign(new Error('That agent no longer exists. Pick another with /agent.'), { status: 400 });
+  const task = {
+    id: newId('task'),
+    ...validTask({ goal, agentId: agent.id, enabled: false, everyMinutes: 0 }),
+    oneshot: true,
+    createdAt: now(),
+    lastRunAt: null,
+  };
+  store.data.tasks.unshift(task);
+  store.save();
+  try {
+    const run = startRun(task, 'telegram');
+    return { run, taskName: task.name };
+  } catch (error) {
+    store.data.tasks = store.data.tasks.filter((item) => item.id !== task.id);
+    store.save();
+    throw error;
+  }
 }
 
 function telegramCancel() {
@@ -3517,6 +3675,7 @@ function engageEstop() {
     run.status = 'cancelled';
     run.endedAt = now();
     run.error = 'Cancelled by the emergency stop.';
+    appendChatReply(run);
     cancelled += 1;
   }
   for (const [, handle] of activeRuns) {
@@ -3589,9 +3748,11 @@ function claimRunStation(run, cfg) {
   }
 }
 
-function startRun(task, trigger = 'manual', leash = null, chain = null) {
+function startRun(task, trigger = 'manual', leash = null, chain = null, meta = null) {
   const auto = automationState();
-  if (auto.stopped && trigger !== 'manual') {
+  // The owner is present for a manual run and for chat, so the emergency stop
+  // does not block those two; every normal gate (limits, permissions) still does.
+  if (auto.stopped && !['manual', 'chat'].includes(trigger)) {
     throw Object.assign(
       new Error('Automation is stopped. Reset the emergency stop before anything scheduled, remote or scripted can run.'),
       { status: 409 },
@@ -3631,6 +3792,7 @@ function startRun(task, trigger = 'manual', leash = null, chain = null) {
     workspaceId: cfg.workspace?.id || '',
     workspaceName: cfg.workspace?.name || '',
     trigger,
+    chat: meta && meta.chat ? { ...meta.chat } : null,
     chainDepth,
     chainFrom: (chain && chain.from) || null,
     status: 'queued',
@@ -3944,6 +4106,8 @@ function finishRun(run) {
   if (oneShot && oneShot.oneshot) {
     store.data.tasks = store.data.tasks.filter((item) => item.id !== oneShot.id);
   }
+  // A chat run posts its result back into the conversation it came from.
+  if (run.trigger === 'chat') appendChatReply(run);
   store.save();
   // The store keeps 50 runs; the studio log keeps them all. A failed write is
   // logged and the run finishes as it would have, so the log never blocks work.
@@ -4696,7 +4860,7 @@ async function handle(req, res) {
       offices: store.data.offices,
       crews: store.data.crews,
       workspaces: store.data.workspaces,
-      tasks: store.data.tasks.map((task) => ({ ...task, title: shownTaskName(task.name, task.goal) })),
+      tasks: store.data.tasks.filter((task) => !task.oneshot).map((task) => ({ ...task, title: shownTaskName(task.name, task.goal) })),
       unemployed: unemployedAgents(),
       departments: store.data.departments,
       runs: store.data.runs.map(summarize),
@@ -4926,10 +5090,32 @@ async function handle(req, res) {
     const body = await readJson(req);
     try {
       if (body.token !== undefined) await telegram.saveToken(String(body.token || ''));
-      if (body.enabled !== undefined || body.chatIds !== undefined) {
-        telegram.configure({ enabled: body.enabled, chatIds: body.chatIds });
-      }
+      const patch = {};
+      if (body.enabled !== undefined) patch.enabled = body.enabled;
+      if (body.chatIds !== undefined) patch.chatIds = body.chatIds;
+      if (body.agentId !== undefined) patch.agentId = body.agentId;
+      if (Object.keys(patch).length) telegram.configure(patch);
       sendJson(res, 200, { ok: true, ...telegram.status() });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/telegram/pair') {
+    try {
+      const result = await telegram.pair();
+      sendJson(res, 200, { ok: true, ...result });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/telegram/unpair') {
+    const body = await readJson(req);
+    try {
+      sendJson(res, 200, { ok: true, ...telegram.unpair(body.chatId) });
     } catch (error) {
       sendJson(res, error.status || 400, { ok: false, error: error.message });
     }
@@ -6565,7 +6751,15 @@ async function handle(req, res) {
     if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
     const chat = chatFor(agent.id);
 
-    if (req.method === 'GET') return sendJson(res, 200, { ok: true, chat });
+    if (req.method === 'GET') {
+      const active = chatRunFor({ kind: 'agent', agentId: agent.id });
+      return sendJson(res, 200, {
+        ok: true,
+        chat,
+        busy: Boolean(active),
+        ...(active ? { run_id: active.id, run: summarize(active) } : {}),
+      });
+    }
 
     if (req.method === 'DELETE') {
       chat.messages = [];
@@ -6581,23 +6775,11 @@ async function handle(req, res) {
       if (message.length > CHAT_MESSAGE_MAX) {
         return sendJson(res, 400, { ok: false, error: 'Messages are limited to ' + CHAT_MESSAGE_MAX + ' characters.' });
       }
-      if (chatting.has(agent.id)) {
-        return sendJson(res, 409, { ok: false, error: 'This agent is still answering the previous message.' });
-      }
-      chatting.add(agent.id);
-      chat.messages.push({ role: 'user', content: message, at: now() });
       try {
-        const reply = await chatCompletion(agent, chat.messages);
-        chat.messages.push({ role: 'assistant', content: reply.text, at: now() });
-        chat.messages = chat.messages.slice(-CHAT_MESSAGES);
-        chat.updatedAt = now();
-        store.save();
-        return sendJson(res, 200, { ok: true, chat, usage: reply.usage });
+        const run = startChatRun(chat, agent, message, { kind: 'agent', agentId: agent.id });
+        return sendJson(res, 200, { ok: true, chat, run_id: run.id, status: run.status, busy: true });
       } catch (error) {
-        chat.messages.pop(); // leave the transcript as it was so the send can be retried
-        return sendJson(res, error.status || 502, { ok: false, error: error.message });
-      } finally {
-        chatting.delete(agent.id);
+        return sendJson(res, error.status || 500, { ok: false, error: error.message });
       }
     }
 
@@ -6871,7 +7053,7 @@ async function handle(req, res) {
   /* -------------------------------- tasks -------------------------------- */
 
   if (req.method === 'GET' && pathname === '/api/tasks') {
-    sendJson(res, 200, { ok: true, tasks: store.data.tasks });
+    sendJson(res, 200, { ok: true, tasks: store.data.tasks.filter((task) => !task.oneshot) });
     return;
   }
 
@@ -6987,6 +7169,7 @@ async function handle(req, res) {
       run.endedAt = now();
       run.error = 'Stopped before it started.';
       run.steps.push({ type: 'notice', at: now(), text: 'Stopped by you.' });
+      if (run.trigger === 'chat') appendChatReply(run);
       store.save();
       pumpQueue();
       return sendJson(res, 200, { ok: true, run });
@@ -7003,6 +7186,7 @@ async function handle(req, res) {
       run.status = 'cancelled';
       run.endedAt = now();
       run.error = 'Stopped by you.';
+      if (run.trigger === 'chat') appendChatReply(run);
     }
     store.save();
     return sendJson(res, 202, { ok: true, run });

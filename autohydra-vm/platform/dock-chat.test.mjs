@@ -29,14 +29,15 @@ async function setup(t, seed) {
       }
       const body = JSON.parse(raw);
       calls.push(body);
-      const last = body.messages.at(-1).content;
+      const last = String(body.messages.at(-1).content || '');
+      const owner = (/Owner's new message:\n([\s\S]*)$/.exec(last) || [null, last])[1].trim();
       const answer = () => {
-        res.writeHead(last === 'FAIL' ? 500 : 200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(last === 'FAIL'
+        res.writeHead(owner === 'FAIL' ? 500 : 200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(owner === 'FAIL'
           ? { error: { message: 'model exploded' } }
-          : { choices: [{ message: { content: 'echo: ' + last } }] }));
+          : { choices: [{ message: { content: 'echo: ' + owner + '\nVERDICT: done - echoed' } }] }));
       };
-      if (last.startsWith('HOLD')) held.push(answer);
+      if (owner.startsWith('HOLD')) held.push(answer);
       else answer();
     });
   });
@@ -110,7 +111,18 @@ async function setup(t, seed) {
       await sleep(25);
     }
   };
-  return { call, agent, chat, say, calls, held, waitHeld, restart: async () => { await stop(); await start(); } };
+  const waitChat = async (key, count) => {
+    const pathname = key.startsWith('d:') ? `/api/dock/chats/${key.slice(2)}` : `/api/agents/${key.slice(2)}/chat`;
+    for (let i = 0; i < 400; i += 1) {
+      const res = await call('GET', pathname);
+      const messages = res.json.chat?.messages || [];
+      const busy = res.json.busy !== undefined ? res.json.busy : res.json.chat?.busy;
+      if (res.status === 200 && messages.length >= count && !busy) return res.json.chat;
+      await sleep(25);
+    }
+    throw new Error('the chat reply never arrived');
+  };
+  return { call, agent, chat, say, calls, held, waitHeld, waitChat, restart: async () => { await stop(); await start(); } };
 }
 
 test('dock chats: several named chats with one agent, renamed, deleted and persisted', async (t) => {
@@ -123,14 +135,22 @@ test('dock chats: several named chats with one agent, renamed, deleted and persi
   assert.deepEqual(list.json.chats.map((c) => c.title), ['Ada', 'release notes']);
 
   const said = await s.say(one, 'hello');
-  assert.equal(said.status, 200);
-  assert.deepEqual(said.json.chat.messages.map((m) => [m.role, m.content]), [['user', 'hello'], ['assistant', 'echo: hello']]);
+  assert.equal(said.status, 200, JSON.stringify(said.json));
+  assert.ok(said.json.run_id, 'the message starts a run');
+  assert.deepEqual(said.json.chat.messages.map((m) => [m.role, m.content]), [['user', 'hello']], 'the owner message is stored at once');
+  const replied = await s.waitChat('d:' + one, 2);
+  assert.deepEqual(replied.messages.map((m) => [m.role, m.content]), [['user', 'hello'], ['assistant', 'echo: hello']]);
+  assert.equal(replied.messages[0].runId, said.json.run_id);
+  assert.equal(replied.messages[1].runId, said.json.run_id);
   assert.deepEqual((await s.call('GET', `/api/dock/chats/${two}`)).json.chat.messages, []);
-  const sent = s.calls.at(-1);
-  assert.equal(sent.tools, undefined, 'chat attaches no tools');
-  assert.match(sent.messages[0].content, /```/);
-  assert.match(sent.messages[0].content, /choices/);
-  assert.deepEqual((await s.call('GET', '/api/state')).json.runs, [], 'chat starts no run');
+  const sent = s.calls.find((body) => Array.isArray(body.tools));
+  assert.ok(sent && sent.tools.length > 0, 'chat offers the agent its tools');
+  assert.match(sent.messages[0].content, /Skills you were given:/);
+  assert.match(sent.messages[1].content, /Owner's new message:\nhello/);
+  const runs = (await s.call('GET', '/api/state')).json.runs;
+  assert.equal(runs.length, 1, 'chat starts a real run');
+  assert.equal(runs[0].trigger, 'chat');
+  assert.equal((await s.call('GET', '/api/tasks')).json.tasks.length, 0, 'the one-shot chat task stays hidden');
 
   assert.equal((await s.call('PATCH', `/api/dock/chats/${two}`, { title: '  launch   plan ' })).json.chat.title, 'launch plan');
   assert.equal((await s.call('PATCH', `/api/dock/chats/${two}`, { title: '   ' })).status, 400);
@@ -153,31 +173,49 @@ test('dock chats: several named chats with one agent, renamed, deleted and persi
 
 test('dock chats: a reply in flight blocks only its own chat and lands only there', async (t) => {
   const s = await setup(t);
+  assert.equal((await s.call('PATCH', '/api/settings', { maxConcurrentRuns: 0 })).status, 200);
   const agentId = await s.agent('Ada');
   const slow = await s.chat(agentId, 'slow');
   const fast = await s.chat(agentId, 'fast');
-  const pending = s.say(slow, 'HOLD one');
+  const pending = await s.say(slow, 'HOLD one');
+  assert.equal(pending.status, 200, JSON.stringify(pending.json));
   await s.waitHeld();
   assert.equal((await s.say(slow, 'again')).status, 409);
   assert.equal((await s.call('GET', '/api/dock/chats')).json.chats.find((c) => c.id === slow).busy, true);
+  assert.equal((await s.call('GET', '/api/dock/chats')).json.chats.find((c) => c.id === fast).busy, false);
   assert.equal((await s.say(fast, 'quick')).status, 200);
-  assert.equal((await s.call('POST', `/api/agents/${agentId}/chat`, { message: 'own chat' })).status, 200);
+  const fastChat = await s.waitChat('d:' + fast, 2);
+  assert.deepEqual(fastChat.messages.map((m) => m.content), ['quick', 'echo: quick']);
+  const own = await s.call('POST', `/api/agents/${agentId}/chat`, { message: 'own chat' });
+  assert.equal(own.status, 200, JSON.stringify(own.json));
+  const ownChat = await s.waitChat('a:' + agentId, 2);
+  assert.deepEqual(ownChat.messages.map((m) => m.content), ['own chat', 'echo: own chat']);
   s.held.shift()();
-  assert.deepEqual((await pending).json.chat.messages.map((m) => m.content), ['HOLD one', 'echo: HOLD one']);
-  assert.deepEqual((await s.call('GET', `/api/dock/chats/${fast}`)).json.chat.messages.map((m) => m.content), ['quick', 'echo: quick']);
+  const slowChat = await s.waitChat('d:' + slow, 2);
+  assert.deepEqual(slowChat.messages.map((m) => m.content), ['HOLD one', 'echo: HOLD one']);
 
-  const doomed = s.say(slow, 'HOLD two');
+  const doomed = await s.say(slow, 'HOLD two');
+  assert.equal(doomed.status, 200, JSON.stringify(doomed.json));
   await s.waitHeld();
   assert.equal((await s.call('DELETE', `/api/dock/chats/${slow}`)).status, 200);
   s.held.shift()();
-  assert.equal((await doomed).status, 404);
+  for (let i = 0; i < 200; i += 1) {
+    const run = (await s.call('GET', `/api/runs/${doomed.json.run_id}`)).json.run;
+    if (run && run.status === 'completed') break;
+    await sleep(25);
+  }
+  assert.equal((await s.call('GET', `/api/dock/chats/${slow}`)).status, 404);
   assert.deepEqual((await s.call('GET', '/api/dock/chats')).json.chats.map((c) => c.id), [fast]);
 
   const failed = await s.say(fast, 'FAIL');
-  assert.equal(failed.status, 502);
-  assert.match(failed.json.error, /model exploded/);
-  assert.equal((await s.call('GET', `/api/dock/chats/${fast}`)).json.chat.messages.length, 2, 'a failed turn stores nothing');
+  assert.equal(failed.status, 200, JSON.stringify(failed.json));
+  const failedChat = await s.waitChat('d:' + fast, 4);
+  assert.equal(failedChat.messages[2].role, 'user');
+  assert.equal(failedChat.messages[3].role, 'assistant');
+  assert.equal(failedChat.messages[3].error, true);
+  assert.match(failedChat.messages[3].content, /The run failed:.*model exploded/);
   assert.equal((await s.say(fast, 'after')).status, 200);
+  await s.waitChat('d:' + fast, 6);
 });
 
 test('dock chats: per-agent history stays reachable and goes with its agent', async (t) => {
@@ -186,8 +224,10 @@ test('dock chats: per-agent history stays reachable and goes with its agent', as
   const other = await s.agent('Bea');
   assert.deepEqual((await s.call('GET', '/api/dock/chats')).json.agentChats, []);
   assert.equal((await s.call('POST', `/api/agents/${agentId}/chat`, { message: 'old friend' })).status, 200);
+  await s.waitChat('a:' + agentId, 2);
   const list = await s.call('GET', '/api/dock/chats');
   assert.deepEqual(list.json.agentChats.map((c) => [c.agentId, c.count]), [[agentId, 2]]);
+  assert.equal(list.json.agentChats[0].busy, false);
   assert.deepEqual(list.json.chats, [], 'the agent chat is not copied into the dock chats');
   await s.chat(agentId, 'mine');
   const kept = await s.chat(other, 'theirs');
