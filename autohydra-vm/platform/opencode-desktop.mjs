@@ -39,8 +39,9 @@ export function opencodeDesktopFeedUrl(appPath = '') {
   let channel = 'latest';
   try {
     if (appPath) {
-      const file = path.join(path.dirname(appPath), 'resources', 'app-update.yml');
-      if (fs.existsSync(file)) {
+      const dir = path.dirname(appPath);
+      const file = [path.join(dir, 'resources', 'app-update.yml'), path.join(dir, 'app-update.yml')].find((candidate) => fs.existsSync(candidate));
+      if (file) {
         const config = parseOpencodeAppUpdate(fs.readFileSync(file, 'utf8'));
         if (config.provider.toLowerCase() === 'generic' && /^https:\/\//i.test(config.url)) {
           base = config.url.endsWith('/') ? config.url : `${config.url}/`;

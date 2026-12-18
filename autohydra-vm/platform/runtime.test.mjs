@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMethod, chooseToolMethod, newerVersion } from './runtime.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  OPENCODE_GUI_NAMES,
+  buildMethod,
+  chooseToolMethod,
+  findOpencodeApp,
+  findOpencodeCli,
+  newerVersion,
+  opencodeDesktopVersionFile,
+} from './runtime.mjs';
 
 test('runtime: newerVersion compares numeric segments and rejects downgrades', () => {
   assert.equal(newerVersion('2.6.3', '2.4.6'), true);
@@ -71,6 +82,41 @@ test('runtime: chooseToolMethod accepts only valid explicit methods', () => {
   const unavailable = chooseToolMethod(methods, 'cli', 'OpenCode');
   assert.equal(unavailable.method, null);
   assert.equal(unavailable.error, 'Needs Node.js (npm).');
+});
+
+test('runtime: OpenCode detection covers the 2.5 resources layout and the 2.6 root layout', () => {
+  const savedCli = process.env.OPENCODE_CLI;
+  delete process.env.OPENCODE_CLI;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-layout-'));
+  test.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    if (savedCli !== undefined) process.env.OPENCODE_CLI = savedCli;
+  });
+
+  const oldDir = path.join(root, 'old');
+  fs.mkdirSync(path.join(oldDir, 'resources'), { recursive: true });
+  fs.writeFileSync(path.join(oldDir, 'OpenCode.exe'), '');
+  fs.writeFileSync(path.join(oldDir, 'resources', 'opencode-cli.exe'), '');
+  fs.writeFileSync(path.join(oldDir, 'resources', 'opencode-cli.version'), '2.4.6\n');
+  assert.equal(findOpencodeApp(oldDir), path.join(oldDir, 'OpenCode.exe'));
+  assert.equal(findOpencodeCli(oldDir), path.join(oldDir, 'resources', 'opencode-cli.exe'));
+  assert.equal(opencodeDesktopVersionFile(path.join(oldDir, 'OpenCode.exe')), '2.4.6');
+
+  // OpenCode 2.6 moved the app, bundled CLI and version file to the install root.
+  const newDir = path.join(root, 'new');
+  fs.mkdirSync(newDir, { recursive: true });
+  fs.writeFileSync(path.join(newDir, 'opencode-desktop.exe'), '');
+  fs.writeFileSync(path.join(newDir, 'opencode-cli.exe'), '');
+  fs.writeFileSync(path.join(newDir, 'opencode-cli.version'), '2.6.4\n');
+  assert.equal(findOpencodeApp(newDir), path.join(newDir, 'opencode-desktop.exe'));
+  assert.equal(findOpencodeCli(newDir), path.join(newDir, 'opencode-cli.exe'));
+  assert.equal(opencodeDesktopVersionFile(path.join(newDir, 'opencode-desktop.exe')), '2.6.4');
+  assert.deepEqual(OPENCODE_GUI_NAMES, ['OpenCode', 'opencode-desktop'], 'the 2.6 window is found by its new process name');
+
+  const empty = path.join(root, 'empty');
+  fs.mkdirSync(empty, { recursive: true });
+  assert.equal(findOpencodeCli(empty), '');
+  assert.ok(!findOpencodeApp(empty).startsWith(empty));
 });
 
 test('runtime: chooseToolMethod offers winget first when OpenCode is missing', () => {
