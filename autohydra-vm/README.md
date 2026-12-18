@@ -435,6 +435,14 @@ setup mode is offered. OpenCode has all three: **winget** (`Anomaly.OpenCode`, t
 (`opencode-desktop-win-x64.exe` or the arm64 build from OpenCode's feed). Codex offers winget setup
 and its CLI update mode. Claude and LlamaApp list only winget. Ollama and FreeLLMAPI also list
 only winget, and an install found outside winget says **update method unknown** instead of guessing.
+Ollama's update check also asks Ollama's own update feed, because the winget manifest can lag
+behind it: when the feed offers a newer build than winget, the card says an update is available
+with `updateRoute: "official"` and updates through Ollama's signed official installer (reusing a
+copy Ollama already downloaded when one matches), then restarts Ollama on the new build. The
+install request keeps `method: "winget"` (the copy's mode) and returns `route: "official"` and
+`routeLabel: "official installer"`; `tools.last` carries the same fields. If the feed cannot be
+reached and winget offers no update, the card says the update feed is unavailable instead of
+claiming the copy is current.
 
 A missing tool with one mode shows a direct **Set up** button. When there is more than one choice,
 a compact menu names the mode and target version. An installed card shows **up to date**,
@@ -484,8 +492,8 @@ for saved keys before it reaches the run log.
 | POST | `/api/providers/llamacpp` | `{baseUrl?}` — save or clear the keyless llama.cpp endpoint URL |
 | GET | `/api/freellmapi` | detected router URL and its source, key presence, latency, and every `{id, owner}` it lists |
 | POST | `/api/freellmapi/refresh` | re-run the port search and re-read the model list |
-| GET | `/api/runtime` | runtime status; `tools.items[]` keeps the existing fields and adds `primaryMethod` and `methods[]` (`{id, label, installed, version, latest, updateAvailable, updateKnown, path, canInstall, canUpdate, note}`) |
-| POST | `/api/runtime/tools/install` | `{key, method?}` — `method` is `winget`, `cli` or `desktop`; installs or updates that mode for the tool. Without `method`, uses the detected primary method, otherwise winget. Returns `{installed, updated, current?, version, detail, method, methodLabel, tools}` |
+| GET | `/api/runtime` | runtime status; `tools.items[]` keeps the existing fields and adds `primaryMethod` and `methods[]` (`{id, label, installed, version, latest, updateAvailable, updateKnown, updateRoute?, path, canInstall, canUpdate, note}`); Ollama's `updateRoute` is `winget` or `official` |
+| POST | `/api/runtime/tools/install` | `{key, method?}` — `method` is `winget`, `cli` or `desktop`; installs or updates that mode for the tool. Without `method`, uses the detected primary method, otherwise winget. Returns `{installed, updated, current?, version, detail, warning?, method, methodLabel, route?, routeLabel?, tools}`. Ollama's official route keeps `method: "winget"` and returns `route: "official"` / `routeLabel: "official installer"`; `tools.last` carries the same fields. Returns HTTP 409 while a local-model run or model download is active |
 | POST | `/api/runtime/tools/launch` | `{key: "freellmapi"}` — start the router and wait for 31415 |
 | POST | `/api/runtime/tools/stop` | `{key: "freellmapi"}` — quit the router and wait for the port to close |
 | GET | `/api/ollama` | hardware, Ollama models, recommendation, download progress |

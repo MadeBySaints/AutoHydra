@@ -1214,6 +1214,9 @@ const docker = createDockerManager({
 const tools = createToolsManager({
   log,
   ollamaInfo: () => ollama.info(),
+  ollamaVersion: () => ollama.version(),
+  restartOllama: () => ollama.restart(),
+  ollamaBusyError: ollamaUpdateBusyError,
   onChanged: () => {
     statusCache = { at: 0, value: null };
   },
@@ -3323,6 +3326,22 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
 
 /* --------------------------------- runs --------------------------------- */
 
+// An Ollama update replaces its files and restarts it, so a local-model run
+// must finish first; the route checks this up front and the installer checks
+// again right before it launches.
+function ollamaUpdateBusyError() {
+  const localRun = [...activeRuns.values()].find((entry) => entry.run.provider === 'local');
+  if (localRun) return 'A local run is active. Update Ollama after it finishes.';
+  let pull = null;
+  try {
+    pull = ollama.getPull?.();
+  } catch {
+    /* no download state */
+  }
+  if (pull?.active) return 'Wait for the model download to finish before updating Ollama.';
+  return '';
+}
+
 const activeRuns = new Map(); // runId -> { run, kill }
 const queue = [];
 let activeBrainstorms = 0;
@@ -5219,6 +5238,12 @@ async function handle(req, res) {
 
   if (req.method === 'POST' && pathname === '/api/runtime/tools/install') {
     const body = await readJson(req);
+    // Updating Ollama replaces its files and restarts it, so a local-model run
+    // or model download must finish first, same as the Restart Ollama route.
+    if (String(body.key || '') === 'ollama') {
+      const busy = ollamaUpdateBusyError();
+      if (busy) return sendJson(res, 409, { ok: false, error: busy });
+    }
     try {
       sendJson(res, 200, { ok: true, ...(await tools.install(String(body.key || ''), String(body.method || ''))) });
     } catch (error) {
