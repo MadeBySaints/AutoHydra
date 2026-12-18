@@ -63,6 +63,7 @@ const helpers = new Function('esc', 'rtField', `
     rtMethodButton,
     rtInstallMenu,
     rtInstallActions,
+    rtOllamaUpdateButton,
   };
 `)(esc, rtField);
 
@@ -100,7 +101,8 @@ test('runtime UI: every Runtime card uses the same structure and CSS', () => {
   assert.match(render, /data-rt="docker-update"/);
   assert.match(render, /data-rt="docker-restart"/);
   assert.match(render, /data-rt="ollama-install"/);
-  assert.match(render, /data-rt="ollama-update"/);
+  assert.match(render, /rtOllamaUpdateButton\(ollamaTool, ollamaMethod, ollamaBusy\)/);
+  assert.match(helpers.rtOllamaUpdateButton({ updateAvailable: true, latest: '0.40.24' }, method({ updateRoute: 'winget', canUpdate: true }), false), /data-rt="ollama-update"/);
   assert.match(render, /data-rt="ollama-stop"/);
   assert.match(render, /dockerUnknown/, 'Docker shows update unknown when the update state is unknown');
   assert.match(render, /running · update unknown/);
@@ -291,6 +293,35 @@ test('runtime UI: install request carries the chosen method and keeps existing g
   assert.match(html, /const button = event\.target\.closest\('\[data-rt\]'\);/);
   assert.match(html, /if \(!button \|\| button\.disabled\) return;/);
   assert.match(html, /const view = event\.target\.closest\('button\[data-view\]'\);/);
+});
+
+test('runtime UI: Ollama update names the official installer when winget lags', () => {
+  const action = sliceBetween('async function runtimeAction(', "$('runtime').addEventListener('click'");
+  const render = sliceBetween('function renderRuntime()', 'async function runtimeAction(');
+  assert.match(render, /rtOllamaUpdateButton\(ollamaTool, ollamaMethod, ollamaBusy\)/);
+  const tool = { key: 'ollama', name: 'Ollama', installed: true, updateAvailable: true, latest: '0.40.24' };
+  const official = method({ id: 'winget', label: 'winget', installed: true, version: '0.40.23', latest: '0.40.24', updateAvailable: true, updateKnown: true, canUpdate: true, updateRoute: 'official' });
+  const winget = method({ id: 'winget', label: 'winget', installed: true, version: '0.40.23', latest: '0.40.24', updateAvailable: true, updateKnown: true, canUpdate: true, updateRoute: 'winget' });
+  assert.match(helpers.rtOllamaUpdateButton(tool, official, false), /data-rt="ollama-update">Update via official installer to 0\.40\.24<\/button>/);
+  assert.match(helpers.rtOllamaUpdateButton(tool, winget, false), /data-rt="ollama-update">Update via winget to 0\.40\.24<\/button>/);
+  assert.equal(helpers.rtOllamaUpdateButton(tool, official, true), '', 'a busy card has no update button');
+  assert.equal(helpers.rtOllamaUpdateButton({ ...tool, updateAvailable: false }, official, false), '');
+  assert.equal(helpers.rtOllamaUpdateButton(tool, { ...official, canUpdate: false }, false), '', 'a copy that cannot update has no button');
+  assert.match(helpers.rtOllamaUpdateButton({ ...tool, latest: '<b>0.40.24</b>' }, official, false), /&lt;b&gt;0\.40\.24&lt;\/b&gt;/);
+  assert.match(action, /kind === 'ollama-update' && ollamaMethod\?\.updateRoute === 'official'/);
+  assert.match(action, /Ollama's official installer/);
+  assert.match(action, /verifies its signature, and restarts Ollama/);
+  helpers.setRuntimeData({
+    tools: {
+      last: {
+        key: 'ollama', name: 'Ollama', method: 'winget', methodLabel: 'winget',
+        route: 'official', routeLabel: 'official installer', ok: true, changed: true, from: '0.40.23', to: '0.40.24',
+      },
+    },
+  });
+  assert.match(helpers.rtLastLine('ollama'), /Ollama updated 0\.40\.23 → 0\.40\.24 via official installer/);
+  assert.match(action, /result\.routeLabel \|\| result\.methodLabel/);
+  assert.match(action, /const routed = Boolean\(result\.routeLabel\)/);
 });
 
 test('runtime UI: inline script parses and method UI is escaped', () => {
