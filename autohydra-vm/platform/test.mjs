@@ -4256,7 +4256,7 @@ test('compatible: finds the FreeLLMAPI desktop app without a saved base URL', as
     const json = JSON.parse((await body(req)) || '{}');
     asked.push(json.model);
     res.end(JSON.stringify({
-      choices: [{ message: { role: 'assistant', content: 'found you' } }],
+      choices: [{ message: { role: 'assistant', content: 'found you\nVERDICT: done - replied' } }],
       usage: { prompt_tokens: 2, completion_tokens: 1 },
     }));
   });
@@ -4342,7 +4342,7 @@ test('compatible: finds the FreeLLMAPI desktop app without a saved base URL', as
     return got.json.chat.messages.length === 2 && !got.json.busy ? got.json.chat : null;
   }, 15000, 'detected endpoint chat reply');
   assert.match(chat.messages[1].content, /found you/);
-  assert.ok(asked.length >= 1 && asked.every((model) => model === 'desk-a'), 'the chat used the detected endpoint and its model');
+  assert.deepEqual(asked, ['desk-a'], 'the chat used the detected endpoint and its model');
 
   // A saved URL always wins over the search, even when it is the dead port.
   const saved = await fetchJson(base + '/api/providers/compatible', {
