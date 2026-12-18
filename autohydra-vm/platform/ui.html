@@ -108,11 +108,33 @@
   /* Every tool in Runtime is its own card, so a list of models reads as tiles
      instead of one tall column of rows. Scoped to #runtime: the Models tab keeps
      its own provider rows. */
-  #runtime{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;align-items:start}
+  #runtime{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;align-items:stretch}
   #runtime>.rt-section{grid-column:1/-1;margin:2px 0 0}
-  #runtime>.provider{border-top:0;background:#0d1017;border:1px solid var(--line);border-radius:10px;padding:11px;min-width:0}
+  #runtime>.provider{border-top:0;background:#0d1017;border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0;min-height:100%;gap:8px;overflow:visible}
   #runtime>.provider:hover{border-color:#2f3a51}
   #runtime .rt-meta,#runtime .rt-fields,#runtime .rt-path{margin-left:0}
+  .rt-head{gap:8px;min-width:0}
+  .rt-head .pname{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rt-head .pmeta{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .rt-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:auto;padding-top:2px}
+  .rt-actions>button,.rt-actions>a,.rt-actions>.rt-menu,.rt-actions>.rt-busy{flex:none}
+  .rt-actions button,.rt-actions a,.rt-actions summary{padding:4px 8px;font-size:11px;line-height:1.35}
+  .rt-actions .tab{margin-left:auto}
+  .rt-extra{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .rt-extra:empty{display:none}
+  .rt-progress{margin-top:2px}
+  .rt-progress .prow{gap:7px}
+  .rt-menu{position:relative;display:inline-block}
+  .rt-menu>summary{display:inline-flex;align-items:center;gap:5px;list-style:none;cursor:pointer;user-select:none;background:transparent;border:1px solid var(--line);border-radius:7px;color:var(--text);white-space:nowrap}
+  .rt-menu>summary::-webkit-details-marker{display:none}
+  .rt-menu>summary::after{content:'▾';font-size:9px;opacity:.75}
+  .rt-menu>summary:hover,.rt-menu[open]>summary{border-color:#3a4a6b;background:var(--panel2);color:var(--text)}
+  .rt-menu>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .rt-menu-panel{position:absolute;z-index:30;top:calc(100% + 5px);right:0;min-width:220px;max-width:min(300px,calc(100vw - 40px));display:flex;flex-direction:column;gap:3px;padding:5px;border:1px solid #2f3a51;border-radius:9px;background:#111722;box-shadow:0 10px 24px rgba(0,0,0,.45)}
+  .rt-menu-item{display:block;width:100%;text-align:left;white-space:normal;line-height:1.35;border:1px solid transparent;background:transparent;color:var(--text);border-radius:6px;padding:5px 7px;font:inherit;font-size:11px;cursor:pointer}
+  .rt-menu-item:hover:not(:disabled),.rt-menu-item:focus-visible{background:#1a2233;border-color:#33456f;outline:none}
+  .rt-menu-item:disabled{color:var(--dim);cursor:not-allowed;opacity:.72}
+  .rt-busy{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:7px;padding:4px 8px;font-size:11px;color:var(--muted);cursor:default;background:transparent}
   .inline{display:flex;gap:6px}
   .inline input{flex:1}
   .tag{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
@@ -5343,12 +5365,6 @@ async function refreshRuntime() {
   if (runtimeBusy()) runtimePollTimer = setTimeout(refreshRuntime, moving ? 1500 : 2500);
 }
 
-function runtimeRow(name, dot, status, meta, buttons) {
-  return `<div class="provider"><div class="prow"><span class="dot ${dot}"></span><span class="pname">${esc(name)}</span><span class="pmeta">${esc(status)}</span><span class="spacer"></span>${buttons}</div>`
-    + (meta ? `<div class="pmeta rt-meta">${esc(meta)}</div>` : '')
-    + '</div>';
-}
-
 const RUNTIME_STAGES = {
   checking: 'checking…',
   downloading: 'downloading',
@@ -5378,8 +5394,9 @@ function runtimeProgressRow(p, { bare = false } = {}) {
   const aria = known
     ? ` role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(Number(p.percent))}"`
     : ' role="progressbar"';
-  return `<div class="provider"><div class="prow"><span class="dot warn"></span>${bare ? '' : `<span class="pname">${esc(p.name || p.key || 'tool')}</span>`}<span class="pmeta">${esc(`${verb} · ${detail}`)}</span><span class="spacer"></span><span class="tiny muted">${esc(elapsed)}</span></div>`
-    + `<div class="progress${known ? '' : ' indeterminate'}"${aria} aria-label="${esc(label)}"><i style="width:${known ? Math.max(2, Math.min(100, Number(p.percent))) : 32}%"></i></div></div>`;
+  const body = `<div class="prow"><span class="dot warn"></span>${bare ? '' : `<span class="pname">${esc(p.name || p.key || 'tool')}</span>`}<span class="pmeta">${esc(`${verb} · ${detail}`)}</span><span class="spacer"></span><span class="tiny muted">${esc(elapsed)}</span></div>`
+    + `<div class="progress${known ? '' : ' indeterminate'}"${aria} aria-label="${esc(label)}"><i style="width:${known ? Math.max(2, Math.min(100, Number(p.percent))) : 32}%"></i></div>`;
+  return bare ? `<div class="rt-progress">${body}</div>` : `<div class="provider">${body}</div>`;
 }
 
 // One coloured chip per fact: the version, the address it answers on, whether
@@ -5395,32 +5412,130 @@ function rtSection(label, id = '') {
   return `<div class="rt-section"${id ? ` id="${esc(id)}"` : ''}>${esc(label)}</div>`;
 }
 
-// A tool that is current says so and offers no button, so the update state
-// always sits in the same chip and a row never silently loses it.
+function rtMethodLabel(method) {
+  const id = String(method?.id || '');
+  return String(method?.label || ({ winget: 'winget', cli: 'CLI', desktop: 'desktop app' }[id] || id)).trim();
+}
+
+// A tool can have more than one installed copy (for example OpenCode desktop
+// and a standalone CLI). Each copy has its own version and update state, so the
+// chip says which copy the update belongs to. When no copy is installed the
+// card offers setup modes instead and keeps the update field empty.
 function rtUpdateField(tool) {
   if (!tool) return '';
+  const methods = Array.isArray(tool.methods) ? tool.methods : null;
+  if (methods) {
+    const installed = methods.filter((method) => method.installed);
+    if (!installed.length) return '';
+    if (installed.length === 1) {
+      const method = installed[0];
+      if (method.updateAvailable && method.latest) {
+        if (method.canUpdate === false) return rtField(method.note || `update ${method.latest} unavailable`, '');
+        return rtField(`update ${method.latest} available`, 'upd');
+      }
+      if (method.updateKnown) return rtField('up to date', 'cur');
+      return rtField(method.note || 'update unknown', '');
+    }
+    return installed.map((method) => {
+      const label = rtMethodLabel(method);
+      const version = method.version ? ` v${method.version}` : '';
+      if (method.updateAvailable && method.latest) {
+        if (method.canUpdate === false) return rtField(`${label}${version} · ${method.note || 'update unavailable'}`, '');
+        return rtField(`${label}${version} → ${method.latest}`, 'upd');
+      }
+      if (method.updateKnown) return rtField(`${label}${version} · up to date`, 'cur');
+      return rtField(`${label}${version} · ${method.note || 'update unknown'}`, '');
+    }).join('');
+  }
   if (tool.updateAvailable && tool.latest) return rtField(`update ${tool.latest} available`, 'upd');
   return rtField(tool.updateKnown ? 'up to date' : 'update unknown', tool.updateKnown ? 'cur' : '');
 }
 
 // What the last update did belongs to the tool it touched, not to whichever
-// row happens to be last in the list.
+// row happens to be last in the list. The method is part of the record so a
+// winget result and a desktop-app result can never read as the same action.
 function rtLastLine(key) {
   const last = runtimeData?.tools?.last;
   if (!last || last.key !== key) return '';
+  const method = String(last.methodLabel || '').trim();
+  const who = method && method !== 'winget' ? `${last.name} ${method}` : last.name;
+  const via = method === 'winget' ? ' via winget' : '';
   const line = last.ok
-    ? (last.changed ? `${last.name} updated ${last.from} → ${last.to}` : `${last.name} is already current${last.to ? ` (${last.to})` : ''}`)
-    : `${last.name} did not update: ${last.detail || 'winget reported no change'}`;
+    ? (last.changed ? `${who} updated ${last.from} → ${last.to}${via}` : `${who} is already current${last.to ? ` (${last.to})` : ''}${via}`)
+    : `${last.name} did not update${method ? ` (${method})` : ''}: ${last.detail || 'the update reported no change'}`;
   return `<div class="pmeta rt-meta" data-rt-last="${esc(key)}">${esc(line)}</div>`;
+}
+
+// The visible text of one update or setup option. The method is always named,
+// so two copies of the same tool can never look like the same button.
+function rtInstallLabel(method, action) {
+  const id = String(method?.id || '');
+  const label = rtMethodLabel(method);
+  const target = String(method?.latest || '').trim();
+  if (action === 'update') {
+    const verb = id === 'desktop' ? 'Update desktop app' : `Update via ${label}`;
+    return `${verb}${target ? ` to ${target}` : ''}`;
+  }
+  const verb = id === 'desktop' ? 'Install desktop app' : id === 'cli' ? 'Set up CLI' : 'Set up with winget';
+  return `${verb}${target ? ` (${target})` : ''}`;
+}
+
+function rtMethodButton(tool, method, action, { busy = false, direct = false } = {}) {
+  const blocked = action === 'update' ? method.canUpdate === false : method.canInstall === false;
+  const disabled = busy || blocked;
+  const text = direct && busy
+    ? (action === 'update' ? 'updating…' : 'installing…')
+    : `${rtInstallLabel(method, action)}${!direct && disabled && method.note ? ` · ${method.note}` : ''}`;
+  const title = method.note ? ` title="${esc(method.note)}"` : '';
+  const cls = direct ? (action === 'update' ? 'ghost tiny' : 'primary tiny') : 'ghost tiny rt-menu-item';
+  return `<button class="${cls}" type="button" data-rt="tool-install" data-key="${esc(tool.key)}" data-method="${esc(method.id)}"${direct ? '' : ' role="menuitem"'}${title}${disabled ? ' disabled' : ''}>${esc(text)}</button>`;
+}
+
+function rtInstallMenu(tool, methods, action, busy) {
+  const summary = action === 'update' ? 'Update' : 'Set up';
+  const busyLabel = action === 'update' ? 'updating…' : 'installing…';
+  if (busy) return `<span class="ghost tiny rt-busy" aria-disabled="true">${busyLabel}</span>`;
+  const items = methods.map((method) => rtMethodButton(tool, method, action)).join('');
+  return `<details class="rt-menu"><summary class="ghost tiny" aria-haspopup="menu" aria-label="${esc(summary)} ${esc(tool.name || tool.key)}">${esc(summary)}</summary><div class="rt-menu-panel" role="menu">${items}</div></details>`;
+}
+
+// Pick the options a card may show: only updates for an installed copy, or
+// every supported setup mode while the tool is missing. The server owns the
+// detection; this only renders what it reports. Older servers without
+// `methods` keep the single setup/update button.
+function rtInstallActions(tool, busy = false) {
+  if (!tool) return '';
+  const methods = Array.isArray(tool.methods) ? tool.methods : null;
+  if (!methods) {
+    if (tool.installed) {
+      return tool.updateAvailable && tool.latest
+        ? `<button class="ghost tiny" data-rt="tool-install" data-key="${esc(tool.key)}"${busy ? ' disabled' : ''}>${busy ? 'updating…' : `Update to ${esc(tool.latest)}`}</button>`
+        : '';
+    }
+    return runtimeData?.tools?.winget
+      ? `<button class="primary tiny" data-rt="tool-install" data-key="${esc(tool.key)}"${busy ? ' disabled' : ''}>${busy ? 'installing…' : `Set up ${esc(tool.name || tool.key)}`}</button>`
+      : '';
+  }
+  const installed = methods.filter((method) => method.installed);
+  if (installed.length) {
+    const updates = installed.filter((method) => method.updateAvailable && method.latest && method.canUpdate !== false);
+    if (!updates.length) return '';
+    if (updates.length === 1) return rtMethodButton(tool, updates[0], 'update', { busy, direct: true });
+    return rtInstallMenu(tool, updates, 'update', busy);
+  }
+  if (!methods.length || !methods.some((method) => method.canInstall !== false)) return '';
+  if (methods.length === 1) return rtMethodButton(tool, methods[0], 'install', { busy, direct: true });
+  return rtInstallMenu(tool, methods, 'install', busy);
 }
 
 function runtimeCard({ name, dot, status, fields = [], path = '', buttons = '', extra = '' }) {
   const chips = fields.filter(Boolean).join('');
   return `<div class="provider">`
-    + `<div class="prow"><span class="dot ${dot}"></span><span class="pname">${esc(name)}</span><span class="pmeta">${esc(status)}</span><span class="spacer"></span>${buttons}</div>`
+    + `<div class="prow rt-head"><span class="dot ${dot}"></span><span class="pname">${esc(name)}</span><span class="pmeta">${esc(status)}</span><span class="spacer"></span></div>`
     + (chips ? `<div class="rt-fields">${chips}</div>` : '')
     + (path ? `<div class="rt-path" title="${esc(path)}">${esc(path)}</div>` : '')
-    + extra
+    + (buttons ? `<div class="rt-actions">${buttons}</div>` : '')
+    + (extra ? `<div class="rt-extra">${extra}</div>` : '')
     + '</div>';
 }
 
@@ -5433,30 +5548,61 @@ function renderRuntime() {
   const working = RUNTIME_BUSY.includes(phase);
   const rows = [];
 
-  // Only offer the update when a newer build is really there; otherwise the row
-  // says up to date and no button runs a no-op upgrade.
+  // Docker uses the same card shape as every tool: header, chips, actions,
+  // progress bar and last result. Only offer an update when a newer build is
+  // really there; otherwise the card says up to date and no button runs a no-op.
+  const dockerProgress = runtimeData?.docker?.progress
+    || (working ? { name: 'Docker', action: 'working', stage: phase, percent: null, startedAt: d.since || d.updatedAt } : null);
+  const dockerBar = dockerProgress ? runtimeProgressRow(dockerProgress, { bare: true }) : '';
+  const dockerFields = [
+    rtField(d.version ? `v${d.version}` : '', 'ver'),
+    rtField(d.containerName ? `container ${d.containerName}` : 'container runtime', 'addr'),
+    rtField(d.installed ? (d.updateAvailable && d.latest ? `update ${d.latest} available` : (d.updateAvailable ? 'update available' : 'up to date')) : 'not installed', d.installed ? (d.updateAvailable ? 'upd' : 'cur') : 'kind'),
+    rtField('docker desktop', 'kind'),
+  ];
   const dockerUpdate = d.installed && !working && d.updateAvailable && d.latest
-    ? `<button class="ghost tiny" data-rt="docker-update">Update to ${esc(d.latest)}</button>`
+    ? `<button class="ghost tiny" data-rt="docker-update">Update via winget to ${esc(d.latest)}</button>`
     : '';
 
   if (!d.installed) {
-    rows.push(runtimeRow('Docker', phase === 'installing' ? 'warn' : 'off',
-      phase === 'installing' ? 'installing Docker Desktop…' : 'not installed',
-      phase === 'error' ? d.error : 'Docker runs the virtual desktop. Set up installs Docker Desktop with winget; Windows asks for permission and may want WSL 2.',
-      `<button class="primary tiny" data-rt="docker-install" ${phase === 'installing' ? 'disabled' : ''}>${phase === 'installing' ? 'installing…' : 'Set up Docker'}</button>`));
+    rows.push(runtimeCard({
+      name: 'Docker',
+      dot: phase === 'installing' ? 'warn' : 'off',
+      status: phase === 'installing' ? 'installing Docker Desktop…' : (phase === 'error' ? 'not ready' : 'not installed'),
+      fields: dockerFields,
+      buttons: `<button class="primary tiny" data-rt="docker-install" ${phase === 'installing' ? 'disabled' : ''}>${phase === 'installing' ? 'installing…' : 'Set up Docker'}</button>`,
+      extra: `<div class="pmeta">${esc(phase === 'error' ? (d.error || 'Docker is not ready.') : 'Docker runs the virtual desktop. Set up installs Docker Desktop with winget; Windows asks for permission and may want WSL 2.')}</div>${dockerBar}`,
+    }));
   } else if (working) {
-    rows.push(runtimeRow('Docker', 'warn', d.message || 'starting…', d.error || '', '<button class="ghost tiny" disabled>working…</button>'));
+    rows.push(runtimeCard({
+      name: 'Docker', dot: 'warn', status: d.message || 'starting…', fields: dockerFields,
+      buttons: '<button class="ghost tiny" disabled>working…</button>',
+      extra: `${d.error ? `<div class="pmeta">${esc(d.error)}</div>` : ''}${dockerBar}`,
+    }));
   } else if (d.daemon && d.container?.running) {
     // A restart is the normal cycle: `docker restart` keeps the home volume.
-    rows.push(runtimeRow('Docker', 'on', d.updateAvailable ? `update ${d.latest} available` : 'running · up to date',
-      `container ${d.containerName || 'autohydra-vm'} · Docker Desktop ${d.version ? 'v' + esc(d.version) : 'ready'}`,
-      `<button class="ghost tiny" data-rt="docker-restart">Restart VM</button>${dockerUpdate}`));
+    rows.push(runtimeCard({
+      name: 'Docker', dot: 'on',
+      status: d.updateAvailable && d.latest ? `update ${d.latest} available` : 'running · up to date',
+      fields: dockerFields,
+      buttons: `<button class="ghost tiny" data-rt="docker-restart">Restart VM</button>${dockerUpdate}`,
+      extra: `${d.message || d.error ? `<div class="pmeta">${esc(d.message || d.error)}</div>` : ''}${dockerBar}`,
+    }));
   } else if (d.daemon) {
-    rows.push(runtimeRow('Docker', 'warn', 'container stopped', d.message || d.error || 'Docker is ready, but the desktop container is not running.', `<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>${dockerUpdate}`));
+    rows.push(runtimeCard({
+      name: 'Docker', dot: 'warn', status: 'container stopped', fields: dockerFields,
+      buttons: `<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>${dockerUpdate}`,
+      extra: `<div class="pmeta">${esc(d.message || d.error || 'Docker is ready, but the desktop container is not running.')}</div>${dockerBar}`,
+    }));
   } else {
-    rows.push(runtimeRow('Docker', d.error ? 'warn' : 'off', d.error ? 'not ready' : (d.phase === 'installed' ? 'installed' : 'not running'),
-      d.message || d.error || 'Docker Desktop is installed but not running. Launch starts it and the container.',
-      `<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>${dockerUpdate}`));
+    rows.push(runtimeCard({
+      name: 'Docker',
+      dot: d.error ? 'warn' : 'off',
+      status: d.error ? 'not ready' : (d.phase === 'installed' ? 'installed' : 'not running'),
+      fields: dockerFields,
+      buttons: `<button class="primary tiny" data-rt="docker-launch">Launch Docker</button>${dockerUpdate}`,
+      extra: `<div class="pmeta">${esc(d.message || d.error || 'Docker Desktop is installed but not running. Launch starts it and the container.')}</div>${dockerBar}`,
+    }));
   }
 
   // A guest with no hypervisor of its own cannot start Docker Desktop at all.
@@ -5465,12 +5611,6 @@ function renderRuntime() {
   if (d.guestWarning && (!d.installed || !d.daemon)) {
     rows.push(`<div class="preflight">${esc(d.guestWarning)}</div>`);
   }
-
-  // Docker's own install and update run the same winget job as the tools, and a
-  // launch is a long wait too: one bar covers all of them.
-  const dockerProgress = runtimeData?.docker?.progress
-    || (working ? { name: 'Docker', action: 'working', stage: phase, percent: null, startedAt: d.since || d.updatedAt } : null);
-  if (dockerProgress) rows.push(runtimeProgressRow(dockerProgress));
 
   // Everything the app starts around the models: one row per tool, same shape.
   // A job's own bar and its last-update line stay inside the row they belong to.
@@ -5491,12 +5631,6 @@ function renderRuntime() {
     const p = runtimeData?.tools?.progress;
     return p && p.key === key ? runtimeProgressRow(p, { bare: true }) : '';
   };
-  const updateButton = (tool, busy) => (tool?.updateAvailable && tool.latest
-    ? `<button class="ghost tiny" data-rt="tool-install" data-key="${esc(tool.key)}"${busy ? ' disabled' : ''}>${busy ? 'updating…' : `Update to ${esc(tool.latest)}`}</button>`
-    : '');
-  const setupButton = (tool) => (tool && !tool.installed && runtimeData?.tools?.winget
-    ? `<button class="primary tiny" data-rt="tool-install" data-key="${esc(tool.key)}"${toolBusy === tool.key ? ' disabled' : ''}>${toolBusy === tool.key ? 'installing…' : `Set up ${esc(tool.name)}`}</button>`
-    : '');
   const modelsText = (count) => (Number(count) > 0 ? `${count} model${Number(count) === 1 ? '' : 's'}` : '');
 
   rows.push(rtSection('Local LLM'));
@@ -5504,7 +5638,7 @@ function renderRuntime() {
   const ollamaTool = toolBy('ollama');
   const ollamaBusy = toolBusy === 'ollama';
   const ollamaUpdate = ollamaTool?.updateAvailable && ollamaTool.latest && !ollamaBusy
-    ? `<button class="ghost tiny" data-rt="ollama-update">Update to ${esc(ollamaTool.latest)}</button>`
+    ? `<button class="ghost tiny" data-rt="ollama-update">Update via winget to ${esc(ollamaTool.latest)}</button>`
     : '';
 
   if (o.installing) {
@@ -5551,10 +5685,9 @@ function renderRuntime() {
     llamaButtons.push(llamaTool.running
       ? '<button class="ghost tiny danger" data-rt="tool-stop" data-key="llamacpp">Stop</button>'
       : '<button class="primary tiny" data-rt="tool-launch" data-key="llamacpp">Launch</button>');
-    llamaButtons.push(updateButton(llamaTool, llamaBusy));
-  } else {
-    llamaButtons.push(setupButton(llamaTool));
   }
+  llamaButtons.push(rtInstallActions(llamaTool, llamaBusy));
+  llamaButtons.push('<button class="ghost tiny tab" type="button" data-view="models">Configure in Models</button>');
   rows.push(runtimeCard({
     name: 'llama.cpp',
     dot: llamaBusy ? 'warn' : (llamaTool?.running ? 'on' : (llamaTool?.installed ? 'warn' : 'off')),
@@ -5567,7 +5700,7 @@ function renderRuntime() {
       rtUpdateField(llamaTool),
       rtField('local models', 'kind'),
     ],
-    buttons: `${llamaButtons.join('')}<button class="ghost tiny tab" type="button" data-view="models">Configure in Models</button>`,
+    buttons: llamaButtons.join(''),
     extra: `${llamaCpp.error ? `<div class="pmeta">${esc(llamaCpp.error)}</div>` : ''}${barFor('llamacpp')}${lastFor('llamacpp')}`,
   }));
 
@@ -5583,10 +5716,8 @@ function renderRuntime() {
       buttons.push(fleTool.running
         ? '<button class="ghost tiny danger" data-rt="tool-stop" data-key="freellmapi">Stop</button>'
         : '<button class="primary tiny" data-rt="tool-launch" data-key="freellmapi">Launch</button>');
-      buttons.push(updateButton(fleTool, fleBusy));
-    } else {
-      buttons.push(setupButton(fleTool));
     }
+    buttons.push(rtInstallActions(fleTool, fleBusy));
     rows.push(runtimeCard({
       name: 'FreeLLMAPI',
       dot: fleBusy ? 'warn' : (fleTool.running ? 'on' : (fleTool.installed ? 'warn' : 'off')),
@@ -5613,12 +5744,8 @@ function renderRuntime() {
   if (ocTool) {
     const ocCount = Array.isArray(pr.opencode?.models) ? pr.opencode.models.length : null;
     const buttons = [];
-    if (ocTool.installed) {
-      if (!ocBusy) buttons.push('<button class="primary tiny" data-rt="tool-launch" data-key="opencode">Launch</button>');
-      buttons.push(updateButton(ocTool, ocBusy));
-    } else {
-      buttons.push(setupButton(ocTool));
-    }
+    if (ocTool.installed && !ocBusy) buttons.push('<button class="primary tiny" data-rt="tool-launch" data-key="opencode">Launch</button>');
+    buttons.push(rtInstallActions(ocTool, ocBusy));
     rows.push(runtimeCard({
       name: 'OpenCode',
       dot: ocBusy ? 'warn' : (ocTool.running ? 'on' : (ocTool.installed ? 'warn' : 'off')),
@@ -5656,10 +5783,8 @@ function renderRuntime() {
       if (anthropic.hasKey && anthropic.keySource !== 'env') {
         buttons.push('<button class="ghost tiny danger" data-rt="claude-disconnect" title="Delete the saved Anthropic key">Disconnect</button>');
       }
-      buttons.push(updateButton(claudeTool, claudeBusy));
-    } else {
-      buttons.push(setupButton(claudeTool));
     }
+    buttons.push(rtInstallActions(claudeTool, claudeBusy));
     rows.push(runtimeCard({
       name: 'Claude',
       dot: claudeBusy ? 'warn' : (anthropic.hasKey ? 'on' : (claudeTool.installed ? 'warn' : 'off')),
@@ -5695,10 +5820,8 @@ function renderRuntime() {
         buttons.push('<button class="ghost tiny" data-rt="providers-refresh">Refresh</button>');
       }
       if (codex.loggedIn) buttons.push('<button class="ghost tiny danger" data-rt="codex-disconnect" title="Sign the Codex CLI out of this machine">Disconnect</button>');
-      buttons.push(updateButton(codexTool, codexBusy));
-    } else {
-      buttons.push(setupButton(codexTool));
     }
+    buttons.push(rtInstallActions(codexTool, codexBusy));
     rows.push(runtimeCard({
       name: 'Codex',
       dot: codexBusy ? 'warn' : (codex.loggedIn ? 'on' : (codexTool.installed ? 'warn' : 'off')),
@@ -5778,25 +5901,53 @@ async function runtimeAction(button) {
     const key = kind === 'ollama-update' ? 'ollama' : button.dataset.key;
     const tool = (runtimeData?.tools?.items || []).find((item) => item.key === key) || {};
     const name = tool.name || key;
-    const ask = toolAction === 'tool-install'
-      ? `${tool.installed ? 'Update' : 'Install'} ${name} with winget? Windows may ask for permission.`
-      : toolAction === 'tool-stop' ? `Stop ${name}? Its local model endpoint stops answering until you launch it again.` : '';
+    const methodId = kind === 'ollama-update' ? '' : String(button.dataset.method || '');
+    const method = methodId && Array.isArray(tool.methods)
+      ? tool.methods.find((entry) => entry.id === methodId) || null
+      : null;
+    const methodLabel = method ? rtMethodLabel(method) : '';
+    const updating = method ? Boolean(method.installed) : Boolean(tool.installed);
+    let ask = '';
+    if (toolAction === 'tool-install') {
+      const target = String(method?.latest || tool.latest || '').trim();
+      if (methodId === 'desktop') {
+        ask = `${updating ? 'Update' : 'Install'} ${name} desktop app${target ? ` to ${target}` : ''}?\n\nOpenCode's background server restarts, and the OpenCode window must be closed.`;
+      } else if (methodId === 'cli') {
+        ask = updating
+          ? `Update ${name} CLI${target ? ` to ${target}` : ''}?\n\nThis runs opencode upgrade.`
+          : `Set up ${name} CLI${target ? ` (${target})` : ''}?\n\nRuns npm install -g @opencode/cli@latest. Node.js is required.`;
+      } else if (methodId === 'winget') {
+        ask = `${updating ? 'Update' : 'Install'} ${name} with winget${target ? ` to ${target}` : ''}? Windows may ask for permission.`;
+      } else if (methodId) {
+        ask = `${updating ? 'Update' : 'Install'} ${name} with ${methodLabel || methodId}?`;
+      } else {
+        ask = `${updating ? 'Update' : 'Install'} ${name} with winget${target ? ` to ${target}` : ''}? Windows may ask for permission.`;
+      }
+    } else if (toolAction === 'tool-stop') {
+      ask = `Stop ${name}? Its local model endpoint stops answering until you launch it again.`;
+    }
     if (ask && !confirm(ask)) return;
     const label = button.textContent;
     button.disabled = true;
-    button.textContent = toolAction === 'tool-install' ? (tool.installed ? 'updating…' : 'installing…') : 'working…';
-    // The request answers only when winget is done, so the card polls itself
+    button.textContent = toolAction === 'tool-install' ? (updating ? 'updating…' : 'installing…') : 'working…';
+    const menu = button.closest('details.rt-menu');
+    if (menu) menu.removeAttribute('open');
+    // The request answers only when the job is done, so the card polls itself
     // while it runs: that is what draws the progress bar.
     const ticker = toolAction === 'tool-install' ? setInterval(() => { void refreshRuntime(); }, 1500) : null;
     try {
       if (toolAction === 'tool-install') {
-        const result = await api('/api/runtime/tools/install', { method: 'POST', body: JSON.stringify({ key }) });
+        const payload = methodId ? { key, method: methodId } : { key };
+        const result = await api('/api/runtime/tools/install', { method: 'POST', body: JSON.stringify(payload) });
         const shown = result.version || (result.tools?.items || []).find((item) => item.key === key)?.version;
+        const returnedLabel = String(result.methodLabel || methodLabel || '').trim();
+        const who = returnedLabel && returnedLabel !== 'winget' ? `${name} ${returnedLabel}` : name;
+        const via = returnedLabel === 'winget' && methodId ? ' via winget' : '';
         toast(result.current
-          ? `${name} is already on the latest version${shown ? ' (' + shown + ')' : ''}.`
+          ? `${who} is already on the latest version${shown ? ' (' + shown + ')' : ''}.`
           : result.updated
-            ? `${name} updated${shown ? ' to ' + shown : ''}.`
-            : `${name} is installed${shown ? ' (' + shown + ')' : ''}.`);
+            ? `${who} updated${shown ? ' to ' + shown : ''}${via}.`
+            : `${who} is installed${shown ? ' (' + shown + ')' : ''}${via}.`);
       } else {
         await api(`/api/runtime/tools/${toolAction === 'tool-launch' ? 'launch' : 'stop'}`, { method: 'POST', body: JSON.stringify({ key }) });
         const opened = key === 'freellmapi' || key === 'llamacpp' ? `${name} is running.` : `${name} opened in its own window.`;
