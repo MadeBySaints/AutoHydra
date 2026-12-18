@@ -560,6 +560,7 @@ store.data.settings.telegram = {
   chatIds: Array.isArray(store.data.settings.telegram?.chatIds)
     ? store.data.settings.telegram.chatIds.map(String).slice(0, 10)
     : [],
+  agentId: String(store.data.settings.telegram?.agentId || ''),
 };
 // The OpenAI-compatible route is BYOK and user-addressed: an empty base URL means
 // the default (FreeLLMAPI's self-hosted port).
@@ -1310,6 +1311,8 @@ const telegram = createTelegramManager({
     approve: telegramApproval,
     answer: telegramAnswer,
     cancel: telegramCancel,
+    agents: () => store.data.agents,
+    message: (text, agentId) => startPhoneTask(text, agentId),
   },
 });
 
@@ -2368,11 +2371,38 @@ function telegramApproval(approve, all = false) {
 function telegramAnswer(text) {
   const run = [...activeRuns.values()].map((entry) => entry.run)
     .find((candidate) => candidate.status === 'awaiting_input' && candidate.pendingQuestion);
-  if (!run) return { ok: false, error: 'No run is waiting for an answer.' };
+  if (!run) return { ok: false, none: true, error: 'No run is waiting for an answer.' };
   const answer = String(text || '').trim().slice(0, 4000);
-  if (!answer) return { ok: false, error: 'The answer was empty.' };
-  if (!settleQuestion(run.id, answer)) return { ok: false, error: 'That question was already answered.' };
+  if (!answer) return { ok: false, none: false, error: 'The answer was empty.' };
+  if (!settleQuestion(run.id, answer)) return { ok: false, none: false, error: 'That question was already answered.' };
   return { ok: true, taskName: run.taskName };
+}
+
+// A plain message from a paired phone starts a one-shot task for its selected
+// agent. The task is removed when the run ends (finishRun drops oneshot tasks),
+// so texting an agent never fills the Tasks tab with leftovers.
+function startPhoneTask(text, agentId) {
+  const goal = String(text || '').trim();
+  if (!goal) throw Object.assign(new Error('The message was empty.'), { status: 400 });
+  const agent = agentById(agentId);
+  if (!agent) throw Object.assign(new Error('That agent no longer exists. Pick another with /agent.'), { status: 400 });
+  const task = {
+    id: newId('task'),
+    ...validTask({ goal, agentId: agent.id, enabled: false, everyMinutes: 0 }),
+    oneshot: true,
+    createdAt: now(),
+    lastRunAt: null,
+  };
+  store.data.tasks.unshift(task);
+  store.save();
+  try {
+    const run = startRun(task, 'telegram');
+    return { run, taskName: task.name };
+  } catch (error) {
+    store.data.tasks = store.data.tasks.filter((item) => item.id !== task.id);
+    store.save();
+    throw error;
+  }
 }
 
 function telegramCancel() {
@@ -5055,10 +5085,32 @@ async function handle(req, res) {
     const body = await readJson(req);
     try {
       if (body.token !== undefined) await telegram.saveToken(String(body.token || ''));
-      if (body.enabled !== undefined || body.chatIds !== undefined) {
-        telegram.configure({ enabled: body.enabled, chatIds: body.chatIds });
-      }
+      const patch = {};
+      if (body.enabled !== undefined) patch.enabled = body.enabled;
+      if (body.chatIds !== undefined) patch.chatIds = body.chatIds;
+      if (body.agentId !== undefined) patch.agentId = body.agentId;
+      if (Object.keys(patch).length) telegram.configure(patch);
       sendJson(res, 200, { ok: true, ...telegram.status() });
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/telegram/pair') {
+    try {
+      const result = await telegram.pair();
+      sendJson(res, 200, { ok: true, ...result });
+    } catch (error) {
+      sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/telegram/unpair') {
+    const body = await readJson(req);
+    try {
+      sendJson(res, 200, { ok: true, ...telegram.unpair(body.chatId) });
     } catch (error) {
       sendJson(res, error.status || 400, { ok: false, error: error.message });
     }
