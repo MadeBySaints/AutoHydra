@@ -19,7 +19,7 @@ import process from 'node:process';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.50.0';
+const VERSION = '0.51.1';
 const TERMINAL = ['completed', 'failed', 'cancelled', 'capped'];
 import { MAX_STEPS } from './limits.mjs';
 
