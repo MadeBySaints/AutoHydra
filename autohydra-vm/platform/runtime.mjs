@@ -1919,7 +1919,7 @@ export function createToolsManager({ log = () => {}, ollamaInfo = null, onChange
   async function launchOpencode() {
     const tool = await item('opencode');
     if (!tool?.installed) {
-      throw Object.assign(new Error('OpenCode is not installed. Press Set up OpenCode on the Runtime card to install it with winget.'), { status: 400 });
+      throw Object.assign(new Error('OpenCode is not installed. Press Set up OpenCode on the Runtime card, then choose winget, the CLI or the desktop app.'), { status: 400 });
     }
     const app = findOpencodeApp();
     if (app) {
