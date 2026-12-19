@@ -1,0 +1,78 @@
+name: Bug report
+description: Something in AutoHydra is not working
+labels:
+- bug
+body:
+- type: markdown
+  attributes:
+    value: '**This issue is public.** Do not post passwords, API keys, tokens or personal data. Check
+      logs and screenshots before attaching them. Security problems do not belong here: use the [private
+      security form](https://hydrasoftware.dev/contact?reason=security&project=autohydra).'
+- type: input
+  id: version
+  attributes:
+    label: AutoHydra version
+    description: 'Windows Settings > Apps shows it. From source: the version in autohydra-vm/desktop/package.json.'
+    placeholder: 0.51.1
+  validations:
+    required: true
+- type: dropdown
+  id: install
+  attributes:
+    label: How are you running it?
+    options:
+    - Windows installer
+    - Portable or self-built app
+    - From source
+  validations:
+    required: true
+- type: input
+  id: os
+  attributes:
+    label: Operating system
+    placeholder: Windows 11 24H2
+  validations:
+    required: true
+- type: input
+  id: model
+  attributes:
+    label: Model route and model
+    description: For example Ollama, Claude, OpenRouter, OpenAI-compatible, llama.cpp, Codex or OpenCode.
+      No keys.
+- type: input
+  id: docker
+  attributes:
+    label: Docker Desktop version
+    description: Only if the agent desktop (VM) or workspace shell is involved.
+- type: textarea
+  id: steps
+  attributes:
+    label: Steps to reproduce
+    placeholder: "1. \n2. \n3. "
+  validations:
+    required: true
+- type: textarea
+  id: expected
+  attributes:
+    label: What did you expect?
+  validations:
+    required: true
+- type: textarea
+  id: actual
+  attributes:
+    label: What happened instead?
+  validations:
+    required: true
+- type: textarea
+  id: logs
+  attributes:
+    label: Logs or screenshots
+    description: For example the step log from Activity > Runs. Never attach secrets.json, platform.json
+      or other files from the data folder.
+- type: checkboxes
+  id: public
+  attributes:
+    label: Before you submit
+    options:
+    - label: I removed passwords, API keys, tokens and personal data from this issue and its attachments.
+      required: true
