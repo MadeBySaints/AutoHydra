@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+- name: Get help on Discord
+  url: https://discord.gg/GJAKtzWs4R
+  about: Questions, setup help and discussion.
+- name: Security report (private)
+  url: https://hydrasoftware.dev/contact?reason=security&project=autohydra
+  about: Never report security problems in public.
