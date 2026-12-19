@@ -1,0 +1,51 @@
+name: Feature request
+description: Suggest an improvement to AutoHydra
+labels:
+- enhancement
+body:
+- type: markdown
+  attributes:
+    value: '**This issue is public.** Do not post passwords, API keys, tokens or personal data. Check
+      logs and screenshots before attaching them. Security problems do not belong here: use the [private
+      security form](https://hydrasoftware.dev/contact?reason=security&project=autohydra).'
+- type: textarea
+  id: problem
+  attributes:
+    label: What are you trying to do?
+    description: The problem, before the solution.
+  validations:
+    required: true
+- type: textarea
+  id: proposal
+  attributes:
+    label: What would you like to happen?
+  validations:
+    required: true
+- type: dropdown
+  id: area
+  attributes:
+    label: Area
+    options:
+    - Office
+    - Agents
+    - Tasks
+    - Activity
+    - Models
+    - Settings
+    - Chat dock and workspaces
+    - Desktop VM
+    - Installer
+    - Other
+  validations:
+    required: true
+- type: textarea
+  id: alternatives
+  attributes:
+    label: Alternatives or workarounds
+- type: checkboxes
+  id: public
+  attributes:
+    label: Before you submit
+    options:
+    - label: I removed passwords, API keys, tokens and personal data from this issue and its attachments.
+      required: true
