@@ -3,10 +3,51 @@
 // ../platform/desktop-shell.test.mjs.
 import nodeFs from 'node:fs';
 import nodePath from 'node:path';
+import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 
 
 export const DEFAULT_SETTINGS = Object.freeze({ closeToTray: true, notifications: true, trayHintShown: false });
+
+function canBind(port, host) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.unref();
+    server.once('error', () => resolve(false));
+    server.listen({ port, host, exclusive: true }, () => server.close(() => resolve(true)));
+  });
+}
+
+function ephemeralPort(host) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.unref();
+    server.once('error', () => resolve(0));
+    server.listen({ port: 0, host, exclusive: true }, () => {
+      const port = server.address()?.port || 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+/**
+ * The port the desktop services will listen on for this launch: the preferred
+ * one when it is free, the next free one after it when another process holds
+ * it, and an OS-assigned loopback port as the last resort. Loopback only.
+ */
+export async function pickFreePort(preferred, { host = '127.0.0.1', attempts = 50, avoid = [] } = {}) {
+  const start = Number.isInteger(Number(preferred)) && Number(preferred) > 0 ? Number(preferred) : 8791;
+  const blocked = new Set((Array.isArray(avoid) ? avoid : []).map(Number));
+  for (let offset = 0; offset < attempts; offset += 1) {
+    const port = start + offset;
+    if (port > 65535) break;
+    if (blocked.has(port)) continue;
+    if (await canBind(port, host)) return port;
+  }
+  const ephemeral = await ephemeralPort(host);
+  if (ephemeral) return ephemeral;
+  throw new Error(`No free loopback port near ${start}.`);
+}
 
 export function normalizeSettings(value) {
   const settings = { ...DEFAULT_SETTINGS };

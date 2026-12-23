@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { closeAction, flushPlatform, normalizeSettings, notificationsFor } from './shell-logic.mjs';
+import { closeAction, flushPlatform, normalizeSettings, notificationsFor, pickFreePort } from './shell-logic.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD = path.join(here, 'preload.cjs');
@@ -21,12 +21,16 @@ const WORKSPACES_DIR = app.isPackaged
   : path.join(DEV_ROOT, 'autohydra-vm', 'workspaces');
 const LOG_DIR = app.isPackaged ? path.join(app.getPath('userData'), 'logs') : path.join(here, 'logs');
 const APP_LOG = path.join(LOG_DIR, 'app.log');
-const VM_PORT = Number(process.env.VM_API_PORT || 8790);
-const PLATFORM_PORT = Number(process.env.PLATFORM_PORT || 8791);
-const VM_VIEWER = `http://127.0.0.1:${VM_PORT}/`;
-const PLATFORM_URL = `http://127.0.0.1:${PLATFORM_PORT}/`;
-const PLATFORM_ORIGIN = `http://127.0.0.1:${PLATFORM_PORT}`;
-const VM_ORIGIN = `http://127.0.0.1:${VM_PORT}`;
+// Chosen at every launch: the preferred port when free, otherwise the next free
+// loopback port. The chosen ports live for this launch only and are written to
+// `service-ports.json` so the CLI and MCP server can find them.
+let VM_PORT = Number(process.env.VM_API_PORT || 8790);
+let PLATFORM_PORT = Number(process.env.PLATFORM_PORT || 8791);
+let VM_VIEWER = '';
+let PLATFORM_URL = '';
+let PLATFORM_ORIGIN = '';
+let VM_ORIGIN = '';
+const PORTS_FILE = path.join(DATA_DIR, 'service-ports.json');
 
 // The local services answer only to these. New at every launch, handed to the
 // services over stdin and to our own pages as a request header; never written
@@ -77,7 +81,51 @@ process.on('unhandledRejection', (error) => log(`unhandled rejection: ${error?.s
 const children = [];
 /** name -> { ready, exited } for the services this launch started. */
 const services = new Map();
-const serviceOrigins = { [PLATFORM_ORIGIN]: 'platform', [VM_ORIGIN]: 'vm-api' };
+let serviceOrigins = {};
+
+function setServicePorts(vmPort, platformPort) {
+  VM_PORT = Number(vmPort);
+  PLATFORM_PORT = Number(platformPort);
+  VM_VIEWER = `http://127.0.0.1:${VM_PORT}/`;
+  PLATFORM_URL = `http://127.0.0.1:${PLATFORM_PORT}/`;
+  PLATFORM_ORIGIN = `http://127.0.0.1:${PLATFORM_PORT}`;
+  VM_ORIGIN = `http://127.0.0.1:${VM_PORT}`;
+  serviceOrigins = { [PLATFORM_ORIGIN]: 'platform', [VM_ORIGIN]: 'vm-api' };
+}
+setServicePorts(VM_PORT, PLATFORM_PORT);
+
+async function chooseServicePorts() {
+  const wantedVm = Number(process.env.VM_API_PORT || 8790);
+  const wantedPlatform = Number(process.env.PLATFORM_PORT || 8791);
+  const vmPort = await pickFreePort(wantedVm);
+  const platformPort = await pickFreePort(wantedPlatform, { avoid: [vmPort] });
+  if (vmPort !== wantedVm || platformPort !== wantedPlatform) {
+    log(`preferred ports busy; using vm ${vmPort} and platform ${platformPort} for this launch`);
+  }
+  setServicePorts(vmPort, platformPort);
+}
+
+function writePortsFile() {
+  try {
+    fs.writeFileSync(PORTS_FILE, JSON.stringify({
+      vm: VM_PORT,
+      platform: PLATFORM_PORT,
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+    }, null, 2), { mode: 0o600 });
+  } catch (error) {
+    log(`could not write service-ports.json: ${error.message}`);
+  }
+}
+
+function clearPortsFile() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(PORTS_FILE, 'utf8'));
+    if (saved.pid === process.pid) fs.rmSync(PORTS_FILE, { force: true });
+  } catch {
+    /* no ports file, or belongs to another launch */
+  }
+}
 
 function prepareServiceDirectories() {
   for (const dir of [DATA_DIR, WORKSPACES_DIR]) fs.mkdirSync(dir, { recursive: true });
@@ -132,6 +180,9 @@ function startService(name, script, secrets) {
       PLATFORM_DATA: DATA_DIR,
       PLATFORM_WORKSPACES_ROOT: WORKSPACES_DIR,
       AUTOHYDRA_SECRETS_STDIN: '1',
+      PLATFORM_PORT: String(PLATFORM_PORT),
+      VM_API_PORT: String(VM_PORT),
+      VM_API_URL: `http://127.0.0.1:${VM_PORT}`,
     },
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -191,6 +242,7 @@ function installTokenHeader() {
 }
 
 function stopServices(flushTimeoutMs = 1500) {
+  clearPortsFile();
   // A forced kill skips the platform's exit handler, so its pending saves go first.
   const platform = services.get('platform');
   if (platform?.ready && !platform.exited && children.includes(platform.child)) {
@@ -242,6 +294,7 @@ async function ensureServices() {
       ].join('\n'),
     );
   }
+  writePortsFile();
   log('services ready');
 }
 
@@ -594,6 +647,7 @@ async function run() {
 
   for (;;) {
     try {
+      await chooseServicePorts();
       await ensureServices();
       if (window.isDestroyed()) return;
       await window.loadURL(PLATFORM_URL);

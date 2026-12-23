@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import { test } from 'node:test';
-import { closeAction, normalizeSettings, notificationsFor, safeText } from '../desktop/shell-logic.mjs';
+import { closeAction, normalizeSettings, notificationsFor, pickFreePort, safeText } from '../desktop/shell-logic.mjs';
 
 const loaded = { quitting: false, closeToTray: true, trayReady: true, dashboardLoaded: true };
 const hidden = { windowVisible: false };
@@ -85,6 +86,25 @@ test('a task that keeps failing is announced once, then after an hour or after a
 test('the error text of a failed run is not shown', () => {
   const run = { id: 'f', taskName: 'Nightly', status: 'failed', trigger: 'schedule', error: '401 from api with hunter2' };
   assert.doesNotMatch(JSON.stringify(notificationsFor(new Set(), [run], hidden).notices), /hunter2/);
+});
+
+test('pickFreePort keeps a free preference and moves to a free port when it is busy', async () => {
+  const blocker = await new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => resolve(probe));
+  });
+  const busy = blocker.address().port;
+  try {
+    const picked = await pickFreePort(busy);
+    assert.notEqual(picked, busy, 'a busy preferred port is never chosen');
+    const avoided = await pickFreePort(picked, { avoid: [picked] });
+    assert.notEqual(avoided, picked, 'the platform never takes the VM port');
+    await new Promise((resolve) => blocker.close(resolve));
+    assert.equal(await pickFreePort(busy), busy, 'the preferred port is kept when it is free');
+  } finally {
+    if (blocker.listening) await new Promise((resolve) => blocker.close(resolve));
+  }
 });
 
 test('safeText masks credential shapes and shortens', () => {

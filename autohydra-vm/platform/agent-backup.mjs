@@ -12,7 +12,7 @@
  * dashboard saves each agent through POST /api/agents.
  */
 
-import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
+import { DEFAULT_MAX_STEPS, MIN_STEPS, MAX_STEPS } from './limits.mjs';
 import { REPLY_STYLES } from './operator.mjs';
 import { validCharacter } from './characters.mjs';
 import { normalizePermissions, validPermissions, validStrictAfterWeb } from './permissions.mjs';
@@ -74,7 +74,7 @@ export function agentBackup(agents = [], workspaces = []) {
     workspace: workspaceName(agent.workspaceId, workspaces),
     effort: text(agent.effort) || 'auto',
     contextTokens: Number(agent.contextTokens) || 32768,
-    maxSteps: Number(agent.maxSteps) || 12,
+    maxSteps: Number(agent.maxSteps) || DEFAULT_MAX_STEPS,
     memory: text(agent.memory),
     baseUrl: text(agent.baseUrl),
     skills: Array.isArray(agent.skills) ? agent.skills : null,

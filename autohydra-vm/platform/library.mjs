@@ -23,7 +23,7 @@
  * two do) without any caller of `createLibrary` noticing.
  */
 import path from 'node:path';
-import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
+import { DEFAULT_MAX_STEPS, MIN_STEPS, MAX_STEPS } from './limits.mjs';
 import { createCatalogFetcher } from './catalog-fetcher.mjs';
 
 // Migrated from its own former repository (AutoHydra-Profiles, kept for history) into the
@@ -57,7 +57,7 @@ export function validProfile(raw) {
     scope,
     effort: EFFORTS.includes(raw.effort) ? raw.effort : 'medium',
     contextTokens: Math.max(4096, Math.min(131072, Number(raw.contextTokens) || 32768)),
-    maxSteps: Math.max(MIN_STEPS, Math.min(MAX_STEPS, Number(raw.maxSteps) || 12)),
+    maxSteps: Math.max(MIN_STEPS, Math.min(MAX_STEPS, Number(raw.maxSteps) || DEFAULT_MAX_STEPS)),
     tags: (Array.isArray(raw.tags) ? raw.tags : []).map(text).filter(Boolean).slice(0, 6),
     starters: (Array.isArray(raw.starters) ? raw.starters : []).map(text).filter(Boolean).slice(0, 5),
     instructions,

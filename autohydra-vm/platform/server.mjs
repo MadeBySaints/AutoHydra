@@ -25,7 +25,7 @@ import { refuseForeign } from './request-guard.mjs';
 import { COOKIE_NAME, TOKEN_HEADER, cookieToken, headerToken, loadLaunchSecrets, newToken, refuse, sameToken, writeSecretFile } from './local-auth.mjs';
 import { createStore } from './store.mjs';
 import { createProfiler } from './profiler.mjs';
-import { MIN_STEPS, MAX_STEPS } from './limits.mjs';
+import { DEFAULT_MAX_STEPS, MIN_STEPS, MAX_STEPS } from './limits.mjs';
 import { normalizeStats, statsAfterRun, workXp, retrainSuggestion } from './agent-stats.mjs';
 import {
   PROVIDERS,
@@ -66,6 +66,18 @@ import { runCodex } from './codex.mjs';
 import { runOpencode } from './opencode.mjs';
 import * as WS from './workspaces.mjs';
 import { createVault } from './vault.mjs';
+import {
+  WEBHOOK_DEFAULT_EVENTS,
+  WEBHOOK_DELIVERY_LOG_LIMIT,
+  WEBHOOK_EVENTS,
+  WEBHOOK_FORMATS,
+  deliverWebhook,
+  deliveryLogRow,
+  generateWebhookSecret,
+  validWebhookRecord,
+  validWebhookUrl,
+  webhookHost,
+} from './webhooks.mjs';
 import { createConnectorManager, queryPostgres } from './connectors.mjs';
 import { memoryUsage, modelLocations } from './machine-usage.mjs';
 import { bringsOutsideContent, outboundReason, publicGet, wrapUntrusted } from './web-guard.mjs';
@@ -111,6 +123,8 @@ import { createMapStore, stationClaimForAgent } from './office-map.mjs';
 import { createOfficeLifeStore } from './office-life.mjs';
 import { createOfficeLifeBrainstorm } from './office-life-brainstorm.mjs';
 import { createOfficeLifeScheduler } from './office-life-scheduler.mjs';
+import { choosePair } from './office-walk.mjs';
+import { MAX_TRANSCRIPT_LINES, runConversation, scriptedConversation } from './office-life-talk.mjs';
 import { ASSET_ROUTE_PREFIX, assetSrcFromUrl, createAssetCatalogue, isCharacterPiece } from './office-assets.mjs';
 import {
   MANUAL_RUN_SCOPE_ORDER,
@@ -484,6 +498,24 @@ store.data.settings.logCleanup = {
   lastAt: String(savedLogCleanup.lastAt || ''),
 };
 store.data.connections = Array.isArray(store.data.connections) ? store.data.connections : [];
+// Outgoing webhooks: the record holds name, format, events, enabled and host
+// only. The URL and signing secret live in the vault under `webhook:<id>`.
+store.data.webhooks = (Array.isArray(store.data.webhooks) ? store.data.webhooks : [])
+  .filter((row) => row && typeof row === 'object' && typeof row.id === 'string' && row.id)
+  .map((row) => ({
+    id: String(row.id),
+    name: String(row.name || 'Webhook').slice(0, 80),
+    format: WEBHOOK_FORMATS.includes(row.format) ? row.format : 'autohydra',
+    events: (Array.isArray(row.events) ? row.events : []).filter((event) => WEBHOOK_EVENTS.includes(event)),
+    enabled: row.enabled !== false,
+    host: String(row.host || ''),
+    createdAt: String(row.createdAt || ''),
+    updatedAt: String(row.updatedAt || ''),
+  }))
+  .map((row) => (row.events.length ? row : { ...row, events: [...WEBHOOK_DEFAULT_EVENTS] }));
+store.data.webhookDeliveries = (Array.isArray(store.data.webhookDeliveries) ? store.data.webhookDeliveries : [])
+  .filter((row) => row && typeof row === 'object')
+  .slice(0, WEBHOOK_DELIVERY_LOG_LIMIT);
 // Profiles the owner downloaded from the library. They are not agents: they only join
 // the catalog the dashboard offers, and Save still creates the agent.
 store.data.installedProfiles = Array.isArray(store.data.installedProfiles)
@@ -575,6 +607,9 @@ detectCompatibleBase(store).catch(() => {});
 const departmentIdSet = new Set(store.data.departments.map((dept) => dept.id));
 for (const task of store.data.tasks || []) {
   task.agentId = task.agentId || '';
+  // Tool-step budgets live on agents only. A task card from an older build
+  // loses the old per-task budget instead of overriding the agent.
+  delete task.maxSteps;
   task.departmentId = departmentIdSet.has(String(task.departmentId || '')) ? String(task.departmentId) : '';
   // A task's group must be in the same studio as its agent. An old task whose
   // agent moved studio loses only its group; it never loses the agent or a run.
@@ -663,6 +698,51 @@ function sweepRunDir(dir, keepShots, keepOutbox, cutoff) {
 }
 
 /** Delete run folders nothing references, and screenshots/outbox copies no run lists. */
+/**
+ * Workspace sandboxes are reusable Docker containers over host folders. They
+ * have no idle exit, so a removed workspace or an old container lingers until
+ * removed. Runs hourly and at boot (never after a degraded store, where an
+ * empty workspace list would wipe live sandboxes) and on the Options button.
+ */
+function activeWorkspaceSet() {
+  const ids = new Set();
+  const addRun = (run) => {
+    if (!run) return;
+    if (run.workspaceId) ids.add(run.workspaceId);
+    else if (run.agentId) {
+      const agent = agentById(run.agentId);
+      if (agent?.workspaceId) ids.add(agent.workspaceId);
+    }
+  };
+  for (const handle of activeRuns.values()) addRun(handle?.run);
+  for (const id of queue) addRun(runById(id));
+  return ids;
+}
+
+async function cleanSandboxes() {
+  if (process.env.PLATFORM_NO_VM === '1'
+    || process.env.PLATFORM_AUTOSTART_DOCKER === '0'
+    || process.env.PLATFORM_SANDBOX_PRUNE === '0'
+    || storeRecovery) {
+    return { removed: [], failed: [], skipped: 'cleanup is off for this launch' };
+  }
+  try {
+    const result = await WS.pruneSandboxes({
+      workspaceIds: store.data.workspaces.map((workspace) => workspace.id),
+      activeWorkspaceIds: activeWorkspaceSet(),
+      idleHours: Number(process.env.PLATFORM_SANDBOX_IDLE_HOURS) || 12,
+    });
+    if (result.removed.length) {
+      log(`workspace sandboxes: removed ${result.removed.length} stale container(s) (${result.removed.join(', ')})`);
+    }
+    if (result.skipped) log(`workspace sandbox cleanup skipped: ${result.skipped}`);
+    return result;
+  } catch (error) {
+    log(`workspace sandbox cleanup failed: ${error.message}`);
+    return { removed: [], failed: [] };
+  }
+}
+
 function pruneRunFiles({ grace = RUN_SWEEP_GRACE_MS } = {}) {
   const cutoff = Date.now() - grace;
   const live = new Map((store.data.runs || []).map((run) => [run.id, run]));
@@ -1359,6 +1439,7 @@ function secretValues() {
     process.env.OPENROUTER_API_KEY,
     ...Object.values(store.secrets || {}),
     ...connectors.secretValues(),
+    ...vault.secretValues(),
   ].filter((value) => typeof value === 'string' && value.length >= 8);
 }
 
@@ -1421,6 +1502,96 @@ const crewsOfDepartment = (departmentId) => store.data.crews
 const departmentAgentIds = (departmentId) => [...new Set(crewsOfDepartment(departmentId).flatMap((crew) => crew.agentIds))];
 const taskById = (id) => store.data.tasks.find((t) => t.id === id);
 const runById = (id) => store.data.runs.find((r) => r.id === id);
+
+/* ------------------------------- webhooks -------------------------------- */
+
+const webhookVaultKey = (id) => `webhook:${id}`;
+
+function publicWebhook(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    format: row.format,
+    events: [...row.events],
+    enabled: row.enabled !== false,
+    host: row.host || '',
+    createdAt: row.createdAt || '',
+    updatedAt: row.updatedAt || '',
+  };
+}
+
+function isLocalWebhookHost(host) {
+  return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(String(host || '').toLowerCase());
+}
+
+/** The shared outgoing envelope: real records only, no secrets, one short summary. */
+function webhookEnvelope(event, { run = null, task = null, agent = null, summary = '' } = {}) {
+  const taskRow = task || (run?.taskId ? taskById(run.taskId) : null);
+  const agentRow = agent || (run?.agentId ? agentById(run.agentId) : taskRow?.agentId ? agentById(taskRow.agentId) : null);
+  const department = taskRow?.departmentId ? departmentById(taskRow.departmentId) : null;
+  const studio = workspaceById(run?.workspaceId || agentRow?.workspaceId || department?.workspaceId || '') || null;
+  const office = studio ? officeById(studio.officeId) : null;
+  const crew = agentRow ? store.data.crews.find((row) => (row.agentIds || []).includes(agentRow.id)) : null;
+  const ref = (row) => (row ? { id: row.id, name: row.name || '' } : { id: '', name: '' });
+  return {
+    event,
+    at: now(),
+    office: ref(office),
+    studio: ref(studio),
+    department: ref(department),
+    crew: ref(crew),
+    agent: ref(agentRow),
+    task: ref(taskRow),
+    run: run
+      ? { id: run.id, status: run.status || '', url: `http://127.0.0.1:${PORT}/#run=${encodeURIComponent(run.id)}` }
+      : { id: '', status: '', url: '' },
+    summary: redact(String(summary || '')).replace(/\s+/g, ' ').trim().slice(0, 300),
+  };
+}
+
+async function deliverStoredWebhook(hook, envelope) {
+  const stored = vault.get(webhookVaultKey(hook.id));
+  const url = String(stored.url || '');
+  const secret = String(stored.secret || '');
+  if (!url) return { ok: false, status: 0, attempts: 0, durationMs: 0, responseText: '', error: 'missing URL' };
+  return deliverWebhook({
+    url,
+    secret,
+    format: hook.format,
+    envelope,
+    allowLocal: isLocalWebhookHost(hook.host),
+  });
+}
+
+/** Send an event to every enabled webhook that asks for it. Never blocks the run. */
+function dispatchWebhook(event, context = {}) {
+  const hooks = store.data.webhooks.filter((hook) => hook.enabled && hook.events.includes(event));
+  if (!hooks.length) return;
+  const envelope = webhookEnvelope(event, context);
+  for (const hook of hooks) {
+    void (async () => {
+      try {
+        const result = await deliverStoredWebhook(hook, envelope);
+        const row = deliveryLogRow(result, { event, webhookId: hook.id });
+        store.data.webhookDeliveries.unshift(row);
+        store.data.webhookDeliveries = store.data.webhookDeliveries.slice(0, WEBHOOK_DELIVERY_LOG_LIMIT);
+        store.save();
+        if (!result.ok) log(`webhook "${hook.name}" (${event}) failed: ${result.error || `HTTP ${result.status}`}`);
+      } catch (error) {
+        log(`webhook "${hook.name}" (${event}) failed: ${error.message}`);
+      }
+    })();
+  }
+}
+
+function webhookSecretField(value) {
+  const secret = typeof value === 'string' ? value.trim() : '';
+  if (!secret) return '';
+  if (secret.length < 8 || secret.length > 200) {
+    throw Object.assign(new Error('Webhook `secret` must be 8 to 200 characters.'), { status: 400 });
+  }
+  return secret;
+}
 
 function validWorkspace(body, existing = null) {
   const merged = {
@@ -1665,7 +1836,7 @@ function validAgent(body, existing = {}) {
   const memory = String(body.memory ?? existing.memory ?? '').slice(0, 8000);
   const dailyTokens = clamp(body.dailyTokens ?? existing.dailyTokens ?? 0, 0, 500000000);
   const contextTokens = clamp(body.contextTokens ?? existing.contextTokens ?? routeContext(provider), 4096, 131072);
-  const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? 12, MIN_STEPS, MAX_STEPS);
+  const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? DEFAULT_MAX_STEPS, MIN_STEPS, MAX_STEPS);
   const effort = validEffort(body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
   const style = String(body.style ?? existing.style ?? 'normal');
   if (!REPLY_STYLES.includes(style)) {
@@ -2001,7 +2172,7 @@ function resolveConfig(task) {
     effort: validEffort(agent?.effort || task.effort || store.data.settings.defaultEffort),
     style: REPLY_STYLES.includes(agent?.style) ? agent.style : 'normal',
     contextTokens: agent?.contextTokens || routeContext(provider),
-    maxSteps: Number(agent?.maxSteps || task.maxSteps) || 12,
+    maxSteps: Number(agent?.maxSteps) || DEFAULT_MAX_STEPS,
   };
 }
 
@@ -2146,7 +2317,7 @@ function agentFromProfile(profile, workspace) {
     instructions: String(profile.instructions || '').slice(0, 12000),
     memory: '',
     contextTokens: routeContext(provider),
-    maxSteps: 12,
+    maxSteps: Number(profile.maxSteps) || DEFAULT_MAX_STEPS,
     effort: 'auto',
     style: 'normal',
     dailyTokens: 0,
@@ -2313,6 +2484,10 @@ function askApproval(run, request) {
     run.pendingApproval = { id, ...request, requestedAt: now() };
     run.status = 'waiting_approval';
     store.save();
+    dispatchWebhook('approval.needed', {
+      run,
+      summary: `${run.taskName}: approval needed (${request.kind || request.tool || 'action'})`,
+    });
     void telegram.notify(
       `Approval needed · ${run.taskName}\n${request.riskLabel ? request.riskLabel + '\n' : ''}${request.kind}: ${trim(request.command || request.path || [request.tool, request.args].filter(Boolean).join(' '), 300)}\nReply /approve, /approve all or /deny.`,
     );
@@ -2347,6 +2522,7 @@ function askQuestion(run, { question, options = [], allowFreeText = true }) {
     run.pendingQuestion = { id, question, options, allowFreeText, askedAt: now() };
     run.status = 'awaiting_input';
     store.save();
+    dispatchWebhook('question.asked', { run, summary: `${run.taskName}: ${question}` });
     void telegram.notify(`"${run.taskName}" needs an answer:\n${question}\nReply with the answer, or /answer <text>.`);
   }).then((answer) => {
     const text = String(answer || '').trim();
@@ -3282,7 +3458,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
               goal: trim(String(task.goal || ''), 400),
               everyMinutes: Number(task.everyMinutes) || 0,
               enabled: Boolean(task.enabled),
-              maxSteps: Number(task.maxSteps) || 0,
+              maxSteps: Number(agentById(task.agentId)?.maxSteps) || DEFAULT_MAX_STEPS,
               lastRunAt: task.lastRunAt || '',
               next: task.nextTaskId || '',
             }));
@@ -3845,6 +4021,7 @@ function launchRun(run, task, cfg) {
     }
   }
   store.save();
+  dispatchWebhook('run.started', { run, task, summary: `Run started: ${run.taskName || 'run'}` });
 
   const record = (step) => {
     const safe = { ...step, at: now() };
@@ -4121,6 +4298,15 @@ function finishRun(run) {
       `Run "${run.taskName}" ${run.status}${run.verdict && run.verdict.result !== 'unknown' ? ` (${run.verdict.result === 'couldnt' ? "couldn't" : run.verdict.result})` : ''}${run.error ? ': ' + run.error : ''}${run.output ? '\n\n' + trim(run.output, 1200) : ''}`,
     );
   }
+  const webhookEvent = run.status === 'completed' ? 'run.completed'
+    : run.status === 'failed' ? 'run.failed'
+      : run.status === 'capped' ? 'run.capped' : '';
+  if (webhookEvent) {
+    dispatchWebhook(webhookEvent, {
+      run,
+      summary: `${run.taskName || 'Run'} ${run.status}${run.error ? ': ' + run.error : ''}`,
+    });
+  }
   // A finished run may hand off to the next task in its chain. The "then run"
   // link is the intent whether the scheduler, the chain itself or the owner's Run
   // press started this run. The handover goes through startRun() with trigger
@@ -4381,7 +4567,6 @@ function platformExport() {
       baseUrl: task.baseUrl || '',
       everyMinutes: task.everyMinutes || 0,
       enabled: Boolean(task.enabled),
-      maxSteps: task.maxSteps,
       effort: task.effort,
       nextTaskId: task.nextTaskId || '',
       departmentId: task.departmentId || '',
@@ -4439,7 +4624,7 @@ function validTask(body, existing = {}) {
   if (agent?.workspaceId && department && agent.workspaceId !== department.workspaceId) {
     throw Object.assign(new Error('The agent and the department belong to different studios.'), { status: 400 });
   }
-  const maxSteps = clamp(body.maxSteps ?? existing.maxSteps ?? (agent?.maxSteps || 12), MIN_STEPS, MAX_STEPS);
+  // Tool-step budgets are an agent setting; a task never stores or changes one.
   const effort = validEffort(agent?.effort ?? body.effort ?? existing.effort ?? store.data.settings.defaultEffort);
 
   // `nextTaskId` is the chain link: a finished run of this task starts it (a
@@ -4451,7 +4636,7 @@ function validTask(body, existing = {}) {
     throw Object.assign(new Error('That next task does not exist.'), { status: 400 });
   }
 
-  return { name, goal, agentId, provider, model, baseUrl, everyMinutes, enabled, maxSteps, effort, nextTaskId, departmentId };
+  return { name, goal, agentId, provider, model, baseUrl, everyMinutes, enabled, effort, nextTaskId, departmentId };
 }
 
 /**
@@ -4650,8 +4835,223 @@ const officeLifeScheduler = createOfficeLifeScheduler({
   redact,
   onError: (officeId, error) => log(`Agent Life brainstorm failed for ${officeById(officeId)?.name || officeId}: ${error.message}`),
 });
+/* --------------------------- Watch life conversations --------------------- */
+
+const lifeTalkNextAt = new Map();
+const lifeTalkActive = new Set();
+let lifeTalkSelecting = false;
+
+function lifeOfficeAgents(officeId) {
+  const workspaceIds = new Set(store.data.workspaces.filter((row) => row.officeId === officeId).map((row) => row.id));
+  return store.data.agents.filter((agent) => workspaceIds.has(agent.workspaceId));
+}
+
+function lifeTalkBusyIds() {
+  const busy = new Set();
+  for (const entry of activeRuns.values()) if (entry.run?.agentId) busy.add(entry.run.agentId);
+  for (const runId of queue) {
+    const run = runById(runId);
+    if (run?.agentId) busy.add(run.agentId);
+  }
+  return busy;
+}
+
+function lifeAgentLatestActivity(agentId, fallback = '') {
+  let latest = Number.isFinite(Date.parse(fallback || '')) ? Date.parse(fallback) : 0;
+  for (const run of store.data.runs) {
+    if (run.agentId !== agentId) continue;
+    for (const stamp of [run.endedAt, run.startedAt]) {
+      const time = Date.parse(stamp || '');
+      if (Number.isFinite(time) && time > latest) latest = time;
+    }
+  }
+  return latest;
+}
+
+function lifeTalkSpeakers(life, agents) {
+  return life.summoned.map((id) => agents.find((agent) => agent.id === id)).filter(Boolean).map((agent) => {
+    const state = life.agents?.[agent.id] || {};
+    const lastMs = lifeAgentLatestActivity(agent.id, state.lastSeenAt || '');
+    return {
+      id: agent.id,
+      name: agent.name,
+      category: String(agent.category || ''),
+      mood: state.mood || 'content',
+      lastSeenAt: state.lastSeenAt || '',
+      lastActiveAt: lastMs ? new Date(lastMs).toISOString() : '',
+      workspaceId: agent.workspaceId || '',
+      provider: agent.provider,
+      model: String(agent.model || '').trim(),
+    };
+  });
+}
+
+/**
+ * One life conversation for an office: scripted by default, local model when
+ * the owner picked one and the daily budget allows it. It never touches a task,
+ * run, agent, tool or map; the transcript is the only output.
+ */
+async function runOfficeLifeTalk(officeId, { manual = false } = {}) {
+  const office = officeById(officeId);
+  if (!office) throw Object.assign(new Error('Office not found.'), { status: 404 });
+  if (automationState().stopped) throw Object.assign(new Error('Automation is stopped.'), { status: 409 });
+  if (lifeTalkActive.has(officeId)) throw Object.assign(new Error('A life conversation is already running in this office.'), { status: 409 });
+  const agents = lifeOfficeAgents(officeId);
+  const allowed = new Set(agents.map((agent) => agent.id));
+  let life = officeLife.read(officeId, allowed).life;
+  if (!life.settings.talkEnabled) throw Object.assign(new Error('Turn on life conversations for this office first.'), { status: 409 });
+  if (life.settings.paused) throw Object.assign(new Error('Life is paused for this office.'), { status: 409 });
+  if (life.summoned.length < 2) throw Object.assign(new Error('Summon at least two agents to start a conversation.'), { status: 409 });
+  if (!manual) {
+    const last = life.conversations[life.conversations.length - 1];
+    const lastEnd = last ? Date.parse(last.endedAt || last.startedAt) || 0 : 0;
+    if (lastEnd && Date.now() - lastEnd < life.settings.everyMinutes * 60000) return { status: 'skipped', reason: 'interval' };
+  }
+  const speakers = lifeTalkSpeakers(life, agents);
+  const busy = lifeTalkBusyIds();
+  const pair = choosePair(speakers, {
+    busyIds: [...busy],
+    idleAfterMs: manual ? 0 : life.settings.idleAfterMinutes * 60000,
+    now: Date.now(),
+    affinityByAgent: Object.fromEntries(Object.entries(life.agents || {}).map(([id, row]) => [id, row.affinity || {}])),
+  });
+  if (!pair) {
+    if (manual) throw Object.assign(new Error('Need two idle summoned agents to talk.'), { status: 409 });
+    return { status: 'skipped', reason: 'no-pair' };
+  }
+  const release = reserveOfficeLifeCapacity();
+  if (!release) {
+    if (manual) throw Object.assign(new Error('The run limit is in use; try again shortly.'), { status: 409 });
+    return { status: 'skipped', reason: 'busy' };
+  }
+  lifeTalkActive.add(officeId);
+  try {
+    const [first, second] = pair;
+    const today = new Date().toISOString().slice(0, 10);
+    const usedToday = life.usage?.day === today ? Number(life.usage.tokens) || 0 : 0;
+    const model = String(life.settings.model || '').trim();
+    const useModel = Boolean(model) && life.settings.dailyTokens > 0 && usedToday < life.settings.dailyTokens;
+    const moments = life.conversations.slice(-2).flatMap((row) => row.transcript.slice(-1)).map((line) => {
+      const speaker = speakers.find((agent) => agent.id === line.agentId);
+      return `${speaker?.name || 'Someone'}: ${line.text}`;
+    });
+    const startedAt = new Date().toISOString();
+    let lines = [];
+    let tokens = 0;
+    let source = 'scripted';
+    if (useModel) {
+      const result = await runConversation({
+        agents: [first, second].map((agent) => ({ id: agent.id, name: agent.name, category: agent.category, mood: agent.mood })),
+        moments,
+        turns: life.settings.maxTurns,
+        model,
+        callModel: async ({ system, prompt, model: modelId }) => {
+          const reply = await chatCompletion(
+            { provider: 'local', model: modelId, baseUrl: '', instructions: '', memory: '', session: '', learning: '' },
+            [{ role: 'user', content: prompt }],
+            system,
+          );
+          const text = String(reply?.text || '').trim();
+          const input = Number(reply?.usage?.input) || 0;
+          const output = Number(reply?.usage?.output) || 0;
+          return { text: text === '(no text returned)' ? '' : text, tokens: input + output };
+        },
+        shouldStop: () => {
+          if (automationState().stopped) return true;
+          try {
+            const current = officeLife.read(officeId, allowed).life;
+            if (!current.settings.talkEnabled || current.settings.paused) return true;
+          } catch {
+            return true;
+          }
+          const nowBusy = lifeTalkBusyIds();
+          return nowBusy.has(first.id) || nowBusy.has(second.id);
+        },
+      });
+      lines = result.lines;
+      tokens = result.tokens;
+      source = 'model';
+      if (!lines.length) {
+        lifeTalkNextAt.set(officeId, Date.now() + Math.max(60000, life.settings.everyMinutes * 60000));
+        return { status: 'skipped', reason: 'model-failed' };
+      }
+    } else {
+      lines = scriptedConversation({
+        agents: [first, second].map((agent) => ({ id: agent.id, name: agent.name, category: agent.category, mood: agent.mood })),
+        recentMoments: moments,
+        seed: Date.now(),
+      });
+    }
+    const endedAt = new Date().toISOString();
+    const conversation = {
+      id: newId('conv'),
+      startedAt,
+      endedAt,
+      participantIds: [first.id, second.id],
+      source,
+      tokens,
+      transcript: lines.slice(0, MAX_TRANSCRIPT_LINES).map((line, index) => ({
+        at: new Date(Date.parse(startedAt) + Math.round(index * ((Date.parse(endedAt) - Date.parse(startedAt)) || 1000) / Math.max(1, lines.length))).toISOString(),
+        agentId: line.agentId,
+        text: line.text,
+      })),
+    };
+    const saved = officeLife.addConversation(officeId, conversation, allowed);
+    lifeTalkNextAt.set(officeId, Date.now() + life.settings.everyMinutes * 60000);
+    log(`Watch life conversation (${source}) in ${office.name}: ${first.name} and ${second.name}`);
+    return { status: 'created', conversation: saved.conversation, life: saved.life, source };
+  } finally {
+    lifeTalkActive.delete(officeId);
+    try { release(); } catch { /* release is best effort */ }
+  }
+}
+
+async function officeLifeTalkTick() {
+  if (lifeTalkSelecting || automationState().stopped) return [];
+  lifeTalkSelecting = true;
+  const jobs = [];
+  try {
+    for (const officeId of store.data.offices.map((office) => office.id)) {
+      if (automationState().stopped) break;
+      if (lifeTalkActive.has(officeId)) continue;
+      if (Number(lifeTalkNextAt.get(officeId) || 0) > Date.now()) continue;
+      let life;
+      try {
+        const allowed = new Set(lifeOfficeAgents(officeId).map((agent) => agent.id));
+        life = officeLife.read(officeId, allowed).life;
+      } catch (error) {
+        lifeTalkNextAt.set(officeId, Date.now() + 15 * 60000);
+        log(`Watch life could not read ${officeId}: ${error.message}`);
+        continue;
+      }
+      if (!life.settings.talkEnabled || life.settings.paused || life.summoned.length < 2) continue;
+      const last = life.conversations[life.conversations.length - 1];
+      const lastEnd = last ? Date.parse(last.endedAt || last.startedAt) || 0 : 0;
+      if (lastEnd && Date.now() - lastEnd < life.settings.everyMinutes * 60000) continue;
+      jobs.push((async () => {
+        try {
+          const result = await runOfficeLifeTalk(officeId, { manual: false });
+          if (result.status === 'skipped' && result.reason === 'model-failed') {
+            log(`Watch life model conversation failed in ${officeById(officeId)?.name || officeId}; no fake line saved`);
+          }
+        } catch (error) {
+          if (error.status !== 409) log(`Watch life conversation failed in ${officeById(officeId)?.name || officeId}: ${error.message}`);
+          lifeTalkNextAt.set(officeId, Date.now() + 15 * 60000);
+        }
+      })());
+    }
+    await Promise.all(jobs);
+  } finally {
+    lifeTalkSelecting = false;
+  }
+  return [];
+}
+
 if (!process.env.PLATFORM_DISABLE_SCHEDULER) {
-  const lifeTimer = setInterval(() => void officeLifeScheduler.tick(), 15000);
+  const lifeTimer = setInterval(() => {
+    void officeLifeScheduler.tick();
+    void officeLifeTalkTick();
+  }, 15000);
   lifeTimer.unref?.();
 }
 // A store rebuilt from nothing is not proof that every map is garbage, so the
@@ -5030,6 +5430,104 @@ async function handle(req, res) {
       sendJson(res, error.status || 404, { ok: false, error: error.message });
     }
     return;
+  }
+
+  /* ------------------------------- webhooks ------------------------------- */
+
+  if (req.method === 'GET' && pathname === '/api/webhooks') {
+    sendJson(res, 200, {
+      ok: true,
+      catalog: { events: WEBHOOK_EVENTS, formats: WEBHOOK_FORMATS, defaultEvents: WEBHOOK_DEFAULT_EVENTS },
+      webhooks: store.data.webhooks.map(publicWebhook),
+      deliveries: store.data.webhookDeliveries,
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/webhooks') {
+    const body = await readJson(req);
+    try {
+      const record = validWebhookRecord(body);
+      const url = validWebhookUrl(body.url, { allowLocal: body.allowLocal === true });
+      const given = webhookSecretField(body.secret);
+      const secret = given || generateWebhookSecret();
+      const id = newId('wh');
+      const webhook = { id, ...record, host: webhookHost(url), createdAt: now(), updatedAt: now() };
+      vault.set(webhookVaultKey(id), { url, secret });
+      store.data.webhooks.push(webhook);
+      store.save();
+      // A server-generated secret is shown once; a pasted one is never echoed.
+      return sendJson(res, 201, { ok: true, webhook: publicWebhook(webhook), ...(given ? {} : { generatedSecret: secret }) });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/webhooks/test') {
+    const body = await readJson(req);
+    try {
+      const format = WEBHOOK_FORMATS.includes(body.format) ? body.format : 'autohydra';
+      const allowLocal = body.allowLocal === true;
+      const url = validWebhookUrl(body.url, { allowLocal });
+      const secret = String(body.secret || '').trim().slice(0, 200);
+      const result = await deliverWebhook({
+        url,
+        secret,
+        format,
+        envelope: webhookEnvelope('webhook.test', { summary: 'Test webhook from AutoHydra.' }),
+        allowLocal: allowLocal || isLocalWebhookHost(webhookHost(url)),
+      });
+      return sendJson(res, 200, { ok: true, delivery: result });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
+  const webhookTestMatch = pathname.match(/^\/api\/webhooks\/([^/]+)\/test$/);
+  if (req.method === 'POST' && webhookTestMatch) {
+    const hook = store.data.webhooks.find((row) => row.id === webhookTestMatch[1]);
+    if (!hook) return sendJson(res, 404, { ok: false, error: 'Webhook not found.' });
+    try {
+      const result = await deliverStoredWebhook(hook, webhookEnvelope('webhook.test', { summary: 'Test webhook from AutoHydra.' }));
+      const row = deliveryLogRow(result, { event: 'webhook.test', webhookId: hook.id });
+      store.data.webhookDeliveries.unshift(row);
+      store.data.webhookDeliveries = store.data.webhookDeliveries.slice(0, WEBHOOK_DELIVERY_LOG_LIMIT);
+      store.save();
+      return sendJson(res, 200, { ok: true, delivery: result });
+    } catch (error) {
+      return sendJson(res, error.status || 502, { ok: false, error: error.message });
+    }
+  }
+
+  const webhookMatch = pathname.match(/^\/api\/webhooks\/([^/]+)$/);
+  if (webhookMatch) {
+    const hook = store.data.webhooks.find((row) => row.id === webhookMatch[1]);
+    if (!hook) return sendJson(res, 404, { ok: false, error: 'Webhook not found.' });
+    if (req.method === 'PATCH') {
+      const body = await readJson(req);
+      try {
+        const record = validWebhookRecord(body, hook);
+        const stored = vault.get(webhookVaultKey(hook.id));
+        const url = body.url !== undefined
+          ? validWebhookUrl(body.url, { allowLocal: body.allowLocal === true })
+          : String(stored.url || '');
+        const nextSecret = webhookSecretField(body.secret);
+        const secret = nextSecret || String(stored.secret || '');
+        vault.set(webhookVaultKey(hook.id), { url, secret });
+        Object.assign(hook, record, { host: url ? webhookHost(url) : hook.host, updatedAt: now() });
+        store.save();
+        return sendJson(res, 200, { ok: true, webhook: publicWebhook(hook) });
+      } catch (error) {
+        return sendJson(res, error.status || 400, { ok: false, error: error.message });
+      }
+    }
+    if (req.method === 'DELETE') {
+      vault.remove(webhookVaultKey(hook.id));
+      store.data.webhooks = store.data.webhooks.filter((row) => row.id !== hook.id);
+      store.data.webhookDeliveries = store.data.webhookDeliveries.filter((row) => row.webhookId !== hook.id);
+      store.save();
+      return sendJson(res, 200, { ok: true });
+    }
   }
 
   if (req.method === 'GET' && pathname === '/api/providers') {
@@ -5562,6 +6060,35 @@ async function handle(req, res) {
     }
   }
 
+  const officeTalkMatch = pathname.match(/^\/api\/offices\/([^/]+)\/life\/talk$/);
+  if (req.method === 'POST' && officeTalkMatch) {
+    const office = officeById(officeTalkMatch[1]);
+    if (!office) return sendJson(res, 404, { ok: false, error: 'Office not found.' });
+    try {
+      const result = await runOfficeLifeTalk(office.id, { manual: true });
+      return sendJson(res, 200, { ok: true, ...result });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
+  const officeConversationMatch = pathname.match(/^\/api\/offices\/([^/]+)\/life\/conversations(?:\/([^/]+))?$/);
+  if (req.method === 'DELETE' && officeConversationMatch) {
+    const office = officeById(officeConversationMatch[1]);
+    if (!office) return sendJson(res, 404, { ok: false, error: 'Office not found.' });
+    const workspaceIds = new Set(store.data.workspaces.filter((row) => row.officeId === office.id).map((row) => row.id));
+    const allowedAgents = new Set(store.data.agents.filter((agent) => workspaceIds.has(agent.workspaceId)).map((agent) => agent.id));
+    try {
+      if (officeConversationMatch[2]) {
+        const conversationId = decodeURIComponent(officeConversationMatch[2]);
+        return sendJson(res, 200, { ok: true, ...officeLife.removeConversation(office.id, conversationId, allowedAgents) });
+      }
+      return sendJson(res, 200, { ok: true, ...officeLife.clearConversations(office.id, allowedAgents) });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
   const officeIdeaMatch = pathname.match(/^\/api\/offices\/([^/]+)\/life\/ideas(?:\/([^/]+))?$/);
   if (officeIdeaMatch) {
     const office = officeById(officeIdeaMatch[1]);
@@ -5658,7 +6185,6 @@ async function handle(req, res) {
                   goal: task.goal,
                   agentSlotIndex: slotIndexByAgentId.get(task.agentId),
                   effort: task.effort,
-                  maxSteps: task.maxSteps,
                   everyMinutes: task.everyMinutes,
                 };
               });
@@ -5752,6 +6278,13 @@ async function handle(req, res) {
   }
 
   /* ------------------------------ workspaces ----------------------------- */
+
+  // Remove stale `autohydra-ws-*` sandboxes now. Safe while runs are active:
+  // sandboxes used by an active run are kept.
+  if (req.method === 'POST' && pathname === '/api/workspaces/sandboxes/prune') {
+    const result = await cleanSandboxes();
+    return sendJson(res, 200, { ok: true, ...result });
+  }
 
   if (req.method === 'GET' && pathname === '/api/workspaces') {
     sendJson(res, 200, { ok: true, workspaces: store.data.workspaces });
@@ -6684,6 +7217,7 @@ async function handle(req, res) {
     };
     store.data.agents.push(agent);
     store.save();
+    dispatchWebhook('agent.hired', { agent, summary: `Agent hired: ${agent.name}` });
     sendJson(res, 201, { ok: true, agent });
     return;
   }
@@ -7080,6 +7614,7 @@ async function handle(req, res) {
       }
     }
     store.save();
+    dispatchWebhook('task.created', { task, summary: `Task created: ${task.name}` });
     sendJson(res, 201, { ok: true, task });
     if (task.autoName) nameTask(task);
     return;
@@ -7328,7 +7863,9 @@ http
     }
     const sweep = setInterval(() => {
       if (!storeRecovery) pruneRunFiles();
+      void cleanSandboxes();
     }, RUN_SWEEP_INTERVAL_MS);
     if (typeof sweep.unref === 'function') sweep.unref();
+    void cleanSandboxes();
     if (recovered) log(`marked ${recovered} interrupted run(s) as failed`);
   });

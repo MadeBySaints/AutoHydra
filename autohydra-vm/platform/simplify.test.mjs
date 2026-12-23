@@ -42,10 +42,10 @@ test('simplify: only an explicit choice starts or stops a schedule', () => {
 
 test('simplify: more options opens for a task that uses them', () => {
   const uses = uiFunction('taskUsesMoreOptions');
-  const plain = { name: 'sweep the repo', goal: 'Sweep the repo for bugs', maxSteps: 12 };
+  const plain = { name: 'sweep the repo', goal: 'Sweep the repo for bugs' };
   assert.equal(uses(plain, null), false);
-  assert.equal(uses({ ...plain, maxSteps: 30 }, { maxSteps: 30 }), false);
-  for (const extra of [{ name: 'Nightly' }, { departmentId: 'd' }, { nextTaskId: 't' }, { enabled: true }, { everyMinutes: 5 }, { maxSteps: 99 }]) {
+  assert.equal(uses({ ...plain, maxSteps: 30 }, { maxSteps: 30 }), false, 'a task step budget is an agent setting and never opens more options');
+  for (const extra of [{ name: 'Nightly' }, { departmentId: 'd' }, { nextTaskId: 't' }, { enabled: true }, { everyMinutes: 5 }]) {
     assert.equal(uses({ ...plain, ...extra }, null), true, JSON.stringify(extra));
   }
 });

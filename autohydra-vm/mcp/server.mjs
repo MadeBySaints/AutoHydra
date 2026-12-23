@@ -14,8 +14,35 @@ import { fileURLToPath } from 'node:url';
 import { SHOT, toScreen } from '../platform/screen.mjs';
 import { permissionLabel } from '../platform/permissions.mjs';
 
-const API = (process.env.VM_API_URL || 'http://127.0.0.1:8790').replace(/\/$/, '');
-const SERVER_INFO = { name: 'autohydra-vm', version: '0.51.1' };
+function dataDirs() {
+  return [
+    process.env.PLATFORM_DATA,
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'platform', 'data'),
+    process.env.APPDATA && path.join(process.env.APPDATA, 'AutoHydra', 'data'),
+  ].filter(Boolean);
+}
+
+/** The VM control API for this launch: env first, then the desktop app's ports file, then 8790. */
+function vmApiOrigin() {
+  if (process.env.VM_API_URL) return process.env.VM_API_URL.replace(/\/$/, '');
+  for (const dir of dataDirs()) {
+    try {
+      const ports = JSON.parse(fs.readFileSync(path.join(dir, 'service-ports.json'), 'utf8'));
+      const port = Number(ports.vm);
+      if (Number.isInteger(port) && port > 0 && port < 65536) return `http://127.0.0.1:${port}`;
+    } catch {
+      /* try the next data folder */
+    }
+  }
+  return 'http://127.0.0.1:8790';
+}
+
+let API = vmApiOrigin();
+function refreshApi() {
+  API = vmApiOrigin();
+  return API;
+}
+const SERVER_INFO = { name: 'autohydra-vm', version: '0.52.0' };
 const LATEST_PROTOCOL = '2025-06-18';
 const SUPPORTED = new Set(['2024-11-05', '2025-03-26', '2025-06-18']);
 const PROTO_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -222,7 +249,7 @@ async function authedFetch(url, init) {
 
 async function api(path, init) {
   try {
-    const res = await authedFetch(`${API}${path}`, init);
+    const res = await authedFetch(`${refreshApi()}${path}`, init);
     const type = res.headers.get('content-type') || '';
     if (type.startsWith('image/')) {
       const buf = Buffer.from(await res.arrayBuffer());

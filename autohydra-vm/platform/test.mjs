@@ -4456,7 +4456,7 @@ test('platform: the profile library fetches, caches and installs a profile', asy
   const normalized = validProfile({ id: 'a-b', name: 'A', instructions: 'x'.repeat(200) });
   assert.equal(normalized.scope, 'workspace', 'a missing scope defaults to workspace');
   assert.equal(normalized.effort, 'medium');
-  assert.equal(normalized.maxSteps, 12);
+  assert.equal(normalized.maxSteps, 500);
 });
 
 test('catalog-fetcher: fetches, caches, validates, finds one entry, and falls back to the cache on a fetch failure', async (t) => {
@@ -7501,7 +7501,7 @@ test('offices: exporting an office into a prefab, then applying it, recreates th
   assert.equal(crewTpl.tasks[0].goal, 'Sweep the repo for regressions.');
   assert.equal(crewTpl.tasks[0].agentSlotIndex, 0);
   assert.equal(crewTpl.tasks[0].effort, 'high');
-  assert.equal(crewTpl.tasks[0].maxSteps, 15);
+  assert.equal(crewTpl.tasks[0].maxSteps, 12, 'legacy task template keeps its default; tasks no longer set a step budget');
   assert.equal(crewTpl.tasks[0].everyMinutes, 90);
 
   // The exported prefab lives in the owner's own library alongside the built-ins.
@@ -7538,7 +7538,7 @@ test('offices: exporting an office into a prefab, then applying it, recreates th
   assert.ok(newTask, 'a new task is bound to the new agent');
   assert.equal(newTask.goal, 'Sweep the repo for regressions.');
   assert.equal(newTask.effort, 'high');
-  assert.equal(newTask.maxSteps, 15);
+  assert.equal(newTask.maxSteps, undefined, 'the task carries no step budget; its agent owns the budget');
   assert.equal(newTask.everyMinutes, 90);
   assert.equal(newTask.enabled, true);
 

@@ -9,6 +9,8 @@
  */
 export const MIN_STEPS = 1;
 export const MAX_STEPS = 1000;
+// Tool-step budgets live on agents only. A run without an agent budget uses 500.
+export const DEFAULT_MAX_STEPS = 500;
 
 /*
  * Studio run logs.

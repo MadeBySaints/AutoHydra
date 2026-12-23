@@ -504,3 +504,80 @@ export function stopSandbox(workspace) {
   if (!workspace?.id) return Promise.resolve();
   return docker(['rm', '-f', sandboxName(workspace)], { timeout: 20000 });
 }
+
+const SANDBOX_PREFIX = 'autohydra-ws-';
+const SANDBOX_IDLE_DEFAULT_HOURS = 12;
+
+function sandboxStartedMs(value) {
+  const text = String(value || '').trim();
+  if (!text) return NaN;
+  // Docker prints nanoseconds; JS Date reads milliseconds.
+  const ms = Date.parse(text.replace(/\.(\d{3})\d+/, '.$1'));
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+/**
+ * Which sandbox containers are stale: exited, owned by a workspace that no
+ * longer exists, or idle past the cutoff. Only labelled `autohydra-ws-*`
+ * containers are considered, so another project's container is never touched.
+ */
+export function staleSandboxNames(containers, workspaceIds, {
+  activeWorkspaceIds = new Set(),
+  now = Date.now(),
+  idleMs = SANDBOX_IDLE_DEFAULT_HOURS * 60 * 60 * 1000,
+} = {}) {
+  const live = workspaceIds instanceof Set ? workspaceIds : new Set(workspaceIds || []);
+  const active = activeWorkspaceIds instanceof Set ? activeWorkspaceIds : new Set(activeWorkspaceIds || []);
+  const out = [];
+  for (const row of Array.isArray(containers) ? containers : []) {
+    const name = String(row?.name || '');
+    if (!name.startsWith(SANDBOX_PREFIX) || !row.label) continue;
+    const id = name.slice(SANDBOX_PREFIX.length);
+    if (row.status !== 'running') { out.push(name); continue; }
+    if (!live.has(id)) { out.push(name); continue; }
+    if (active.has(id)) continue;
+    const started = sandboxStartedMs(row.startedAt);
+    if (Number.isFinite(started) && now - started >= idleMs) out.push(name);
+  }
+  return out;
+}
+
+/**
+ * Remove stale workspace sandboxes. Safe: each sandbox is a reusable `sleep
+ * infinity` container over a host workspace folder, and the next run recreates
+ * it on demand. Returns `{removed, failed, skipped?}` and never throws on a
+ * Docker error.
+ */
+export async function pruneSandboxes({
+  workspaceIds = [],
+  activeWorkspaceIds = new Set(),
+  idleHours = SANDBOX_IDLE_DEFAULT_HOURS,
+  now = Date.now(),
+} = {}) {
+  const listed = await docker(['ps', '-a', '--filter', `name=^/${SANDBOX_PREFIX}`, '--format', '{{.Names}}'], { timeout: 15000 });
+  if (listed.code !== 0) return { removed: [], failed: [], skipped: listed.stderr.trim() || `docker exit ${listed.code}` };
+  const names = listed.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (!names.length) return { removed: [], failed: [] };
+  const inspected = await docker(
+    ['inspect', '-f', '{{.Name}}|{{.State.Status}}|{{.State.StartedAt}}|{{index .Config.Labels "autohydra.mounts"}}', ...names],
+    { timeout: 20000 },
+  );
+  if (inspected.code !== 0) return { removed: [], failed: [], skipped: inspected.stderr.trim() || `docker inspect exit ${inspected.code}` };
+  const containers = inspected.stdout.split(/\r?\n/).map((line) => {
+    const [rawName, status, startedAt, label] = line.split('|');
+    return { name: String(rawName || '').replace(/^\/+/, ''), status, startedAt, label };
+  }).filter((row) => row.name);
+  const stale = staleSandboxNames(containers, workspaceIds, {
+    activeWorkspaceIds,
+    now,
+    idleMs: Math.max(1, Number(idleHours) || SANDBOX_IDLE_DEFAULT_HOURS) * 60 * 60 * 1000,
+  });
+  const removed = [];
+  const failed = [];
+  for (const name of stale) {
+    const result = await docker(['rm', '-f', name], { timeout: 20000 });
+    if (result.code === 0) removed.push(name);
+    else failed.push({ name, error: result.stderr.trim() || `docker exit ${result.code}` });
+  }
+  return { removed, failed };
+}

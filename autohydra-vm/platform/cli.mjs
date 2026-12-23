@@ -19,12 +19,27 @@ import process from 'node:process';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.51.1';
+const VERSION = '0.52.0';
 const TERMINAL = ['completed', 'failed', 'cancelled', 'capped'];
 import { MAX_STEPS } from './limits.mjs';
 
 const POLL_MS = 1200;
-const DEFAULT_ORIGIN = `http://127.0.0.1:${process.env.PLATFORM_PORT || 8791}`;
+const DEFAULT_PORT = 8791;
+
+/** The control plane's origin: env first, then the desktop app's ports file, then 8791. */
+function defaultOrigin() {
+  if (process.env.PLATFORM_PORT) return `http://127.0.0.1:${process.env.PLATFORM_PORT}`;
+  for (const dir of dataDirs()) {
+    try {
+      const ports = JSON.parse(fs.readFileSync(path.join(dir, 'service-ports.json'), 'utf8'));
+      const port = Number(ports.platform);
+      if (Number.isInteger(port) && port > 0 && port < 65536) return `http://127.0.0.1:${port}`;
+    } catch {
+      /* try the next data folder */
+    }
+  }
+  return `http://127.0.0.1:${DEFAULT_PORT}`;
+}
 
 const USAGE = `hydra — one AutoHydra run from the terminal
 
@@ -44,7 +59,7 @@ Options
       --json             print the finished run as JSON
   -q, --quiet            only the final result, no per-step lines
       --no-wait          start the run and exit
-      --url <origin>     control plane origin (default ${DEFAULT_ORIGIN})
+      --url <origin>     control plane origin (default http://127.0.0.1:8791, or this launch's port)
   -h, --help             this text
       --version          print the version
 
@@ -225,6 +240,7 @@ function describeStep(step, index) {
 
 /** Sign the default browser in to a control plane that was started from source. */
 async function openDashboard() {
+  const origin = defaultOrigin();
   let ui = '';
   for (const dir of dataDirs()) {
     try {
@@ -235,15 +251,15 @@ async function openDashboard() {
     }
   }
   if (!ui) throw new Error('No AutoHydra started from source was found. Run "bash autohydra-vm/start.sh" first.');
-  const res = await fetch(`${DEFAULT_ORIGIN}/api/auth/code`, {
+  const res = await fetch(`${origin}/api/auth/code`, {
     method: 'POST',
     headers: { 'x-autohydra-token': ui },
     redirect: 'error',
     signal: AbortSignal.timeout(10000),
   }).catch(() => null);
   const json = res && res.ok ? await res.json() : null;
-  if (!json?.code) throw new Error(`AutoHydra at ${DEFAULT_ORIGIN} did not accept the sign-in. Is it running from source?`);
-  const url = `${DEFAULT_ORIGIN}/auth?code=${json.code}`;
+  if (!json?.code) throw new Error(`AutoHydra at ${origin} did not accept the sign-in. Is it running from source?`);
+  const url = `${origin}/auth?code=${json.code}`;
   const [command, args] = process.platform === 'win32'
     ? ['rundll32', ['url.dll,FileProtocolHandler', url]]
     : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
@@ -269,7 +285,7 @@ async function main() {
     return 4;
   }
 
-  const origin = String(args.url || DEFAULT_ORIGIN).replace(/\/$/, '');
+  const origin = String(args.url || defaultOrigin()).replace(/\/$/, '');
   const progress = (line) => {
     if (args.quiet) return;
     (args.json ? process.stderr : process.stdout).write(`${line}\n`);

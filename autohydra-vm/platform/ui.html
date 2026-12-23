@@ -913,12 +913,41 @@ body:not(.simple-office) .simple-only{display:none !important}
           <div class="inline"><button class="ghost tiny" id="watch-ideas-refresh" type="button">refresh ideas</button><button class="ghost tiny" id="watch-ideas-clear" type="button">clear ideas</button></div>
         </div>
         <div class="tiny muted" style="margin-top:5px">Placed agents trade project ideas. Accepting one does not start a run.</div>
+        <div class="watch-life-head" style="margin-top:10px">
+          <label class="watch-life-toggle"><input type="checkbox" id="watch-talk-enabled"> Allow life conversations</label>
+          <div class="inline">
+            <label class="tiny muted" for="watch-talk-model">local model</label><input id="watch-talk-model" placeholder="empty = scripted" style="width:150px" autocomplete="off" spellcheck="false" />
+            <label class="tiny muted" for="watch-talk-every">every min</label><input id="watch-talk-every" type="number" min="15" max="360" style="width:64px" />
+            <label class="tiny muted" for="watch-talk-turns">turns</label><select id="watch-talk-turns"><option value="2">2</option><option value="4">4</option><option value="6">6</option></select>
+            <label class="tiny muted" for="watch-talk-tokens">daily tokens</label><input id="watch-talk-tokens" type="number" min="0" max="50000" step="1000" style="width:86px" />
+          </div>
+        </div>
+        <div class="watch-life-head" style="margin-top:8px">
+          <div class="inline">
+            <label class="watch-life-toggle"><input type="checkbox" id="watch-life-paused"> Pause life</label>
+            <label class="watch-life-toggle"><input type="checkbox" id="watch-still-room"> Still room (no walking)</label>
+          </div>
+          <div class="inline">
+            <button class="primary tiny" id="watch-talk-now" type="button">talk now</button>
+            <span class="tiny muted" id="watch-talk-usage"></span>
+          </div>
+        </div>
+        <div class="tiny muted" style="margin-top:4px">Walking and chats are cosmetic: no model call until you set a local model and turn conversations on. Scripted lines need no model or network.</div>
         <div class="tiny muted" id="watch-life-message" aria-live="polite"></div>
         <div class="watch-ideas" id="watch-ideas-list" aria-live="polite"><div class="tiny muted">Choose an office to see its ideas.</div></div>
+        <div class="tiny muted" id="watch-talk-message" aria-live="polite"></div>
       </section>
       <div class="watch-toolbar"><select id="watch-agent-pick" aria-label="Choose an office agent"><option value="">choose an agent</option></select><button class="primary" id="watch-summon">summon</button><span class="tiny muted" id="watch-place-hint">Pick an agent and click the map to place.</span><span class="watch-zoom-tools" aria-label="Watch map zoom"><span class="tiny muted">drag to pan · wheel to zoom</span><button class="ghost tiny" id="watch-zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button><span class="tiny muted" id="watch-zoom-level" aria-live="polite">100%</span><button class="ghost tiny" id="watch-zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button><button class="ghost tiny" id="watch-zoom-fit" type="button" title="Fit and recenter map">fit</button></span></div>
       <div class="watch-layout"><div class="watch-stage" id="watch-stage"><canvas id="watch-canvas-bg" aria-hidden="true"></canvas><canvas id="watch-canvas" aria-label="Watch office scene"></canvas></div><aside class="watch-roster" id="watch-roster"><div class="empty">Choose an office to begin.</div></aside></div>
       <div class="tiny muted" id="watch-message" aria-live="polite"></div>
+      <section class="watch-life-panel" id="watch-transcript-panel" aria-label="Watch transcript">
+        <div class="watch-life-head">
+          <b>Transcript</b>
+          <div class="inline"><select id="watch-transcript-filter" aria-label="Filter transcript by agent"><option value="">all agents</option></select><button class="ghost tiny" id="watch-transcript-clear" type="button">clear transcript</button></div>
+        </div>
+        <div class="tiny muted" id="watch-transcript-meta"></div>
+        <div class="watch-ideas" id="watch-transcript"><div class="tiny muted">No conversations yet.</div></div>
+      </section>
     </div>
   </section>
 </main>
@@ -963,8 +992,8 @@ body:not(.simple-office) .simple-only{display:none !important}
               <div class="field"><label for="f-next">Then run (chain)</label>
                 <select id="f-next"><option value="">— nothing —</option></select>
               </div>
-              <div class="field"><label for="f-steps">Tool steps (1–1000)</label><input id="f-steps" type="number" min="1" max="1000" placeholder="the agent's own" /></div>
             </div>
+            <div class="hint">Tool steps are set on the agent (default 500).</div>
             <div class="hint">Picking the same task (or a loop) repeats it: the chain keeps starting again until automation is stopped. Save a new task first, then Edit it to pick itself.</div>
           </details>
           <div class="inline">
@@ -983,6 +1012,7 @@ body:not(.simple-office) .simple-only{display:none !important}
       <h2>Tasks <span class="spacer"></span><span class="tiny muted" id="tasks-note"></span></h2>
       <div class="hint" id="tasks-scope" hidden style="padding:8px 14px 0"></div>
       <div class="hint" id="tasks-dept" hidden style="padding:8px 14px 0"></div>
+      <div class="inline" style="padding:8px 14px 0"><input id="task-filter" type="search" placeholder="filter tasks — name, goal, agent…" aria-label="Filter tasks" spellcheck="false" autocomplete="off" /></div>
       <div class="task-grid" id="tasks"><div class="empty">no tasks yet</div></div>
     </section>
   </div>
@@ -1183,6 +1213,7 @@ body:not(.simple-office) .simple-only{display:none !important}
   <section class="card" style="margin-top:14px">
     <h2>Agents <span class="spacer"></span><span class="tiny muted">one model, one scope, one set of skills each</span><button class="ghost tiny" id="new-agent">+ new</button></h2>
     <div class="hint" id="agents-scope" hidden style="padding:8px 14px 0"></div>
+    <div class="inline" style="padding:8px 14px 0"><input id="agent-filter" type="search" placeholder="filter agents — name, category, model…" aria-label="Filter agents" spellcheck="false" autocomplete="off" /></div>
     <div id="agents"><div class="empty">no agents yet</div></div>
   </section>
   <div class="hint simple-only" style="padding:10px 2px">Lots of agents? <button class="ghost tiny" type="button" data-organise>organise agents into offices</button></div>
@@ -1524,6 +1555,11 @@ body:not(.simple-office) .simple-only{display:none !important}
         </div>
         <div class="hint" id="auto-limit-hint">Each run loads a model. A high number — and especially <b>unlimited</b> — can load many models at once and use all your GPU memory (VRAM). Leave it at 1 unless you have the memory to spare.</div>
         <div class="hint" id="auto-next"></div>
+        <div class="inline" style="margin-top:10px;gap:8px;align-items:center">
+          <button class="ghost tiny" type="button" id="sandbox-clean">clean idle sandboxes</button>
+          <span class="tiny muted">removes stale autohydra-ws-* containers; workspace files stay</span>
+        </div>
+        <div class="hint" id="sandbox-clean-note"></div>
       </div>
     </section>
 
@@ -1673,6 +1709,33 @@ body:not(.simple-office) .simple-only{display:none !important}
   <section class="card" style="margin-top:14px">
     <h2>Connections</h2>
     <div id="connections"><div class="empty">no connections yet</div></div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Webhooks <span class="spacer"></span><span class="tiny muted">outgoing only · no inbound port</span></h2>
+    <div class="body">
+      <div class="hint">AutoHydra POSTs to a URL you own when a run or approval event happens. The URL and signing secret stay in the encrypted vault; the list shows the host only.</div>
+      <div class="row">
+        <div class="field"><label for="wh-name">Name</label><input id="wh-name" placeholder="e.g. Discord alerts" autocomplete="off" maxlength="80" /></div>
+        <div class="field"><label for="wh-format">Format</label><select id="wh-format"><option value="autohydra">AutoHydra JSON</option><option value="discord">Discord</option><option value="slack">Slack</option><option value="generic">Generic</option></select></div>
+      </div>
+      <div class="field"><label for="wh-url">Webhook URL</label><input id="wh-url" type="password" autocomplete="off" spellcheck="false" placeholder="https://…" /></div>
+      <label class="tiny" style="display:flex;align-items:center;gap:6px;margin:6px 0"><input type="checkbox" id="wh-allow-local" style="width:auto" /> allow http:// on 127.0.0.1 or localhost (local testing only)</label>
+      <div class="field"><label for="wh-secret">Signing secret <span class="tiny muted">(optional; empty means unsigned, or leave to let the server generate one on save)</span></label><div class="inline"><input id="wh-secret" type="password" autocomplete="off" spellcheck="false" placeholder="8–200 characters" /><button class="ghost tiny" type="button" id="wh-generate">generate</button></div></div>
+      <div class="field"><label>Events</label><div id="wh-events" class="inline" style="flex-wrap:wrap;gap:8px"></div></div>
+      <div class="hint">With a secret, each request carries <code>X-AutoHydra-Signature: sha256=…</code> (HMAC of the raw body). The dashboard link in a payload is local-only.</div>
+      <div class="actions-line">
+        <button class="primary" id="wh-add" type="button">Save webhook</button>
+        <button class="ghost" id="wh-test-draft" type="button">Test</button>
+        <span class="tiny muted" id="wh-status"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Webhook deliveries</h2>
+    <div id="webhooks"><div class="empty">no webhooks yet</div></div>
+    <div id="webhook-deliveries"></div>
   </section>
 
   <section class="card" style="margin-top:14px">
@@ -3649,15 +3712,29 @@ function agentCard(a) {
     </div>`;
 }
 
+let agentFilter = '';
+$('agent-filter')?.addEventListener('input', (event) => {
+  agentFilter = event.target.value;
+  renderAgents();
+});
+
 function renderAgents() {
   const all = state?.agents || [];
   const rows = visibleAgents();
-  const list = rows.map((row) => row.agent);
+  const scoped = rows.map((row) => row.agent);
+  const needle = agentFilter.trim().toLowerCase();
+  const list = needle
+    ? scoped.filter((a) => [a.name, a.category, a.provider, a.model, a.scope, workspaceName(a.workspaceId || '')]
+      .filter(Boolean).join(' ').toLowerCase().includes(needle))
+    : scoped;
   renderUnemployed();
   const scopeName = activeStudio() ? 'studio' : (activeOffice() ? 'office' : 'studio');
-  scopeLine($('agents-scope'), list.length, all.length, 'agents', list.length < all.length ? ` · <span class="tiny muted">the rest work in another ${scopeName}</span>` : '');
+  scopeLine($('agents-scope'), list.length, all.length, 'agents', list.length < all.length
+    ? (needle ? ` · <span class="tiny muted">${scoped.length - list.length} hidden by this filter</span>` : ` · <span class="tiny muted">the rest work in another ${scopeName}</span>`)
+    : '');
   if (!all.length) { $('agents').innerHTML = '<div class="empty">no agents yet — press + new</div>'; return; }
-  if (!list.length) { $('agents').innerHTML = '<div class="empty">no agent in this studio yet — press add an agent on its card</div>'; return; }
+  if (!scoped.length) { $('agents').innerHTML = '<div class="empty">no agent in this studio yet — press add an agent on its card</div>'; return; }
+  if (!list.length) { $('agents').innerHTML = '<div class="empty">no agent matches that filter</div>'; return; }
   $('agents').innerHTML = `<div class="agent-groups">${agentGroups(list).map(({ key, agents }) => `
     <section class="agent-group">
       <div class="group-head"><span>${key ? esc(key) : 'uncategorised'}</span><span class="rule"></span><span class="tiny muted">${agents.length} agent${agents.length === 1 ? '' : 's'}</span></div>
@@ -3806,6 +3883,25 @@ async function saveRunLimit() {
 }
 $('auto-limit')?.addEventListener('change', () => { void saveRunLimit(); });
 $('auto-unlimited')?.addEventListener('change', () => { void saveRunLimit(); });
+$('sandbox-clean')?.addEventListener('click', async () => {
+  const button = $('sandbox-clean');
+  const note = $('sandbox-clean-note');
+  button.disabled = true;
+  try {
+    const res = await api('/api/workspaces/sandboxes/prune', { method: 'POST' });
+    const removed = res.removed?.length || 0;
+    const failed = res.failed?.length || 0;
+    note.textContent = res.skipped
+      ? `skipped: ${res.skipped}`
+      : `removed ${removed} sandbox${removed === 1 ? '' : 'es'}${failed ? ` · ${failed} failed` : ''}`;
+    toast(removed ? `Removed ${removed} idle workspace sandbox${removed === 1 ? '' : 'es'}.` : 'No idle workspace sandboxes to remove.');
+  } catch (error) {
+    note.textContent = error.message;
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 // The chain picker lists the tasks in view, including the one being edited: a task
 // may link to itself and repeat until automation is stopped. A link to a task
@@ -3825,9 +3921,20 @@ function fillChainPicker(picked) {
   chain.value = listed.some((t) => t.id === picked) ? picked : '';
 }
 
+let taskFilter = '';
+
 function renderTasks() {
   const all = state?.tasks || [];
-  const rows = visibleTasks();
+  const scoped = visibleTasks();
+  const needle = taskFilter.trim().toLowerCase();
+  const rows = needle
+    ? scoped.filter(({ task: t }) => {
+      const agent = t.agentId ? (state.agents || []).find((a) => a.id === t.agentId) : null;
+      return [t.name, t.title, t.goal, agent?.name, agent?.provider, agent?.model, t.provider, t.model,
+        t.departmentId ? departmentName(t.departmentId) : '', taskStudioId(t) ? studioName(taskStudioId(t)) : '']
+        .filter(Boolean).join(' ').toLowerCase().includes(needle);
+    })
+    : scoped;
   const tasks = rows.map((row) => row.task);
   // Group the cards under their department: the departments in their own order,
   // the ungrouped tasks last, so a studio's teams read as teams.
@@ -3846,9 +3953,11 @@ function renderTasks() {
   populateDepartments();
   fillChainPicker($('f-next')?.value || '');
   if (!tasks.length) {
-    $('tasks').innerHTML = all.length
-      ? `<div class="empty">no task in this ${activeStudio() ? 'studio' : 'office'} — press show all, or open another one</div>`
-      : '<div class="empty">no tasks yet</div>';
+    $('tasks').innerHTML = needle && scoped.length
+      ? '<div class="empty">no task matches that filter</div>'
+      : all.length
+        ? `<div class="empty">no task in this ${activeStudio() ? 'studio' : 'office'} — press show all, or open another one</div>`
+        : '<div class="empty">no tasks yet</div>';
     return;
   }
   let shownDepartment = '__start';
@@ -3874,7 +3983,7 @@ function renderTasks() {
       <div class="goal">${esc(t.goal)}</div>
       <div class="chips">
         <span class="tag">${esc(modelLabel)}</span>
-        <span class="tag">${t.maxSteps || 'agent'} steps</span>
+        <span class="tag" title="set on the agent">${Number(agent?.maxSteps) || 500} steps</span>
         <button class="tag" data-act="schedule" title="change the schedule">${taskScheduled(t) ? `every ${esc(t.everyMinutes)}m${state.automation?.enabled === false ? ' · paused' : ''}` : 'schedule off'}</button>
         ${t.nextTaskId ? `<span class="tag">then → ${t.nextTaskId === t.id ? 'itself' : esc(((next) => next?.title || next?.name || 'deleted task')(tasks.find((x) => x.id === t.nextTaskId)))}</span>` : ''}
         <span class="tag">${esc(lastRunLabel(t.lastRunAt))}</span>
@@ -5243,8 +5352,7 @@ function taskScheduleFields(was, on, minutes) {
 function taskUsesMoreOptions(task, agent) {
   const name = String(task.name || '').replace(/…$/, '').toLowerCase();
   const custom = Boolean(name) && !task.autoName && !String(task.goal || '').toLowerCase().startsWith(name);
-  return Boolean(custom || task.departmentId || task.nextTaskId || task.enabled || Number(task.everyMinutes) > 0
-    || (task.maxSteps && Number(task.maxSteps) !== (Number(agent?.maxSteps) || 12)));
+  return Boolean(custom || task.departmentId || task.nextTaskId || task.enabled || Number(task.everyMinutes) > 0);
 }
 
 function syncTaskSchedule() {
@@ -5268,7 +5376,6 @@ function startTaskEdit(task) {
   $('f-enabled').value = taskScheduled(task) ? '1' : '0';
   syncTaskSchedule();
   fillChainPicker(task.nextTaskId || '');
-  $('f-steps').value = Number(task.maxSteps) || '';
   $('task-more').open = taskUsesMoreOptions(task, agentOf(task.agentId));
   $('f-goal').scrollIntoView({ block: 'center' });
   $('f-goal').focus();
@@ -5282,7 +5389,6 @@ function endTaskEdit() {
   $('new-task').reset();
   $('f-next').value = '';
   $('f-department').value = '';
-  $('f-steps').value = '';
   $('task-more').open = false;
   syncTaskSchedule();
 }
@@ -5293,7 +5399,6 @@ async function createTask(event, andRun = false) {
   const goal = $('f-goal').value.trim();
   if (!goal) return toast('A goal is required.');
   const agentId = $('f-agent').value;
-  const steps = Number($('f-steps').value) || 0;
   const on = $('f-enabled').value === '1';
   const minutes = Number($('f-every').value) || 0;
   if (on && !(minutes > 0 && minutes <= 1440)) {
@@ -5308,9 +5413,6 @@ async function createTask(event, andRun = false) {
     nextTaskId: $('f-next').value,
     departmentId: $('f-department').value,
   };
-  // Blank means "keep the agent's own budget", so the field is left out rather
-  // than sent as 0.
-  if (steps > 0) body.maxSteps = steps;
   if (!agentId) {
     body.provider = $('f-provider').value;
     body.model = $('f-model').value.trim();
@@ -8571,6 +8673,45 @@ function renderConnections() {
     </div>`).join('');
 }
 
+let webhookData = null;
+
+function renderWebhookEvents() {
+  const box = $('wh-events');
+  const catalog = webhookData?.catalog;
+  if (!box || !catalog) return;
+  const key = catalog.events.join('|');
+  if (box.dataset.key === key) return;
+  const defaults = new Set(catalog.defaultEvents || []);
+  box.innerHTML = catalog.events.map((event) => `<label class="tiny" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" value="${esc(event)}" ${defaults.has(event) ? 'checked' : ''} style="width:auto" /> ${esc(event)}</label>`).join('');
+  box.dataset.key = key;
+}
+
+function renderWebhooks() {
+  const list = webhookData?.webhooks || [];
+  const box = $('webhooks');
+  if (!box) return;
+  if (!list.length) box.innerHTML = '<div class="empty">no webhooks yet</div>';
+  else box.innerHTML = list.map((hook) => `
+    <div class="item" data-webhook="${esc(hook.id)}">
+      <div class="top">
+        <span class="name">${esc(hook.name)}</span>
+        <span class="pill ${hook.enabled ? 'completed' : 'cancelled'}">${hook.enabled ? 'enabled' : 'paused'}</span>
+        <span class="tag">${esc(hook.format)}</span>
+      </div>
+      <div class="meta">${esc(hook.host || '—')} · ${hook.events.map(esc).join(', ')}</div>
+      <div class="actions">
+        <button class="ghost tiny" data-webhook-act="test">test</button>
+        <button class="ghost tiny" data-webhook-act="toggle">${hook.enabled ? 'pause' : 'enable'}</button>
+        <button class="ghost tiny" data-webhook-act="delete">delete</button>
+      </div>
+    </div>`).join('');
+  const deliveries = webhookData?.deliveries || [];
+  const names = new Map(list.map((hook) => [hook.id, hook.name]));
+  $('webhook-deliveries').innerHTML = deliveries.length
+    ? `<div class="hint" style="padding:8px 14px 0">last ${deliveries.length} deliveries</div>` + deliveries.slice(0, 20).map((row) => `<div class="meta" style="padding:2px 14px">${esc(new Date(row.at).toLocaleString())} · ${esc(names.get(row.webhookId) || 'deleted webhook')} · ${esc(row.event)} · ${row.ok ? `HTTP ${row.status}` : `failed (${esc(row.error || `HTTP ${row.status}`)})`}${row.attempts > 1 ? ` · ${row.attempts} tries` : ''} · ${row.durationMs} ms</div>`).join('')
+    : '';
+}
+
 async function refreshConnectors() {
   try {
     connectorData = await api('/api/connectors');
@@ -8579,7 +8720,104 @@ async function refreshConnectors() {
   } catch (error) {
     $('connections').innerHTML = `<div class="empty">${esc(error.message)}</div>`;
   }
+  try {
+    webhookData = await api('/api/webhooks');
+    renderWebhookEvents();
+    renderWebhooks();
+  } catch (error) {
+    if ($('webhooks')) $('webhooks').innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+  }
 }
+
+async function addWebhook() {
+  const events = [...$('wh-events').querySelectorAll('input:checked')].map((input) => input.value);
+  const payload = {
+    name: $('wh-name').value.trim(),
+    format: $('wh-format').value,
+    events,
+    url: $('wh-url').value.trim(),
+    secret: $('wh-secret').value.trim(),
+    allowLocal: $('wh-allow-local').checked,
+  };
+  $('wh-status').textContent = 'saving…';
+  try {
+    const result = await api('/api/webhooks', { method: 'POST', body: JSON.stringify(payload) });
+    $('wh-name').value = '';
+    $('wh-url').value = '';
+    $('wh-secret').value = '';
+    $('wh-allow-local').checked = false;
+    // A server-generated secret is shown once here; a pasted one is never echoed.
+    $('wh-status').textContent = result.generatedSecret ? `saved — copy this signing secret once: ${result.generatedSecret}` : 'saved';
+    if (result.generatedSecret) toast('Webhook saved. Copy the signing secret from the note beside the button.');
+    else toast('Webhook saved.');
+    await refreshConnectors();
+  } catch (error) {
+    $('wh-status').textContent = '';
+    toast(error.message);
+  }
+}
+
+async function testDraftWebhook() {
+  const payload = {
+    format: $('wh-format').value,
+    url: $('wh-url').value.trim(),
+    secret: $('wh-secret').value.trim(),
+    allowLocal: $('wh-allow-local').checked,
+  };
+  if (!payload.url) { toast('Enter a webhook URL first.'); return; }
+  $('wh-status').textContent = 'testing…';
+  try {
+    const result = await api('/api/webhooks/test', { method: 'POST', body: JSON.stringify(payload) });
+    const delivery = result.delivery || {};
+    $('wh-status').textContent = delivery.ok
+      ? `test sent — HTTP ${delivery.status} in ${delivery.durationMs} ms`
+      : `test failed — ${delivery.error || `HTTP ${delivery.status}`}`;
+  } catch (error) {
+    $('wh-status').textContent = '';
+    toast(error.message);
+  }
+}
+
+async function webhookAction(event) {
+  const button = event.target.closest('button[data-webhook-act]');
+  if (!button) return;
+  const id = button.closest('.item')?.dataset.webhook;
+  const hook = (webhookData?.webhooks || []).find((row) => row.id === id);
+  if (!hook) return;
+  const act = button.dataset.webhookAct;
+  button.disabled = true;
+  try {
+    if (act === 'test') {
+      const result = await api(`/api/webhooks/${id}/test`, { method: 'POST' });
+      const delivery = result.delivery || {};
+      toast(delivery.ok
+        ? `Test sent: HTTP ${delivery.status} in ${delivery.durationMs} ms`
+        : `Test failed: ${delivery.error || `HTTP ${delivery.status}`}`);
+    } else if (act === 'toggle') {
+      await api(`/api/webhooks/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled: !hook.enabled }) });
+      toast(hook.enabled ? 'Webhook paused.' : 'Webhook enabled.');
+    } else if (act === 'delete') {
+      if (!confirm(`Delete webhook "${hook.name}"?`)) { button.disabled = false; return; }
+      await api(`/api/webhooks/${id}`, { method: 'DELETE' });
+      toast('Webhook deleted.');
+    }
+    await refreshConnectors();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$('wh-generate')?.addEventListener('click', () => {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const input = $('wh-secret');
+  input.value = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  input.type = 'text';
+});
+$('wh-add')?.addEventListener('click', addWebhook);
+$('wh-test-draft')?.addEventListener('click', testDraftWebhook);
+$('webhooks')?.addEventListener('click', webhookAction);
 
 async function addConnection() {
   const type = $('c-type').value;
@@ -9829,7 +10067,7 @@ function watchSetHtml(el, html) {
   if (attr) el.querySelector(`[${attr.name}="${CSS.escape(attr.value)}"]`)?.focus({ preventScroll: true });
 }
 
-const watch = { officeId: '', map: null, life: null, placeId: '', loading: false, error: '', transform: null, zoom: 1, panX: 0, panY: 0, panGesture: null, suppressClick: false };
+const watch = { officeId: '', map: null, life: null, placeId: '', loading: false, error: '', transform: null, zoom: 1, panX: 0, panY: 0, panGesture: null, suppressClick: false, motion: {}, walkable: null, walk: { raf: 0 } };
 let watchIdeas = [];
 
 function watchOfficeAgents() {
@@ -9843,6 +10081,7 @@ async function watchOpenOffice(officeId) {
   if (!id) {
     watch.officeId = ''; watch.map = null; watch.life = null;
     watch.zoom = 1; watch.panX = 0; watch.panY = 0;
+    watch.motion = {}; watch.walkable = null;
     watchIdeas = [];
     watchRenderIdeas();
     $('watch-office-name').textContent = 'No office selected';
@@ -9851,6 +10090,7 @@ async function watchOpenOffice(officeId) {
   }
   if (id === watch.officeId && watch.life && watch.map) { watchRender(); return; }
   watch.zoom = 1; watch.panX = 0; watch.panY = 0;
+  watch.motion = {}; watch.walkable = null;
   watch.officeId = id; watch.loading = true; watch.error = '';
   $('watch-message').textContent = 'Loading office scene…';
   try {
@@ -9864,6 +10104,7 @@ async function watchOpenOffice(officeId) {
     watch.life = life.life;
     watchIdeas = Array.isArray(watch.life.ideas) ? watch.life.ideas : [];
     watch.life.summoned = (watch.life.summoned || []).filter((agentId) => watchOfficeAgents().some((agent) => agent.id === agentId));
+    watch.motion = {}; watch.walkable = null;
     watchRender();
   } catch (error) {
     watch.error = error.message;
@@ -9995,6 +10236,206 @@ function watchAgentWorkstation(agentId) {
   return null;
 }
 
+function watchSetInput(el, value) {
+  if (!el) return;
+  const text = String(value ?? '');
+  if (document.activeElement !== el && el.value !== text) el.value = text;
+}
+
+const WATCH_BLOCKING = new Set(['walls', 'rooms', 'doors-windows', 'doors', 'windows', 'columns', 'machinery', 'construction', 'storage', 'furniture', 'frames', 'roofs', 'stairs', 'fences', 'beds', 'tables', 'seating', 'displays', 'technology', 'blocks', 'vehicles', 'trains']);
+
+/** Walkable cells and station cells from the current office map; cached per map object. */
+function watchWalkGraph() {
+  const map = watch.map;
+  if (!map || !Array.isArray(map.items)) return { cells: new Set(), stations: new Set(), size: 32 };
+  if (watch.walkable && watch.walkable.map === map) return watch.walkable;
+  const size = Number.isInteger(map.size) && map.size > 0 ? map.size : 32;
+  const allLayers = Array.isArray(map.layers) && map.layers.length ? map.layers : MB_DEFAULT_LAYERS;
+  const flatIds = new Set(allLayers.filter((layer) => layer && (layer.flat === true || layer.role === 'ground' || layer.id === 'ground')).map((layer) => layer.id));
+  if (!flatIds.size) flatIds.add('ground');
+  const aliases = { build: 'walls', prop: 'props' };
+  const layerOf = (item) => {
+    if (typeof item?.layer === 'string') return aliases[item.layer] || item.layer;
+    if (Number.isInteger(item?.layer) && MB_DEFAULT_LAYERS[item.layer]) return MB_DEFAULT_LAYERS[item.layer].id;
+    return 'ground';
+  };
+  const cells = new Set(); const blocked = new Set(); const stations = new Set();
+  for (const item of map.items) {
+    if (!item || !Number.isInteger(item.u) || !Number.isInteger(item.v)) continue;
+    if (item.u < 0 || item.v < 0 || item.u >= size || item.v >= size) continue;
+    const key = `${item.u}:${item.v}`;
+    const layer = layerOf(item);
+    const piece = mbPiece(item.asset);
+    if (flatIds.has(layer)) {
+      cells.add(key);
+      if (item.station || piece?.workstation) stations.add(key);
+    } else {
+      const category = String(piece?.category || item.category || '').toLowerCase();
+      if (!category || WATCH_BLOCKING.has(category)) blocked.add(key);
+    }
+  }
+  for (const key of blocked) cells.delete(key);
+  watch.walkable = { map, cells, stations, size };
+  return watch.walkable;
+}
+
+/** Current view cell for an agent during walking; falls back to the saved placement. */
+function watchActorPosition(agentId) {
+  const motion = watch.motion?.[agentId];
+  if (motion && Number.isInteger(motion.u) && Number.isInteger(motion.v)) return { u: motion.u, v: motion.v };
+  return watch.life?.positions?.[agentId] || null;
+}
+
+function watchStartWalking() {
+  if (watch.walk.raf) return;
+  if (activeView !== 'watch' || !watch.life || !watch.map || $('view-watch').hidden) return;
+  watch.walk.raf = requestAnimationFrame(watchWalkFrame);
+}
+
+/** One small cell step every ~600 ms for idle summoned agents; hidden tab or pause stops all motion. */
+function watchWalkFrame(now) {
+  watch.walk.raf = 0;
+  if (activeView !== 'watch' || $('view-watch').hidden || document.hidden || !watch.life || !watch.map) return;
+  const settings = watch.life.settings || {};
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
+  if (!settings.paused && !settings.stillRoom) {
+    const graph = watchWalkGraph();
+    if (graph.cells.size) {
+      const agents = watchOfficeAgents().filter((agent) => (watch.life.summoned || []).includes(agent.id));
+      let painted = false;
+      for (const agent of agents) {
+        const saved = watch.life.positions?.[agent.id];
+        if (!saved) continue;
+        if (watchCurrentRun(agent.id)) { delete watch.motion[agent.id]; continue; }
+        let motion = watch.motion[agent.id];
+        if (!motion) {
+          motion = { u: saved.u, v: saved.v, path: [], stepAt: 0, nextAt: now + 3000 + ((agent.id.charCodeAt(0) * 137) % 9000) };
+          watch.motion[agent.id] = motion;
+        }
+        if (!graph.cells.has(`${saved.u}:${saved.v}`) && !motion.path.length) continue;
+        if (motion.path.length) {
+          if (!motion.stepAt) motion.stepAt = now + 600;
+          if (now >= motion.stepAt) {
+            const next = motion.path.shift();
+            if (next) { motion.u = next.u; motion.v = next.v; }
+            motion.stepAt = motion.path.length ? now + 600 : 0;
+            if (!motion.path.length) motion.nextAt = now + 8000 + ((agent.id.charCodeAt(0) * 137 + now) % 12000);
+            painted = true;
+          }
+        } else if (now >= (motion.nextAt || 0)) {
+          const startKey = `${motion.u}:${motion.v}`;
+          const seen = new Map([[startKey, null]]);
+          const queue = [{ u: motion.u, v: motion.v, d: 0 }];
+          const candidates = [];
+          for (let head = 0; head < queue.length; head += 1) {
+            const cur = queue[head];
+            if (cur.d >= 4) continue;
+            for (const [du, dv] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+              const nu = cur.u + du; const nv = cur.v + dv; const key = `${nu}:${nv}`;
+              if (seen.has(key)) continue;
+              if (!graph.cells.has(key) || graph.stations.has(key)) continue;
+              seen.set(key, { u: cur.u, v: cur.v });
+              queue.push({ u: nu, v: nv, d: cur.d + 1 });
+              candidates.push({ u: nu, v: nv });
+            }
+          }
+          let hash = 0;
+          const seed = `${agent.id}:${Math.floor(now / 8000)}`;
+          for (let index = 0; index < seed.length; index += 1) hash = (Math.imul(hash, 31) + seed.charCodeAt(index)) >>> 0;
+          if (candidates.length) {
+            const target = candidates[hash % candidates.length];
+            const path = [];
+            let cursor = target;
+            while (cursor && !(cursor.u === motion.u && cursor.v === motion.v)) {
+              path.push(cursor);
+              cursor = seen.get(`${cursor.u}:${cursor.v}`);
+            }
+            path.reverse();
+            if (path.length) {
+              motion.path = path;
+              if (reduced) {
+                const end = path[path.length - 1];
+                motion.u = end.u; motion.v = end.v; motion.path = []; motion.stepAt = 0;
+                motion.nextAt = now + 8000 + (hash % 12000);
+                painted = true;
+              } else {
+                motion.stepAt = now + 600;
+              }
+            }
+          }
+          if (!motion.path.length) motion.nextAt = now + 8000 + (hash % 12000);
+        }
+      }
+      if (painted) watchPaint();
+    }
+  }
+  watch.walk.raf = requestAnimationFrame(watchWalkFrame);
+}
+
+function watchRenderTranscript() {
+  if (!watch.life) return;
+  const talks = Array.isArray(watch.life.conversations) ? watch.life.conversations : [];
+  const agents = watchOfficeAgents();
+  const nameOf = (id) => agents.find((agent) => agent.id === id)?.name || 'former agent';
+  const filterEl = $('watch-transcript-filter');
+  const summonedIds = (watch.life.summoned || []).filter((id) => agents.some((agent) => agent.id === id));
+  const optionsKey = summonedIds.join('|');
+  if (filterEl && filterEl.dataset.key !== optionsKey && document.activeElement !== filterEl) {
+    const chosen = filterEl.value;
+    filterEl.innerHTML = '<option value="">all agents</option>' + summonedIds.map((id) => `<option value="${esc(id)}">${esc(nameOf(id))}</option>`).join('');
+    if ([...filterEl.options].some((option) => option.value === chosen)) filterEl.value = chosen;
+    filterEl.dataset.key = optionsKey;
+  }
+  const chosen = filterEl?.value || '';
+  const rows = talks.slice().reverse().filter((conversation) => !chosen || (conversation.participantIds || []).includes(chosen));
+  const meta = $('watch-transcript-meta');
+  if (meta) meta.textContent = talks.length ? `${talks.length} conversation${talks.length === 1 ? '' : 's'} kept for this office · ${watch.life.settings?.retentionDays ?? 14} day retention` : '';
+  const box = $('watch-transcript');
+  if (!box) return;
+  box.innerHTML = rows.length ? rows.map((conversation) => {
+    const people = (conversation.participantIds || []).map(nameOf).join(' and ');
+    const when = Number.isFinite(Date.parse(conversation.startedAt)) ? new Date(conversation.startedAt).toLocaleString() : '';
+    const label = conversation.source === 'model'
+      ? `local model${conversation.tokens ? ` · ${conversation.tokens} tokens` : ' · cost unknown'}`
+      : 'scripted';
+    const lines = (conversation.transcript || []).map((line) => `<div class="tiny" style="margin-top:4px"><b>${esc(nameOf(line.agentId))}</b> ${esc(line.text)}</div>`).join('');
+    return `<article class="watch-idea"><div class="watch-idea-head"><div class="watch-idea-title">${esc(people || 'Conversation')}</div><span class="tiny muted">${esc(when)}</span></div><div class="tiny muted">${esc(label)} · ${(conversation.transcript || []).length} line${(conversation.transcript || []).length === 1 ? '' : 's'}</div>${lines}<div class="actions" style="margin-top:6px"><button class="ghost tiny" data-talk-clear="${esc(conversation.id)}">clear</button></div></article>`;
+  }).join('') : '<div class="tiny muted">No conversations yet.</div>';
+}
+
+async function watchSaveTalkSettings(patch, message) {
+  if (!watch.life) return;
+  const before = { ...(watch.life.settings || {}) };
+  watch.life.settings = { ...before, ...patch };
+  if (await watchSave()) {
+    if (message) $('watch-talk-message').textContent = message;
+    watchRender();
+  } else {
+    watch.life.settings = before;
+    $('watch-talk-message').textContent = 'Could not save life settings.';
+    watchRender();
+  }
+}
+
+let watchPollBusy = false;
+async function watchPollLife() {
+  if (watchPollBusy || !watch.officeId || !watch.life) return;
+  watchPollBusy = true;
+  const id = watch.officeId;
+  try {
+    const res = await api(`/api/offices/${encodeURIComponent(id)}/life`);
+    if (watch.officeId !== id || !watch.life || !res.life) return;
+    watch.life.conversations = res.life.conversations || [];
+    watch.life.usage = res.life.usage || watch.life.usage;
+    watch.life.agents = res.life.agents || watch.life.agents;
+    watchIdeas = Array.isArray(res.life.ideas) ? res.life.ideas : watchIdeas;
+    const active = document.activeElement;
+    const editing = active && $('watch-life-panel')?.contains(active) && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName);
+    if (!editing) watch.life.settings = res.life.settings || watch.life.settings;
+    watchRender();
+  } catch { /* keep what is shown */ } finally { watchPollBusy = false; }
+}
+
 function watchRender() {
   if (!watch.officeId || !watch.life) return;
   $('watch-office-name').textContent = officeName(watch.officeId) || 'Office';
@@ -10012,8 +10453,24 @@ function watchRender() {
   }
   $('watch-summon').disabled = !available.length || summoned.size >= 64;
   $('watch-summon').title = summoned.size >= 64 ? 'Watch supports up to 64 agents.' : '';
-  $('watch-life-enabled').checked = watch.life.settings?.ideasEnabled === true;
+  const settings = watch.life.settings || {};
+  $('watch-life-enabled').checked = settings.ideasEnabled === true;
   $('watch-life-enabled').disabled = false;
+  $('watch-talk-enabled').checked = settings.talkEnabled === true;
+  $('watch-life-paused').checked = settings.paused === true;
+  $('watch-still-room').checked = settings.stillRoom === true;
+  watchSetInput($('watch-talk-model'), settings.model || '');
+  watchSetInput($('watch-talk-every'), settings.everyMinutes ?? 45);
+  watchSetInput($('watch-talk-tokens'), settings.dailyTokens ?? 20000);
+  if ($('watch-talk-turns') && document.activeElement !== $('watch-talk-turns')) $('watch-talk-turns').value = String(settings.maxTurns ?? 6);
+  $('watch-talk-now').disabled = settings.talkEnabled !== true || summoned.size < 2;
+  const usage = watch.life.usage || {};
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const usedToday = usage.day === todayKey ? Number(usage.tokens) || 0 : 0;
+  const dailyBudget = Number(settings.dailyTokens) || 0;
+  $('watch-talk-usage').textContent = `chat budget: ${usedToday}/${dailyBudget} tokens today${String(settings.model || '').trim() ? '' : ' · local model not set (scripted)'}`;
+  $('watch-transcript-clear').disabled = !(watch.life.conversations || []).length;
+  watchRenderTranscript();
   $('watch-place-hint').textContent = watch.placeId ? `Click the map to place ${agentOf(watch.placeId)?.name || 'agent'}.` : 'Choose a summoned agent and click place to move them.';
   $('watch-canvas').classList.toggle('is-placing', Boolean(watch.placeId));
   $('watch-message').textContent = watch.error || (watch.map?.items?.length ? '' : 'This office has no built floor yet. Build a room in Office → build; agents can still be placed on the blank grid.');
@@ -10027,6 +10484,7 @@ function watchRender() {
   }).join('') || '<div class="empty">Summon an agent from the active office to place them on this map.</div>');
   watchRenderIdeas();
   watchPaint();
+  if (activeView === 'watch' && !$('view-watch').hidden) watchStartWalking();
 }
 
 function watchPaint() {
@@ -10074,7 +10532,7 @@ function watchPaint() {
     if (workstation) workstationByAgent.set(agent.id, workstation);
   }
   const actorItems = agents.flatMap((agent, index) => {
-    const position = watch.life.positions?.[agent.id];
+    const position = watchActorPosition(agent.id);
     if (!position || position.u < 0 || position.v < 0 || position.u >= size || position.v >= size) return [];
     const asset = watchCharacterAsset(agent.id);
     const workstation = workstationByAgent.get(agent.id);
@@ -10093,7 +10551,7 @@ function watchPaint() {
   ctx.save(); ctx.translate(offsetX, offsetY); ctx.scale(scale, scale);
   const agentsById = new Map(watchOfficeAgents().map((agent) => [agent.id, agent]));
   for (const agentId of watch.life?.summoned || []) {
-    const agent = agentsById.get(agentId); const position = watch.life.positions?.[agentId];
+    const agent = agentsById.get(agentId); const position = watchActorPosition(agentId);
     if (!agent || !position || position.u >= size || position.v >= size) continue;
     const point = cellToScreen(size, position.u, position.v);
     const run = watchCurrentRun(agentId);
@@ -10170,6 +10628,7 @@ $('watch-summon').addEventListener('click', async () => {
   watch.life.summoned.push(id);
   const size = watch.map?.size || 32;
   watch.life.positions[id] = { u: Math.min(size - 1, 1 + watch.life.summoned.length), v: Math.min(size - 1, 1) };
+  delete watch.motion[id];
   watch.placeId = id;
   await watchSave(); watchRender();
 });
@@ -10195,6 +10654,82 @@ $('watch-life-panel').addEventListener('click', (event) => {
   if (ideaAction) void watchResolveIdea(ideaAction.dataset.ideaId, ideaAction.dataset.watchIdea);
 });
 
+$('watch-talk-enabled').addEventListener('change', (event) => {
+  void watchSaveTalkSettings({ talkEnabled: event.target.checked }, `Life conversations ${event.target.checked ? 'enabled' : 'disabled'}.`);
+});
+$('watch-life-paused').addEventListener('change', (event) => {
+  void watchSaveTalkSettings({ paused: event.target.checked }, `Life ${event.target.checked ? 'paused' : 'resumed'}.`);
+});
+$('watch-still-room').addEventListener('change', (event) => {
+  void watchSaveTalkSettings({ stillRoom: event.target.checked }, event.target.checked ? 'Still room: walking off.' : 'Still room off.');
+});
+$('watch-talk-model').addEventListener('change', (event) => {
+  void watchSaveTalkSettings({ model: event.target.value.trim() }, event.target.value.trim() ? 'Local model saved.' : 'Local model cleared; scripted chats only.');
+});
+$('watch-talk-every').addEventListener('change', (event) => {
+  void watchSaveTalkSettings({ everyMinutes: Number(event.target.value) }, 'Conversation interval saved.');
+});
+$('watch-talk-turns').addEventListener('change', (event) => {
+  void watchSaveTalkSettings({ maxTurns: Number(event.target.value) }, 'Turn limit saved.');
+});
+$('watch-talk-tokens').addEventListener('change', (event) => {
+  void watchSaveTalkSettings({ dailyTokens: Number(event.target.value) }, 'Daily chat budget saved.');
+});
+$('watch-talk-now').addEventListener('click', async () => {
+  if (!watch.officeId || !watch.life) return;
+  const button = $('watch-talk-now');
+  button.disabled = true;
+  $('watch-talk-message').textContent = 'Starting a conversation…';
+  try {
+    const res = await api(`/api/offices/${encodeURIComponent(watch.officeId)}/life/talk`, { method: 'POST', body: JSON.stringify({}) });
+    if (res.life) watch.life = res.life;
+    $('watch-talk-message').textContent = res.conversation
+      ? `Conversation added (${res.conversation.source}).`
+      : `No conversation: ${String(res.reason || 'skipped').replaceAll('-', ' ')}.`;
+    watchRender();
+  } catch (error) {
+    $('watch-talk-message').textContent = `Could not talk now: ${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+});
+$('watch-transcript-filter').addEventListener('change', () => watchRenderTranscript());
+$('watch-transcript').addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-talk-clear]');
+  if (!button || !watch.officeId || !watch.life) return;
+  try {
+    const res = await api(`/api/offices/${encodeURIComponent(watch.officeId)}/life/conversations/${encodeURIComponent(button.dataset.talkClear)}`, { method: 'DELETE' });
+    if (res.life) watch.life = res.life;
+    $('watch-talk-message').textContent = 'Conversation cleared.';
+    watchRender();
+  } catch (error) {
+    $('watch-talk-message').textContent = `Could not clear conversation: ${error.message}`;
+  }
+});
+$('watch-transcript-clear').addEventListener('click', async () => {
+  if (!watch.officeId || !watch.life) return;
+  if (!confirm('Clear all life conversations for this office?')) return;
+  try {
+    const res = await api(`/api/offices/${encodeURIComponent(watch.officeId)}/life/conversations`, { method: 'DELETE' });
+    if (res.life) watch.life = res.life;
+    $('watch-talk-message').textContent = 'Transcript cleared.';
+    watchRender();
+  } catch (error) {
+    $('watch-talk-message').textContent = `Could not clear transcript: ${error.message}`;
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && activeView === 'watch' && !$('view-watch').hidden) {
+    watchStartWalking();
+    void watchPollLife();
+  }
+});
+setInterval(() => {
+  if (activeView !== 'watch' || !watch.officeId || !watch.life || document.hidden || $('view-watch').hidden) return;
+  void watchPollLife();
+}, 5000);
+
 $('watch-roster').addEventListener('click', async (event) => {
   const place = event.target.closest('[data-watch-place]');
   if (place) { watch.placeId = place.dataset.watchPlace; watchRender(); return; }
@@ -10205,6 +10740,7 @@ $('watch-roster').addEventListener('click', async (event) => {
     const id = remove.dataset.watchRemove;
     watch.life.summoned = watch.life.summoned.filter((agentId) => agentId !== id);
     delete watch.life.positions[id];
+    delete watch.motion[id];
     if (watch.placeId === id) watch.placeId = '';
     await watchSave(); watchRender();
   }
@@ -10261,6 +10797,7 @@ $('watch-canvas').addEventListener('click', async (event) => {
   const u = Math.round(exact.u); const v = Math.round(exact.v);
   if (u < 0 || v < 0 || u >= t.size || v >= t.size) return;
   watch.life.positions[watch.placeId] = { u, v };
+  delete watch.motion[watch.placeId];
   watch.placeId = '';
   await watchSave(); watchRender();
 });
@@ -14489,7 +15026,7 @@ function openProfileModal(id) {
       <span class="badge ${esc(profile.scope)}">${esc(profile.scope)}</span>
       ${(profile.tags || []).map((tag) => `<span class="tag">${esc(tag)}</span>`).join('')}
     </div>
-    <div class="pmeta">Effort ${esc(profile.effort || 'auto')} · ${Number(profile.contextTokens) || 32768} context tokens · up to ${Number(profile.maxSteps) || 12} tool steps</div>
+    <div class="pmeta">Effort ${esc(profile.effort || 'auto')} · ${Number(profile.contextTokens) || 32768} context tokens · up to ${Number(profile.maxSteps) || 500} tool steps</div>
     ${starters}
     <div class="hint" style="margin-top:12px">Using it opens the New agent form with these details prefilled. Nothing is created until you press Save.</div>`;
   $('profile-modal').hidden = false;
@@ -14698,7 +15235,7 @@ function renderAgentForm(id) {
     name: profile?.name || '', instructions: profile?.instructions || '', provider: profile?.provider || defaultRoute, model: profile?.model || defaultModel,
     effort: profile?.effort || settings.defaultEffort || 'auto',
     scope: profile?.scope || 'workspace', workspaceId: newAgentWorkspaceId || activeStudioId() || visibleStudios()[0]?.id || (state?.workspaces || [])[0]?.id || '',
-    contextTokens: profile?.contextTokens || routeContextOf(profile?.provider || defaultRoute), maxSteps: profile?.maxSteps || 12,
+    contextTokens: profile?.contextTokens || routeContextOf(profile?.provider || defaultRoute), maxSteps: profile?.maxSteps || 500,
     memory: '', dailyTokens: 0, style: 'normal', category: '',
   };
   const profileNote = profile
@@ -14752,7 +15289,7 @@ function renderAgentForm(id) {
         <select id="a-effort">${effortOptions().map((effort) => `<option value="${esc(effort)}">${esc(EFFORT_LABELS[effort] || effort)}</option>`).join('')}</select>
       </div>
       <div class="field"><label for="a-context">Context tokens</label><input id="a-context" type="number" min="4096" max="131072" step="4096" value="${Number(a.contextTokens) || routeContextOf(a.provider)}" /></div>
-      <div class="field"><label for="a-steps">Max tool steps (1–1000)</label><input id="a-steps" type="number" min="1" max="1000" value="${Number(a.maxSteps) || 12}" /></div>
+      <div class="field"><label for="a-steps">Max tool steps (1–1000)</label><input id="a-steps" type="number" min="1" max="1000" value="${Number(a.maxSteps) || 500}" /></div>
       <div class="field"><label for="a-budget">Daily tokens</label><input id="a-budget" type="number" min="0" step="1000" value="${Number(a.dailyTokens) || 0}" /></div>
     </div>
     <div class="field"><label for="a-memory">Memory <span class="tiny muted">(carried into every run; the agent can append with <code>remember</code>)</span></label><textarea id="a-memory" rows="3" placeholder="Durable facts this agent should keep between runs…">${esc(a.memory || '')}</textarea></div>
@@ -14968,7 +15505,7 @@ async function saveModal() {
         scope: $('a-scope').value,
         workspaceId: $('a-workspace').value,
         contextTokens: Number($('a-context').value) || 32768,
-        maxSteps: Number($('a-steps').value) || 12,
+        maxSteps: Number($('a-steps').value) || 500,
         memory: $('a-memory').value,
         dailyTokens: Number($('a-budget').value) || 0,
         avatar: avatarDraft.value,
@@ -15276,6 +15813,10 @@ $('providers').addEventListener('change', async (event) => {
   }
 });
 $('new-task').addEventListener('submit', createTask);
+$('task-filter')?.addEventListener('input', (event) => {
+  taskFilter = event.target.value;
+  renderTasks();
+});
 $('task-run').addEventListener('click', (event) => { void createTask(event, true); });
 $('f-enabled').addEventListener('change', syncTaskSchedule);
 $('task-cancel').addEventListener('click', () => { endTaskEdit(); $('f-agent').dataset.key = ''; populateAgents(); applyProviderDefaults(); });
