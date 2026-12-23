@@ -67,6 +67,7 @@ export function buildSystemPrompt({
   catalog = null,
   style = 'normal',
   vision = false,
+  life = '',
 } = {}) {
   const lines = [
     'You are an autonomous agent working on the user\'s local computer. You act only through the tools you are given.',
@@ -177,6 +178,12 @@ export function buildSystemPrompt({
 
   if (instructions && String(instructions).trim()) {
     lines.push('', 'Agent instructions:', String(instructions).trim());
+  }
+
+  // Agent Lives runs only: the agent's own goals, memories and journal. The
+  // server builds this block; an empty value keeps every other prompt unchanged.
+  if (life && String(life).trim()) {
+    lines.push('', String(life).trim());
   }
 
   lines.push('', VERDICT_RULE);
@@ -480,6 +487,26 @@ const DELIVER_TOOL = {
         note: { type: 'string', description: 'One line on what it is, under 200 characters.' },
       },
       required: ['path'],
+    },
+  },
+};
+
+/**
+ * Agent Lives only: offered when a life prompt is passed to runAgent(), never
+ * through a skill station and never part of the static TOOLS catalog.
+ */
+export const JOURNAL_NOTE_TOOL = {
+  type: 'function',
+  function: {
+    name: 'journal_note',
+    description: 'Append one short line to your own Agent Lives journal and optionally save one durable memory. Only available in your own life runs.',
+    parameters: {
+      type: 'object',
+      properties: {
+        note: { type: 'string', description: 'One short line, under 280 characters.' },
+        remember: { type: 'string', description: 'Optional durable fact for your life memories, under 240 characters.' },
+      },
+      required: ['note'],
     },
   },
 };
@@ -906,6 +933,19 @@ function toolsFor(scope, skills = null, custom = []) {
   const fileTools = new Set(FILE_TOOLS.map((tool) => tool.function.name));
   const allowed = scope === 'vm' ? TOOLS.filter((tool) => !fileTools.has(tool.function.name)) : TOOLS;
   return allowed.filter((tool) => toolAllowed(skills, tool.function.name, custom));
+}
+
+/**
+ * The exact tool list one run is offered: the scope's static tools narrowed by
+ * the granted skills, connector tools only with the Connections station, and
+ * the Agent Lives journal tool only when a life prompt is passed (no station
+ * needed). Exported so the life-run contract can be tested without a model.
+ */
+export function toolsForRun(scope, skills = null, custom = [], extraTools = [], life = '') {
+  const granted = Array.isArray(skills) ? skills : ALL_SKILLS.slice();
+  const connectorTools = hasSkill(granted, 'connectors') && Array.isArray(extraTools) ? extraTools : [];
+  const lifeTools = String(life || '').trim() ? [JOURNAL_NOTE_TOOL] : [];
+  return [...toolsFor(scope, granted, custom), ...connectorTools, ...lifeTools];
 }
 
 function addUsage(total, usage) {
@@ -1418,6 +1458,7 @@ export async function runAgent({
   skills = null,
   customSkills = [],
   style = 'normal',
+  life = '',
 }) {
   const base = String(baseUrl || '').replace(/\/$/, '');
   if (!base) throw new Error('No model endpoint configured.');
@@ -1428,9 +1469,9 @@ export async function runAgent({
   // on, so no legacy or delegate path can inherit it silently.
   const granted = Array.isArray(skills) ? skills : ALL_SKILLS.slice();
   const catalog = [...SKILLS, ...custom];
-  const prompt = (vision) => buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session, learning, skills: granted, catalog, style, vision });
+  const prompt = (vision) => buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session, learning, skills: granted, catalog, style, vision, life });
   const blindPrompt = prompt(false);
-  const tools = [...toolsFor(scope, granted, custom), ...(hasSkill(granted, 'connectors') ? extraTools : [])];
+  const tools = toolsForRun(scope, granted, custom, extraTools, life);
   const shared = { baseUrl: base, model, goal, execute, record, run, maxSteps, blindPrompt, tools, effort };
   const withSight = (sees) => ({ ...shared, sees, systemPrompt: sees ? prompt(true) : blindPrompt });
 
