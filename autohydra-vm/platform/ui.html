@@ -292,7 +292,27 @@
   .watch-idea-head{display:flex;align-items:start;justify-content:space-between;gap:8px}
   .watch-idea-title{font-size:12px;font-weight:650}
   .watch-idea-actions{display:flex;gap:5px;margin-top:7px}
-  @media(max-width:820px){.watch-layout{grid-template-columns:1fr}.watch-stage{height:420px}.watch-roster{max-height:none}}
+  .life-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;align-items:end;margin-top:10px}
+  .life-grid .field{margin:0}
+  .life-mode-hint{margin:5px 0 2px}
+  .life-section{margin-top:12px}
+  .life-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}
+  .life-list{display:grid;gap:5px;max-height:190px;overflow:auto}
+  .life-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:#0d1017}
+  .life-row input[type=text],.life-row input[type=number]{min-width:0;flex:1 1 120px}
+  .life-row input[type=number]{flex:0 0 74px;width:74px}
+  .life-row input[type=checkbox]{width:auto;margin:0}
+  .life-inline{display:inline-flex;align-items:center;gap:4px;flex:none}
+  .life-memory-text{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
+  .life-add{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
+  .life-add input[type=text]{flex:1 1 180px;min-width:0}
+  .life-add input[type=number]{flex:0 0 72px;width:72px}
+  .life-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:12px}
+  .life-journal{display:grid;gap:5px;max-height:210px;overflow:auto;margin-top:6px}
+  .life-journal-row{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;padding:4px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+  .life-journal-row:first-child{border-top:0}
+  .life-journal-row .tiny.muted{flex:none;min-width:112px}
+  @media(max-width:820px){.watch-layout{grid-template-columns:1fr}.watch-stage{height:420px}.watch-roster{max-height:none}.life-row input[type=number]{flex:0 0 64px;width:64px}}
   #view-office{max-width:1560px}
   #view-office .card>h2{flex-wrap:wrap;row-gap:6px}
   #office-create{display:inline-flex;gap:6px;flex-wrap:wrap}
@@ -892,7 +912,7 @@ body:not(.simple-office) .simple-only{display:none !important}
   <span class="spacer"></span>
   <button class="ghost tiny danger" id="header-stop" title="Emergency stop: cancel every active and queued run. Press again to reset when stopped.">stop</button>
   <button class="ghost tiny" id="guide-open" title="Open the guided tour">guide</button>
-  <a class="muted tiny" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer" title="Open the agents' desktop"><span class="hdr-long">open </span>desktop ↗</a>
+  <a class="muted tiny" id="header-desktop" href="http://127.0.0.1:8790/" target="_blank" rel="noreferrer" title="Open the agents' desktop"><span class="hdr-long">open </span>desktop ↗</a>
 </header>
 
 <section class="card" id="store-warn" hidden style="margin:14px 18px 0">
@@ -948,6 +968,62 @@ body:not(.simple-office) .simple-only{display:none !important}
         <div class="tiny muted" id="watch-transcript-meta"></div>
         <div class="watch-ideas" id="watch-transcript"><div class="tiny muted">No conversations yet.</div></div>
       </section>
+    </div>
+  </section>
+  <section class="card" id="watch-lives-card">
+    <h2>Agent Lives <span class="spacer"></span><span class="tiny muted" id="life-status">loading…</span><button class="ghost tiny collapse" data-collapse aria-expanded="true" title="Collapse this card">▾</button></h2>
+    <div class="body">
+      <div class="hint">Give an agent its own goals, memories and journal. A due goal starts a normal run through the agent's own model, tools and permissions. Watch stays cosmetic.</div>
+      <div class="life-grid">
+        <div class="field"><label for="life-agent">Agent</label><select id="life-agent"></select></div>
+        <div class="field"><label for="life-mode">Mode</label><select id="life-mode"><option value="draft">draft — only when you press Run now</option><option value="assist">assist — scheduled runs, asks as usual</option><option value="autonomous">autonomous — allowlisted tools skip asking</option></select></div>
+        <div class="field"><label for="life-enabled">Agent Lives</label><label class="watch-life-toggle"><input type="checkbox" id="life-enabled"> on for this agent</label></div>
+        <div class="field"><label for="life-paused">Schedule</label><label class="watch-life-toggle"><input type="checkbox" id="life-paused"> paused</label></div>
+      </div>
+      <div class="tiny muted life-mode-hint" id="life-mode-hint"></div>
+      <div class="field" style="margin-top:10px"><label for="life-bio">Bio (up to 400 characters)</label><textarea id="life-bio" rows="2" maxlength="400" placeholder="What this agent is like: interests, habits, a short self-description."></textarea></div>
+      <div class="life-section">
+        <div class="life-head"><b>Goals</b><span class="tiny muted" id="life-goals-meta"></span></div>
+        <div class="life-list" id="life-goals"></div>
+        <div class="life-add">
+          <input id="life-goal-title" type="text" maxlength="120" placeholder="New goal, e.g. Keep a short list of robotics news" aria-label="New goal title" autocomplete="off" />
+          <label class="tiny muted" for="life-goal-cadence">every</label>
+          <input id="life-goal-cadence" type="number" min="60" max="1440" step="1" value="240" aria-label="New goal cadence in minutes" />
+          <span class="tiny muted">min</span>
+          <button class="ghost tiny" id="life-goal-add" type="button">add goal</button>
+        </div>
+        <div class="tiny muted" style="margin-top:4px">Cadence is 60 to 1440 minutes. A goal runs only when Agent Lives is on, the mode is assist or autonomous, and the automation switch is on.</div>
+      </div>
+      <div class="life-section">
+        <div class="life-head"><b>Memories</b><span class="tiny muted" id="life-memories-meta"></span></div>
+        <div class="life-list" id="life-memories"></div>
+        <div class="life-add">
+          <input id="life-memory-input" type="text" maxlength="240" placeholder="Add a durable memory" aria-label="New memory" autocomplete="off" />
+          <button class="ghost tiny" id="life-memory-add" type="button">add memory</button>
+        </div>
+      </div>
+      <div class="field" style="margin-top:12px">
+        <label for="life-allowed-tools">Allowed tools in autonomous mode</label>
+        <input id="life-allowed-tools" type="text" placeholder="e.g. fetch_url, journal_note, mail_send" autocomplete="off" spellcheck="false" />
+        <div class="tiny muted">Comma-separated tool names. In autonomous mode they skip Ask-me prompts for life runs; Never permissions and safety prompts (payments, secrets, databases, system changes) still apply. Limited by the daily outbound cap.</div>
+      </div>
+      <div class="life-grid" style="margin-top:10px">
+        <div class="field"><label for="life-quiet-start">Quiet hours start</label><input id="life-quiet-start" type="time" /></div>
+        <div class="field"><label for="life-quiet-end">Quiet hours end</label><input id="life-quiet-end" type="time" /></div>
+        <div class="field"><label for="life-budget-runs">Daily runs (1–48)</label><input id="life-budget-runs" type="number" min="1" max="48" step="1" /></div>
+        <div class="field"><label for="life-budget-tokens">Daily tokens (1000–500000)</label><input id="life-budget-tokens" type="number" min="1000" max="500000" step="1000" /></div>
+        <div class="field"><label for="life-budget-outbound">Daily auto-approved calls (0–100)</label><input id="life-budget-outbound" type="number" min="0" max="100" step="1" /></div>
+      </div>
+      <div class="life-actions">
+        <button class="primary tiny" id="life-save" type="button">save</button>
+        <button class="ghost tiny" id="life-run" type="button">run now</button>
+        <button class="ghost tiny danger" id="life-clear" type="button">clear life</button>
+        <span class="tiny muted" id="life-message" aria-live="polite"></span>
+      </div>
+      <div class="life-section">
+        <div class="life-head"><b>Journal</b><span class="tiny muted">read-only · newest first</span></div>
+        <div class="life-journal" id="life-journal"><div class="tiny muted">No journal entries yet.</div></div>
+      </div>
     </div>
   </section>
 </main>
@@ -2009,7 +2085,28 @@ body:not(.simple-office) .simple-only{display:none !important}
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const vmBase = 'http://127.0.0.1:8790';
+const VM_BASE_FALLBACK = 'http://127.0.0.1:8790';
+let vmBase = VM_BASE_FALLBACK;
+let vmBaseApplied = '';
+/** The VM API URL the platform reports in /api/state.vm.url, or the local default. */
+function vmApiBase() {
+  const url = String(state?.vm?.url || '').trim().replace(/\/+$/, '');
+  return /^https?:\/\//i.test(url) ? url : VM_BASE_FALLBACK;
+}
+/** Keep the desktop links and the screenshot base in step with the real VM port. */
+function applyVmBase() {
+  const next = vmApiBase();
+  if (next === vmBaseApplied) return next;
+  vmBaseApplied = next;
+  vmBase = next;
+  for (const id of ['header-desktop', 'machine-link', 'screen-open']) {
+    const link = $(id);
+    if (link) link.href = `${next}/`;
+  }
+  const screen = $('screen');
+  if (screen) screen.src = `${next}/screenshot.png?width=1100&t=${Date.now()}`;
+  return next;
+}
 
 let state = null;
 let phoneOpen = false;
@@ -2165,6 +2262,7 @@ function modelList(route, label = '') {
 }
 
 function renderHeader() {
+  applyVmBase();
   const notice = state?.storeNotice || '';
   $('store-warn').hidden = !notice;
   $('store-warn-text').textContent = notice;
@@ -4737,7 +4835,7 @@ async function refreshState(poll) {
       openTour(Number(state?.settings?.onboarding?.step) || 0);
     }
     renderHeader(); renderOfficeSwitcher(); populateAgents(); renderTasks(); renderOffice(false); renderAgents(); renderProfiles(); renderRuns(); if (activeView === 'summary') renderSummary(); renderOptions(); renderTelegram(); if (phoneOpen) renderPhone(); renderSkills(); renderSkillsBrowse(); renderStudioSkills(); renderLibrary();
-    if (activeView === 'watch') { if (watch.officeId !== (activeOfficeId() || offices()[0]?.id || '')) void watchOpenOffice(activeOfficeId() || offices()[0]?.id || ''); else watchRender(); }
+    if (activeView === 'watch') { if (watch.officeId !== (activeOfficeId() || offices()[0]?.id || '')) void watchOpenOffice(activeOfficeId() || offices()[0]?.id || ''); else watchRender(); lifePopulateAgents(); if (life.loaded && !life.unavailable && !life.agentId && lifeAgents().length) void lifeLoad(); renderLifeStatus(); lifeRenderButtons(); }
     renderAutomation(state?.automation);
     if (tourOpen()) placeTour();
   } catch (e) {
@@ -8578,7 +8676,7 @@ function setView(view) {
     }
   }
   if (view === 'office') renderOffice();
-  if (view === 'watch') void watchOpenOffice(activeOfficeId() || offices()[0]?.id || '');
+  if (view === 'watch') { void watchOpenOffice(activeOfficeId() || offices()[0]?.id || ''); lifeOpen(); }
   if (view === 'tasks') renderTasks();
   if (view === 'runs') { renderRuns(); if (selected) void refreshDetail(); }
   if (view === 'summary') renderSummary();
@@ -10179,6 +10277,492 @@ async function watchClearIdeas() {
   } catch (error) { $('watch-life-message').textContent = `Could not clear ideas: ${error.message}`; }
 }
 
+/* ----------------------------- Agent Lives ------------------------------- */
+
+const LIFE_MODES_HINT = {
+  draft: 'Draft: no scheduled runs. Press Run now to start one life run.',
+  assist: 'Assist: due goals start their own runs. Approval prompts ask you as usual.',
+  autonomous: 'Autonomous: due goals start their own runs. Tools under allowed tools skip Ask-me prompts; Never permissions and safety prompts still apply.',
+};
+const LIFE_DEFAULT = {
+  enabled: false, paused: false, mode: 'draft', bio: '', goals: [], memories: [], journal: [], allowedTools: [],
+  quietHours: { start: '', end: '' },
+  budgets: { dailyRuns: 6, dailyTokens: 50000, dailyOutbound: 10 },
+  usage: { day: '', runs: 0, tokens: 0, outbound: 0 },
+  backoff: { failures: 0, nextAt: '' },
+};
+const LIFE_CONTROL_IDS = ['life-agent', 'life-enabled', 'life-paused', 'life-mode', 'life-bio', 'life-goal-title', 'life-goal-cadence', 'life-goal-add',
+  'life-memory-input', 'life-memory-add', 'life-allowed-tools', 'life-quiet-start', 'life-quiet-end', 'life-budget-runs', 'life-budget-tokens', 'life-budget-outbound',
+  'life-save', 'life-run', 'life-clear'];
+const life = { loaded: false, unavailable: false, busy: false, agentId: '', exists: false, running: false, activeRunId: '', record: null, dirty: false, cache: [], sig: '' };
+
+function lifeDefaultRecord() {
+  return JSON.parse(JSON.stringify(LIFE_DEFAULT));
+}
+function lifeNormalize(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const record = lifeDefaultRecord();
+  record.enabled = source.enabled === true;
+  record.paused = source.paused === true;
+  record.mode = ['draft', 'assist', 'autonomous'].includes(source.mode) ? source.mode : 'draft';
+  record.bio = String(source.bio || '');
+  record.goals = (Array.isArray(source.goals) ? source.goals : []).map((goal) => ({
+    id: goal?.id ? String(goal.id) : '',
+    title: String(goal?.title || ''),
+    cadenceMinutes: Number(goal?.cadenceMinutes) || 240,
+    enabled: goal?.enabled !== false,
+    lastRunAt: String(goal?.lastRunAt || ''),
+    lastRunId: String(goal?.lastRunId || ''),
+    nextRunAt: String(goal?.nextRunAt || ''),
+  })).slice(0, 10);
+  record.memories = (Array.isArray(source.memories) ? source.memories : []).map((memory) => ({
+    id: memory?.id ? String(memory.id) : '',
+    text: String(memory?.text || ''),
+    at: String(memory?.at || ''),
+  })).slice(0, 40);
+  record.journal = (Array.isArray(source.journal) ? source.journal : []).map((entry) => ({
+    at: String(entry?.at || ''),
+    text: String(entry?.text || ''),
+    goalId: String(entry?.goalId || ''),
+    runId: String(entry?.runId || ''),
+  })).slice(-200);
+  record.allowedTools = Array.isArray(source.allowedTools) ? source.allowedTools.map(String).slice(0, 24) : [];
+  record.quietHours = { start: String(source.quietHours?.start || ''), end: String(source.quietHours?.end || '') };
+  record.budgets = {
+    dailyRuns: Number(source.budgets?.dailyRuns) || LIFE_DEFAULT.budgets.dailyRuns,
+    dailyTokens: Number(source.budgets?.dailyTokens) || LIFE_DEFAULT.budgets.dailyTokens,
+    dailyOutbound: source.budgets?.dailyOutbound === undefined ? LIFE_DEFAULT.budgets.dailyOutbound : (Number(source.budgets.dailyOutbound) || 0),
+  };
+  record.usage = {
+    day: String(source.usage?.day || ''),
+    runs: Number(source.usage?.runs) || 0,
+    tokens: Number(source.usage?.tokens) || 0,
+    outbound: Number(source.usage?.outbound) || 0,
+  };
+  record.backoff = { failures: Number(source.backoff?.failures) || 0, nextAt: String(source.backoff?.nextAt || '') };
+  return record;
+}
+function lifeSignature(record, running, activeRunId, exists) {
+  return JSON.stringify({ record, running: Boolean(running), activeRunId: String(activeRunId || ''), exists: Boolean(exists) });
+}
+function lifeSetRecord(data, extra = {}) {
+  const raw = data?.life || data || {};
+  const record = lifeNormalize(raw);
+  life.record = record;
+  life.running = extra.running !== undefined ? Boolean(extra.running) : Boolean(data?.running ?? data?.life?.running);
+  life.activeRunId = String(extra.activeRunId !== undefined ? extra.activeRunId : (data?.activeRunId || data?.life?.activeRunId || ''));
+  if (extra.exists !== undefined) life.exists = Boolean(extra.exists);
+  else life.exists = data?.exists === true || (data?.exists === undefined && (data?.life !== undefined || data?.version === 1));
+  life.sig = lifeSignature(record, life.running, life.activeRunId, life.exists);
+}
+function lifeAgents() {
+  return [...(state?.agents || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+}
+function lifeAgentLabel(agent) {
+  const studio = (state?.workspaces || []).find((row) => row.id === agent.workspaceId);
+  const office = studio ? officeName(studio.officeId) : '';
+  return office ? `${agent.name} · ${office}` : String(agent.name || agent.id);
+}
+function lifeActiveRunFor(agentId) {
+  const ids = new Set(state?.activeRunIds || []);
+  return (state?.runs || []).find((run) => run.agentId === agentId && run.trigger === 'life'
+    && (ids.has(run.id) || ['queued', 'running', 'waiting_approval', 'awaiting_input'].includes(run.status))) || null;
+}
+function lifeStatusText() {
+  if (!life.loaded) return 'loading…';
+  if (life.unavailable) return 'Agent Lives is not available yet.';
+  if (!lifeAgents().length) return 'create an agent first';
+  if (!life.agentId) return 'choose an agent';
+  const record = life.record || lifeDefaultRecord();
+  const usage = record.usage || {};
+  const today = new Date().toISOString().slice(0, 10);
+  const todayUsage = usage.day === today ? usage : { runs: 0, tokens: 0, outbound: 0 };
+  const budgets = record.budgets || LIFE_DEFAULT.budgets;
+  const parts = [];
+  const active = lifeActiveRunFor(life.agentId);
+  if (active) parts.push(`running ${active.id} (${String(active.status || 'queued').replaceAll('_', ' ')})`);
+  else if (life.running && life.activeRunId) parts.push(`running ${life.activeRunId}`);
+  else if (record.paused) parts.push('paused');
+  else parts.push(record.enabled ? `on · ${record.mode}` : 'off');
+  parts.push(`${Number(todayUsage.runs) || 0}/${Number(budgets.dailyRuns) || 0} runs today`);
+  parts.push(`${Number(todayUsage.tokens) || 0}/${Number(budgets.dailyTokens) || 0} tokens`);
+  const failures = Number(record.backoff?.failures) || 0;
+  if (failures) parts.push(`${failures} failed in a row`);
+  return parts.join(' · ');
+}
+function renderLifeStatus() {
+  const el = $('life-status');
+  if (el) el.textContent = lifeStatusText();
+}
+function lifeRenderModeHint() {
+  const hint = $('life-mode-hint');
+  const mode = $('life-mode');
+  if (hint && mode) hint.textContent = LIFE_MODES_HINT[mode.value] || LIFE_MODES_HINT.draft;
+}
+function lifeRenderButtons() {
+  const off = !life.loaded || life.unavailable || !life.agentId;
+  const record = life.record || lifeDefaultRecord();
+  const save = $('life-save');
+  const clear = $('life-clear');
+  const run = $('life-run');
+  if (save) save.disabled = off;
+  if (clear) clear.disabled = off || !life.exists;
+  const busy = life.running || Boolean(lifeActiveRunFor(life.agentId));
+  if (run) {
+    run.disabled = off || !record.enabled || record.paused === true || busy;
+    run.title = !record.enabled ? 'Turn on Agent Lives for this agent first.'
+      : record.paused ? 'Resume this agent before running a goal.'
+        : busy ? 'This agent already has a life run in progress.'
+          : 'Start one life run now for the first enabled goal';
+  }
+}
+function lifeSetDisabled(disabled) {
+  for (const id of LIFE_CONTROL_IDS) {
+    const el = $(id);
+    if (el) el.disabled = disabled;
+  }
+  if (!disabled) lifeRenderButtons();
+}
+function lifeRenderGoals() {
+  const box = $('life-goals');
+  if (!box) return;
+  const goals = life.record?.goals || [];
+  box.innerHTML = goals.length ? goals.map((goal, index) => `<div class="life-row" data-life-goal="${index}">
+    <input type="text" data-life-goal-title value="${esc(goal.title || '')}" maxlength="120" placeholder="Goal title" aria-label="Goal ${index + 1} title" />
+    <label class="tiny muted life-inline" for="life-goal-cad-${index}">every</label>
+    <input id="life-goal-cad-${index}" type="number" data-life-goal-cadence min="60" max="1440" step="1" value="${esc(goal.cadenceMinutes || 240)}" aria-label="Goal ${index + 1} cadence in minutes" />
+    <span class="tiny muted">min</span>
+    <label class="tiny life-inline"><input type="checkbox" data-life-goal-enabled${goal.enabled !== false ? ' checked' : ''} /> on</label>
+    <button class="ghost tiny danger" type="button" data-life-goal-del>delete</button>
+  </div>`).join('') : '<div class="tiny muted">No goals yet. Add one below; a goal is what the agent works on during its own runs.</div>';
+  const meta = $('life-goals-meta');
+  if (meta) meta.textContent = goals.length ? `${goals.length} of 10` : '';
+}
+function lifeRenderMemories() {
+  const box = $('life-memories');
+  if (!box) return;
+  const list = life.record?.memories || [];
+  const chars = list.reduce((sum, row) => sum + String(row.text || '').length, 0);
+  box.innerHTML = list.length ? list.map((memory, index) => `<div class="life-row" data-life-memory="${index}"><span class="tiny life-memory-text">${esc(memory.text || '')}</span><button class="ghost tiny danger" type="button" data-life-memory-del>delete</button></div>`).join('') : '<div class="tiny muted">No memories yet. The agent adds them with journal_note, or you can add one below.</div>';
+  const meta = $('life-memories-meta');
+  if (meta) meta.textContent = list.length ? `${list.length} of 40 · ${chars} of 8000 characters` : '';
+}
+function lifeRenderJournal() {
+  const box = $('life-journal');
+  if (!box) return;
+  const rows = [...(life.record?.journal || [])].reverse();
+  box.innerHTML = rows.length ? rows.map((entry) => {
+    const when = Number.isFinite(Date.parse(entry.at)) ? new Date(entry.at).toLocaleString() : '';
+    return `<div class="life-journal-row"><span class="tiny muted">${esc(when)}</span><span class="tiny">${esc(entry.text || '')}</span></div>`;
+  }).join('') : '<div class="tiny muted">No journal entries yet.</div>';
+}
+function lifePopulateAgents() {
+  const select = $('life-agent');
+  if (!select) return;
+  const agents = lifeAgents();
+  const key = agents.map((agent) => `${agent.id}:${agent.name}`).join('|');
+  if (select.dataset.key !== key) {
+    select.innerHTML = agents.length ? agents.map((agent) => `<option value="${esc(agent.id)}">${esc(lifeAgentLabel(agent))}</option>`).join('') : '<option value="">no agents yet</option>';
+    select.dataset.key = key;
+  }
+  if (life.agentId && !agents.some((agent) => agent.id === life.agentId)) life.agentId = '';
+  if (life.agentId) select.value = life.agentId;
+}
+function lifeFillControls() {
+  const off = !life.loaded || life.unavailable || !life.agentId;
+  lifeSetDisabled(off);
+  if (off) { renderLifeStatus(); return; }
+  const record = life.record || lifeDefaultRecord();
+  $('life-enabled').checked = record.enabled === true;
+  $('life-paused').checked = record.paused === true;
+  $('life-mode').value = ['draft', 'assist', 'autonomous'].includes(record.mode) ? record.mode : 'draft';
+  $('life-bio').value = record.bio || '';
+  $('life-quiet-start').value = record.quietHours.start || '';
+  $('life-quiet-end').value = record.quietHours.end || '';
+  $('life-budget-runs').value = record.budgets.dailyRuns;
+  $('life-budget-tokens').value = record.budgets.dailyTokens;
+  $('life-budget-outbound').value = record.budgets.dailyOutbound;
+  $('life-allowed-tools').value = (record.allowedTools || []).join(', ');
+  $('life-goal-title').value = '';
+  $('life-memory-input').value = '';
+  lifeRenderGoals();
+  lifeRenderMemories();
+  lifeRenderJournal();
+  lifeRenderModeHint();
+  life.dirty = false;
+  lifeRenderButtons();
+  renderLifeStatus();
+}
+async function lifeLoad() {
+  if (life.busy) return;
+  life.busy = true;
+  try {
+    const res = await api('/api/lives');
+    life.loaded = true;
+    life.unavailable = false;
+    life.cache = Array.isArray(res.lives) ? res.lives : [];
+    const agents = lifeAgents();
+    if (!life.agentId || !agents.some((agent) => agent.id === life.agentId)) {
+      const on = life.cache.find((row) => row.enabled === true && agents.some((agent) => agent.id === row.agentId));
+      life.agentId = on ? on.agentId : (agents[0]?.id || '');
+    }
+    lifePopulateAgents();
+    const cached = life.cache.find((row) => row.agentId === life.agentId);
+    if (cached) {
+      lifeSetRecord({ ...cached, exists: true });
+      lifeFillControls();
+    } else if (life.agentId) {
+      const one = await api(`/api/agents/${encodeURIComponent(life.agentId)}/life`);
+      lifeSetRecord(one);
+      lifeFillControls();
+    } else {
+      lifeSetRecord({ exists: false });
+      lifeFillControls();
+    }
+  } catch (error) {
+    life.loaded = true;
+    life.unavailable = /HTTP 404|No route|not available/i.test(String(error.message || ''));
+    life.cache = [];
+    lifePopulateAgents();
+    lifeFillControls();
+    const el = $('life-status');
+    if (el) el.textContent = life.unavailable ? 'Agent Lives is not available yet.' : `Could not load Agent Lives: ${error.message}`;
+  } finally { life.busy = false; }
+}
+function lifeOpen() {
+  lifePopulateAgents();
+  void lifeLoad();
+}
+async function lifeSelectAgent(agentId) {
+  const id = String(agentId || '');
+  life.agentId = id;
+  if (life.unavailable) { renderLifeStatus(); return; }
+  if (!id) { lifeSetRecord({ exists: false }); lifeFillControls(); return; }
+  try {
+    const res = await api(`/api/agents/${encodeURIComponent(id)}/life`);
+    if (life.agentId !== id) return;
+    lifeSetRecord(res);
+    lifeFillControls();
+  } catch (error) {
+    if (life.agentId !== id) return;
+    toast(`Could not load this agent's life: ${error.message}`);
+    lifeSetRecord({ exists: false });
+    lifeFillControls();
+  }
+}
+async function lifePoll() {
+  if (life.busy || !life.loaded || life.unavailable || !life.agentId || life.dirty) return;
+  if (activeView !== 'watch' || $('view-watch').hidden || document.hidden) return;
+  const card = $('watch-lives-card');
+  if (card && card.contains(document.activeElement)) return;
+  const id = life.agentId;
+  life.busy = true;
+  try {
+    const res = await api(`/api/agents/${encodeURIComponent(id)}/life`);
+    if (life.agentId !== id || life.dirty) return;
+    const record = lifeNormalize(res.life);
+    const exists = res.exists === true || res.exists === undefined;
+    const sig = lifeSignature(record, res.running, res.activeRunId, exists);
+    if (sig !== life.sig) {
+      lifeSetRecord(res);
+      lifeFillControls();
+    }
+  } catch { /* keep what is shown */ } finally { life.busy = false; }
+}
+function lifeAddGoal() {
+  if (!life.record) return;
+  const title = $('life-goal-title').value.replace(/\s+/g, ' ').trim();
+  const cadence = Number($('life-goal-cadence').value);
+  if (!title) { toast('Write a goal title first.'); return; }
+  if (title.length > 120) { toast('Goal titles are limited to 120 characters.'); return; }
+  if (!Number.isInteger(cadence) || cadence < 60 || cadence > 1440) { toast('Cadence must be a whole number from 60 to 1440 minutes.'); return; }
+  if (life.record.goals.length >= 10) { toast('A life can have at most 10 goals.'); return; }
+  life.record.goals.push({ id: '', title, cadenceMinutes: cadence, enabled: true, lastRunAt: '', lastRunId: '', nextRunAt: '' });
+  life.dirty = true;
+  $('life-goal-title').value = '';
+  $('life-goal-cadence').value = '240';
+  lifeRenderGoals();
+}
+function lifeAddMemory() {
+  if (!life.record) return;
+  const text = $('life-memory-input').value.replace(/\s+/g, ' ').trim();
+  if (!text) { toast('Write a memory first.'); return; }
+  if (text.length > 240) { toast('Memories are limited to 240 characters.'); return; }
+  if (life.record.memories.length >= 40) { toast('A life can keep at most 40 memories. Delete one first.'); return; }
+  const total = life.record.memories.reduce((sum, row) => sum + String(row.text || '').length, 0) + text.length;
+  if (total > 8000) { toast('Memories are limited to 8000 characters in total.'); return; }
+  life.record.memories.push({ id: '', text, at: '' });
+  life.dirty = true;
+  $('life-memory-input').value = '';
+  lifeRenderMemories();
+}
+async function lifeSave() {
+  if (!life.agentId || life.unavailable) return;
+  const agentId = life.agentId;
+  const record = life.record || lifeDefaultRecord();
+  const goals = (record.goals || []).map((goal) => ({
+    ...(goal.id ? { id: goal.id } : {}),
+    title: String(goal.title || '').replace(/\s+/g, ' ').trim(),
+    cadenceMinutes: Number(goal.cadenceMinutes),
+    enabled: goal.enabled !== false,
+  }));
+  for (const [index, goal] of goals.entries()) {
+    if (!goal.title) { toast(`Goal ${index + 1} needs a title.`); return; }
+    if (!Number.isInteger(goal.cadenceMinutes) || goal.cadenceMinutes < 60 || goal.cadenceMinutes > 1440) {
+      toast(`Goal ${index + 1} cadence must be a whole number from 60 to 1440 minutes.`);
+      return;
+    }
+  }
+  const memories = (record.memories || [])
+    .map((memory) => ({ ...(memory.id ? { id: memory.id } : {}), text: String(memory.text || '').replace(/\s+/g, ' ').trim() }))
+    .filter((memory) => memory.text);
+  const tools = [...new Set(String($('life-allowed-tools').value || '').split(',').map((name) => name.trim().toLowerCase()).filter(Boolean))];
+  if (tools.length > 24) { toast('List at most 24 allowed tools.'); return; }
+  if (tools.some((name) => !/^[a-z0-9_]{1,64}$/.test(name))) { toast('Tool names use lowercase letters, digits and underscores only.'); return; }
+  const quiet = { start: String($('life-quiet-start').value || '').trim(), end: String($('life-quiet-end').value || '').trim() };
+  if ((quiet.start && !quiet.end) || (!quiet.start && quiet.end)) { toast('Set both quiet-hour times, or leave both empty.'); return; }
+  const payload = {
+    enabled: $('life-enabled').checked,
+    paused: $('life-paused').checked,
+    mode: $('life-mode').value,
+    bio: $('life-bio').value,
+    goals,
+    memories,
+    allowedTools: tools,
+    quietHours: quiet,
+    budgets: {
+      dailyRuns: Number($('life-budget-runs').value),
+      dailyTokens: Number($('life-budget-tokens').value),
+      dailyOutbound: Number($('life-budget-outbound').value),
+    },
+  };
+  const button = $('life-save');
+  if (button) button.disabled = true;
+  $('life-message').textContent = 'Saving…';
+  try {
+    const res = await api(`/api/agents/${encodeURIComponent(agentId)}/life`, { method: 'PUT', body: JSON.stringify(payload) });
+    if (life.agentId !== agentId) return;
+    life.unavailable = false;
+    lifeSetRecord({ life: res.life, exists: true, running: life.running, activeRunId: life.activeRunId });
+    lifeFillControls();
+    $('life-message').textContent = 'Agent life saved.';
+    toast('Agent life saved.');
+  } catch (error) {
+    $('life-message').textContent = `Could not save: ${error.message}`;
+    toast(error.message);
+  } finally { lifeRenderButtons(); }
+}
+async function lifeRunNow() {
+  if (!life.agentId || life.unavailable) return;
+  const agentId = life.agentId;
+  const button = $('life-run');
+  if (button) button.disabled = true;
+  $('life-message').textContent = 'Starting a life run…';
+  try {
+    const res = await api(`/api/agents/${encodeURIComponent(agentId)}/life/run`, { method: 'POST', body: JSON.stringify({}) });
+    if (life.agentId !== agentId) return;
+    const run = res.run || {};
+    const active = ['queued', 'running', 'waiting_approval', 'awaiting_input'].includes(run.status);
+    life.running = active;
+    life.activeRunId = active ? String(run.id || '') : '';
+    if (res.life && !life.dirty) {
+      lifeSetRecord({ life: res.life, exists: true, running: life.running, activeRunId: life.activeRunId });
+      lifeFillControls();
+    } else {
+      renderLifeStatus();
+      lifeRenderButtons();
+    }
+    const label = run.id ? `${run.id} (${String(run.status || 'queued').replaceAll('_', ' ')})` : '';
+    $('life-message').textContent = `Life run${label ? ` ${label}` : ''} ${run.status === 'queued' ? 'queued' : 'started'}.`;
+    toast(run.status === 'queued' ? 'Life run queued.' : 'Life run started.');
+    setTimeout(() => void lifePoll(), 2500);
+  } catch (error) {
+    $('life-message').textContent = `Could not run: ${error.message}`;
+    toast(error.message);
+    lifeRenderButtons();
+  }
+}
+async function lifeClear() {
+  if (!life.agentId || life.unavailable) return;
+  const agentId = life.agentId;
+  if (!confirm('Clear this agent\'s life record? Its goals, memories and journal are removed. The agent, its tasks and runs stay.')) return;
+  try {
+    await api(`/api/agents/${encodeURIComponent(agentId)}/life`, { method: 'DELETE' });
+    if (life.agentId !== agentId) return;
+    lifeSetRecord({ exists: false });
+    lifeFillControls();
+    $('life-message').textContent = 'Agent life cleared.';
+    toast('Agent life cleared.');
+  } catch (error) {
+    $('life-message').textContent = `Could not clear: ${error.message}`;
+    toast(error.message);
+  }
+}
+
+$('life-agent').addEventListener('change', (event) => { void lifeSelectAgent(event.target.value); });
+$('life-mode').addEventListener('change', () => lifeRenderModeHint());
+$('watch-lives-card').addEventListener('input', (event) => {
+  const target = event.target;
+  if (!target || !target.closest) return;
+  if (target.id === 'life-agent') return;
+  life.dirty = true;
+  const row = target.closest('[data-life-goal]');
+  if (row && life.record) {
+    const goal = life.record.goals[Number(row.dataset.lifeGoal)];
+    if (!goal) return;
+    if (target.matches('[data-life-goal-title]')) goal.title = target.value;
+    else if (target.matches('[data-life-goal-cadence]')) goal.cadenceMinutes = Number(target.value);
+    else if (target.matches('[data-life-goal-enabled]')) goal.enabled = target.checked;
+  }
+});
+$('watch-lives-card').addEventListener('change', (event) => {
+  const target = event.target;
+  if (!target || !target.closest) return;
+  if (target.id === 'life-agent') return;
+  life.dirty = true;
+  const row = target.closest('[data-life-goal]');
+  if (row && life.record && target.matches('[data-life-goal-enabled]')) {
+    const goal = life.record.goals[Number(row.dataset.lifeGoal)];
+    if (goal) goal.enabled = target.checked;
+  }
+  if (target.id === 'life-mode') lifeRenderModeHint();
+  if (target.id === 'life-enabled' || target.id === 'life-paused') lifeRenderButtons();
+});
+$('watch-lives-card').addEventListener('click', (event) => {
+  if (event.target.closest('#life-save')) { void lifeSave(); return; }
+  if (event.target.closest('#life-run')) { void lifeRunNow(); return; }
+  if (event.target.closest('#life-clear')) { void lifeClear(); return; }
+  if (event.target.closest('#life-goal-add')) { lifeAddGoal(); return; }
+  const goalDel = event.target.closest('[data-life-goal-del]');
+  if (goalDel && life.record) {
+    const row = goalDel.closest('[data-life-goal]');
+    const index = Number(row?.dataset.lifeGoal);
+    if (Number.isInteger(index) && life.record.goals[index]) {
+      life.record.goals.splice(index, 1);
+      life.dirty = true;
+      lifeRenderGoals();
+    }
+    return;
+  }
+  if (event.target.closest('#life-memory-add')) { lifeAddMemory(); return; }
+  const memoryDel = event.target.closest('[data-life-memory-del]');
+  if (memoryDel && life.record) {
+    const row = memoryDel.closest('[data-life-memory]');
+    const index = Number(row?.dataset.lifeMemory);
+    if (Number.isInteger(index) && life.record.memories[index]) {
+      life.record.memories.splice(index, 1);
+      life.dirty = true;
+      lifeRenderMemories();
+    }
+  }
+});
+$('watch-lives-card').addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  if (!event.target.matches || !event.target.matches('#life-goal-title, #life-goal-cadence, #life-memory-input')) return;
+  event.preventDefault();
+  if (event.target.id === 'life-memory-input') lifeAddMemory(); else lifeAddGoal();
+});
+
 function watchCurrentRun(agentId) {
   return (state?.runs || []).find((run) => run.agentId === agentId && ['running', 'waiting_approval', 'awaiting_input', 'queued'].includes(run.status)) || null;
 }
@@ -10726,8 +11310,9 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 setInterval(() => {
-  if (activeView !== 'watch' || !watch.officeId || !watch.life || document.hidden || $('view-watch').hidden) return;
-  void watchPollLife();
+  if (activeView !== 'watch' || document.hidden || $('view-watch').hidden) return;
+  if (watch.officeId && watch.life) void watchPollLife();
+  void lifePoll();
 }, 5000);
 
 $('watch-roster').addEventListener('click', async (event) => {
@@ -16570,11 +17155,12 @@ $('fr-examples').innerHTML = FIRST_RUN_EXAMPLES.map(([label], i) => '<button typ
 
 restoreCards();
 watchProfiler();
+lifeSetDisabled(true);
 setView('office');
 refreshState(); refreshProviders(); refreshOllama(); refreshFreeLLMAPI(); refreshRuntime();
 refreshConnectors();
 window.addEventListener('focus', () => { if (!$('view-connectors').hidden) refreshConnectors(); });
-$('screen').src = `${vmBase}/screenshot.png?width=1100&t=${Date.now()}`;
+applyVmBase();
 setInterval(() => refreshState(true), 2000);
 setInterval(refreshProviders, 15000);
 setInterval(refreshRuntime, 15000);
