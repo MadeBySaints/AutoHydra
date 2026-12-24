@@ -169,22 +169,30 @@ under the header.
     row, and each token is a real agent with its live status (green running, amber waiting for you,
     dashed bench). Select a room, a crew or an agent for its panel, press **list view** for a
     table, or zoom and fit the floor.
-  - **Watch** places agents on the office map as 3D figures. Pick an agent and press **summon**,
-    then place it on a cell; each figure wears the agent's chosen 3D character and shows its real
-    run status (idle, running, waiting for you). An agent placed at a matching Mini Shop
-    workstation plays its work pose while a task is really running. Drag to pan, use the wheel or
-    **−**/**+** to zoom, and **fit** to recenter. **Allow Agent Life brainstorming** lets placed
-    agents trade project ideas into a local backlog; accepting an idea does not start a run.
+  - **Watch** places up to 64 agents of the office on its map as 3D figures. Pick an agent and
+    press **summon**, then place it on a cell; each figure wears the agent's chosen 3D character
+    and shows its real run status (idle, running, waiting for you). An agent placed at a matching
+    Mini Shop workstation plays its work pose while a task is really running. Idle placed agents
+    walk the map's walkable floor and meet. **Allow life conversations** adds short scripted
+    chats, or local-model chats under caps when you pick a local model and set the interval,
+    turns and daily tokens; **talk now** starts one, **Pause life** and **Still room** stop the
+    motion, and the **Transcript** panel lists each chat with an agent filter and clear controls.
+    **Allow Agent Life brainstorming** lets placed agents trade project ideas into a local
+    backlog; accepting an idea does not start a run. Walking and chats are cosmetic and never
+    touch a task, run, agent or work record. Drag to pan, use the wheel or **−**/**+** to zoom,
+    and **fit** to recenter.
   - **Build** is the isometric map builder: one map per office, a backdrop, and a grid from 16 to
-    64 cells (or a custom 8–96) filled with 3D models from the bundled isometric Kenney packs,
-    including **Mini Shop** and **Mini Characters**. Pieces live on five permanent layers
+    64 cells (or a custom 8–96) filled with 3D models from the bundled Kenney GLB packs (Mini
+    Shop, Mini Characters and the other isometric packs, plus legacy top-down sprite pieces). A
+    vendored Three.js renderer draws the 30°/30° isometric scene (`/office/vendor/map3d.js`),
+    while the 2D canvas takes clicks and selection. Pieces live on five permanent layers
     (**ground**, **walls**, **props**, **character**, **overhead**) plus any extra named layers;
     floors stay on ground, and **place on top** stacks a piece over the cell instead of replacing
     it. **Freehand**, **line**, **box** and **eraser** paint pieces; **select** moves, copies and
     pastes tiles and saves room templates in the browser; **autotiles** authors 3×3 patterns with
-    alternating sprites (alts) and shape-aware variants. Right-click deletes, undo and redo cover
-    each edit, and only the office you are editing is loaded. Maps are files under
-    `platform/data/maps/`, never fields in the store.
+    alternating sprites (alts) and shape-aware variants. Undo and redo cover each edit, and only
+    the office you are editing is loaded. Maps are files under `platform/data/maps/`, never
+    fields in the store.
   - **Setup** is the **office → studio → department → crew** tree with an editor for the selected
     record. An office holds studios, a studio holds departments, a department holds crews, and a
     crew holds agents. The **office** and **studio** switches in the header are filters: they
@@ -202,17 +210,19 @@ under the header.
     studio**, then one card per agent, grouped under a category you give it (your own word:
     *Canon*, *Draft*, *Research* …). A card holds the agent's character, model, scope, level and
     reply style, with **stats**, **chat**, **skills**, **edit** and **delete**. Agents with no
-    category sit last, under **uncategorised**.
+    category sit last, under **uncategorised**. A filter box above the cards narrows them by name,
+    category, model, route, scope or studio.
   - **Browse** holds four sub-tabs: **Office prefabs**, **Agent profiles**, **Skills** and
     **Scripts**, described below.
 
   ![The Agents tab: front-of-house and back-office agents grouped by category, with their characters, models, levels and daily token budgets](docs/screenshots/agents.png)
 
 - **Tasks**: the *New task* form on the left, one card per task on the right. A card holds the name,
-  the goal, the agent and model, the tool-step budget, the cadence, when it ran last, and **Run**,
-  **Edit** and **Delete**. Cards group by department and flow into a grid, so a long list stays
-  short on the page. **more options** in the form holds the name, department, repeat schedule,
-  chain link and tool-step budget.
+  the goal, the agent and model, the cadence, when it ran last, and **Run**, **Edit** and
+  **Delete**. Cards group by department and flow into a grid, so a long list stays short on the
+  page, and a filter box narrows them by name, goal, agent, department or studio. **more options**
+  in the form holds the name, department, repeat schedule and chain link. Tool-step budgets belong
+  to agents, not tasks (see [Create an agent](#create-an-agent)).
 
   ![The Tasks tab: the New task form on the left and task cards grouped by department on the right](docs/screenshots/tasks.png)
 
@@ -242,7 +252,8 @@ under the header.
     (one file with everything on this machine and no keys), **Other projects** (every Hydra
     Software project, with a separate **In development** group for FlowHydra, MCPHydra and
     ResumeHydra), and a note on how defaults apply.
-  - **Connectors** holds every outside service connection (see [Connectors](#connectors)).
+  - **Connectors** holds every outside service connection and the outgoing **Webhooks**
+    (see [Connectors](#connectors)).
 
   ![Settings → General: the Other projects card with the Hydra Software projects and an In development group](docs/screenshots/projects.png)
 
@@ -257,9 +268,13 @@ An agent is a **name**, **instructions**, a **model** and a **scope**. It also h
   (the shortest accurate wording). A shorter style adds a short rules block to the run's system
   prompt, so it saves output tokens without editing the agent's instructions. Every style keeps
   code, commands, paths, numbers, errors and negations exact, and chat replies follow it too;
-- **effort**, **context tokens** (4096–131072), **max tool steps** (1–1000), a **daily token budget**
-  (0 means no cap) and **memory** (durable facts carried into every run and appended by the
-  `remember` tool).
+- **permissions** — for each kind of action, *Allow automatically*, *Ask me* or *Never*, with the
+  **Careful**, **Normal** and **Hands-off** presets and **Be stricter after it reads a web page**
+  (on by default). Permissions only narrow the skills and scope; they never turn a skill on. The
+  danger policy always adds a prompt for payments, database changes, secrets and system changes;
+- **effort**, **context tokens** (4096–131072), **max tool steps** (1–1000, default 500), a **daily
+  token budget** (0 means no cap) and **memory** (durable facts carried into every run and appended
+  by the `remember` tool).
 
 The **Agent profiles** sub-tab under **Agents → Browse** ships twenty-two built-in profiles — inbox
 organizer, executive assistant, video game developer, QA tester, DevOps engineer, data analyst,
@@ -272,15 +287,15 @@ Scopes:
 | Scope | What the agent can touch |
 | --- | --- |
 | **Workspace** | File tools and shell inside one folder you choose, plus read-only context folders |
-| **Machine** | Your host. Shell commands and writes outside the workspace pause the run for Approve/Deny; after reading outside content, more actions ask |
+| **Machine** | Your host. Shell commands and writes outside the workspace follow the agent's permissions (*Ask me* by default); after reading outside content, more actions ask |
 | **Legacy VM** | Tasks without an agent: the desktop VM only |
 
 ### Export and import agents
 
 The **Agent backup** card under **Agents → Browse → Agent profiles** writes one JSON file for every
 agent: its name, instructions, route, model, scope, workspace, effort, context tokens, max tool
-steps and memory, plus its endpoint, skill list, reply style, category and character when they are
-set. The file holds no keys. **Read backup** refuses a file that leaves a field out and names the
+steps and memory, plus its endpoint, skill list, reply style, category, character, permissions
+and web-page strictness when they are set. The file holds no keys. **Read backup** refuses a file that leaves a field out and names the
 agent and the field; **Import all** then saves each agent through the same route the New agent form
 uses, so a backup from one install rebuilds the same agents on another. A StarNet export still goes
 through the separate **Import from StarNet** card, which can only recover what StarNet wrote.
@@ -310,8 +325,9 @@ skill hands the agent one kind of power for its runs, and you switch each one on
 | **Notes** | Keep a workspace notepad: one dated line at a time in `notes.md` |
 | **Budget** | Read its own tokens today, the daily cap and the steps it has left |
 | **Diff** | Compare two workspace files line by line, to check an edit against a copy saved before it |
+| **Scripts** | List and run the scoped scripts you enabled for its environment, and draft a new script that stays switched off until you review and enable it |
 | **Outbox** | Hand finished files to the run's OUTBOX |
-| **Connections** | The tools from the services you connected (BoardHydra can also write, with approval) |
+| **Connections** | The tools from the services you connected (BoardHydra card writes and a custom API's write tool ask for approval first) |
 
 The tab is one card per station. A card dims when the station is off, and the letters on its foot
 (**M**, **W**, **V**) say whether the machine, workspace or VM environment allows it.
@@ -488,8 +504,8 @@ the provider you configured.
 Tasks can be scheduled (*Repeat every N minutes*) and queued behind a settable run limit
 (**Settings → General → Automation → Models at once**, default 1). Every live run has its own
 **stop** on the Runs view, so you can end one run without the emergency stop. Press **Edit** on a
-task to change its goal, agent, cadence, chain link or tool-step budget; **cancel edit** leaves it as
-it was. A task can chain to itself, and a loop repeats until you stop automation.
+task to change its goal, agent, cadence or chain link; **cancel edit** leaves it as it was. A task
+can chain to itself, and a loop repeats until you stop automation.
 
 ### Self-check verdicts and independent review
 
@@ -582,6 +598,13 @@ custom API's write tool, which ask for your approval call by call. A call the da
 upload tool refuses credential files and files whose contents look like a key or token, so a secret
 cannot be posted to a board by accident.
 
+The same tab holds **Webhooks**: outgoing HTTP POSTs to URLs you own when a run starts, completes,
+fails or is capped, when an approval or a question is waiting, when an agent is hired or a task is
+created. The URL and signing secret stay in the encrypted vault; requests are signed with
+HMAC-SHA256, retried at most 3 times, and the last 50 deliveries are listed. HTTPS is the default,
+and plain HTTP is allowed only for loopback when you tick *allow local*. Webhooks are outbound
+only: there is no inbound listener or port.
+
 ### Telegram and your phone
 
 AutoHydra can link your phone to your Office so you can text an agent from anywhere. It uses a
@@ -605,8 +628,7 @@ From the phone: `/agents` lists agents, `/agent <number|name>` chooses the phone
 lists tasks, `/run <number>` starts a task, `/status` shows the active run and phone agent,
 `/runs` shows the last five runs, `/approve [all]` and `/deny` settle an approval, `/answer <text>`
 answers a question (plain text answers one that is waiting first), and `/cancel` stops the active
-run. On a fresh bot with no pairing code active and no chat paired yet, the first `/start` still
-pairs the chat.
+run. Pairing always needs a one-time code from the Office phone window or `/pair <code>`.
 
 ### One-shot runs from a terminal
 
@@ -615,8 +637,10 @@ pairs the chat.
 ./hydra -p "check the build" --route local --model qwen3:4b --tokens 200000 --yes --json
 ```
 
-`hydra` is a thin client of the running dashboard (port 8791). It finds its token by itself. `--minutes` and `--tokens` form a
-**Night Shift leash**: a hard stop condition checked between steps.
+`hydra` is a thin client of the running dashboard (prefers port 8791; reads `service-ports.json`
+from the data folder when the desktop app picked other ports). It finds its token by itself.
+`--minutes` and `--tokens` form a **Night Shift leash**: a hard stop condition checked between
+steps.
 
 ---
 
@@ -628,6 +652,8 @@ pairs the chat.
 | `Documents\AutoHydra\workspaces` | Packaged app's default workspaces |
 | `autohydra-vm/platform/data` | The same files when running from source (gitignored) |
 | `…/data/preferences.md` | Generated from your ratings: each agent's level, counts and lessons (also given to the model with its work) |
+| `…/data/maps/<officeId>.json` | One office's map (never inside the store; not in agent backups) |
+| `…/data/life/<officeId>.json` | Watch state: summoned agents, placements, conversations and ideas (cosmetic, not in agent backups) |
 | `autohydra-vm/platform/data/runs/<id>` | Screenshots and OUTBOX files per run, swept automatically |
 | Docker `autohydra-vm-home` volume | The desktop's home directory; survives restarts |
 
@@ -665,7 +691,7 @@ pairs the chat.
 | Desktop is black or missing | Press **Restart VM** in **Models → Runtime**. A restart clears the stale X lock inside the container |
 | Ollama shows *not running* | Press *Launch Ollama*, or *Set up Ollama* if it is not installed, in **Models → Runtime** |
 | An update says *quit the app first* | Claude cannot be upgraded while it runs — quit it and press Update again |
-| Platform unreachable | Is port 8791 in use? Start with `PLATFORM_PORT=8792 bash autohydra-vm/start.sh --no-vm` and open that port |
+| Platform unreachable | Is port 8791 in use? The desktop app picks the next free port and writes it to `service-ports.json` in the data folder. From source, start with `PLATFORM_PORT=8792 bash autohydra-vm/start.sh --no-vm` and open that port |
 | A run seems stuck | Open it in **Activity → Runs** or the chat dock: it may be waiting on an approval |
 
 ## Development

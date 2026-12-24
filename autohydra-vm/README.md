@@ -7,8 +7,9 @@ a shell.
 
 On top of it sits AutoHydra, a small automation platform: agents with their own model and scope,
 workspaces with read-only reference directories, durable runs with a step log, a scheduler,
-and a choice of model — local Ollama, Claude, or Codex. The desktop itself needs no account;
-the cloud providers are optional.
+connectors and outgoing webhooks, and a choice of model — local Ollama, llama.cpp, Claude,
+OpenRouter, any OpenAI-compatible endpoint, or the Codex and OpenCode CLIs. The desktop itself
+needs no account; cloud providers are optional.
 
 > **Name:** AutoHydra is the product name. All application identifiers are `autohydra-vm`
 > (folder, image, container, volume), the `autohydra_vm` MCP server and the `vm_*` tools.
@@ -31,6 +32,16 @@ Open the `AutoHydra` shortcut on your Desktop, or `AutoHydra.cmd` in the project
 dashboard in a native window. The desktop shell starts the VM control API and the platform on
 loopback if they are not already running, and stops only the services it started when you close
 it. Links to the virtual desktop open in a second app window instead of a browser tab.
+
+Every service binds `127.0.0.1` and requires a per-launch random token (`x-autohydra-token`):
+the dashboard and platform use `ui`, the platform calls the VM control API with `vm`, and
+narrower tokens exist for the CLI, external MCP clients and one-off delegated runs. The desktop
+shell creates the tokens, passes them to its two services over stdin (never in argv, the
+environment or on disk when it manages them), and picks a
+free loopback port near 8790/8791 when the preferred one is busy. The chosen ports are written to
+`service-ports.json` in the data folder; the CLI and MCP server read that file, and
+`PLATFORM_PORT` / `VM_API_URL` override them. When a service is started by hand from source, the
+tokens come from `local-auth.json` in the platform data folder instead.
 
 If the window reports that a service is not answering, development logs are in
 `autohydra-vm/desktop/logs/`; a packaged build logs to `%APPDATA%\AutoHydra\logs`. The browser URLs
@@ -57,7 +68,8 @@ directory for faster inspection) inside `autohydra-vm/desktop`.
 ## Tray and quitting
 
 Closing the window hides the desktop app in the system tray, so scheduled tasks keep running. Quit
-from the tray icon's menu, or choose **Options → Desktop app → Shut down** to quit on close. Scripts
+from the tray icon's menu, or choose **Settings → General → Desktop app → Shut down** to quit on
+close. Scripts
 quit a running copy with `AutoHydra.exe --quit` (pass the same `--user-data-dir` if it was started
 with one); the command returns at once, so wait for the running process to exit. With nothing
 running it does nothing.
@@ -82,9 +94,12 @@ start when you first open the viewer page and then stay available until the cont
 The noVNC bell is muted.
 
 - Viewer: <http://127.0.0.1:8790> (starts noVNC on first open, shows the screen)
-- Both APIs require a token. In a browser, sign in first with `./hydra open`. For `curl`, add
-  `-H "x-autohydra-token: $(cat autohydra-vm/platform/data/vm-client.token)"` (desktop tools only; the file is
-  in `%APPDATA%\AutoHydra\data` for the packaged app).
+- Every request needs a token header. In a browser, run `./hydra open` once to sign in with a
+  one-time code and the UI token. From source, `autohydra-vm/platform/data/local-auth.json` holds
+  the `ui` and `vm` tokens; the VM control API also accepts
+  `vm-client.token` in the same folder (desktop tools only). For the packaged app the data folder is
+  `%APPDATA%\AutoHydra\data`; its full `ui` and `vm` tokens are passed to the services over stdin
+  at each launch and are not written to disk.
 - Direct noVNC: <http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale&bell=off>
   (available after the viewer page has started it once)
 
@@ -95,7 +110,10 @@ volume, so files survive restarts. `docker rm -f autohydra-vm` replaces the cont
 
 ## HTTP control API
 
-Everything is bound to loopback. There is no auth: it is a local sandbox, not a service.
+Every route is bound to loopback and needs a per-launch token in `x-autohydra-token`. The `ui`
+and `vm` tokens can use every route; a `tools` token (such as `vm-client.token` or a per-run grant)
+can call only the desktop routes below. Unauthenticated and cross-origin requests are refused with
+401/403. The viewer page is protected by a per-launch VNC password.
 
 | Method | Path | Body | What it does |
 | --- | --- | --- | --- |
@@ -111,9 +129,10 @@ Everything is bound to loopback. There is no auth: it is a local sandbox, not a 
 Example — open a page and take a look:
 
 ```bash
-curl -s -X POST 127.0.0.1:8790/open -H 'content-type: application/json' \
+TOKEN="$(cat autohydra-vm/platform/data/vm-client.token)"
+curl -s -X POST 127.0.0.1:8790/open -H "x-autohydra-token: $TOKEN" -H 'content-type: application/json' \
   -d '{"url":"https://example.com"}'
-curl -s 127.0.0.1:8790/screenshot.png -o shot.png
+curl -s -H "x-autohydra-token: $TOKEN" 127.0.0.1:8790/screenshot.png -o shot.png
 ```
 
 `/shell` runs as user `autohydra`, who has passwordless sudo, so `sudo apt-get install …`
@@ -132,7 +151,9 @@ works. The VM has no host mounts and no access to the workspace.
 | `vm_open` | launch a URL in Chromium |
 
 The MCP server is a thin client of the control API, so the API must be running
-(`start.sh` runs it in the foreground). Set `VM_API_URL` if you move the API.
+(`start.sh` runs it in the foreground). It reads `VM_API_URL`, the desktop-tools token from
+`vm-client.token` in the platform data folder (`PLATFORM_DATA`, or `%APPDATA%\AutoHydra\data`),
+and `service-ports.json` when the desktop app picked another port.
 
 Typical loop: `vm_status` → `vm_screenshot` → `vm_click` on what you saw → `vm_type` →
 `vm_screenshot` again to confirm.
@@ -144,7 +165,13 @@ is not scaled: it takes desktop pixels.
 
 ## Platform (agents, workspaces, tasks, runs)
 
-`start.sh` also launches the control plane at <http://127.0.0.1:8791>.
+`start.sh` also launches the control plane at <http://127.0.0.1:8791>. Like the control API it is
+loopback-only and token-gated; the dashboard is served at `/`, and `./hydra open` signs a browser
+in. The desktop app picks free loopback ports when 8790/8791 are busy and records them in
+`service-ports.json`; `PLATFORM_PORT` and `VM_API_URL` override the defaults.
+
+The dashboard has six top tabs — **Office**, **Agents**, **Tasks**, **Activity**, **Models** and
+**Settings** — and each tab with more than one job shows its sub-views under the header.
 
 An **agent** is a name + instructions + model + scope. A **task** is a goal that runs as an
 agent. A **workspace** is a real host directory; agents see it as `/workspace` (writable) plus
@@ -154,22 +181,41 @@ A **run** records one step per tool call. A read step logs one line — `read fi
 line and character count — and never the file's text, so the log stays readable. The model still
 receives the whole file; every other tool keeps its output in the log.
 
-### Office and the map builder
+### Office, Watch and the map builder
 
-The dashboard's landing tab has three modes: **HUD**, **build** and **Setup**. Build edits one map
-per office: pick a backdrop and a size (16–64, or a custom 8–96), then place top-down sprite pieces
-from six Kenney packs on five permanent layers (ground, walls, props, character and overhead) and up
-to eight extra named layers. Floors stay on **ground**; every other sprite can use any layer. Use
-**draw** to paint a selected tile along a click-and-drag path. Layers control draw order; `R` rotates
-the held or selected sprite. The palette filters sprite categories, and a piece placed on an
-occupied cell of the same layer replaces the old one. Maps are files in
-`platform/data/maps/<officeId>.json`; only the open office's map is in
-memory. A map is never a field in `platform.json` or `/api/state`. `GET /api/office/assets`
-returns the 1,646-piece catalogue with its categories, `GET|PUT|DELETE /api/offices/:id/map` reads,
+The landing tab, **Office**, has four views: **HUD**, **Watch**, **Build** and **Setup**. **HUD** is
+the real floor view; **Setup** edits the office → studio → department → crew tree. **Build** edits
+one map per office with the vendored Three.js renderer (`/office/vendor/map3d.js` and its import
+map): pick a backdrop and a size of 16–64 cells (or a custom 8–96), then place 3D models from the
+Kenney GLB packs in `MB_ISOMETRIC_PACKS` (**Mini Shop**, **Mini Characters**, **Mini Arcade**,
+**Survival Kit**, **Space Station Kit**, **Blocky Characters**, **KayKit Adventurers**, **Animated
+Protagonists**) at Kenney's 30°/30° isometric camera, plus the legacy top-down sprite pieces marked
+`topDown`. A transparent 2D canvas handles pointer hit tests and selection. Pieces live on five
+permanent layers (ground, walls, props, character, overhead) and up to eight extra named layers;
+floors stay on **ground**. **freehand**, **line**, **box** and **eraser** paint pieces; **select**
+moves, copies and pastes tiles and saves room templates in the browser profile; **autotiles**
+authors 3×3 patterns with alternating sprites and shape variants; **place on top** stacks a piece
+over an occupied cell. Right-click deletes, undo and redo cover each edit, and only the open
+office's map is loaded. Maps are files in `platform/data/maps/<officeId>.json`; a map is never a
+field in `platform.json` or `/api/state`. `GET /api/office/assets` returns the 2,848-piece catalogue
+(26 packs: 20 GLB kits and six top-down sprite packs), `GET|PUT|DELETE /api/offices/:id/map` reads,
 saves and clears one map, and `GET /office/packs/<path>` serves a manifest-named PNG, GLB or
-texture only when
-`platform/office/packs/manifest.json` names that exact path. See `docs/map-builder-plan.md`; the
-workstation design is `docs/office-stations-plan.md`.
+texture only when `platform/office/packs/manifest.json` names that exact path. See
+`docs/map-builder-plan.md`; the workstation design is `docs/office-stations-plan.md`.
+
+**Watch** is the living view over the same map. Summon up to 64 agents of the office and place
+them on cells; each figure wears the agent's chosen 3D character and shows its real run status.
+Idle placed agents walk the walkable floor (four-neighbour paths, stations as destinations only)
+and meet; **Still room**, **Pause life** and `prefers-reduced-motion` stop the motion. **Allow life
+conversations** turns on short chats between two idle summoned agents: scripted by default, or
+written by a configured local model under per-office caps (turns, interval, daily tokens and the
+run-concurrency limit). The transcript panel keeps the newest lines with an agent filter and clear
+controls; the conversation prompt sees only display name, category, mood and up to two public
+moments, never instructions, memory, session, task or run output. **Allow Agent Life brainstorming**
+lets the local model propose project ideas from bounded, sanitized work-log summaries into a review
+queue; accepting an idea never starts a run. Life state is one file per office,
+`platform/data/life/<officeId>.json`: not in `/api/state`, not in agent backups, and it never changes
+a task, run, agent or work record.
 
 A placed piece can also be marked as a **workstation**. Select it and press **make workstation** in
 the item bar to set a name, a type (desk, counter, machine, forge, shelf, arcade, plant or generic),
@@ -209,12 +255,14 @@ snapshot name for the label while taking the position from the current map item.
 
 ### Agent profiles
 
-`platform/profiles.mjs` ships a catalog of 20 ready-made agents — inbox organizer, video game
+`platform/profiles.mjs` ships a catalog of 22 built-in agents — inbox organizer, video game
 developer, sound engineer, data analyst, DevOps, technical writer, code reviewer, release manager,
-security auditor, API designer, UX writer, meeting scribe and more. They are **not**
-created on boot: the dashboard lists them under **Agent profiles**, and **use** copies one into
-the New agent form (name, instructions, scope, effort, context size, step budget). Nothing is
-written to `platform.json` until you press Save. Edit the file to add your own.
+security auditor, API designer, UX writer, meeting scribe, **Independent Reviewer** and more. They
+are **not** created on boot: the dashboard lists them under **Agent profiles**, and **use** copies
+one into the New agent form (name, instructions, scope, effort, context size, step budget).
+Nothing is written to `platform.json` until you press Save. The Profile library under the same
+sub-tab installs more from the `profiles/` folder of `MadeBySaints/autohydra-addons`; a downloaded
+profile is a catalog entry, not an agent, until you press Save. Edit the file to add your own.
 
 The same tab has **Import from StarNet**: paste a StarNet **station backup**
 (`starnet-station-*.json`) or an agent roster file, or choose it, press **Read agents**, then **use**
@@ -234,7 +282,7 @@ creates task cards and never starts a run itself.
 
 Each agent's own one-to-one chat (**chat** on the agent card) and each named conversation in the
 chat dock are different: a message starts a real one-shot run for that agent with its skills,
-permissions, approvals, questions, danger checks, token budget and tool-step limit (trigger
+permissions, approvals, questions, danger checks, token budget and the agent's step budget (trigger
 `chat`, treated as owner-present like `manual` for the emergency stop). The goal carries the last
 12 chat messages, capped. The reply is posted back into the conversation with its run id; each
 turn appears in Activity → Runs and counts in the agent's stats. A conversation accepts one active
@@ -246,43 +294,40 @@ one-to-one chats never mix.
 | Scope | Tools | Edits |
 | --- | --- | --- |
 | **Workspace** | file tools + shell | File tools are confined to `/workspace` with realpath checks. Shell runs in a reused Docker container whose only host mounts are the workspace (rw) and context dirs (ro). |
-| **Machine** | file tools + shell on the host | Reads are free. Every shell command and every write outside `/workspace` pauses the run for Approve/Deny in the UI. |
+| **Machine** | file tools + shell on the host | Follows the agent's permissions: reads are free by default, host shell commands and writes outside `/workspace` ask by default. After reading outside content, actions that could carry it out ask too. |
 | **Legacy VM** (tasks with no agent) | VM shell + GUI | Original behaviour, kept so existing tasks keep working. |
 
 GUI tools (`open_url`, `click`, `type_text`, `key`, `screenshot`) always target the desktop VM.
 
-### Default model (Models tab)
+### Models and the default model
 
-The header’s **Options** tab sets the default **route**, **model** and **effort**. New agents and
-custom tasks inherit them; existing agents keep their pinned choice. You can still override the
-route, model and effort on any agent.
+**Models → Models** holds the endpoint cards, the FreeLLMAPI card, the model browser, the Ollama
+runtime card and the **Default model** card. The Default model card sets the **route**, **model**
+and **effort** new agents and custom tasks inherit (`PATCH /api/settings`); existing agents keep
+their own choice. Routes: **Local LLM** (Ollama), **llama.cpp**, **Claude**, **OpenRouter**,
+**OpenAI-compatible**, **Codex** and **OpenCode**. The Local LLM, llama.cpp, Claude, OpenRouter and
+OpenAI-compatible cards each keep one context number (`POST /api/providers/context`); a new agent
+on that route inherits it and an existing agent keeps its own `contextTokens`.
 
-- **Route** is the provider: Local LLM (Ollama), Claude, or Codex.
 - **Model** is a dropdown of the route’s models, built from what the provider currently reports.
-  Codex shows a single “Codex default (CLI)” entry. A saved model that the route no longer lists
-  stays as an “— not listed” option, so it is never silently replaced. The Local LLM card lists
-  every model Ollama reports (native `/api/tags`, falling back to `/v1/models`).
+  Codex shows a single “Codex default (CLI)” entry and OpenCode a single own-config entry. A saved
+  model that the route no longer lists stays as an “— not listed” option, so it is never silently
+  replaced. The Local LLM card lists every model Ollama reports (native `/api/tags`, falling back
+  to `/v1/models`).
 - **Effort** is `auto` (send nothing), `low`, `medium`, or `high`. It maps to Ollama’s `think`
-  level, Claude’s `output_config.effort`, and Codex’s `model_reasoning_effort`. If a model
-  rejects the effort value, the run retries at the model default and records a note.
-
-#### Local model advisor
-
-The Options tab reads this computer’s CPU, RAM, GPU/VRAM and the free space on the models
-folder, then recommends an Ollama model that fits. Ranking prefers a model that fits entirely in
-VRAM, supports tool calling (agents cannot act without it), and is already installed; the
-alternatives list keeps at least one model available to download.
-
-- **Refresh models** asks the running Ollama server for its model list again, so a model pulled
-  from another terminal appears without restarting AutoHydra.
-- **Download** streams `ollama pull` for the chosen model. Set **Models folder** to choose where
-  it is stored. If the folder differs from the one Ollama is serving, AutoHydra restarts Ollama
-  with `OLLAMA_MODELS` pointing there after you confirm; models in the old folder are not listed
-  until you switch back.
-- **Restart Ollama** stops the `ollama serve` process (not `ollama run` clients) and starts a new
-  one with the chosen models folder and `OLLAMA_CONTEXT_LENGTH` (8k–128k). That is the server
-  default; agents still ask for their own per-run `num_ctx`. A restart is refused while a local
-  run is active. The Ollama tray app closes because AutoHydra starts and owns its own server.
+  level, Claude’s effort setting, and Codex’s reasoning effort. If a model rejects the effort
+  value, the run retries at the model default and records a note.
+- The **model browser** reads this computer’s CPU, RAM, GPU and the free space on the models
+  folder, recommends an installed or downloadable Ollama model that fits (preferring VRAM, tool
+  calling and already-installed models), and lists installed models as cards with size, context,
+  fit and strengths. **Browse** searches the Ollama library and HuggingFace GGUF repositories;
+  each GGUF quantisation shows its real size and fit badge before download, and clicking a card
+  opens every file in the repository.
+- The **Ollama runtime** card holds the **Models folder** and **server context** (8k–128k).
+  **Restart Ollama** asks first, then restarts the server with those settings; a restart is refused
+  while a local run or a model download is active, and it may close Ollama’s tray app. **Refresh
+  models** re-reads Ollama’s list, and **Download** streams `ollama pull` into the configured
+  models folder.
 
 ### Agents and workspaces
 
@@ -299,12 +344,24 @@ alternatives list keeps at least one model available to download.
   one-line result, the last six runs. The next run sees that list and picks up where the last one
   stopped instead of starting over. **clear session** in the agent window resets it; it is a
   summary, not a saved transcript.
-- The **Skills** tab sets which tool packs each agent is given: `terminal`, `files`, `browser`,
-  `desktop`, `ask`, `memory`, `deliver` and `connectors`. The list lives on the agent
-  (`agent.skills`, catalog order, no field means all of them), the run is given only those tools,
-  and `makeExecutor()` refuses a tool from a station that is off. Chat runs use the same grant and
-  gates; the system prompt lists open and closed skills so an agent tells you what is missing
-  instead of pretending to act.
+- The **Skills** sub-tab (**Agents → Browse → Skills**) sets which stations each agent is given:
+  **Desktop VM** (always on), **Terminal**, **Files**, **Web**, **Git**, **Notify**, **Schedule**,
+  **Vision**, **Database**, **Ask the user**, **Memory**, **Outbox**, **Runs**, **Task cards**,
+  **Studio log**, **Plan**, **Notes**, **Budget**, **Diff**, **Scripts** and **Connections**. The
+  list lives on the agent (`agent.skills`, catalog order, no field means every built-in station),
+  the run is given only those tools, and `makeExecutor()` refuses a tool from a station that is
+  off. Chat runs use the same grant and gates; the system prompt lists open and closed skills so an
+  agent tells you what is missing instead of pretending to act. Downloaded and user-made skill
+  bundles name existing tools; a tool is on when any skill that offers it is on.
+- Per-agent **permissions** live in the agent editor (`permissions`, `strictAfterWeb`): each action
+  is *Allow automatically*, *Ask me* or *Never*, with Careful, Normal and Hands-off presets. They
+  are enforced beside the skill gate, so they can only narrow or add prompts, never grant a station
+  that is off. `auto` skips ordinary approvals, but the danger policy still asks, and **Be stricter
+  after it reads a web page** (on by default) escalates actions after outside content. Codex and
+  OpenCode map the settings they can; *Ask me* acts like *Never* for their own CLI tools because
+  they cannot pause for a prompt.
+- Tool-step budgets belong to agents only: `agent.maxSteps` (1–1000, default 500). Tasks never
+  store or accept a budget; the Night Shift leash bounds wall clock and tokens.
 
 ### Connectors
 
@@ -325,11 +382,17 @@ owner-only permissions. Secrets are never returned by the API and are redacted f
 | Postgres | connection string | read-only SQL, list tables (runs in a read-only transaction) |
 | Google Drive | your own Google OAuth client | search, list folder, read/export text |
 | OneDrive | your own Microsoft Entra app | search, list folder, read text |
+| BoardHydra | API key | read boards, lists, cards, checklists and notes; create, move, complete and annotate cards (approval) |
+| Custom API | API link + token/key | one read tool (GET) and one write tool (POST/PUT/PATCH/DELETE, approval) |
 | MCP server | command + environment (token) | every tool the server advertises |
 
-Every built-in connector is read-only: there are no send, write or delete tools. MCP tools can
-act outside that boundary, so each MCP tool call pauses for Approve/Deny unless you approve all
-for the run. Connections apply to local and Claude runs (Codex has its own MCP support).
+Built-in tools are read-only except **BoardHydra**'s card writes and a **Custom API**'s write
+tool, which mark `requiresApproval` and ask first; **MCP** tool calls ask unless you approve all
+for the run. The danger policy (`guard.mjs`) may add an approval for payments, databases, secrets
+or system changes. Connections add tools to tool-loop runs (Local LLM, llama.cpp, Claude,
+OpenRouter and OpenAI-compatible); Codex and OpenCode runs use only their own tool sets. A custom
+API is one host and one key: the key stays in the vault and is sent only to that API's own
+origin; a full URL, another origin or a redirect to another host is refused.
 
 **OAuth setup.** Gmail and Google Drive need a Google Cloud project with the Gmail API (or Drive
 API) enabled and an OAuth client of type *Desktop app*; paste its client ID and secret. OneDrive needs an Entra app
@@ -350,10 +413,22 @@ Windows through `cmd.exe` for `npx`/`.cmd` shims). The environment field is wher
 go; it is encrypted with the other secrets. Press **test** after adding or changing a server to
 rediscover its tools.
 
+### Outgoing webhooks
+
+**Settings → Connectors → Webhooks** adds a URL AutoHydra POSTs to on run and approval events:
+`run.started`, `run.completed`, `run.failed`, `run.capped`, `approval.needed`, `question.asked`,
+`agent.hired`, `task.created` and `webhook.test`. The `platform.json` record keeps only the name,
+format (`autohydra`, `slack`, `discord`, `generic`), events, enabled flag and host; the URL and the
+signing secret live in the vault under `webhook:<id>` and are never returned. Requests carry
+`X-AutoHydra-Signature: sha256=<hmac>` over the raw body when a secret is set, refuse redirects,
+and are retried at most 3 times with backoff; the last 50 deliveries are listed (`GET/POST
+/api/webhooks`, `PATCH/DELETE /api/webhooks/:id`, `POST /api/webhooks/test`). HTTPS is required
+except for plain HTTP on loopback with **allow local**. There is no inbound listener or port.
+
 ### Models at once (VRAM guard)
 
-**Options → Automation → Models at once** sets how many runs may be active together: 1–100, or
-**unlimited**. The default is 1, which queues every other run; a queued run shows `queued`, starts
+**Settings → General → Automation → Models at once** sets how many runs may be active together:
+1–100, or **unlimited**. The default is 1, which queues every other run; a queued run shows `queued`, starts
 automatically when a slot frees, and can be stopped while queued. Every live run on the Runs tab,
 and the selected run's header, has a **stop** that ends that run only. Each run loads its model, so
 a high number — and especially unlimited — can load many models at once and use all your GPU
@@ -374,8 +449,9 @@ between queued runs. Lower an agent's context if a 20B model does not fit with i
 ./hydra -p "check the build" --route local --model qwen3:4b --tokens 200000 --yes --json
 ```
 
-It is a thin client of the loopback control plane (8791, started by `start.sh` or the app), so
-agents, approvals, briefs and the OUTBOX are the same. It creates one ephemeral task for the run
+It is a thin client of the loopback control plane (prefers 8791; reads `service-ports.json` when
+the desktop app picked other ports; `PLATFORM_PORT` overrides it), so agents, approvals, briefs
+and the OUTBOX are the same. It creates one ephemeral task for the run
 and deletes it when the run ends. `--agent` defaults to the only agent; with no agents, pass
 `--route`/`--model` for a legacy VM run. On Windows use `hydra.cmd`, or put the project folder on
 `PATH` and call `hydra`. Exit codes: `0` completed, `1` failed, `2` capped or cancelled, `3` no
@@ -392,9 +468,9 @@ The platform can link a phone through a Telegram bot you own, without any inboun
 polls the Bot API outbound. `POST /api/telegram/pair` makes a one-time 10-minute code and a
 `https://t.me/<bot>?start=pair_<code>` link (shown as a QR code in the dashboard's Office → phone
 window). `/start pair_<code>` or `/pair <code>` from a chat adds it to `settings.telegram.chatIds`;
-the old first `/start` still works only when no code is active and no chat is paired. The settings
-also hold `agentId`, the phone agent. From a paired chat, `/agents` lists agents, `/agent
-<number|name>` selects one, and any plain message starts a one-shot task for that agent (trigger
+an unpaired `/start` or any other message without a valid code only replies with the pairing
+instructions and never pairs a chat. The settings also hold `agentId`, the phone agent. From a
+paired chat, `/agents` lists agents, `/agent <number|name>` selects one, and any plain message starts a one-shot task for that agent (trigger
 `telegram`, hidden task, result notice sent back); a waiting question is answered first. `/tasks`,
 `/run <number>`, `/status`, `/runs`, `/approve [all]`, `/deny`, `/answer <text>` and `/cancel` work
 as before. Pairing, polling and notices stay outbound-only; the token is never returned by the API.
@@ -483,12 +559,12 @@ unsigned. Install and update are Windows-only; winget may ask for permission.
 
 ### Why AutoHydra can run gpt-oss:20b
 
-AutoHydra is a host-native Tauri + Node sidecar: providers are adapters, each agent is pinned to
-a model in its dossier, and the app itself does not hold a Docker VM. Its Ollama adapter speaks
-`/api/chat` with a context ladder. Here the platform is also host-native; only the optional
-desktop VM and the workspace sandbox are containers. `bash autohydra-vm/start.sh --no-vm` runs the
-platform, file tools and machine-scope host shell without starting the desktop at all, leaving
-the RAM and VRAM to Ollama.
+AutoHydra is an Electron shell around a host-native Node platform: providers are adapters, each
+agent is pinned to its model, and the app itself does not need a Docker VM. Its Ollama adapter
+speaks `/api/chat` with the agent's own context window, so the prompt is not truncated by
+Ollama's `/v1` default. Only the optional desktop VM and the workspace sandbox are containers.
+`bash autohydra-vm/start.sh --no-vm` runs the platform, file tools and machine-scope host shell
+without starting the desktop at all, leaving the RAM and VRAM to Ollama.
 
 Pick the model per agent:
 
@@ -531,16 +607,28 @@ for saved keys before it reaches the run log.
 | GET/POST | `/api/offices` | list (with studio and agent counts) / create |
 | PATCH/DELETE | `/api/offices/:id` | edit / remove only when empty |
 | POST | `/api/offices/:id/activate` | set the office filter; `:id = all` clears it |
+| GET/PUT/DELETE | `/api/offices/:id/life` | Watch state for one office: summoned agents, placements, sprites, settings, ideas, conversations and usage (not in `/api/state` or agent backups) |
+| POST | `/api/offices/:id/life/talk` | run one manual life conversation under the same caps (no tools, no run) |
+| DELETE | `/api/offices/:id/life/conversations(/:id)` | clear one stored conversation or the transcript |
+| GET/PATCH/DELETE | `/api/offices/:id/life/ideas(/:id)` | list ideas / accept or dismiss one with `{action: "accept"\|"dismiss"}` / clear all ideas |
+| GET/PUT/DELETE | `/api/offices/:id/map` | read, save or clear the office map document (never in `/api/state`) |
+| POST | `/api/offices/:id/export-prefab` | export the office as a prefab |
 | GET/POST | `/api/workspaces` | list / create; a studio carries `officeId` and `order` |
 | PATCH/DELETE | `/api/workspaces/:id` | edit / remove (files are untouched) |
 | POST | `/api/workspaces/:id/office` | move a studio to another office `{officeId}` |
+| POST | `/api/workspaces/:id/activate` | set the studio filter |
+| POST | `/api/workspaces/:id/copy` (alias `/clone`) | duplicate a studio and its folder rules |
+| POST | `/api/workspaces/:id/staff` | fill empty seats from the crews, the bench or the studio's staffing profile |
+| GET | `/api/workspaces/:id/logs` and `/logs/files` | read the studio's permanent run log (`limit`, `q` search over task, agent, status, error, output) and its log files |
+| POST | `/api/workspaces/:id/logs/cleanup` | remove old rotated log files |
+| POST | `/api/workspaces/sandboxes/prune` | clean stale workspace sandbox containers |
 | POST | `/api/departments` | create a department inside one studio |
 | PATCH/DELETE | `/api/departments/:id` | edit / remove; a delete ungroups tasks only when no crews are left |
 | GET/POST | `/api/crews` | list / create a crew inside one department |
 | PATCH/DELETE | `/api/crews/:id` | edit / remove; a delete only unseats its agents |
 | POST | `/api/crews/:id/members` | `{add[], remove[]}` — move agents in or out |
 | GET/POST | `/api/workspaces/:id/chat` | read the room chat / send a message (every invited agent answers) |
-| PATCH | `/api/workspaces/:id/chat` | `{invitedAgentIds}` — invite agents assigned to this workspace |
+| PATCH | `/api/workspaces/:id/chat` | `{invitedAgentIds?, coordinatorAgentId?}` — invite agents assigned to this workspace, or choose the coordinator |
 | DELETE | `/api/workspaces/:id/chat` | clear the room chat (invites stay) |
 | GET/POST | `/api/dock/chats` | list named dock chats (each summary has `busy`, plus `agentChats`) / create one with `{agentId, title?}` |
 | GET/PATCH/DELETE | `/api/dock/chats/:id` | read one chat (`busy`, messages), rename with `{title}`, or delete it |
@@ -548,13 +636,15 @@ for saved keys before it reaches the run log.
 | GET/POST/DELETE | `/api/agents/:id/chat` | read the agent's chat (`busy`, plus `run_id` and `run` while active) / send `{message}` to start a chat run (same prompt return and 409 rules) / clear it |
 | GET | `/api/profiles` | read-only agent profile catalog (creates nothing) |
 | GET/POST | `/api/agents` | list / create |
-| PATCH/DELETE | `/api/agents/:id` | edit / remove |
+| PATCH/DELETE | `/api/agents/:id` | edit / remove (includes `skills`, `permissions`, `strictAfterWeb`, `avatar`, `maxSteps`, `style`, `category`) |
 | DELETE | `/api/agents/:id/session` | forget the runs the agent carries into its next run |
+| POST | `/api/agents/:id/feedback` | `{rating: "star"\|"up"\|"down"\|"puke", target?}` — record a rating and its XP; a puke asks one follow-up question |
+| POST | `/api/agents/:id/feedback/answer` | `{answer}` — store the lesson and a plan; never starts a run |
 | POST | `/api/import/starnet` | `{backup}` — read a StarNet export and return its agent definitions (writes nothing) |
 | GET/POST | `/api/tasks` | list (hidden one-shot tasks omitted) / create |
 | PATCH/DELETE | `/api/tasks/:id` | edit / remove |
 | POST | `/api/tasks/:id/run` | queue or start a run |
-| POST | `/api/runs` | `{goal, agentId?, provider?, model?, maxSteps?, leash?: {minutes, tokens}}` — one-shot run (trigger `cli`); its hidden task is deleted when the run ends |
+| POST | `/api/runs` | `{goal, agentId?, provider?, model?, baseUrl?, leash?: {minutes, tokens}}` — one-shot run (trigger `cli`); its hidden task is deleted when the run ends |
 | GET | `/api/runs/:id` | full run with steps and any pending approval |
 | POST | `/api/runs/:id/cancel` | stop one queued/running run (not the emergency stop; returns the run) |
 | POST | `/api/runs/:id/approval` | `{approve, all}` for a waiting run |
@@ -563,6 +653,16 @@ for saved keys before it reaches the run log.
 | POST | `/api/connections/:id/test` | check credentials and list tools |
 | POST | `/api/connections/:id/oauth/start` | begin Drive/OneDrive authorization |
 | DELETE | `/api/connections/:id` | remove a connection and its credentials |
+| GET/POST | `/api/webhooks` | list outgoing webhooks and the last 50 deliveries / add one `{name, url, format?, events?, secret?, allowLocal?}` (URL and secret stay in the vault) |
+| PATCH/DELETE | `/api/webhooks/:id` | edit (including `enabled`) or delete a webhook |
+| POST | `/api/webhooks/test` and `/api/webhooks/:id/test` | send a signed `webhook.test` request to a draft or a saved webhook |
+| GET | `/api/library` and `/api/profiles` | downloadable profile catalog and the read-only built-in catalog (creates nothing) |
+| POST | `/api/library/install` | install a profile catalog entry (still not an agent) |
+| GET/PATCH | `/api/skills` | skill catalog (built-in, library, user) and the per-environment scope lists `{scope, skills}` |
+| POST | `/api/skills/database` | save or clear the Postgres URL used by the `sql` tool |
+| POST | `/api/skills/custom` | create a custom skill (PATCH/DELETE `/api/skills/custom/:id`); the catalog also holds `/api/skill-library/*` downloads |
+| GET/POST | `/api/scripts` | list the script records / add one; GET/PATCH/DELETE `/api/scripts/:id`, POST `/api/scripts/:id/run` runs one |
+| GET | `/api/prefabs` | built-in and installed office prefabs; POST `/api/prefabs/:id/apply` applies one |
 | GET | `/api/telegram` | bot status: `configured`, `tokenSource`, `enabled`, `running`, `chatIds`, `agentId`, `pairing` (`{active, code, expiresAt, url}`), `bot`, `error`; the token is never returned |
 | POST | `/api/telegram` | `{token?, enabled?, chatIds?, agentId?}` — save the bot token or update the phone settings; an invalid `agentId` is 400 |
 | POST | `/api/telegram/pair` | make a one-time 10-minute pairing code (enables polling); returns `{code, expiresAt, url}`, where `url` is the `t.me` deep link when the bot username is known |
@@ -577,9 +677,11 @@ Telegram notice for a phone run. One-shot tasks (`oneshot: true`) are hidden fro
 which need the owner present; every permission, approval and budget gate still applies.
 
 Data lives in `platform/data/` (gitignored): `platform.json`, `secrets.json`,
-`connections.enc` (encrypted connector credentials), `ollama.log` (server output after a
-restart), and `runs/` for screenshots and delivered files. Default workspaces live in
-`autohydra-vm/workspaces/` (also gitignored).
+`connections.enc` (encrypted connector credentials), `maps/<officeId>.json` (one office map),
+`life/<officeId>.json` (Watch state), `ollama.log` (server output after a restart), and `runs/`
+for screenshots and delivered files. A source launch also writes `local-auth.json`, `cli.token`
+and `vm-client.token` there; the desktop shell writes `service-ports.json` with its chosen ports.
+Default workspaces live in `autohydra-vm/workspaces/` (also gitignored).
 
 Run files are cleaned up for you: on boot and hourly the platform deletes `runs/<id>/` folders for
 runs that fell out of the 50-run history, plus any screenshot or delivered file the run no longer
@@ -588,7 +690,7 @@ lists. Files younger than ten minutes are left alone, so an active run is never 
 Offline tests (fake VM, fake local model, fake Claude — no spend):
 
 ```bash
-node --test autohydra-vm/platform/test.mjs
+node --test autohydra-vm/platform/*.test.mjs autohydra-vm/platform/test.mjs
 ```
 
 ## Honest limits
