@@ -101,7 +101,7 @@ old store.
 
 | Field | Rule |
 | --- | --- |
-| `name` | trimmed, 1–80 characters; a fresh store starts `""` in the record and the UI/creator uses `My world`; `normalizeWorld` falls back to `My world` only when a world exists (name set or architect set), otherwise `""` |
+| `name` | trimmed, 1–80 characters when set. A fresh store keeps `""` in the record; the UI, the creator and the prompt block use `My world` as the display fallback. |
 | `aim` | optional, trimmed, 0–600 characters |
 | `architectId` | `""` or the id of an existing agent. A missing agent on boot is cleared. |
 | `workspaceId` | `""` or the id of an existing workspace. A missing workspace on boot is cleared. The creator sets it to the studio the Architect works in. |
