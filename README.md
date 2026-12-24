@@ -3,6 +3,11 @@
 Hand it your entire workload — research, writing, your inbox, your releases, your board — and a
 crew of agents works through it on your own computer while you watch.
 
+You are building a world, one piece at a time. It starts with its **Architect**: one agent that has
+a **soul**, goals taken from what you want your world to become, and its own model on this machine.
+The Architect decides what matters, assigns work to the other agents and keeps everything running
+inside the limits you set.
+
 You write the instructions, pick a model and a scope, and give the work to an agent. It runs on a
 schedule, asks you before anything risky, and leaves a step-by-step log with screenshots and the
 finished files. Ten agents, each with its own memory, skills and level, can hold a whole job — a
@@ -16,19 +21,20 @@ AutoHydra is two things in one window:
 - **A desktop** — Debian + XFCE at 1440×900 inside the `autohydra-vm` container, with Chromium, a
   terminal and normal desktop apps. You watch it; an agent (or you) drives it with screenshots,
   mouse, keyboard and shell commands.
-- **A place to run agents** — agents with their own instructions, model and scope, durable runs
-  with a step-by-step log, approvals, a scheduler, offices → studios → departments → crews and
-  connectors.
+- **A place to build a world of agents** — the **World** tab is the home: its Architect, your aim
+  and the pieces you add one at a time. Behind it are agents with their own instructions, model and
+  scope, durable runs with a step-by-step log, approvals, a scheduler, offices → studios →
+  departments → crews and connectors.
 
 It runs entirely on your machine, binds every service to `127.0.0.1`, and needs no account. Models
 come from local **Ollama**, your own **Claude** or **OpenRouter** key, any **OpenAI-compatible**
 endpoint (FreeLLMAPI, LM Studio, vLLM), the **llama.cpp** server or the **Codex** and **OpenCode**
 CLIs.
 
-Six tabs — **Office**, **Agents**, **Tasks**, **Activity**, **Models** and **Settings** — keep each
-job in one place. A chat dock sits beside every tab, chat messages can start real runs, running
-agents can be checked or approved from it, and every finished run carries its own self-check
-verdict.
+Seven tabs — **World**, **Office**, **Agents**, **Tasks**, **Activity**, **Models** and
+**Settings** — keep each job in one place. A chat dock sits beside every tab, chat messages can
+start real runs, running agents can be checked or approved from it, and every finished run carries
+its own self-check verdict.
 
 ---
 
@@ -126,45 +132,126 @@ about 3 GB more RAM for the desktop image.
 
 ---
 
-## First run: your first task, then the guided tour
+## First run: your world and its Architect
 
-On a brand-new install with no agents, tasks or runs, AutoHydra opens a full-screen first task
-screen: **“What would you like done?”**. Type what you want in plain words, pick a model from the
-list of ones that are ready, and press **Start**. Six example chips (**Summarize a web page**,
-**Plan a picnic**, **Sort a list of names**, **Scale a recipe**, **Build a study plan**,
-**Look up facts about a city**) fill in a starter goal if you want one.
+On a brand-new install with no agents, tasks or runs, AutoHydra opens a full-screen intro:
+**“You are building a world.”** One piece at a time — and it starts with its **Architect**, the
+one being who decides, plans and keeps everything running on this machine. Press **Create the
+Architect** and the guide opens the **Architect Creator**:
 
-AutoHydra creates a small `My first tasks` workspace and a helper agent with the files, web, ask
-and delivery stations, runs the task, and shows each step, any approval or question, and the
-finished answer with its self-check verdict. From there you can try again, do another task, or
-open it in the full dashboard. **I'll do this later** skips the screen. If no model is set up yet,
-it offers to use a free model on this computer or to paste an API key, then brings you back when
-the model is ready.
+- **Name the world** — the world's name (default `My world`) and the Architect's name (default
+  `Architect`).
+- **What you are building** — your aim in plain words, for example *Write and publish my fantasy
+  novel series* or *Run my newsletter and grow it to 1,000 readers*. The Architect's first goal
+  comes from this.
+- **Its soul** — the purpose it exists for (required), the values it protects when deciding, the
+  voice it speaks in and the boundaries it never crosses. The soul is kept on the agent and is
+  placed in every run it makes.
+- **Mind & independence** — the model the Architect runs on (local models on this computer come
+  first) and how much it does on its own: **Only when I ask**, **Work with my approval** (the
+  default) or **Decide and act on its own**.
 
-![The first-run screen: “What would you like done?”, a goal box, model picker and example tasks](docs/screenshots/first-run.png)
+**Awaken the Architect** creates the world, the Architect, its soul, its studio if needed and its
+first Agent Lives goal in one step, then opens the **World** tab and starts the guided tour. If no
+model is set up yet, the creator offers to use a free model on this computer or to paste an API
+key, then brings you back when the model is ready. **I'll do this later** skips the intro and saves
+nothing; the World tab then offers the same button.
 
-The **guided tour** is the other first-use helper. A spotlight highlights the real controls — the
-Office floor and its Setup tree, Tasks, Activity with Runs and the Machine, the bench and agent
-cards, the Skills stations, agent profiles and Models, Settings automation, Runtime, Connectors,
-departments and crews, and the one-shot CLI — instead of describing them. It points at each one,
-dims the rest, and moves on when you click the highlighted control or press *next*. Nothing is
-blocked: the page stays usable underneath.
+Independence never bypasses your brakes. Whatever you choose, the automation switch, the emergency
+stop, the Architect's permissions (including **Assign tasks to agents**, *Ask me* by default),
+approval prompts, the danger policy, daily budgets and quiet hours still apply, and *Never* always
+wins. **Decide and act on its own** lets the Architect assign tasks without a prompt inside its own
+life runs; every such call counts against its daily auto-approved calls cap.
 
-Fourteen stops, about two minutes. Finishing or skipping marks it done, so it never opens on its
-own again; closing it part way keeps your place. The **guide** button in the header replays it from
-the start whenever you want. A session that showed the first-run screen leaves the tour for that
-button.
+An existing install keeps its data and skips the intro: the World tab offers **Create the
+Architect**, or **Adopt** an agent you already have, and Office is one click away.
+
+![The first-run intro: “You are building a world.” with a Create the Architect button](docs/screenshots/first-run.png)
+
+The **guided tour** is the other first-use helper. A spotlight highlights the real controls — your
+World and its Architect, the Office floor and its Setup tree, Tasks, Activity with Runs and the
+Machine, the bench and agent cards, the Skills stations, agent profiles and Models, Settings
+automation, Runtime, Connectors, departments and crews, and the one-shot CLI — instead of
+describing them. It points at each one, dims the rest, and moves on when you click the highlighted
+control or press *next*. Nothing is blocked: the page stays usable underneath.
+
+Fifteen stops, about two minutes. Finishing or skipping marks it done, so it never opens on its own
+again; closing it part way keeps your place. The **guide** button in the header replays it from the
+start whenever you want.
+
+---
+
+## The World and the Architect
+
+**World** is the home tab. It holds one world per install: a name, your **aim** and its
+**Architect**, plus the pieces you add over time.
+
+- **The Architect card** shows the Architect's character, its soul (purpose, values, voice and
+  boundaries), its live status from Agent Lives and its latest journal line. **Talk** opens its
+  chat, **Run now** starts one life run, **Edit soul** reopens the creator for its name, soul, the
+  world's name and the aim, and **Goals** goes to its Agent Lives record under Office → Watch.
+- **Aim card** — edit the world's name and aim in place and press **Save**.
+- **Pieces** — everything else is counted and listed from the live records, never copied: **Beings**
+  (agents, with **+ being** to hire one in the world's studio), **Places** (offices and studios,
+  with **+ place** to draw the map), **Work** (open tasks, runs in the last 24 hours and delivered
+  files, with **+ work** to open a new task) and the **Chronicle** (the Architect's journal and
+  memories).
+
+**The soul** lives on the agent as `agent.soul` — purpose (1–400 characters), up to eight values
+(60 characters each), voice (200) and boundaries (400). It is validated like every other owner
+write, travels in the agent backup and is placed in the system prompt of every run the agent
+makes — work, life or chat — right before its instructions. An agent without a soul gets exactly
+the prompt it had before.
+
+**The Architect** is a normal agent: its own model route (Local LLM, llama.cpp, Claude,
+OpenRouter or an OpenAI-compatible endpoint — not Codex or OpenCode), scope, skills, permissions,
+memory, session and character. It is also the world's ultimate coordinator inside your aim:
+
+- It sees a **world block** in every run: the world's name and aim, the agents in the world with
+  their models and live status, the visible task cards and the recent runs. It never sees another
+  agent's instructions, memory, session, permissions or life record.
+- It gets one extra tool, **`create_task`**, offered only to the Architect and refused for every
+  other agent: pick another agent by name or id, give the task a name and the whole goal, and
+  optionally `everyMinutes` (15–1440, a repeating card) or `start: true` (a manual card that starts
+  one run now). At most five tasks are created per run. The card is a normal visible task in
+  Tasks.
+- `start: true` goes through the normal run pipeline with the trigger `architect` and starts only
+  while the automation switch is on and the emergency stop is off; otherwise the card is created
+  and the tool says why it did not start. Run limits, the agent's daily token cap and every
+  permission still apply.
+- The new permission action **Assign tasks to agents** (`assign_tasks`) is *Ask me* by default and
+  follows the after-web strictness rule. *Never* blocks it. In an **autonomous** life run,
+  `create_task` in the Architect's **Allowed tools** list skips the ordinary Ask-me and after-web
+  prompts and counts against the daily auto-approved calls cap.
+- Its **goals** are Agent Lives goals. The creator makes the first one from your aim (about every
+  four hours) and you can edit the aim and the goals later; the Architect does not rewrite its own
+  goals in this version.
+
+Deleting the Architect clears the link from the world (the world, its aim and its other pieces
+stay). The Architect's life record stays in `…/data/lives/<agentId>.json` like any other agent's
+and is never in `/api/state`, an agent backup or the platform export. The design and decisions are
+in [`docs/world-plan.md`](docs/world-plan.md).
+
+![The World tab: the Architect card with its soul and goals, the aim card and the pieces of the world](docs/screenshots/world.png)
 
 ---
 
 ## Using AutoHydra
 
-### The six tabs
+### The seven tabs
 
 Every job has a tab of its own, and a tab with more than one job shows its views in a small row
 under the header.
 
-- **Office** is the landing tab, with four views: **HUD**, **Watch**, **Build** and **Setup**.
+- **World** is the landing tab, and the home of the world you are building (see
+  [The World and the Architect](#the-world-and-the-architect)). With no Architect it offers
+  **Create the Architect** and, when you already have agents, an **Adopt** picker. With one, it
+  shows the **Architect** card (character, soul, live status, **Talk**, **Run now**, **Edit soul**,
+  **Goals**), the **Aim** card (the world's name and aim) and the **Pieces** — beings, places, work
+  and the chronicle — each with a **+** button that opens the normal agent, map-builder, task or
+  Agent Lives screen.
+
+- **Office** has four views: **HUD**, **Watch**, **Build** and **Setup**.
   - **HUD** is the office floor: each studio is a room, each department a zone, each crew a desk
     row, and each token is a real agent with its live status (green running, amber waiting for you,
     dashed bench). Select a room, a crew or an agent for its panel, press **list view** for a
@@ -270,10 +357,13 @@ An agent is a **name**, **instructions**, a **model** and a **scope**. It also h
   (the shortest accurate wording). A shorter style adds a short rules block to the run's system
   prompt, so it saves output tokens without editing the agent's instructions. Every style keeps
   code, commands, paths, numbers, errors and negations exact, and chat replies follow it too;
-- **permissions** — for each kind of action, *Allow automatically*, *Ask me* or *Never*, with the
-  **Careful**, **Normal** and **Hands-off** presets and **Be stricter after it reads a web page**
-  (on by default). Permissions only narrow the skills and scope; they never turn a skill on. The
-  danger policy always adds a prompt for payments, database changes, secrets and system changes;
+- **permissions** — for each of the 18 kinds of action, *Allow automatically*, *Ask me* or *Never*,
+  with the **Careful**, **Normal** and **Hands-off** presets and **Be stricter after it reads a web
+  page** (on by default). Permissions only narrow the skills and scope; they never turn a skill on.
+  The danger policy always adds a prompt for payments, database changes, secrets and system changes.
+  **Assign tasks to agents** is *Ask me* by default and guards the Architect's `create_task` tool;
+  only the World's Architect is offered that tool (see
+  [The World and the Architect](#the-world-and-the-architect));
 - **effort**, **context tokens** (4096–131072), **max tool steps** (1–1000, default 500), a **daily
   token budget** (0 means no cap) and **memory** (durable facts carried into every run and appended
   by the `remember` tool).
@@ -296,7 +386,7 @@ Scopes:
 
 The **Agent backup** card under **Agents → Browse → Agent profiles** writes one JSON file for every
 agent: its name, instructions, route, model, scope, workspace, effort, context tokens, max tool
-steps and memory, plus its endpoint, skill list, reply style, category, character, permissions
+steps and memory, plus its endpoint, skill list, reply style, category, character, soul, permissions
 and web-page strictness when they are set. The file holds no keys. **Read backup** refuses a file that leaves a field out and names the
 agent and the field; **Import all** then saves each agent through the same route the New agent form
 uses, so a backup from one install rebuilds the same agents on another. A StarNet export still goes
@@ -538,6 +628,8 @@ retraining and opens the editor for you.
 **Office → Watch → Agent Lives** gives one agent a small life of its own: a bio, up to ten goals
 with a cadence (60–1440 minutes), up to 40 memories and a read-only journal. It is off by default
 and opt-in per agent. Pick the agent, tick **on for this agent**, add goals and press **save**.
+The Architect's goals are Agent Lives goals too: the World creator seeds its first one from your
+aim (see [The World and the Architect](#the-world-and-the-architect)).
 
 Three modes set how much the agent does on its own:
 
@@ -693,6 +785,7 @@ steps.
 | `…/data/maps/<officeId>.json` | One office's map (never inside the store; not in agent backups) |
 | `…/data/life/<officeId>.json` | Watch state: summoned agents, placements, conversations and ideas (cosmetic, not in agent backups) |
 | `…/data/lives/<agentId>.json` | Agent Lives record per agent: goals, memories, journal, allowed tools, budgets and usage (never in the store, `/api/state`, agent backups or the platform export) |
+| `platform.json` → `world`, `agent.soul` | The one world record (name, aim, architectId, workspaceId) and each agent's soul live in the store; the soul is in the agent backup, the world record is not |
 | `autohydra-vm/platform/data/runs/<id>` | Screenshots and OUTBOX files per run, swept automatically |
 | Docker `autohydra-vm-home` volume | The desktop's home directory; survives restarts |
 
@@ -709,8 +802,9 @@ steps.
   never this computer, your local network or a redirect there. Text read from a web page, a
   connector, a site opened in the VM or a networked shell command is fenced as untrusted content.
   Once a run has read any of it, the run asks you before it reads or writes host files outside its
-  workspace, opens a new address that could carry data out, schedules a task or saves to its
-  memory. The one exception is an **autonomous** Agent Lives run for a tool you explicitly allow
+  workspace, opens a new address that could carry data out, schedules or assigns a task, or saves
+  to its memory. The one exception is an **autonomous** Agent Lives run for a tool you explicitly
+  allow
   in its list; *Never* permissions, the safety-policy prompts and the daily cap still apply.
 - **Docker is convenience isolation, not a security boundary.** The container shares your kernel,
   and Chromium runs with `--no-sandbox` because the container cannot support the setuid sandbox.
