@@ -41,15 +41,15 @@ const freePort = () => new Promise((resolve) => {
 const EXPECTED_ACTIONS = [
   'read_workspace', 'write_workspace', 'read_host', 'write_host', 'shell_host',
   'shell_sandbox', 'shell_vm', 'vm_open', 'vm_input', 'fetch_web', 'send_new_site',
-  'connectors_read', 'connectors_write', 'notify', 'schedule_task', 'memory_write',
-  'deliver_files',
+  'connectors_read', 'connectors_write', 'notify', 'schedule_task', 'assign_tasks',
+  'memory_write', 'deliver_files',
 ];
 const EXPECTED_DEFAULTS = {
   read_workspace: 'auto', write_workspace: 'auto', read_host: 'auto', write_host: 'ask',
   shell_host: 'ask', shell_sandbox: 'auto', shell_vm: 'auto', vm_open: 'auto',
   vm_input: 'auto', fetch_web: 'auto', send_new_site: 'auto', connectors_read: 'auto',
-  connectors_write: 'ask', notify: 'auto', schedule_task: 'auto', memory_write: 'auto',
-  deliver_files: 'auto',
+  connectors_write: 'ask', notify: 'auto', schedule_task: 'auto', assign_tasks: 'ask',
+  memory_write: 'auto', deliver_files: 'auto',
 };
 
 test('permissions: catalog, Normal defaults and presets match the 0.50.0 behavior', () => {

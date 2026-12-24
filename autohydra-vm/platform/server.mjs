@@ -62,6 +62,7 @@ import {
   skillForTool,
   skillOwners,
   REPLY_STYLES,
+  ASSIGN_TASK_TOOL,
 } from './operator.mjs';
 import { runCodex } from './codex.mjs';
 import { runOpencode } from './opencode.mjs';
@@ -128,6 +129,7 @@ import { choosePair } from './office-walk.mjs';
 import { MAX_TRANSCRIPT_LINES, runConversation, scriptedConversation } from './office-life-talk.mjs';
 import {
   AGENT_LIFE_LIMITS,
+  AGENT_LIFE_MODES,
   canAutoRun,
   createAgentLivesStore,
   effectiveUsage,
@@ -136,6 +138,18 @@ import {
   lifeToolAllowed,
   nextDueGoal,
 } from './agent-lives.mjs';
+import {
+  ARCHITECT_DEFAULT_SKILLS,
+  DEFAULT_WORLD_NAME,
+  WORLD_LIMITS,
+  architectBlock,
+  goalFromAim,
+  normalizeSoul,
+  normalizeWorld,
+  soulText,
+  validSoul,
+  validWorld,
+} from './world.mjs';
 import { ASSET_ROUTE_PREFIX, assetSrcFromUrl, createAssetCatalogue, isCharacterPiece } from './office-assets.mjs';
 import {
   MANUAL_RUN_SCOPE_ORDER,
@@ -577,6 +591,14 @@ store.data.settings.firstRun = savedFirstRun && typeof savedFirstRun === 'object
       || ['agents', 'tasks', 'runs', 'workspaces'].some((key) => (store.data[key] || []).length)),
     workspaceId: '',
   };
+// The World pivot: one world record for this install. The Architect is a
+// normal agent (`world.architectId`) and its soul lives on that agent
+// (`agent.soul`). Old stores start empty; a dangling architect or studio id is
+// dropped on boot so a deleted record never breaks the World view.
+store.data.world = normalizeWorld(store.data.world, {
+  agentExists: (id) => (store.data.agents || []).some((agent) => agent.id === id),
+  workspaceExists: (id) => (store.data.workspaces || []).some((workspace) => workspace.id === id),
+});
 // Automation is one brake and one switch: `enabled` gates the scheduler, and
 // `stopped` is the owner's emergency stop, which only the owner resets.
 store.data.settings.automation = {
@@ -1103,6 +1125,8 @@ const WS_CHAT_MESSAGES = 80;
 const WS_CHAT_MAX_AGENTS = 8;
 // The coordinator may create a handful of cards per reply, never a flood.
 const WS_CHAT_MAX_TASKS = 8;
+// The Architect's own loop guard: at most five cards per run.
+const ARCHITECT_MAX_TASKS = 5;
 const wsChatting = new Set();
 
 function workspaceAgents(workspaceId) {
@@ -1303,6 +1327,7 @@ function workspaceChatSystemPrompt(agent, workspace, participants) {
       : 'Nobody else is invited yet besides you and the user.',
     'Answer as yourself, in plain text. Keep it short, build on what the others said instead of repeating it, never claim to be another agent, and do not start your reply with your own name — the chat labels it.',
     agent.instructions ? 'Your standing instructions:\n' + agent.instructions : '',
+    soulText(agent.soul),
   ].filter(Boolean).join('\n\n');
 }
 // Routes that are an agent CLI of their own: they take the model from their own
@@ -1878,10 +1903,49 @@ function validAgent(body, existing = {}) {
     throw Object.assign(new Error('`avatar` must be a 3D character from the asset catalogue, or "auto".'), { status: 400 });
   }
 
+  // The World pivot: a soul is agent state like instructions. An explicit
+  // `soul` (or null) replaces it; an omitted field keeps the stored soul. The
+  // route handlers stamp `updatedAt`, so an unrelated PATCH keeps the old one.
+  let soul;
+  if (Object.prototype.hasOwnProperty.call(body, 'soul')) {
+    soul = validSoul(body.soul);
+  } else {
+    const kept = normalizeSoul(existing.soul);
+    soul = kept ? { purpose: kept.purpose, values: kept.values, voice: kept.voice, boundaries: kept.boundaries } : null;
+  }
+
   return {
     name, category, provider, model, baseUrl, scope, workspaceId, instructions, memory,
     contextTokens, maxSteps, effort, style, dailyTokens, skills, avatar,
-    permissions, strictAfterWeb,
+    permissions, strictAfterWeb, soul,
+  };
+}
+
+/** True when two souls hold the same words (updatedAt is ignored). */
+function sameSoul(a, b) {
+  const left = normalizeSoul(a);
+  const right = normalizeSoul(b);
+  if (!left || !right) return !left && !right;
+  return left.purpose === right.purpose
+    && JSON.stringify(left.values) === JSON.stringify(right.values)
+    && left.voice === right.voice
+    && left.boundaries === right.boundaries;
+}
+
+/**
+ * Put a validated soul on an agent: a changed soul gets `updatedAt: stamp`, an
+ * unchanged one keeps its old timestamp, and a cleared soul is removed from
+ * the record instead of stored as null.
+ */
+function applySoul(agent, soul, previous, stamp) {
+  if (!soul) {
+    delete agent.soul;
+    return;
+  }
+  const prev = normalizeSoul(previous);
+  agent.soul = {
+    ...soul,
+    updatedAt: sameSoul(soul, previous) ? (prev?.updatedAt || stamp) : stamp,
   };
 }
 
@@ -2197,6 +2261,17 @@ function resolveConfig(task) {
     style: REPLY_STYLES.includes(agent?.style) ? agent.style : 'normal',
     contextTokens: agent?.contextTokens || routeContext(provider),
     maxSteps: Number(agent?.maxSteps) || DEFAULT_MAX_STEPS,
+    // The World pivot: the agent's soul and, for the world's Architect only,
+    // the bounded world snapshot. Empty values keep every other prompt as it was.
+    soul: soulText(agent?.soul),
+    world: architectBlock({
+      world: store.data.world,
+      architectId: agent?.id || '',
+      agents: store.data.agents,
+      tasks: store.data.tasks,
+      runs: store.data.runs,
+    }),
+    isArchitect: Boolean(agent && store.data.world && store.data.world.architectId === agent.id),
   };
 }
 
@@ -2991,6 +3066,12 @@ function permissionChecksFor(run, cfg, name, args, handler) {
         taintApplies: Math.round(Number(args.everyMinutes) || 0) > 0,
         taintDetail: 'create a task that runs by itself on a schedule',
       }];
+    case 'create_task':
+      return [{
+        action: 'assign_tasks',
+        taintApplies: true,
+        taintDetail: 'assign a task to another agent',
+      }];
     case 'notify':
       if (!String(args.text || '').trim()) return [];
       return [{ action: 'notify' }];
@@ -3146,9 +3227,18 @@ function noteFetched(run, value) {
 }
 
 function makeExecutor(run, runDir, cfg, handlers = new Map()) {
+  // The Architect's `create_task` loop guard: per run, like the workspace
+  // coordinator's reply cap.
+  let assignedTasks = 0;
   return async (name, args = {}) => {
     checkLeash(run);
     if (run.cancelRequested) throw new Cancelled();
+    // The world Architect's role tool is refused for every other agent before
+    // any skill or permission gate can raise a prompt for a tool it was never
+    // offered (defense in depth; the tool list omits create_task for them).
+    if (name === 'create_task' && !cfg.isArchitect) {
+      return { ok: false, error: 'Only the Architect of the world can assign tasks.' };
+    }
     const handler = handlers.get(name);
     // Skills are the agent's stations: a tool from a closed one is refused even
     // if the model calls it, so switching a skill off really removes the power.
@@ -3674,6 +3764,77 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           }
         }
 
+        case 'create_task': {
+          // The world's Architect only: assign work to another agent. Every
+          // gate still applies: the assign_tasks permission, the taint rule,
+          // run limits, the automation switch and the e-stop for `start`.
+          if (!cfg.isArchitect) {
+            return { ok: false, error: 'Only the Architect of the world can assign tasks.' };
+          }
+          const wanted = String(args.agent || '').trim();
+          const others = store.data.agents.filter((row) => row.id !== cfg.agentId);
+          if (!wanted) {
+            return { ok: false, error: 'Choose another agent by name or id. Agents: ' + (others.map((row) => row.name).join(', ') || 'none') };
+          }
+          const target = others.find((row) => row.id === wanted)
+            || others.find((row) => String(row.name || '').trim().toLowerCase() === wanted.toLowerCase());
+          if (!target) {
+            const self = wanted === cfg.agentId || String(cfg.agentName || '').trim().toLowerCase() === wanted.toLowerCase();
+            return {
+              ok: false,
+              error: self
+                ? 'Choose another agent; the Architect cannot assign work to itself.'
+                : 'No other agent named "' + wanted + '". Agents: ' + (others.map((row) => row.name).join(', ') || 'none'),
+            };
+          }
+          if (assignedTasks >= ARCHITECT_MAX_TASKS) {
+            return { ok: false, error: 'At most ' + ARCHITECT_MAX_TASKS + ' tasks can be assigned in one run.' };
+          }
+          try {
+            // Same cadence rule as the workspace coordinator: a cadence makes a
+            // live repeating card, no cadence makes a manual card the owner runs.
+            const asked = Math.round(Number(args.everyMinutes) || 0);
+            const everyMinutes = asked > 0 ? Math.max(COORDINATOR_MIN_MINUTES, Math.min(1440, asked)) : 0;
+            const fields = validTask({
+              name: args.name,
+              goal: args.goal,
+              agentId: target.id,
+              enabled: everyMinutes > 0,
+              everyMinutes,
+            });
+            const task = { id: newId('task'), ...fields, createdAt: now(), lastRunAt: null };
+            store.data.tasks.unshift(task);
+            assignedTasks += 1;
+            let started = false;
+            let note = '';
+            if (args.start === true && everyMinutes === 0) {
+              try {
+                // The normal run pipeline: e-stop, switch, run limit, queue and
+                // the agent's own daily token cap all still apply here.
+                startRun(task, 'architect');
+                started = true;
+              } catch (error) {
+                note = 'The task was created but not started: ' + error.message;
+              }
+            }
+            store.save();
+            return {
+              ok: true,
+              task: {
+                id: task.id,
+                name: task.name,
+                agent: target.name,
+                everyMinutes: task.everyMinutes,
+                enabled: task.enabled,
+                started,
+              },
+              ...(note ? { note } : {}),
+            };
+          } catch (error) {
+            return { ok: false, error: error.message };
+          }
+        }
+
         case 'schedule_task': {
           if (!cfg.agentId) return { ok: false, error: 'This run has no agent, so there is nobody to leave a card for.' };
           const asked = Math.round(Number(args.everyMinutes) || 0);
@@ -4023,13 +4184,15 @@ function startRun(task, trigger = 'manual', leash = null, chain = null, meta = n
       { status: 409 },
     );
   }
-  // A chain and an automatic Agent Lives run are scheduled automation too: the
-  // same switch turns them off.
-  if (!auto.enabled && (trigger === 'schedule' || trigger === 'chain' || (trigger === 'life' && !lifeManual))) {
+  // A chain, an automatic Agent Lives run and an Architect's task start are
+  // scheduled automation too: the same switch turns them off.
+  if (!auto.enabled && (trigger === 'schedule' || trigger === 'chain' || trigger === 'architect' || (trigger === 'life' && !lifeManual))) {
     throw Object.assign(
-      new Error(trigger === 'life'
-        ? 'Agent Lives runs are paused by the automation switch. Turn automation on, or press Run now under Watch → Agent Lives.'
-        : 'Scheduled tasks are paused. Resume them with the switch in the header.'),
+      new Error(trigger === 'architect'
+        ? 'The Architect cannot start tasks while automation is paused. Turn automation on, or start the task yourself under Tasks.'
+        : trigger === 'life'
+          ? 'Agent Lives runs are paused by the automation switch. Turn automation on, or press Run now under Watch → Agent Lives.'
+          : 'Scheduled tasks are paused. Resume them with the switch in the header.'),
       { status: 409 },
     );
   }
@@ -4254,6 +4417,9 @@ function launchRun(run, task, cfg) {
           extraTools: runtime.defs,
           connectorSummary,
           life: lifeBlock,
+          soul: cfg.soul,
+          world: cfg.world,
+          roleTools: cfg.isArchitect ? [ASSIGN_TASK_TOOL] : [],
         });
         run.output = redact(result.output);
         run.usage = result.usage;
@@ -5502,6 +5668,7 @@ async function handle(req, res) {
       queueCount: queue.length,
       automation: automationPayload(),
       settings: store.data.settings,
+      world: store.data.world,
       storeNotice: storeRecovery
         ? `${storeRecovery}; the run files were left alone until the next clean boot.`
         : null,
@@ -7477,11 +7644,185 @@ async function handle(req, res) {
       ...fields,
       createdAt: now(),
     };
+    if (fields.soul) agent.soul = { ...fields.soul, updatedAt: now() };
+    else delete agent.soul;
     store.data.agents.push(agent);
     store.save();
     dispatchWebhook('agent.hired', { agent, summary: `Agent hired: ${agent.name}` });
     sendJson(res, 201, { ok: true, agent });
     return;
+  }
+
+  /* ---------------------------------- world --------------------------------- */
+
+  // The World pivot: one world record, one Architect. A soul is ordinary agent
+  // state (`agent.soul`); Agent Lives stays in `data/lives/<agentId>.json` and
+  // is never returned here.
+  if (req.method === 'GET' && pathname === '/api/world') {
+    const architect = store.data.world.architectId ? agentById(store.data.world.architectId) || null : null;
+    return sendJson(res, 200, { ok: true, world: store.data.world, architect });
+  }
+
+  if (req.method === 'PATCH' && pathname === '/api/world') {
+    try {
+      const body = await readJson(req, 64 * 1024);
+      const current = store.data.world;
+      const fields = validWorld(body, current, {
+        agentExists: (id) => Boolean(agentById(id)),
+        workspaceExists: (id) => Boolean(workspaceById(id)),
+      });
+      // Adopting an existing agent also brings its studio along when the world
+      // has no usable one of its own yet and the request did not name one.
+      const adopting = Boolean(body && typeof body === 'object' && body.architectId !== undefined);
+      const explicitWorkspace = Boolean(body && typeof body === 'object' && Object.prototype.hasOwnProperty.call(body, 'workspaceId'));
+      if (adopting && fields.architectId && !explicitWorkspace && !fields.workspaceId) {
+        const adopted = agentById(fields.architectId);
+        if (adopted?.workspaceId && workspaceById(adopted.workspaceId)) fields.workspaceId = adopted.workspaceId;
+      }
+      const stamp = now();
+      store.data.world = {
+        ...current,
+        ...fields,
+        createdAt: current.createdAt || stamp,
+        updatedAt: stamp,
+      };
+      store.save();
+      return sendJson(res, 200, { ok: true, world: store.data.world });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
+  // The Architect Creator's one save: world, Architect, soul, studio when needed
+  // and the seeded Agent Lives record. A failure after the records are built
+  // rolls everything back, so a half-built world is never saved.
+  if (req.method === 'POST' && pathname === '/api/world/architect') {
+    const previousWorld = store.data.world;
+    if (previousWorld.architectId && agentById(previousWorld.architectId)) {
+      return sendJson(res, 409, { ok: false, error: 'This world already has an Architect. Edit it in the World view.' });
+    }
+    try {
+      const body = await readJson(req, 64 * 1024);
+      const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+      const worldInput = input.world && typeof input.world === 'object' && !Array.isArray(input.world) ? input.world : {};
+      const agentInput = input.agent && typeof input.agent === 'object' && !Array.isArray(input.agent) ? input.agent : {};
+      const autonomyInput = input.autonomy && typeof input.autonomy === 'object' && !Array.isArray(input.autonomy) ? input.autonomy : {};
+      const clean = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+
+      const worldName = clean(worldInput.name) || DEFAULT_WORLD_NAME;
+      if (worldName.length > WORLD_LIMITS.NAME_CHARS) {
+        throw Object.assign(new Error(`World name is limited to ${WORLD_LIMITS.NAME_CHARS} characters.`), { status: 400 });
+      }
+      const aim = clean(worldInput.aim);
+      if (!aim || aim.length > WORLD_LIMITS.AIM_CHARS) {
+        throw Object.assign(new Error(`Write the aim for your world (1 to ${WORLD_LIMITS.AIM_CHARS} characters).`), { status: 400 });
+      }
+      const agentName = clean(agentInput.name);
+      if (!agentName) {
+        throw Object.assign(new Error('Give your Architect a name.'), { status: 400 });
+      }
+      if (agentInput.soul === undefined || agentInput.soul === null) {
+        throw Object.assign(new Error(`Give your Architect a soul: write its purpose (1 to ${WORLD_LIMITS.SOUL_PURPOSE_CHARS} characters).`), { status: 400 });
+      }
+      const soul = validSoul(agentInput.soul);
+      if (!soul) {
+        throw Object.assign(new Error(`Give your Architect a soul: write its purpose (1 to ${WORLD_LIMITS.SOUL_PURPOSE_CHARS} characters).`), { status: 400 });
+      }
+      const provider = String(agentInput.provider ?? store.data.settings.defaultRoute ?? 'local').trim();
+      if (provider === 'codex' || provider === 'opencode') {
+        throw Object.assign(new Error('The Architect needs a tool-loop model (local, llama.cpp, Claude, OpenRouter or OpenAI-compatible), not a delegate CLI.'), { status: 400 });
+      }
+      const mode = autonomyInput.mode === undefined ? 'draft' : String(autonomyInput.mode);
+      if (!AGENT_LIFE_MODES.includes(mode)) {
+        throw Object.assign(new Error('`autonomy.mode` must be draft, assist or autonomous.'), { status: 400 });
+      }
+
+      // The studio the world lives in: the named one, the world's own, the active
+      // studio, or a new studio named after the world (the POST /api/workspaces
+      // path, through its shared record helper).
+      const wantedWorkspace = clean(agentInput.workspaceId);
+      let workspace = null;
+      let createdWorkspace = false;
+      if (wantedWorkspace) {
+        workspace = workspaceById(wantedWorkspace);
+        if (!workspace) throw Object.assign(new Error('That workspace does not exist.'), { status: 400 });
+      } else if (previousWorld.workspaceId && workspaceById(previousWorld.workspaceId)) {
+        workspace = workspaceById(previousWorld.workspaceId);
+      } else if (store.data.settings.activeWorkspaceId && workspaceById(store.data.settings.activeWorkspaceId)) {
+        workspace = workspaceById(store.data.settings.activeWorkspaceId);
+      } else {
+        workspace = createWorkspaceRecord({ name: worldName });
+        createdWorkspace = true;
+      }
+      const scope = clean(agentInput.scope) || 'workspace';
+      const skills = agentInput.skills === undefined ? [...ARCHITECT_DEFAULT_SKILLS] : agentInput.skills;
+      // "Decide and act on its own" also allows assigning tasks without a
+      // prompt in ordinary runs; Never and the danger policy still win.
+      const permissions = mode === 'autonomous'
+        ? { ...validPermissions(agentInput.permissions), assign_tasks: 'auto' }
+        : agentInput.permissions;
+
+      const fields = validAgent({
+        ...agentInput,
+        name: agentName,
+        provider,
+        soul,
+        scope,
+        workspaceId: workspace.id,
+        skills,
+        ...(permissions !== undefined ? { permissions } : {}),
+      });
+
+      const stamp = now();
+      const agent = {
+        id: newId('agent'),
+        ...fields,
+        soul: { ...fields.soul, updatedAt: stamp },
+        createdAt: stamp,
+      };
+      store.data.agents.push(agent);
+      store.data.world = {
+        name: worldName,
+        aim,
+        architectId: agent.id,
+        workspaceId: workspace.id,
+        createdAt: previousWorld.createdAt || stamp,
+        updatedAt: stamp,
+      };
+
+      const allowedTools = mode === 'autonomous' ? ['create_task'] : [];
+      let life;
+      try {
+        life = livesStore.save(agent.id, {
+          enabled: mode !== 'draft',
+          mode,
+          bio: fields.soul.purpose,
+          goals: [{ title: goalFromAim(aim), cadenceMinutes: 240, enabled: true }],
+          allowedTools,
+        }).life;
+      } catch (error) {
+        // Roll back every record and file this call built: a half-built world
+        // is never left behind. The empty studio folder (if new) is harmless.
+        store.data.agents = store.data.agents.filter((row) => row.id !== agent.id);
+        store.data.world = previousWorld;
+        if (createdWorkspace) store.data.workspaces = store.data.workspaces.filter((row) => row.id !== workspace.id);
+        try { livesStore.remove(agent.id); } catch { /* nothing was written */ }
+        throw error;
+      }
+
+      store.data.settings.firstRun = { done: true, workspaceId: workspace.id };
+      store.save();
+      dispatchWebhook('agent.hired', { agent, summary: `Agent hired: ${agent.name}` });
+      return sendJson(res, 201, {
+        ok: true,
+        world: store.data.world,
+        agent,
+        life,
+        workspace: workspaceById(workspace.id) || workspace,
+      });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
   }
 
   // Agent Lives: one opt-in record per agent, separate from the agent record
@@ -7578,7 +7919,10 @@ async function handle(req, res) {
     if (req.method === 'PATCH') {
       const body = await readJson(req);
       const beforeWorkspace = agent.workspaceId || '';
-      Object.assign(agent, validAgent(body, agent), { updatedAt: now() });
+      const previousSoul = agent.soul;
+      const fields = validAgent(body, agent);
+      Object.assign(agent, fields, { updatedAt: now() });
+      applySoul(agent, fields.soul, previousSoul, now());
       // A crew and a task group belong to one studio. A moved agent leaves the
       // crew and keeps only the task groups in its new studio.
       if ((agent.workspaceId || '') !== beforeWorkspace) {
@@ -7605,6 +7949,10 @@ async function handle(req, res) {
       }
       store.data.chats = (store.data.chats || []).filter((entry) => entry.agentId !== agent.id);
       store.data.dockChats = store.data.dockChats.filter((entry) => entry.agentId !== agent.id);
+      // Deleting the Architect unlinks it; the world, its aim and the studio stay.
+      if (store.data.world && store.data.world.architectId === agent.id) {
+        store.data.world = { ...store.data.world, architectId: '', updatedAt: now() };
+      }
       try { livesStore.remove(agent.id); } catch (error) { log(`Agent Lives cleanup failed for ${agent.id}: ${error.message}`); }
       store.save();
       return sendJson(res, 200, { ok: true });

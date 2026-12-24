@@ -16,6 +16,7 @@ import { DEFAULT_MAX_STEPS, MIN_STEPS, MAX_STEPS } from './limits.mjs';
 import { REPLY_STYLES } from './operator.mjs';
 import { validCharacter } from './characters.mjs';
 import { normalizePermissions, validPermissions, validStrictAfterWeb } from './permissions.mjs';
+import { normalizeSoul, validSoul } from './world.mjs';
 
 export const BACKUP_FORMAT = 'autohydra-agents';
 export const BACKUP_VERSION = 1;
@@ -27,8 +28,8 @@ export const BACKUP_FIELDS = [
 // Carried when set, never required: an agent's own endpoint, its stations, its
 // reply style (a file from before styles imports as `normal`) and its Office
 // look (a file from before characters gets the default from its new id) and the
-// 3D character it wears on Watch.
-export const BACKUP_EXTRAS = ['baseUrl', 'skills', 'style', 'category', 'character', 'avatar', 'permissions', 'strictAfterWeb'];
+// 3D character it wears on Watch. A soul (the World pivot) travels the same way.
+export const BACKUP_EXTRAS = ['baseUrl', 'skills', 'style', 'category', 'character', 'avatar', 'permissions', 'strictAfterWeb', 'soul'];
 
 const ROUTES = ['local', 'llamacpp', 'anthropic', 'openrouter', 'compatible', 'codex', 'opencode'];
 const DELEGATES = ['codex', 'opencode'];
@@ -60,37 +61,48 @@ function workspaceName(id, workspaces) {
   return found ? text(found.name) : '';
 }
 
+/** The four editable soul fields for a backup, or null when the agent has none. */
+function backupSoul(value) {
+  const soul = normalizeSoul(value);
+  if (!soul) return null;
+  return { purpose: soul.purpose, values: soul.values, voice: soul.voice, boundaries: soul.boundaries };
+}
+
 /**
  * The backup for the agents in this store. `workspace` travels as a name so the
  * file stays readable; the importer resolves it by name or by id.
  */
 export function agentBackup(agents = [], workspaces = []) {
-  const rows = (Array.isArray(agents) ? agents : []).map((agent) => ({
-    name: text(agent.name),
-    instructions: text(agent.instructions),
-    route: text(agent.provider) || 'local',
-    model: text(agent.model),
-    scope: text(agent.scope) || 'workspace',
-    workspace: workspaceName(agent.workspaceId, workspaces),
-    effort: text(agent.effort) || 'auto',
-    contextTokens: Number(agent.contextTokens) || 32768,
-    maxSteps: Number(agent.maxSteps) || DEFAULT_MAX_STEPS,
-    memory: text(agent.memory),
-    baseUrl: text(agent.baseUrl),
-    skills: Array.isArray(agent.skills) ? agent.skills : null,
-    style: text(agent.style) || 'normal',
-    category: text(agent.category).slice(0, 40),
-    avatar: text(agent.avatar),
-    permissions: normalizePermissions(agent.permissions),
-    strictAfterWeb: agent.strictAfterWeb !== false,
-    character: agent.character
-      ? {
-        sprite: text(agent.character.sprite),
-        palette: text(agent.character.palette),
-        accessory: text(agent.character.accessory),
-      }
-      : null,
-  }));
+  const rows = (Array.isArray(agents) ? agents : []).map((agent) => {
+    const soul = backupSoul(agent.soul);
+    return {
+      name: text(agent.name),
+      instructions: text(agent.instructions),
+      route: text(agent.provider) || 'local',
+      model: text(agent.model),
+      scope: text(agent.scope) || 'workspace',
+      workspace: workspaceName(agent.workspaceId, workspaces),
+      effort: text(agent.effort) || 'auto',
+      contextTokens: Number(agent.contextTokens) || 32768,
+      maxSteps: Number(agent.maxSteps) || DEFAULT_MAX_STEPS,
+      memory: text(agent.memory),
+      baseUrl: text(agent.baseUrl),
+      skills: Array.isArray(agent.skills) ? agent.skills : null,
+      style: text(agent.style) || 'normal',
+      category: text(agent.category).slice(0, 40),
+      avatar: text(agent.avatar),
+      permissions: normalizePermissions(agent.permissions),
+      strictAfterWeb: agent.strictAfterWeb !== false,
+      ...(soul ? { soul } : {}),
+      character: agent.character
+        ? {
+          sprite: text(agent.character.sprite),
+          palette: text(agent.character.palette),
+          accessory: text(agent.character.accessory),
+        }
+        : null,
+    };
+  });
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -226,6 +238,16 @@ function validRow(row, index, workspaces, knownAvatar) {
   if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
     throw fail(`${who}: \`baseUrl\` must start with http:// or https://.`);
   }
+  // The soul travels like instructions: an old backup without one imports
+  // unchanged, a malformed one names the agent and the field.
+  let soul = null;
+  if (row.soul !== undefined && row.soul !== null) {
+    try {
+      soul = validSoul(row.soul);
+    } catch (error) {
+      throw fail(`${who}: ${error.message}`);
+    }
+  }
 
   return {
     warning,
@@ -250,6 +272,7 @@ function validRow(row, index, workspaces, knownAvatar) {
       avatar,
       permissions,
       strictAfterWeb,
+      soul,
     },
   };
 }

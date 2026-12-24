@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { JOURNAL_NOTE_TOOL, SKILLS, TOOLS, buildSystemPrompt, toolsForRun } from './operator.mjs';
+import { ASSIGN_TASK_TOOL, JOURNAL_NOTE_TOOL, SKILLS, TOOLS, buildSystemPrompt, toolsForRun } from './operator.mjs';
 import { VERDICT_RULE } from './verdict.mjs';
 
 const names = (tools) => tools.map((tool) => tool.function.name);
@@ -117,4 +117,68 @@ test('no life block means the prompt is unchanged', () => {
   assert.equal(buildSystemPrompt({ scope: 'vm', instructions: 'Do the work.', life: '' }), base);
   assert.equal(buildSystemPrompt({ scope: 'vm', instructions: 'Do the work.', life: '   ' }), base);
   assert.equal(buildSystemPrompt({ scope: 'vm', instructions: 'Do the work.' }).includes(LIFE), false);
+});
+
+test('soul and world blocks sit after session and before instructions', () => {
+  const SOUL = 'Your soul (who you are; keep it in every decision):\nPurpose: SOUL-MARKER';
+  const WORLD = 'You are the Architect of this world.\nWORLD-MARKER';
+  const prompt = buildSystemPrompt({
+    scope: 'workspace',
+    workspace: { name: 'Studio', readOnlyDirs: [] },
+    instructions: 'INSTRUCTIONS-MARKER',
+    session: 'SESSION-MARKER',
+    soul: `  ${SOUL}  `,
+    world: `  ${WORLD}  `,
+  });
+  const at = (needle) => prompt.indexOf(needle);
+  assert.ok(at(SOUL) > at('SESSION-MARKER'), 'soul comes after the session block');
+  assert.ok(at(WORLD) > at(SOUL), 'world comes after the soul');
+  assert.ok(at('INSTRUCTIONS-MARKER') > at(WORLD), 'both blocks come before the instructions');
+  assert.equal(prompt.includes(`  ${SOUL}  `), false, 'soul block is trimmed');
+  assert.equal(prompt.includes(`  ${WORLD}  `), false, 'world block is trimmed');
+});
+
+test('empty soul and world values keep the prompt byte-identical', () => {
+  const base = buildSystemPrompt({ scope: 'vm', instructions: 'Do the work.' });
+  assert.equal(buildSystemPrompt({ scope: 'vm', instructions: 'Do the work.', soul: '', world: '' }), base);
+  assert.equal(buildSystemPrompt({ scope: 'vm', instructions: 'Do the work.', soul: '   ', world: '\n' }), base);
+  assert.equal(base.includes('Your soul'), false);
+  assert.equal(base.includes('Architect of this world'), false);
+});
+
+test('ASSIGN_TASK_TOOL is the Architect-only create_task role tool, not a catalog tool or station tool', () => {
+  assert.equal(ASSIGN_TASK_TOOL.function.name, 'create_task');
+  assert.deepEqual(ASSIGN_TASK_TOOL.function.parameters.required, ['agent', 'name', 'goal']);
+  for (const key of ['agent', 'name', 'goal', 'everyMinutes', 'start']) {
+    assert.ok(ASSIGN_TASK_TOOL.function.parameters.properties[key], `create_task has ${key}`);
+  }
+  assert.match(ASSIGN_TASK_TOOL.function.description, /another agent/);
+  assert.match(ASSIGN_TASK_TOOL.function.description, /everyMinutes/);
+  assert.match(ASSIGN_TASK_TOOL.function.description, /emergency stop/);
+  assert.equal(names(TOOLS).includes('create_task'), false, 'not in the static tool catalog');
+  for (const skill of SKILLS) {
+    assert.equal(skill.tools.includes('create_task'), false, `${skill.id} must not offer create_task`);
+  }
+});
+
+test('role tools are offered regardless of stations, after journal_note', () => {
+  const plain = names(toolsForRun('workspace', ['files'], [], [], ''));
+  assert.equal(plain.includes('create_task'), false, 'no role tools, no create_task');
+
+  const withRole = names(toolsForRun('workspace', ['files'], [], [], '', [ASSIGN_TASK_TOOL]));
+  assert.deepEqual(withRole.filter((name) => name !== 'create_task'), plain, 'nothing else changes');
+  assert.equal(withRole.filter((name) => name === 'create_task').length, 1, 'added exactly once');
+
+  const lifeAndRole = names(toolsForRun('workspace', ['files'], [], [], LIFE, [ASSIGN_TASK_TOOL]));
+  assert.equal(lifeAndRole.includes('journal_note'), true);
+  assert.equal(lifeAndRole.includes('create_task'), true);
+  assert.ok(lifeAndRole.indexOf('journal_note') < lifeAndRole.indexOf('create_task'), 'role tools follow the life tool');
+
+  const emptyStations = names(toolsForRun('workspace', [], [], [], '', [ASSIGN_TASK_TOOL]));
+  assert.equal(emptyStations.includes('create_task'), true, 'role tools need no station');
+  assert.equal(emptyStations.includes('read_file'), false);
+
+  const withExtra = names(toolsForRun('workspace', ['connectors'], [], [extra], '', [ASSIGN_TASK_TOOL]));
+  assert.equal(withExtra.includes('custom_notes_read'), true);
+  assert.equal(withExtra.includes('create_task'), true);
 });
