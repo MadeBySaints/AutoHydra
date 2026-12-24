@@ -1267,10 +1267,9 @@ async function coordinatorTurn(agent, workspace, participants, message) {
     try {
       // validTask() fills the provider and model from the agent. A cadence is the
       // only way this path makes a live card; creating one still starts nothing.
-      const asked = Math.round(Number(args && args.everyMinutes) || 0);
-      const everyMinutes = asked > 0 ? Math.max(COORDINATOR_MIN_MINUTES, Math.min(1440, asked)) : 0;
+      const everyMinutes = cadenceMinutes(args && args.everyMinutes);
       const fields = validTask({ name: args.name, goal: args.goal, agentId: target.id, enabled: everyMinutes > 0, everyMinutes });
-      const task = { id: newId('task'), ...fields, createdAt: now(), lastRunAt: null };
+      const task = makeTask(fields);
       store.data.tasks.unshift(task);
       store.save();
       created.push({ id: task.id, name: task.name, agentId: target.id, agentName: target.name, everyMinutes: task.everyMinutes });
@@ -1747,6 +1746,17 @@ function createOfficeRecord(fields) {
   const office = { id: newId('office'), ...validOffice(fields), createdAt: now() };
   store.data.offices.push(office);
   return office;
+}
+
+/** One new task card record from validated fields. */
+function makeTask(fields) {
+  return { id: newId('task'), ...fields, createdAt: now(), lastRunAt: null };
+}
+
+/** A tool's everyMinutes: 0, or whole minutes clamped to 15–1440. */
+function cadenceMinutes(value) {
+  const asked = Math.round(Number(value) || 0);
+  return asked > 0 ? Math.max(COORDINATOR_MIN_MINUTES, Math.min(1440, asked)) : 0;
 }
 
 function createWorkspaceRecord(fields) {
@@ -3793,8 +3803,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           try {
             // Same cadence rule as the workspace coordinator: a cadence makes a
             // live repeating card, no cadence makes a manual card the owner runs.
-            const asked = Math.round(Number(args.everyMinutes) || 0);
-            const everyMinutes = asked > 0 ? Math.max(COORDINATOR_MIN_MINUTES, Math.min(1440, asked)) : 0;
+            const everyMinutes = cadenceMinutes(args.everyMinutes);
             const fields = validTask({
               name: args.name,
               goal: args.goal,
@@ -3802,7 +3811,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
               enabled: everyMinutes > 0,
               everyMinutes,
             });
-            const task = { id: newId('task'), ...fields, createdAt: now(), lastRunAt: null };
+            const task = makeTask(fields);
             store.data.tasks.unshift(task);
             assignedTasks += 1;
             let started = false;
@@ -3837,8 +3846,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
 
         case 'schedule_task': {
           if (!cfg.agentId) return { ok: false, error: 'This run has no agent, so there is nobody to leave a card for.' };
-          const asked = Math.round(Number(args.everyMinutes) || 0);
-          const everyMinutes = asked > 0 ? Math.max(COORDINATOR_MIN_MINUTES, Math.min(1440, asked)) : 0;
+          const everyMinutes = cadenceMinutes(args.everyMinutes);
           const fields = validTask({
             name: args.name,
             goal: args.goal,
@@ -3846,7 +3854,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
             enabled: everyMinutes > 0,
             everyMinutes,
           });
-          const task = { id: newId('task'), ...fields, createdAt: now(), lastRunAt: null };
+          const task = makeTask(fields);
           store.data.tasks.unshift(task);
           store.save();
           return { ok: true, task: { id: task.id, name: task.name, everyMinutes: task.everyMinutes, enabled: task.enabled } };
@@ -7674,6 +7682,14 @@ async function handle(req, res) {
       // Adopting an existing agent also brings its studio along when the world
       // has no usable one of its own yet and the request did not name one.
       const adopting = Boolean(body && typeof body === 'object' && body.architectId !== undefined);
+      // The creator refuses delegate CLIs; adopting one through PATCH must not
+      // slip past that (no tool loop means no soul prompt and no create_task).
+      if (adopting && fields.architectId) {
+        const picked = agentById(fields.architectId);
+        if (picked && (picked.provider === 'codex' || picked.provider === 'opencode')) {
+          return sendJson(res, 400, { ok: false, error: 'The Architect needs a tool-loop model (local, llama.cpp, Claude, OpenRouter or OpenAI-compatible), not a delegate CLI.' });
+        }
+      }
       const explicitWorkspace = Boolean(body && typeof body === 'object' && Object.prototype.hasOwnProperty.call(body, 'workspaceId'));
       if (adopting && fields.architectId && !explicitWorkspace && !fields.workspaceId) {
         const adopted = agentById(fields.architectId);
@@ -7794,7 +7810,9 @@ async function handle(req, res) {
       let life;
       try {
         life = livesStore.save(agent.id, {
-          enabled: mode !== 'draft',
+          // On in every mode: `canAutoRun` refuses `draft`, so it never runs on
+          // its own, while Run now and chat still work from the first minute.
+          enabled: true,
           mode,
           bio: fields.soul.purpose,
           goals: [{ title: goalFromAim(aim), cadenceMinutes: 240, enabled: true }],

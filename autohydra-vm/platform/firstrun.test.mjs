@@ -165,6 +165,40 @@ test('first run: the guide leads through the World and the Architect', () => {
   assert.deepEqual(states, Array.from({ length: 14 }, (_, i) => i + 1), 'the numbered stops run 1 to 14 in order');
 });
 
+test('first run: the creator owns the screen while it is open or setting up a model', () => {
+  const open = html.slice(html.indexOf('function openArchitectCreator('), html.indexOf('function closeArchitectCreator('));
+  assert.match(open, /creator\.returnToIntro = mode === 'create' && !\$\('first-run'\)\.hidden;/);
+  assert.match(open, /if \(creator\.returnToIntro\) \$\('first-run'\)\.hidden = true;/, 'the intro steps aside before the creator shows');
+  const close = html.slice(html.indexOf('function closeArchitectCreator('), html.indexOf('function creatorGoSetUp('));
+  assert.match(close, /\$\('first-run'\)\.hidden = false;/, 'cancelling returns to the intro');
+  const setup = html.slice(html.indexOf('function creatorGoSetUp('), html.indexOf('async function creatorSave('));
+  assert.doesNotMatch(setup, /\$\('first-run'\)\.hidden = false;/, 'model setup never brings the intro back over Models or Runtime');
+  const load = html.slice(html.indexOf('async function creatorLoadModels('), html.indexOf('function openArchitectCreator('));
+  assert.match(load, /if \(creator\.mode !== 'create'\) return/, 'a late model load never rewrites the edit-mode select');
+  const creatorTag = html.match(/<section class="ac" id="architect-creator"[^>]*>/)[0];
+  assert.match(creatorTag, /role="dialog" aria-modal="true"/);
+  const hints = html.match(/const AUTONOMY_HINTS = \{[\s\S]*?\n\};/)[0];
+  assert.match(hints, /draft: 'Only when I ask: nothing runs on its own\. Talk to it, or press Run now/);
+  const save = html.slice(html.indexOf('async function creatorSave('), html.indexOf("$('architect-creator').addEventListener('click'"));
+  assert.match(save, /const check = architectCreatorPayload\(\{[\s\S]*?if \(!check\.ok\) \{ \$\('ac-error'\)\.textContent = check\.error; return; \}/, 'edit save validates with the one builder before the first PATCH');
+});
+
+test('first run: the World shows waiting approvals and stays live after a tab switch', () => {
+  const status = html.slice(html.indexOf('function worldStatusText('), html.indexOf('function worldSignature('));
+  assert.match(status, /if \(waiting\) parts\.push\('waiting for you'\);/);
+  const hero = html.slice(html.indexOf('function worldArchitectHtml('), html.indexOf('function renderWorld('));
+  assert.match(hero, /const waitingRun = \(state\?\.runs \|\| \[\]\)\.find/);
+  assert.match(hero, /data-world="review">Review request</);
+  const act = html.slice(html.indexOf('async function worldAct('), html.indexOf("$('world-root').addEventListener('click'"));
+  assert.match(act, /if \(action === 'review'\) \{[\s\S]*?setView\('runs'\);[\s\S]*?selected = run\.id;/);
+  const nav = html.slice(html.indexOf('function setView(view) {'), html.indexOf('function setView(view) {') + 1400);
+  assert.match(nav, /if \(view !== 'world' && worldDirty\) \{ worldDirty = false; worldSig = ''; \}/, 'leaving the World tab discards unsaved aim edits');
+  const click = html.slice(html.indexOf("$('world-root').addEventListener('click'"), html.indexOf("(\n/* ---------------------------- architect creator"));
+  assert.match(click, /if \(button\.dataset\.world !== 'save-aim'\) \{ worldDirty = false; worldSig = ''; \}/);
+  const empty = html.slice(html.indexOf('function worldEmptyHtml('), html.indexOf('function worldArchitectHtml('));
+  assert.match(empty, /agent\.provider !== 'codex' && agent\.provider !== 'opencode'/, 'delegate CLIs are not offered for adoption');
+});
+
 test('first run: the tour waits for it and the copy file is gone', () => {
   assert.match(html, /firstRunSync\(\);[\s\S]{0,300}if \(!tourWasShown && !fr\.seen/);
   assert.ok(!fs.existsSync(path.join(here, '..', 'docs', 'first-run-copy.md')));

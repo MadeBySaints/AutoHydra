@@ -2047,7 +2047,7 @@ body:not(.simple-office) .simple-only{display:none !important}
   </div>
 </div>
 
-<section class="fr" id="first-run" hidden aria-label="Your world">
+<section class="fr" id="first-run" hidden role="dialog" aria-modal="true" aria-label="Your world">
   <div class="fr-top"><span class="brand">AutoHydra<span>a world, one piece at a time</span></span><button class="fr-link" type="button" id="fr-skip">I'll do this later</button></div>
   <div class="fr-body">
     <h1>You are building a world.</h1>
@@ -2061,7 +2061,7 @@ body:not(.simple-office) .simple-only{display:none !important}
   </div>
 </section>
 
-<section class="ac" id="architect-creator" hidden aria-label="Architect Creator">
+<section class="ac" id="architect-creator" hidden role="dialog" aria-modal="true" aria-label="Architect Creator">
   <div class="ac-head"><span class="brand">AutoHydra<span id="ac-kicker">Architect Creator</span></span><span class="spacer"></span><button class="ghost" type="button" id="ac-close" title="Close">✕</button></div>
   <div class="ac-body">
     <div>
@@ -8747,6 +8747,9 @@ function setView(view) {
   const tab = tabOf(view);
   if (!tab) return;
   if (OFFICE_MODES.includes(view)) { officeMode = view; view = 'office'; }
+  // Leaving the World tab discards unsaved aim edits, so coming back shows live
+  // state (pieces, status) instead of a view frozen by a dirty input.
+  if (view !== 'world' && worldDirty) { worldDirty = false; worldSig = ''; }
   activeTab = tab;
   activeView = view;
   rememberSub(tab, view === 'office' ? officeMode : view);
@@ -16892,7 +16895,7 @@ function worldShortTime(iso) {
   } catch { return new Date(ms).toISOString().slice(0, 16).replace('T', ' '); }
 }
 
-function worldStatusText(life) {
+function worldStatusText(life, waiting = false) {
   if (!life) return worldLife.error ? 'Agent Lives unavailable' : 'No life record yet';
   const mode = ['draft', 'assist', 'autonomous'].includes(life.mode) ? life.mode : 'draft';
   const stateText = !life.enabled ? 'off' : (life.paused ? 'paused' : mode);
@@ -16900,7 +16903,8 @@ function worldStatusText(life) {
   const next = goals.map((goal) => String(goal.nextRunAt || '')).filter(Boolean).sort()[0] || '';
   const parts = [stateText, `${goals.length} goal${goals.length === 1 ? '' : 's'}`];
   if (next) parts.push('next ' + worldShortTime(next));
-  if (worldLife.running) parts.push('running now');
+  if (waiting) parts.push('waiting for you');
+  else if (worldLife.running) parts.push('running now');
   return parts.join(' · ');
 }
 
@@ -16966,7 +16970,9 @@ function drawWorldFigure(agent) {
 }
 
 function worldEmptyHtml(world) {
-  const agents = (state?.agents || []).slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  // Delegate CLIs cannot be the Architect (no soul prompt, world block or create_task).
+  const agents = (state?.agents || []).filter((agent) => agent.provider !== 'codex' && agent.provider !== 'opencode')
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
   return `<div class="world-head"><h1>${esc(world.name || 'My world')}</h1><span class="tiny muted">your world</span></div>
     <section class="card world-empty" id="world-empty">
       <div class="body">
@@ -16991,13 +16997,14 @@ function worldArchitectHtml(world, architect) {
   const voice = String(soul.voice || '');
   const boundaries = String(soul.boundaries || '');
   const life = worldLife.life;
-  const status = worldStatusText(life);
-  const statusClass = !life ? 'warn' : (!life.enabled ? 'warn' : (worldLife.running ? 'live' : 'on'));
+  const waitingRun = (state?.runs || []).find((run) => run.agentId === architect.id && ['waiting_approval', 'awaiting_input'].includes(run.status));
+  const status = worldStatusText(life, Boolean(waitingRun));
+  const statusClass = waitingRun ? 'warn' : (!life ? 'warn' : (!life.enabled ? 'warn' : (worldLife.running ? 'live' : 'on')));
   const running = worldAgentRunning(architect.id) || worldLife.running;
   const hasGoal = Boolean(life && (life.goals || []).some((goal) => goal && goal.enabled !== false && String(goal.title || '').trim()));
   const lifeOff = !life || life.enabled !== true || life.paused === true;
   const runDisabled = running || lifeOff || !hasGoal;
-  const runTitle = running ? 'This Architect already has a run in progress.' : lifeOff ? 'Turn on Agent Lives under Goals to run the Architect by hand.' : !hasGoal ? 'Add an enabled goal under Goals first.' : 'Start one Agent Lives run now';
+  const runTitle = waitingRun ? 'The Architect is waiting for your approval — open Review request.' : running ? 'This Architect already has a run in progress.' : lifeOff ? 'Turn on Agent Lives under Goals to run the Architect by hand.' : !hasGoal ? 'Add an enabled goal under Goals first.' : 'Start one Agent Lives run now';
   const journalAll = life && Array.isArray(life.journal) ? life.journal : [];
   const latest = journalAll.length ? journalAll[journalAll.length - 1] : null;
   const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('') || 'A';
@@ -17029,6 +17036,7 @@ function worldArchitectHtml(world, architect) {
             <div class="world-actions">
               <button class="primary" type="button" data-world="talk">Talk</button>
               <button type="button" data-world="run" title="${esc(runTitle)}" ${runDisabled ? 'disabled' : ''}>${running ? 'Running…' : 'Run now'}</button>
+              ${waitingRun ? '<button type="button" data-world="review">Review request</button>' : ''}
               <button type="button" data-world="edit">Edit soul</button>
               <button class="ghost" type="button" data-world="goals">Goals</button>
             </div>
@@ -17114,6 +17122,12 @@ async function worldAct(action) {
       return;
     }
     if (action === 'talk') { if (architect) openChat(architect.id); return; }
+    if (action === 'review') {
+      const run = (state?.runs || []).find((row) => row.agentId === (architect?.id || '') && ['waiting_approval', 'awaiting_input'].includes(row.status));
+      setView('runs');
+      if (run) { selected = run.id; void refreshDetail(); }
+      return;
+    }
     if (action === 'edit') { if (architect) openArchitectCreator({ mode: 'edit' }); return; }
     if (action === 'goals') {
       setView('watch');
@@ -17171,6 +17185,9 @@ async function worldAct(action) {
 $('world-root').addEventListener('click', (event) => {
   const button = event.target.closest('[data-world]');
   if (!button) return;
+  // Any control except Save aim leaves the edited aim behind: the view returns
+  // to live state instead of holding stale pieces while unsaved text sits there.
+  if (button.dataset.world !== 'save-aim') { worldDirty = false; worldSig = ''; }
   void worldAct(button.dataset.world);
 });
 $('world-root').addEventListener('input', () => { worldDirty = true; });
@@ -17182,7 +17199,7 @@ $('world-root').addEventListener('input', () => { worldDirty = true; });
 // builds the world, the Architect, its soul and its first Agent Lives goal.
 
 const AUTONOMY_HINTS = {
-  draft: 'Only when I ask: nothing runs on its own. Turn Agent Lives on under Goals, then press Run now.',
+  draft: 'Only when I ask: nothing runs on its own. Talk to it, or press Run now whenever you want.',
   assist: 'Work with my approval: its goals run on a schedule and assignments ask you first.',
   autonomous: 'Decide and act on its own: its goals run and it can assign work without asking, inside its budgets. Never permissions, the danger policy and the emergency stop still apply.',
 };
@@ -17254,6 +17271,9 @@ async function creatorLoadModels() {
     const [payload, ollamaInfo] = await Promise.all([api('/api/providers'), api('/api/ollama').catch(() => null)]);
     creator.choices = firstRunChoices(payload, ollamaInfo?.models);
   } catch { if (!creator.choices) creator.choices = []; }
+  // A load that lands after the creator switched to edit mode must not rebuild
+  // the read-only model select.
+  if (creator.mode !== 'create') return (creator.choices || []).length > 0;
   const select = $('ac-model');
   if (!select) return (creator.choices || []).length > 0;
   const was = select.value;
@@ -17280,6 +17300,9 @@ function openArchitectCreator(options = {}) {
   creator.busy = false;
   creator.away = false;
   creator.returnToIntro = mode === 'create' && !$('first-run').hidden;
+  // The intro hands the screen to the creator: it must never stay on top of the
+  // Models or Runtime tab while the owner sets a model up from here.
+  if (creator.returnToIntro) $('first-run').hidden = true;
   creator.choices = [];
   if (tourOpen()) closeTour();
   $('architect-creator').hidden = false;
@@ -17289,7 +17312,7 @@ function openArchitectCreator(options = {}) {
     ? 'Adjust the world name, the aim and the soul that shapes every decision your Architect makes.'
     : 'Your world begins with its Architect: the one being who decides, plans and keeps everything running.';
   $('ac-save').textContent = mode === 'edit' ? 'Save changes' : 'Awaken the Architect';
-  $('ac-world').value = mode === 'edit' ? (world.name || 'My world') : (world.name || 'My world');
+  $('ac-world').value = world.name || 'My world';
   $('ac-name').value = mode === 'edit' ? String(architect.name || 'Architect') : 'Architect';
   $('ac-aim').value = mode === 'edit' ? String(world.aim || '') : '';
   const soul = mode === 'edit' && architect.soul && typeof architect.soul === 'object' ? architect.soul : {};
@@ -17325,7 +17348,13 @@ function closeArchitectCreator() {
   creator.away = false;
   creator.open = false;
   $('architect-creator').hidden = true;
-  if (creator.mode === 'create' && creator.returnToIntro && firstRunShouldShow(state)) $('first-run').hidden = false;
+  if (creator.mode === 'create' && creator.returnToIntro && firstRunShouldShow(state)) {
+    $('first-run').hidden = false;
+    $('fr-create').focus({ preventScroll: true });
+  } else {
+    const back = document.querySelector('#world-root [data-world="edit"]') || document.querySelector('#world-root [data-world="create"]');
+    if (back) back.focus({ preventScroll: true });
+  }
 }
 
 function creatorGoSetUp(kind) {
@@ -17406,20 +17435,21 @@ async function creatorSave() {
   }
   const architect = worldArchitect();
   if (!architect) { closeArchitectCreator(); return; }
-  if (!agentName.trim()) { $('ac-error').textContent = 'Give your Architect a name.'; return; }
-  if (!aim.trim()) { $('ac-error').textContent = 'Write what you want your world to become.'; return; }
-  if (!purpose.trim()) { $('ac-error').textContent = 'Give your Architect a soul: write its purpose.'; return; }
-  const soul = {
-    purpose: purpose.trim(),
-    values: String($('ac-values').value || '').split(/[\n,]+/).map((value) => value.trim()).filter(Boolean),
-    voice: String($('ac-voice').value || '').trim(),
-    boundaries: String($('ac-boundaries').value || '').trim(),
-  };
+  // Edit mode validates with the same builder (model and independence are not
+  // edited here), so a bad field never lands after the first PATCH saved.
+  const check = architectCreatorPayload({
+    worldName, agentName, aim, purpose,
+    values: $('ac-values').value,
+    voice: $('ac-voice').value,
+    boundaries: $('ac-boundaries').value,
+    choice: { provider: 'edit', model: 'edit' },
+  });
+  if (!check.ok) { $('ac-error').textContent = check.error; return; }
   creator.busy = true;
   creatorSyncSave();
   try {
-    await api('/api/agents/' + encodeURIComponent(architect.id), { method: 'PATCH', body: JSON.stringify({ name: agentName.trim(), soul }) });
-    const res = await api('/api/world', { method: 'PATCH', body: JSON.stringify({ name: worldName.trim() || 'My world', aim: aim.trim() }) });
+    await api('/api/agents/' + encodeURIComponent(architect.id), { method: 'PATCH', body: JSON.stringify({ name: check.body.agent.name, soul: check.body.agent.soul }) });
+    const res = await api('/api/world', { method: 'PATCH', body: JSON.stringify({ name: check.body.world.name, aim: check.body.world.aim }) });
     if (state) state.world = res.world;
     creator.busy = false;
     creator.open = false;

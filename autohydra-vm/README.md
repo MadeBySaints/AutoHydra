@@ -329,7 +329,8 @@ an agent, office or task changes the World tab immediately.
 
 **Routes.** `GET /api/world` answers `{ok, world, architect}` (the agent object or `null`; never
 its life record — use `/api/agents/:id/life`). `PATCH /api/world` takes `{name?, aim?, architectId?,
-workspaceId?}` and answers `{ok, world}`. `POST /api/world/architect` is the Architect Creator's one
+workspaceId?}` and answers `{ok, world}`; a Codex or OpenCode agent is refused as `architectId`
+(400, the same rule as the creator). `POST /api/world/architect` is the Architect Creator's one
 save: `{world: {name, aim}, agent: {name, soul, provider, model, ...}, autonomy: {mode}}`, with
 `mode` one of `draft`, `assist` or `autonomous` (omitted = `draft`; the creator sends `assist` by
 default). It answers 201 `{ok, world, agent, life, workspace}`, 409 when the world already has an
@@ -341,7 +342,8 @@ Architect, and 400 naming the bad field. On success it:
    `studio`, `plan`, `notes`, `budget` and `schedule` (filtered by the live skill registry);
 3. refuses `codex` and `opencode` (the Architect needs a tool-loop route);
 4. creates the agent with the soul and a fresh `updatedAt`, writes `world.architectId` and
-   `world.workspaceId`, and seeds Agent Lives through `livesStore.save()`: `enabled` unless `draft`,
+   `world.workspaceId`, and seeds Agent Lives through `livesStore.save()`: `enabled: true` in every
+   mode (`canAutoRun` refuses `draft`, so nothing runs on its own while **Run now** and chat work),
    the chosen mode, `bio` = the soul's purpose, one enabled goal made from the aim
    (`goalFromAim()`, ≤ 120 characters, cadence 240 minutes) and `allowedTools: ["create_task"]` in
    `autonomous` (plus `permissions.assign_tasks = "auto"` for that mode);

@@ -151,7 +151,7 @@ new life fields, caps or routes.
 
 | Field | Seed |
 | --- | --- |
-| `enabled` | `mode !== "draft"` |
+| `enabled` | `true` in every mode: `canAutoRun` refuses `draft`, so **Run now** and chat work from the first minute while nothing ever runs on its own |
 | `mode` | the creator's choice: `draft` (Only when I ask), `assist` (Work with my approval, default) or `autonomous` (Decide and act on its own) |
 | `bio` | `soul.purpose` (≤ 400 characters) |
 | `goals` | one enabled goal: `goalFromAim(aim)` (≤ 120 characters), `cadenceMinutes: 240` |
@@ -255,7 +255,7 @@ Agent Lives). The Architect does not rewrite its own goals in v1 (backlog card).
 
 | Creator choice | Life record | Permission `assign_tasks` | What the owner sees |
 | --- | --- | --- | --- |
-| **Only when I ask** (`draft`) | `enabled: false`, mode `draft` | Ask me | The Architect answers in chat and on **Run now**; nothing runs by itself. |
+| **Only when I ask** (`draft`) | `enabled: true`, mode `draft` | Ask me | The Architect answers in chat and on **Run now**; nothing runs by itself. |
 | **Work with my approval** (`assist`, default) | `enabled: true`, mode `assist` | Ask me | Its goals run on the 15 s tick; assigning work asks the owner first (in life runs the prompt appears in Activity; with no one to answer it waits, like any approval). |
 | **Decide and act on its own** (`autonomous`) | `enabled: true`, mode `autonomous`, `allowedTools: ["create_task"]` | Allow automatically | Its goals run on the tick; `create_task` runs without a prompt (each call spends one `dailyOutbound` unit); Never, the danger policy, budgets, quiet hours and the e-stop still apply. |
 
@@ -376,8 +376,10 @@ again; **guide** in the header reopens the new tour any time.
     the soul (purpose, values as chips, voice, boundaries), and a live status line from Agent
     Lives (mode, on/off/paused, next due, goals count; the latest journal line). Actions:
     **Talk** (existing agent chat), **Run now** (`POST /api/agents/:id/life/run`, disabled when
-    no enabled goal or a run is live), **Edit soul** (creator edit mode), **Goals** (goes to
-    Office → Watch → Agent Lives).
+    no enabled goal or a run is live), **Review request** (only while a run waits for the
+    owner: the pill says `waiting for you` and the button opens Activity → Runs with the
+    approval), **Edit soul** (creator edit mode), **Goals** (goes to Office → Watch → Agent
+    Lives).
   - **Aim card:** the world name and the aim, editable inline with **Save** (PATCH
     `/api/world`); a focused field is never overwritten by the 2 s state poll.
   - **Pieces card:** four groups derived from live state — **Beings** (agents: count, up to 4
@@ -386,9 +388,11 @@ again; **guide** in the header reopens the new tour any time.
     tasks, runs in the last 24 h, delivered files; "+ work" opens Tasks and focuses the new
     task form), **Chronicle** (the Architect's journal lines and memories; "Goals" opens
     Watch → Agent Lives). Each piece is a small tile in the dashboard's existing card language.
-  - The view re-renders from `state` on refresh (`renderWorld(false)`), skipping any block that
-    has a focused input, and reloads `/api/agents/:id/life` only when the architect id changes
-    or after an action (no new poll).
+  - The view re-renders from `state` on refresh (`renderWorld(false)`). While an aim field is
+    dirty the render waits; leaving the World tab (or pressing any World control except
+    **Save aim**) drops the unsaved edits so the view returns to live state. The Architect's
+    life record is fetched from `/api/agents/:id/life` when its id changes, after actions, and
+    on a light poll (10 s, 2.5 s while a run is live).
 - All interpolated text is escaped with `esc()`; interactive elements are real `<button>` and
   `<label>` elements.
 

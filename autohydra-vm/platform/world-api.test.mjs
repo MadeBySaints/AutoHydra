@@ -16,6 +16,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ARCHITECT_DEFAULT_SKILLS } from './world.mjs';
+import { canAutoRun } from './agent-lives.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TOKEN = 'world-api-test-token';
@@ -224,6 +225,16 @@ test('World API: record, PATCH, adopt, state boundary, soul, backup and delete',
   assert.equal(made.status, 201, JSON.stringify(made.json));
   const ada = made.json.agent;
   assert.equal('soul' in ada, false, 'a plain agent has no soul');
+
+  // A delegate CLI cannot be adopted as the Architect (it refused in the creator).
+  const cliAgent = await call('POST', '/api/agents', {
+    name: 'Codex Helper', scope: 'workspace', workspaceId: ws.id, provider: 'codex', model: 'gpt-5-codex',
+  });
+  assert.equal(cliAgent.status, 201, JSON.stringify(cliAgent.json));
+  const refusedAdopt = await call('PATCH', '/api/world', { architectId: cliAgent.json.agent.id });
+  assert.equal(refusedAdopt.status, 400, JSON.stringify(refusedAdopt.json));
+  assert.match(String(refusedAdopt.json.error), /tool-loop/);
+  assert.equal((await call('GET', '/api/world')).json.world.architectId, '', 'a refused adopt changes nothing');
 
   // Adopting an existing agent also adopts its studio when the world has none.
   const adopted = await call('PATCH', '/api/world', { architectId: ada.id });
@@ -463,13 +474,20 @@ test('World API: creator maps autonomy modes to Agent Lives and assign_tasks', a
   const file = JSON.parse(fs.readFileSync(path.join(auto.dataDir, 'lives', `${created.json.agent.id}.json`), 'utf8'));
   assert.deepEqual(file.allowedTools, ['create_task']);
 
-  const draft = await boot(t);
-  const quiet = await draft.call('POST', '/api/world/architect', architectBody({ autonomy: { mode: 'draft' } }));
+  // Draft: the life record is on so Run now works from the first minute, but
+  // canAutoRun refuses it, so nothing ever starts on its own.
+  const draft = await boot(t, { withModel: true });
+  const quiet = await draft.call('POST', '/api/world/architect', architectBody({ autonomy: { mode: 'draft' }, agent: { baseUrl: draft.model.base } }));
   assert.equal(quiet.status, 201, JSON.stringify(quiet.json));
   assert.equal(quiet.json.life.mode, 'draft');
-  assert.equal(quiet.json.life.enabled, false, 'draft never enables the life record');
+  assert.equal(quiet.json.life.enabled, true, 'draft is on so Run now works');
   assert.deepEqual(quiet.json.life.allowedTools, []);
   assert.equal(quiet.json.agent.permissions.assign_tasks, 'ask');
+  assert.equal(canAutoRun(quiet.json.life, Date.now()).reason, 'draft', 'a draft life never auto-runs');
+  const manual = await draft.call('POST', `/api/agents/${quiet.json.agent.id}/life/run`, {});
+  assert.equal(manual.status, 200, JSON.stringify(manual.json));
+  const manualRun = await waitCooked(draft.call, draft.waitFor, manual.json.run.id, 'draft life run');
+  assert.equal(manualRun.status, 'completed', `${manualRun.error || ''}\n${draft.getLogs().slice(-600)}`);
 
   const omitted = await boot(t);
   const defaultBody = architectBody();
@@ -477,7 +495,7 @@ test('World API: creator maps autonomy modes to Agent Lives and assign_tasks', a
   const defaulted = await omitted.call('POST', '/api/world/architect', defaultBody);
   assert.equal(defaulted.status, 201, JSON.stringify(defaulted.json));
   assert.equal(defaulted.json.life.mode, 'draft', 'an omitted autonomy mode is the safe draft');
-  assert.equal(defaulted.json.life.enabled, false);
+  assert.equal(defaulted.json.life.enabled, true);
 });
 
 /* ------------------------------------------------------------------------- */
