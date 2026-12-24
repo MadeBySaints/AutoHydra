@@ -5,11 +5,13 @@ Thunar and the usual desktop apps. You watch it in the AutoHydra desktop window 
 URL still works too); an agent (or a script) drives it with screenshots, mouse, keyboard and
 a shell.
 
-On top of it sits AutoHydra, a small automation platform: agents with their own model and scope,
-workspaces with read-only reference directories, durable runs with a step log, a scheduler,
-connectors and outgoing webhooks, and a choice of model — local Ollama, llama.cpp, Claude,
-OpenRouter, any OpenAI-compatible endpoint, or the Codex and OpenCode CLIs. The desktop itself
-needs no account; cloud providers are optional.
+On top of it sits AutoHydra, a small automation platform that opens on your **World**: you build the
+world one piece at a time around an **Architect** — the main agent, with a soul and goals taken
+from your aim. Behind it are agents with their own model and scope, workspaces with read-only
+reference directories, durable runs with a step log, a scheduler, connectors and outgoing webhooks,
+and a choice of model — local Ollama, llama.cpp, Claude, OpenRouter, any OpenAI-compatible
+endpoint, or the Codex and OpenCode CLIs. The desktop itself needs no account; cloud providers are
+optional.
 
 > **Name:** AutoHydra is the product name. All application identifiers are `autohydra-vm`
 > (folder, image, container, volume), the `autohydra_vm` MCP server and the `vm_*` tools.
@@ -170,8 +172,10 @@ loopback-only and token-gated; the dashboard is served at `/`, and `./hydra open
 in. The desktop app picks free loopback ports when 8790/8791 are busy and records them in
 `service-ports.json`; `PLATFORM_PORT` and `VM_API_URL` override the defaults.
 
-The dashboard has six top tabs — **Office**, **Agents**, **Tasks**, **Activity**, **Models** and
-**Settings** — and each tab with more than one job shows its sub-views under the header.
+The dashboard has seven top tabs — **World** first, then **Office**, **Agents**, **Tasks**,
+**Activity**, **Models** and **Settings** — and each tab with more than one job shows its sub-views
+under the header. **World** is the landing tab: the Architect, the aim and the pieces of the world
+(see [The World and the Architect](#the-world-and-the-architect)).
 
 An **agent** is a name + instructions + model + scope. A **task** is a goal that runs as an
 agent. A **workspace** is a real host directory; agents see it as `/workspace` (writable) plus
@@ -183,7 +187,7 @@ receives the whole file; every other tool keeps its output in the log.
 
 ### Office, Watch and the map builder
 
-The landing tab, **Office**, has four views: **HUD**, **Watch**, **Build** and **Setup**. **HUD** is
+**Office** has four views: **HUD**, **Watch**, **Build** and **Setup**. **HUD** is
 the real floor view; **Setup** edits the office → studio → department → crew tree. **Build** edits
 one map per office with the vendored Three.js renderer (`/office/vendor/map3d.js` and its import
 map): pick a backdrop and a size of 16–64 cells (or a custom 8–96), then place 3D models from the
@@ -301,6 +305,94 @@ Life runs need a tool-loop route (Local LLM, llama.cpp, Claude, OpenRouter or Op
 Codex and OpenCode agents run their own CLI and are refused. Agent Lives v1 has no email or
 mailbox connector, no public diary or persona and no multi-agent life task.
 
+### The World and the Architect
+
+The World pivot makes the **World tab** the home of the dashboard (`#view-world`, the first entry
+in `NAV`; the app opens with `setView('world')`). It is a view over the live records plus two
+small pieces of store state:
+
+- `store.data.world` in `platform.json`: `{name, aim, architectId, workspaceId, createdAt,
+  updatedAt}`. One world per install. The boot migration runs `normalizeWorld()` (forgiving read:
+  bad shapes become the default, ids of missing agents or workspaces are dropped); `PATCH
+  /api/world` validates with `validWorld()` (name 1–80 characters when given, aim ≤ 600,
+  `architectId` and `workspaceId` must exist; `""` clears); adopting an agent takes its studio when
+  the world has no workspace yet. `GET /api/state` includes `world`; the reduced CLI state does not.
+- `agent.soul` on the agent: optional `{purpose, values, voice, boundaries, updatedAt}` — purpose
+  1–400 characters (required when a soul is set), up to 8 values of 60 characters, voice ≤ 200,
+  boundaries ≤ 400. `validAgent()` runs `validSoul()` (`null` clears; an omitted field keeps the
+  existing soul and its timestamp; a changed soul gets a new `updatedAt`). The agent backup carries
+  `soul` when set and validates it on import; an old backup without one imports unchanged.
+
+Pieces are derived, never stored: agents (beings), offices and workspaces (places), tasks, runs and
+OUTBOX files (work), and the Architect's Agent Lives journal and memories (the chronicle). Deleting
+an agent, office or task changes the World tab immediately.
+
+**Routes.** `GET /api/world` answers `{ok, world, architect}` (the agent object or `null`; never
+its life record — use `/api/agents/:id/life`). `PATCH /api/world` takes `{name?, aim?, architectId?,
+workspaceId?}` and answers `{ok, world}`. `POST /api/world/architect` is the Architect Creator's one
+save: `{world: {name, aim}, agent: {name, soul, provider, model, ...}, autonomy: {mode}}`, with
+`mode` one of `draft`, `assist` or `autonomous` (omitted = `draft`; the creator sends `assist` by
+default). It answers 201 `{ok, world, agent, life, workspace}`, 409 when the world already has an
+Architect, and 400 naming the bad field. On success it:
+
+1. resolves the studio — the agent's `workspaceId`, the world's, the active studio, or a new studio
+   named after the world through the same record helper as `POST /api/workspaces`;
+2. defaults the Architect's skills to `files`, `web`, `memory`, `ask`, `deliver`, `runs`, `tasks`,
+   `studio`, `plan`, `notes`, `budget` and `schedule` (filtered by the live skill registry);
+3. refuses `codex` and `opencode` (the Architect needs a tool-loop route);
+4. creates the agent with the soul and a fresh `updatedAt`, writes `world.architectId` and
+   `world.workspaceId`, and seeds Agent Lives through `livesStore.save()`: `enabled` unless `draft`,
+   the chosen mode, `bio` = the soul's purpose, one enabled goal made from the aim
+   (`goalFromAim()`, ≤ 120 characters, cadence 240 minutes) and `allowedTools: ["create_task"]` in
+   `autonomous` (plus `permissions.assign_tasks = "auto"` for that mode);
+5. sets `settings.firstRun = {done: true, workspaceId}`, saves the store once and fires
+   `agent.hired`. If seeding Agent Lives throws, the agent, world and a studio created by the call
+   are rolled back, so no half-built world is saved. `DELETE /api/agents/:id` clears
+   `world.architectId` when that agent was the Architect; the world, its aim and its other pieces
+   stay.
+
+**Soul and world in the prompt.** `buildSystemPrompt({soul, world})` in `operator.mjs` adds
+`soulText(agent.soul)` (from `world.mjs`) right before the agent's instructions for every agent
+that has a soul — work runs, life runs, chat runs and the workspace-chat coordinator alike. The
+Architect alone also gets `architectBlock()`: a pure block bounded to 3,200 characters with the
+world's name and aim, the world's mandate (ultimate coordinator and decision maker inside the aim,
+use the soul, ask the owner only when a choice is theirs or a permission needs them, assign real
+work and never invent results), up to 24 agents (name, category, model, running/idle status,
+`[Architect]`), up to 12 visible task cards (never hidden `oneshot` tasks; name, agent,
+cadence/manual) and the last 5 non-life runs. It never contains another agent's instructions,
+memory, session, permissions or life record, and no secret. Empty soul and world values leave a
+prompt byte-identical, so existing agents are unaffected. Agent prompts go through
+`resolveConfig()` (`soul`, `world`, `isArchitect`) into `runAgent({soul, world, roleTools})`.
+
+**`create_task` — the Architect's coordination tool.** `ASSIGN_TASK_TOOL` in `operator.mjs` is
+appended to the Architect's tool list in every tool-loop run (`toolsForRun(..., roleTools)`), work
+or life, regardless of stations; no other agent is offered it, and `makeExecutor()` refuses the
+name unless `cfg.isArchitect`. Arguments: `agent` (exact name or id of another agent — never the
+Architect itself), `name`, `goal`, optional `everyMinutes` (clamped 15–1440; a repeating enabled
+card) and optional `start` (manual cards only: start one run now). At most 5 tasks are created per
+run. Each card goes through `validTask()` and is a normal visible task (never a hidden one-shot
+card). `start: true` calls `startRun(task, "architect")`: the run carries trigger `architect`,
+shows in Activity, and is gated by the automation switch and the emergency stop like schedule and
+chain runs. If a gate or limit refuses the start, the card stays and the tool result says
+`started: false` with the reason. The permission action `assign_tasks` (one of 18; *Ask me* by
+default) maps to `create_task` with the taint rule applied ("assign a task to another agent");
+`block` / *Never* refuses it. In an `autonomous` Agent Lives run, `create_task` in `allowedTools`
+skips ordinary Ask-me and taint prompts and spends one `dailyOutbound` unit, like any allowlisted
+tool.
+
+**Intro, creator and tour.** An empty store (`settings.firstRun.done === false`, no agents, tasks or
+runs) opens the full-screen intro (`#first-run`): "You are building a world." with **Create the
+Architect** and **I'll do this later**. Create opens the Architect Creator (`#architect-creator`):
+world name, Architect name, aim, soul (purpose, values, voice, boundaries), model (local models
+first) and independence (**Only when I ask** = `draft`, **Work with my approval** = `assist`
+default, **Decide and act on its own** = `autonomous`). Saving posts to `/api/world/architect`,
+closes the overlays, opens the World tab and starts the tour when it has not been seen. The World
+tab's **Edit soul** reopens the creator in edit mode (`PATCH /api/agents/:id` with `soul`/`name`
+and `PATCH /api/world` with `name`/`aim`). Existing stores skip the intro and get the World empty
+state with **Create the Architect**, an **Adopt** picker when agents exist, and a link to Office.
+The guided tour has 15 stops (14 targets): a welcome for the world and "1 · Your Architect" before
+the 13 area stops. The design and decisions are in `docs/world-plan.md`.
+
 ### Agent profiles
 
 `platform/profiles.mjs` ships a catalog of 22 built-in agents — inbox organizer, video game
@@ -326,7 +418,9 @@ Every workspace has a **chat** button. It opens a room for that workspace: tick 
 want in it (only agents assigned to that workspace can be invited), then ask a question and each
 invited agent answers in turn with its own model, seeing what the earlier ones said. The room is
 conversation only: no tools are attached except the optional coordinator's `create_task`, which
-creates task cards and never starts a run itself.
+creates task cards and never starts a run itself. (The World Architect's separate `create_task`
+tool, which can also start a card, is described under
+[The World and the Architect](#the-world-and-the-architect).)
 
 Each agent's own one-to-one chat (**chat** on the agent card) and each named conversation in the
 chat dock are different: a message starts a real one-shot run for that agent with its skills,
@@ -408,6 +502,10 @@ on that route inherits it and an existing agent keeps its own `contextTokens`.
   after it reads a web page** (on by default) escalates actions after outside content. Codex and
   OpenCode map the settings they can; *Ask me* acts like *Never* for their own CLI tools because
   they cannot pause for a prompt.
+- A **soul** (`agent.soul`) is optional agent state, not a permission: `{purpose, values, voice,
+  boundaries, updatedAt}`. `POST /api/agents` and `PATCH /api/agents/:id` validate it (`null`
+  clears), the agent backup carries it, and `buildSystemPrompt()` places it in the agent's runs.
+  The Architect Creator writes the Architect's soul; any agent can have one.
 - Tool-step budgets belong to agents only: `agent.maxSteps` (1–1000, default 500). Tasks never
   store or accept a budget; the Night Shift leash bounds wall clock and tokens.
 
@@ -633,7 +731,7 @@ for saved keys before it reaches the run log.
 
 | Method | Path | |
 | --- | --- | --- |
-| GET | `/api/state` | tasks (one-shot chat, phone and CLI tasks are hidden), runs, agents, offices, workspaces, departments, crews, settings, VM status |
+| GET | `/api/state` | tasks (one-shot chat, phone and CLI tasks are hidden), runs, agents, offices, workspaces, departments, crews, settings, VM status, `world` |
 | GET/PATCH | `/api/settings` | `{maxConcurrentRuns (1–100, 0 = unlimited), defaultRoute, defaultModel, defaultEffort}` |
 | GET | `/api/providers` | provider health, key presence, models |
 | POST | `/api/providers/test` | list models / Codex status |
@@ -682,12 +780,15 @@ for saved keys before it reaches the run log.
 | GET/PATCH/DELETE | `/api/dock/chats/:id` | read one chat (`busy`, messages), rename with `{title}`, or delete it |
 | POST | `/api/dock/chats/:id/messages` | `{message}` — start a chat run; returns `{ok, chat, run_id, status}` at once, 409 while a run is active |
 | GET/POST/DELETE | `/api/agents/:id/chat` | read the agent's chat (`busy`, plus `run_id` and `run` while active) / send `{message}` to start a chat run (same prompt return and 409 rules) / clear it |
+| GET | `/api/world` | the world record and its Architect agent (`null` when unset); never the Architect's life record |
+| PATCH | `/api/world` | `{name?, aim?, architectId?, workspaceId?}` — rename or re-aim the world, adopt an existing agent as Architect or clear it; adopting takes the agent's studio when the world has none; 400 names the bad field |
+| POST | `/api/world/architect` | `{world: {name, aim}, agent: {name, soul, provider, model, ...}, autonomy: {mode: "draft"\|"assist"\|"autonomous"}}` — create the world, Architect, studio when needed and its Agent Lives record in one step; 201 `{ok, world, agent, life, workspace}`, 409 when the world already has an Architect |
 | GET | `/api/lives` | every agent that has an Agent Lives record, in store order, each with `running` and `activeRunId` |
 | GET/PUT/DELETE | `/api/agents/:id/life` | read, replace the editable fields of, or clear one agent's Agent Lives record (404 unknown agent; 400 names the bad field) |
 | POST | `/api/agents/:id/life/run` | `{goalId?}` — start one manual life run now (409 when disabled, paused, no enabled goal or the agent is busy; 400 for an unknown `goalId`) |
 | GET | `/api/profiles` | read-only agent profile catalog (creates nothing) |
-| GET/POST | `/api/agents` | list / create |
-| PATCH/DELETE | `/api/agents/:id` | edit / remove (includes `skills`, `permissions`, `strictAfterWeb`, `avatar`, `maxSteps`, `style`, `category`) |
+| GET/POST | `/api/agents` | list / create (accepts `soul`) |
+| PATCH/DELETE | `/api/agents/:id` | edit / remove (includes `skills`, `soul`, `permissions`, `strictAfterWeb`, `avatar`, `maxSteps`, `style`, `category`); deleting the Architect clears `world.architectId` |
 | DELETE | `/api/agents/:id/session` | forget the runs the agent carries into its next run |
 | POST | `/api/agents/:id/feedback` | `{rating: "star"\|"up"\|"down"\|"puke", target?}` — record a rating and its XP; a puke asks one follow-up question |
 | POST | `/api/agents/:id/feedback/answer` | `{answer}` — store the lesson and a plan; never starts a run |
@@ -720,14 +821,16 @@ for saved keys before it reaches the run log.
 | POST | `/api/telegram/unpair` | `{chatId}` — forget one paired chat |
 | POST | `/api/telegram/test` | send a test message to the paired chats |
 
-Run triggers are `manual`, `schedule`, `chain`, `cli`, `telegram`, `chat` and `life`. Chat messages
-and plain messages from a paired phone create hidden one-shot tasks and start runs with trigger
-`chat` or `telegram`; `finishRun` removes those tasks, appends the reply to a chat run and sends
-the Telegram notice for a phone run. Agent Lives runs use trigger `life` through the same hidden
-one-shot task path, and `finishRun` records their usage, backoff and journal in the agent's life
-record. One-shot tasks (`oneshot: true`) are hidden from `/api/tasks` and `/api/state` and swept
-on boot. The emergency stop blocks every trigger except `manual`, `chat` and a manual life run,
-which need the owner present; every permission, approval and budget gate still applies.
+Run triggers are `manual`, `schedule`, `chain`, `cli`, `telegram`, `chat`, `life` and `architect`.
+Chat messages and plain messages from a paired phone create hidden one-shot tasks and start runs
+with trigger `chat` or `telegram`; `finishRun` removes those tasks, appends the reply to a chat run
+and sends the Telegram notice for a phone run. Agent Lives runs use trigger `life` through the same
+hidden one-shot task path, and `finishRun` records their usage, backoff and journal in the agent's
+life record. `architect` runs are started by the Architect's `create_task` with `start: true` on a
+manual card (the card itself is a normal visible task). One-shot tasks (`oneshot: true`) are hidden
+from `/api/tasks` and `/api/state` and swept on boot. The emergency stop blocks every trigger
+except `manual`, `chat` and a manual life run, which need the owner present; every permission,
+approval and budget gate still applies. The automation switch also pauses `architect` runs.
 
 Data lives in `platform/data/` (gitignored): `platform.json`, `secrets.json`,
 `connections.enc` (encrypted connector credentials), `maps/<officeId>.json` (one office map),
@@ -765,6 +868,13 @@ node --test autohydra-vm/platform/*.test.mjs autohydra-vm/platform/test.mjs
   without a prompt, within the daily outbound cap; *Never* permissions, safety-policy prompts and
   the daily run and token caps still apply. There is no email or mailbox connector, public diary
   or separate hosted model yet, and Codex/OpenCode agents are refused for life runs.
+- The Architect is as independent as its Agent Lives settings allow. It can assign visible task
+  cards to other agents (5 per run) and start one only while the automation switch is on and the
+  emergency stop is off; *Never* permissions, the danger policy, approvals, daily budgets and quiet
+  hours still apply. It cannot rewrite its own goals in this version (edit them under Watch → Agent
+  Lives), there is one world per install, and Codex/OpenCode agents cannot be the Architect. The
+  World tab's pieces are views over existing records; no life data is copied into `/api/state` or
+  an agent backup.
 - One run at a time is the default VRAM guard, not a hard limit: turn it off to overlap.
   Local text models cannot see screenshots; they verify through the shell instead. Images are
   recorded for you in the run log.
