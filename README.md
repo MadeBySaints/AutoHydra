@@ -192,10 +192,10 @@ start whenever you want.
   world's name and the aim, and **Goals** goes to its Agent Lives record under Office → Watch.
 - **Aim card** — edit the world's name and aim in place and press **Save**.
 - **Pieces** — everything else is counted and listed from the live records, never copied: **Beings**
-  (agents, with **+ being** to hire one in the world's studio), **Places** (offices and studios,
-  with **+ place** to draw the map), **Work** (open tasks, runs in the last 24 hours and delivered
-  files, with **+ work** to open a new task) and the **Chronicle** (the Architect's journal and
-  memories).
+  (agents, with **+ add a being** to hire one in the world's studio), **Places** (offices and
+  studios, with **+ add a place** to draw the map), **Work** (open tasks, runs in the last 24
+  hours and delivered files, with **+ add work** to open a new task) and the **Chronicle** (the
+  Architect's journal and memories).
 
 **The soul** lives on the agent as `agent.soul` — purpose (1–400 characters), up to eight values
 (60 characters each), voice (200) and boundaries (400). It is validated like every other owner
