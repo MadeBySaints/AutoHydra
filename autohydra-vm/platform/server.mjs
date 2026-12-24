@@ -3853,6 +3853,8 @@ function agentTokensToday(agentId) {
   let total = 0;
   for (const past of store.data.runs) {
     if (past.agentId !== agentId) continue;
+    // Life runs spend the life budget, never the agent's work daily token cap.
+    if (past.trigger === 'life') continue;
     if (String(past.startedAt || '').slice(0, 10) !== day) continue;
     total += Number(past.usage && past.usage.total_tokens) || 0;
   }
@@ -4033,7 +4035,8 @@ function startRun(task, trigger = 'manual', leash = null, chain = null, meta = n
   }
   const chainDepth = Math.max(0, Number(chain && chain.depth) || 0);
   const cfg = resolveConfig(task);
-  if (cfg.dailyTokens > 0) {
+  // A life run has its own daily token budget, checked before it starts.
+  if (cfg.dailyTokens > 0 && trigger !== 'life') {
     const used = agentTokensToday(cfg.agentId);
     if (used >= cfg.dailyTokens) {
       throw Object.assign(
@@ -4389,7 +4392,9 @@ function finishRun(run) {
   run.pendingApproval = null;
   run.pendingQuestion = null;
   run.endedAt = now();
-  updateAgentSession(run);
+  // A life run is the agent's own time: it never writes the work session,
+  // lifetime stats or work XP. Its record is the life file.
+  if (run.trigger !== 'life') updateAgentSession(run);
   if (run.trigger === 'life' && run.life?.agentId) {
     try {
       const usage = run.usage || {};
@@ -5244,6 +5249,11 @@ async function officeLifeTalkTick() {
 
 let livesSelecting = false;
 const livesUnreadableLogged = new Set();
+// A start that fails for a reason other than "busy" (for example a broken
+// workspace or model) waits 15 minutes before the tick tries again, so the
+// log gets one line per problem, not one line every 15 seconds.
+const livesBlockedUntil = new Map();
+const LIVES_START_COOLDOWN_MS = 15 * 60 * 1000;
 
 /**
  * One scheduler pass over every agent's own life. A due goal starts a normal
@@ -5259,6 +5269,8 @@ async function livesTick() {
     for (const agent of [...store.data.agents]) {
       if (automationState().stopped) break;
       if (lifeTalkBusyIds().has(agent.id)) continue;
+      if (agent.provider === 'codex' || agent.provider === 'opencode') continue;
+      if (Number(livesBlockedUntil.get(agent.id) || 0) > Date.now()) continue;
       let life;
       try {
         life = livesStore.read(agent.id).life;
@@ -5279,7 +5291,11 @@ async function livesTick() {
         const run = startLifeRun(agent, life, goal, { manual: false });
         log(`Agent Lives ${run.status === 'queued' ? 'queued' : 'started'} for ${agent.name}: ${goal.title}`);
       } catch (error) {
-        if (error.status !== 409) log(`Agent Lives run skipped for ${agent.name}: ${error.message}`);
+        const busy = error.status === 409 && /already has a run in progress/i.test(String(error.message || ''));
+        if (!busy) {
+          livesBlockedUntil.set(agent.id, Date.now() + LIVES_START_COOLDOWN_MS);
+          log(`Agent Lives run skipped for ${agent.name}: ${error.message}`);
+        }
       }
     }
   } finally {
@@ -7539,6 +7555,8 @@ async function handle(req, res) {
       if (req.method === 'PUT') {
         const body = await readJson(req, 64 * 1024);
         const saved = livesStore.save(agent.id, body);
+        // An owner edit clears a failed-start cooldown: try again on the next tick.
+        livesBlockedUntil.delete(agent.id);
         const run = activeLifeRun(agent.id);
         return sendJson(res, 200, { ok: true, ...saved, running: Boolean(run), activeRunId: run ? run.id : '' });
       }
@@ -7572,7 +7590,9 @@ async function handle(req, res) {
     }
 
     if (req.method === 'DELETE') {
-      if (store.data.tasks.some((t) => t.agentId === agent.id)) {
+      // Hidden one-shot tasks (chat, phone, life) are not owner tasks: a
+      // finished or idle leftover must not block deleting its agent.
+      if (store.data.tasks.some((t) => t.agentId === agent.id && !t.oneshot)) {
         return sendJson(res, 409, { ok: false, error: 'Tasks still use this agent. Delete or reassign them first.' });
       }
       const busy = [...activeRuns.values()].some((entry) => entry.run.agentId === agent.id)

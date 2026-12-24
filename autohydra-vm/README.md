@@ -267,7 +267,8 @@ characters each), `allowedTools` (up to 24 names), `quietHours`, `budgets` (`dai
 platform export, and no other agent's prompt reads it. The dashboard reads and edits it
 through `GET /api/lives`, `GET|PUT|DELETE /api/agents/:id/life` and
 `POST /api/agents/:id/life/run`. A missing file is a default (disabled) record; an unreadable or
-unknown-version file is copied to `<id>.json.corrupt-<stamp>` and reported, never silently reset.
+unknown-version file is copied to `<id>.json.corrupt-<stamp>` (one copy per distinct bad content)
+and reported, never silently reset.
 
 Modes: `draft` (default; no automatic runs, **run now** starts one), `assist` (due goals start
 automatically, with the ordinary approvals) and `autonomous` (due goals start automatically; tool
@@ -279,7 +280,10 @@ names in `allowedTools` skip ordinary *Ask me* and taint approvals for life runs
 in the activity log with the agent's own model, scope, skills and permissions; the leash is 15
 minutes and the remaining daily token budget. `run.life` carries `{agentId, goalId, goalTitle,
 manual}`; the hidden task is removed when the run ends and the life record is updated with the
-usage, goal stamps, backoff and journal lines.
+usage, goal stamps, backoff and journal lines. A life run is the agent's own time: it does not
+touch the work record (no work XP, no lifetime stats and no work session entry) and does not
+count toward the agent's work `dailyTokens` cap or `spendTokensToday`. Clearing a life stays
+cleared: a run that ends later writes nothing back into a new record.
 
 Automatic runs need the automation switch on, the emergency stop off, the life enabled and not
 paused, mode `assist` or `autonomous`, the agent idle (no active or queued run), outside
@@ -756,7 +760,8 @@ node --test autohydra-vm/platform/*.test.mjs autohydra-vm/platform/test.mjs
 - A Night Shift leash is a stop condition, not a cost guarantee: it stops between steps, so a
   model request already in flight still finishes.
 - Agent Lives is opt-in and capped, not free: each life run is a real run that spends the agent's
-  own model tokens and counts in its stats and XP. In `autonomous` mode a tool you list runs
+  own model tokens and its own life budgets, not the agent's work stats, work XP or work daily
+  token cap. In `autonomous` mode a tool you list runs
   without a prompt, within the daily outbound cap; *Never* permissions, safety-policy prompts and
   the daily run and token caps still apply. There is no email or mailbox connector, public diary
   or separate hosted model yet, and Codex/OpenCode agents are refused for life runs.

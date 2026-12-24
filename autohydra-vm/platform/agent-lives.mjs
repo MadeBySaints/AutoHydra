@@ -672,7 +672,29 @@ export function createAgentLivesStore({
     return file;
   };
 
+  // Polling reads a corrupt file again every few seconds. Reuse a copy that
+  // already holds the same bytes so one bad file never fills the folder; a
+  // changed bad file gets its own new copy.
   const setAside = (file) => {
+    let bytes;
+    try {
+      bytes = fs.readFileSync(file);
+    } catch {
+      return '';
+    }
+    try {
+      for (const name of fs.readdirSync(root)) {
+        if (!name.startsWith(`${path.basename(file)}.corrupt-`)) continue;
+        const known = path.join(root, name);
+        try {
+          if (fs.readFileSync(known).equals(bytes)) return known;
+        } catch {
+          /* try the next copy */
+        }
+      }
+    } catch {
+      /* no folder to scan yet: fall through and copy */
+    }
     const base = `${file}.corrupt-${Date.now()}`;
     let kept = base;
     let suffix = 1;
@@ -788,10 +810,13 @@ export function createAgentLivesStore({
   }
 
   function note(agentId, { text, remember = '', goalId = '', runId = '', at } = {}) {
-    assertAgent(agentId);
+    const file = assertAgent(agentId);
     const noteText = cleanText(text, L.JOURNAL_CHARS);
     if (!noteText) fail('Agent life note is required.');
-    const existing = loadForWrite(agentId);
+    // A life the owner cleared stays cleared: a run that is still active
+    // cannot write a journal line or memory back into a fresh record.
+    if (!fs.existsSync(file)) fail('Agent Lives is not set up for this agent.', 409);
+    const existing = read(agentId).life;
     const when = isoOrEmpty(at) || stampNow();
     const entry = {
       at: when,
@@ -833,11 +858,13 @@ export function createAgentLivesStore({
   }
 
   function recordRun(agentId, { runId = '', goalId = '', status, tokens = 0, summary = '', at } = {}) {
-    assertAgent(agentId);
+    const file = assertAgent(agentId);
     if (!RUN_STATUSES.includes(status)) {
       fail('Agent life run status must be completed, failed, capped or cancelled.');
     }
-    const existing = loadForWrite(agentId);
+    // A cleared life stays cleared; finishing an older run must not recreate it.
+    if (!fs.existsSync(file)) return { life: null, skipped: true };
+    const existing = read(agentId).life;
     const when = isoOrEmpty(at) || stampNow();
     const day = dayOf(when);
     const cleanRunId = cleanId(runId);
@@ -908,8 +935,10 @@ export function createAgentLivesStore({
   }
 
   function useOutbound(agentId, { at } = {}) {
-    assertAgent(agentId);
-    const existing = loadForWrite(agentId);
+    const file = assertAgent(agentId);
+    // No life file means nothing is allowed; do not create one.
+    if (!fs.existsSync(file)) return { ok: false };
+    const existing = read(agentId).life;
     const when = isoOrEmpty(at) || stampNow();
     const day = dayOf(when);
     const usage = rollUsage(existing.usage, day);

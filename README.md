@@ -557,11 +557,14 @@ fact; that tool exists only in life runs. A due goal starts automatically only w
 automation switch is on, the emergency stop is off, the agent is idle, outside quiet hours and
 within the daily runs and token budgets. One agent runs one life run at a time. A failed or capped
 life run waits 15 minutes, then 1 hour, then 4 hours; three in a row pause that agent's life until
-you turn it back on.
+you turn it back on. A life run is the agent's own time: it writes the life record and the
+activity log, but it adds no work XP, no work session entry and no lifetime work stats, and it
+does not count toward the agent's work daily token cap.
 
 **run now** is owner-present like a manual run: the automation switch and the emergency stop do
 not block it, but every approval still applies. **clear life** removes the agent's goals, memories
-and journal; the agent, its tasks and its runs stay. Agent Lives needs a tool-loop route (Local
+and journal; the agent, its tasks and its runs stay, and a life run that ends later does not
+recreate the cleared record. Agent Lives needs a tool-loop route (Local
 LLM, llama.cpp, Claude, OpenRouter or OpenAI-compatible); **Codex** and **OpenCode** agents run
 their own CLI and are refused. A life run uses the agent's existing model and key. Agent Lives v1
 has no email or mailbox connector, no public diary or persona and no hosted model of its own.

@@ -314,8 +314,14 @@ test('corrupt and unsupported files are copied aside and refused with 500', (t) 
   assert.equal(fs.readFileSync(path.join(dir, copies[0]), 'utf8'), '{ broken');
   assert.equal(fs.readFileSync(file, 'utf8'), '{ broken', 'the original is left in place');
 
+  // Polling reads the same bad file every few seconds: never copy it again.
+  for (let i = 0; i < 3; i += 1) {
+    assert.throws(() => store.read('agent_a'), (error) => error.status === 500);
+  }
   assert.throws(() => store.save('agent_a', { enabled: true }), (error) => error.status === 500);
   assert.equal(fs.readFileSync(file, 'utf8'), '{ broken', 'save never overwrites an unreadable file');
+  const sameCopies = fs.readdirSync(dir).filter((name) => name.startsWith('agent_a.json.corrupt-'));
+  assert.equal(sameCopies.length, 1, 'unchanged bad bytes reuse the copy that is already kept');
 
   fs.writeFileSync(file, JSON.stringify({ version: 2, agentId: 'agent_a', enabled: true }));
   assert.throws(() => store.read('agent_a'), (error) => {
@@ -324,7 +330,9 @@ test('corrupt and unsupported files are copied aside and refused with 500', (t) 
     return true;
   });
   const allCopies = fs.readdirSync(dir).filter((name) => name.startsWith('agent_a.json.corrupt-'));
-  assert.equal(allCopies.length, 3, 'each refused read or save keeps its own copy');
+  assert.equal(allCopies.length, 2, 'a changed bad file gets one new copy');
+  const newer = allCopies.find((name) => name !== copies[0]);
+  assert.match(fs.readFileSync(path.join(dir, newer), 'utf8'), /"version":2/);
 });
 
 test('read is forgiving with bad stored values and drops unknown fields', (t) => {
@@ -448,6 +456,7 @@ test('note appends a bounded journal and optional memory', (t) => {
     assert.match(error.message, /note/);
     return true;
   });
+  store.save('agent_a', { enabled: true });
   const first = store.note('agent_a', {
     text: `  ${'n'.repeat(300)}  `,
     remember: '  I  like windows. ',
@@ -855,4 +864,24 @@ test('effectiveUsage reports today or zeroes after the day rolls', () => {
   assert.deepEqual(effectiveUsage({ usage: { day, runs: -2, tokens: 'x', outbound: 1e12 } }, new Date(T0)), {
     day, runs: 0, tokens: 0, outbound: 1000000,
   });
+});
+
+test('a cleared life stays cleared when an older run tries to write to it', (t) => {
+  const { store, dir } = fixture(t);
+  const file = path.join(dir, 'agent_a.json');
+  assert.deepEqual(store.recordRun('agent_a', { status: 'completed' }), { life: null, skipped: true });
+  assert.equal(fs.existsSync(file), false, 'recordRun does not create a default record');
+  assert.throws(() => store.note('agent_a', { text: 'late note' }), (error) => {
+    assert.equal(error.status, 409);
+    assert.match(error.message, /not set up/);
+    return true;
+  });
+  assert.equal(fs.existsSync(file), false, 'note does not create a default record');
+  assert.deepEqual(store.useOutbound('agent_a'), { ok: false });
+  assert.equal(fs.existsSync(file), false, 'useOutbound does not create a default record');
+
+  store.save('agent_a', { enabled: true, goals: [{ title: 'Read the news', cadenceMinutes: 120 }] });
+  store.remove('agent_a');
+  assert.deepEqual(store.recordRun('agent_a', { status: 'failed', summary: 'Late failure.' }), { life: null, skipped: true });
+  assert.equal(fs.existsSync(file), false);
 });

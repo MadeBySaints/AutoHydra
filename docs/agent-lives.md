@@ -97,9 +97,10 @@ createAgentLivesStore({ dir, agentExists = () => true, now = () => new Date().to
 ```
 
 - `read(agentId)` → `{ exists, life }`. Missing file → default record, `exists: false`. Invalid id
-  → 400. Unreadable JSON or `version !== 1` → copy the file to `<agentId>.json.corrupt-<stamp>`,
-  then throw an Error with `status: 500` whose message starts `Agent life data is unreadable`.
-  Never silently reset or overwrite.
+  → 400. Unreadable JSON or `version !== 1` → copy the file to `<agentId>.json.corrupt-<stamp>`
+  (an existing copy with the same bytes is reused, so polling never piles up copies), then throw
+  an Error with `status: 500` whose message starts `Agent life data is unreadable`. Never
+  silently reset or overwrite.
 - `save(agentId, body)` → `{ life }`. Strict validation above. Atomic write: `.tmp`, copy current
   to `.prev`, rename. Creates the directory lazily.
 - `remove(agentId)` → deletes `<id>.json` (and `.prev` / `.tmp` when present), returns `{ ok: true }`.
@@ -108,7 +109,8 @@ createAgentLivesStore({ dir, agentExists = () => true, now = () => new Date().to
 - `note(agentId, { text, remember = '', goalId = '', runId = '', at })` → appends one journal entry
   (text cleaned; empty after cleaning → 400 `note`; truncated to 280) and, when `remember` has
   text, adds one memory (truncated to 240; skip an exact duplicate; drop oldest until ≤ 40 entries
-  and ≤ 8000 chars). Returns `{ life, entry, remembered }`.
+  and ≤ 8000 chars). Returns `{ life, entry, remembered }`. With no life file (the owner cleared
+  the life) → 409 `Agent Lives is not set up for this agent.`; a cleared life is never recreated.
 - `recordRun(agentId, { runId, goalId, status, tokens = 0, summary = '', at })` → updates the
   matching goal (`lastRunAt`, `lastRunId`, `nextRunAt`), `usage.runs + 1`,
   `usage.tokens += tokens`, backoff and auto-pause as described above, `lastRunAt`,
@@ -118,10 +120,11 @@ createAgentLivesStore({ dir, agentExists = () => true, now = () => new Date().to
   - `cancelled`: `“<title>” was stopped.`;
   - third consecutive failure: `Paused after 3 failed runs. Check the run log, then turn Agent
     Lives back on.`
-  Returns `{ life }`.
-- `useOutbound(agentId, { at } = {})` → rolls the usage day, if `usage.outbound >=
-  budgets.dailyOutbound` returns `{ ok: false }`; otherwise increments `usage.outbound`, saves
-  and returns `{ ok: true }`.
+  Returns `{ life }`, or `{ life: null, skipped: true }` when no life file exists (a cleared life
+  is never recreated).
+- `useOutbound(agentId, { at } = {})` → with no life file returns `{ ok: false }` (creates
+  nothing). Otherwise rolls the usage day, if `usage.outbound >= budgets.dailyOutbound` returns
+  `{ ok: false }`; otherwise increments `usage.outbound`, saves and returns `{ ok: true }`.
 - `setPaused(agentId, paused)` → server-owned pause switch for auto-pause/manual resume; returns `{ life }`.
 
 Pure helpers exported from the same module:
@@ -225,17 +228,23 @@ Pure helpers exported from the same module:
 
 ## Tests
 
-- `agent-lives.test.mjs`: defaults; strict PUT errors naming fields; goal/memory/journal caps;
-  unknown fields dropped; atomic save + `.prev`; corrupt copy + 500; prune; `note` add/dedupe/trim;
-  `recordRun` usage/day rollover, backoff, auto-pause after 3, completed resets backoff;
-  `canAutoRun` reasons; `nextDueGoal`; quiet hours incl. overnight; `lifeToolAllowed`; `lifePrompt`
-  bounds and that it never contains instruction-like fields.
+- `agent-lives.test.mjs` (21 tests): defaults; strict PUT errors naming fields; goal/memory/journal
+  caps; unknown fields dropped; atomic save + `.prev`; corrupt copy + 500 and reuse of a copy for
+  unchanged bytes; cleared life stays cleared; prune; `note` add/dedupe/trim; `recordRun` usage/day
+  rollover, backoff, auto-pause after 3, completed resets backoff; `canAutoRun` reasons;
+  `nextDueGoal`; quiet hours incl. overnight; `lifeToolAllowed`; `lifePrompt` bounds and that it
+  never contains instruction-like fields.
 - `operator-life.test.mjs`: tool list only adds `journal_note` with a life block; prompt contains
   the life block before the verdict rule.
 - `agent-lives-api.test.mjs`: spawns `server.mjs` with a temp `PLATFORM_DATA`, token auth file and
   a fake OpenAI-compatible model server; covers GET/PUT/DELETE life, `/api/lives`, manual run with
-  `journal_note`, `/api/state` having no life data, and a fake-model automatic tick being skipped
-  in `draft` mode. Keep it offline (`PLATFORM_DISABLE_SCHEDULER=1`).
+  `journal_note`, the autonomous allowlist vs waiting approval, `/api/state` having no life data,
+  hidden task cleanup, and that a life run leaves the work session, stats, XP and work token
+  spend untouched. Runs with `PLATFORM_DISABLE_SCHEDULER=1`.
+- `agent-lives-scheduler-api.test.mjs`: the same temp-server fixture with the scheduler **on**
+  (`PLATFORM_DISABLE_SCHEDULER=''`); an `assist` goal starts by itself on the 15 s tick, finishes
+  with `life.manual: false`, writes its journal and leaves work stats/XP/session/token spend
+  alone, while a `draft` life on the same server never starts a run (about 15 s).
 - Existing suites stay green (`*_test.mjs` / `*.test.mjs` + `test.mjs`).
 
 ## Explicitly not in v1
@@ -247,10 +256,13 @@ Pure helpers exported from the same module:
 
 Verified in source on `feat/agent-lives` with the offline suite:
 `PLATFORM_AUTOSTART_DOCKER=0 node --test autohydra-vm/platform/*.test.mjs autohydra-vm/platform/test.mjs`
-→ **420/420 pass** (about 112 s), plus `node --check` on every changed `.mjs`.
+→ **422/422 pass** (about 112 s), plus `node --check` on every changed `.mjs`. A read-only
+independent audit re-ran the suite (420/420 at that time) and reproduced the corrupt-copy growth
+fixed below.
 
-- Files added: `agent-lives.mjs` (+ `agent-lives.test.mjs`, 20 tests), `operator-life.test.mjs`
+- Files added: `agent-lives.mjs` (+ `agent-lives.test.mjs`, 21 tests), `operator-life.test.mjs`
   (9 tests), `agent-lives-api.test.mjs` (1 API test with a fake OpenAI-compatible model),
+  `agent-lives-scheduler-api.test.mjs` (1 scheduler test with the 15 s timer on),
   `security-hardening.test.mjs` (5 tests), `secret-guard.mjs`; `operator.mjs` gained
   `JOURNAL_NOTE_TOOL`, `toolsForRun()` and the `life` prompt block; `ui.html` gained
   `#watch-lives-card` and reads `state.vm.url`; `server.mjs` gained the routes, the `life`
@@ -267,11 +279,26 @@ Verified in source on `feat/agent-lives` with the offline suite:
     quiet hours, backoff and both daily budgets.
   - `dailyOutbound` counts each allowlisted call that skipped an Ask-me or taint prompt; it does
     not count calls that were already `auto` by permission.
-  - A life run still settles a verdict like any other run and pays normal work XP through the
-    existing `finishRun()` path; Watch's cosmetic rule is unchanged.
+  - A life run is the agent's own time and never touches the work record: `finishRun()` calls
+    `updateAgentSession()` only when `run.trigger !== 'life'`, so a life run pays no work XP, adds
+    no lifetime work stats and adds no `agent.session` entry (its record is the life file and the
+    run log). `agentTokensToday()` ignores life runs, so the agent's work `dailyTokens` cap and
+    `spendTokensToday` are work-only, and the work cap check in `startRun()` is skipped for trigger
+    `life` (a life run is limited by its own daily token budget and the 15-minute leash). The
+    verdict self-check still runs. Watch's cosmetic rule is unchanged.
   - `/api/lives` returns every agent with a life file; `GET /api/agents/:id/life` returns
     `{ exists, life, running, activeRunId }`. `/api/state.vm.url` carries the VM API base URL for
     the dashboard's desktop links and screenshots.
+- Fixes from the audit round (all covered by tests above):
+  - `setAside()` reuses an existing `.corrupt-*` copy that holds the same bytes, so polling a bad
+    life file no longer adds ~16 copies a minute; changed bad bytes get one new copy.
+  - A cleared life stays cleared: `note()` throws 409, `recordRun()` returns `{ life: null,
+    skipped: true }` and `useOutbound()` returns `{ ok: false }` when no life file exists; only
+    `save()` creates a record.
+  - `livesTick()` skips Codex/OpenCode agents, and a start that fails for a reason other than
+    busy waits 15 minutes (`livesBlockedUntil`, in memory; an owner PUT clears it) before the tick
+    tries that agent again. Deleting an agent ignores hidden one-shot tasks (`!t.oneshot`) in its
+    task check.
 - Not checked: a real local model, a browser pass over the Watch card, the installed/packaged app
   (no `npm run dist` or silent install was run for this branch), and the P3 email connector / P4
   public diary, which are not built.

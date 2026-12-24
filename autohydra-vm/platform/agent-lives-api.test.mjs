@@ -278,6 +278,16 @@ test('Agent Lives API: records, manual life run with journal_note, allowlist and
   assert.equal(life.goals[0].lastRunId, runId);
   assert.ok(life.goals[0].nextRunAt, 'the goal schedules its next run');
 
+  // The life run is the agent's own time: it must not touch the work record.
+  const workAfterManual = (await call('GET', '/api/state')).json.agents.find((row) => row.id === ada.id);
+  assert.equal(workAfterManual.stats.runs, 0, 'a life run adds no lifetime work stats');
+  assert.equal(workAfterManual.stats.completed, 0);
+  assert.equal(workAfterManual.stats.tokens, 0);
+  assert.deepEqual(workAfterManual.session?.entries || [], [], 'a life run adds no work session entry');
+  assert.equal(workAfterManual.session?.runs || 0, 0);
+  assert.equal(workAfterManual.learning?.xp || 0, 0, 'a life run pays no work XP');
+  assert.equal(workAfterManual.spendTokensToday, 0, 'a life run spends the life budget, not the work daily token cap');
+
   const tasks = (await call('GET', '/api/tasks')).json.tasks || [];
   assert.equal(tasks.some((task) => String(task.name || '').startsWith('Life:')), false, 'the hidden life task is gone');
   const stateTasks = (await call('GET', '/api/state')).json.tasks || [];
