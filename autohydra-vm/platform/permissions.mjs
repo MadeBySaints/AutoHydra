@@ -102,6 +102,12 @@ export const PERMISSION_ACTIONS = [
     danger: false,
   },
   {
+    id: 'assign_tasks',
+    label: 'Assign tasks to agents',
+    hint: 'Create a task card for another agent, and start it.',
+    danger: false,
+  },
+  {
     id: 'memory_write',
     label: 'Save to its memory',
     hint: 'Append a note to its durable memory.',
@@ -131,6 +137,7 @@ export const DEFAULT_PERMISSIONS = Object.freeze({
   connectors_write: 'ask',
   notify: 'auto',
   schedule_task: 'auto',
+  assign_tasks: 'ask',
   memory_write: 'auto',
   deliver_files: 'auto',
 });

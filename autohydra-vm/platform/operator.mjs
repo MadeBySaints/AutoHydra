@@ -68,6 +68,8 @@ export function buildSystemPrompt({
   style = 'normal',
   vision = false,
   life = '',
+  soul = '',
+  world = '',
 } = {}) {
   const lines = [
     'You are an autonomous agent working on the user\'s local computer. You act only through the tools you are given.',
@@ -174,6 +176,16 @@ export function buildSystemPrompt({
       'Continue from where you left off instead of starting over; do not repeat work that already succeeded.',
       String(session).trim(),
     );
+  }
+
+  // The World pivot: the agent's own soul and, for the world's Architect, the
+  // world block. The server builds both; empty values keep every other prompt
+  // byte-identical.
+  if (soul && String(soul).trim()) {
+    lines.push('', String(soul).trim());
+  }
+  if (world && String(world).trim()) {
+    lines.push('', String(world).trim());
   }
 
   if (instructions && String(instructions).trim()) {
@@ -507,6 +519,31 @@ export const JOURNAL_NOTE_TOOL = {
         remember: { type: 'string', description: 'Optional durable fact for your life memories, under 240 characters.' },
       },
       required: ['note'],
+    },
+  },
+};
+
+/**
+ * The World's Architect only: offered when the run belongs to the world's
+ * architect, never through a skill station and never part of the static TOOLS
+ * catalog. It lets the Architect assign work to another agent, optionally on a
+ * cadence or started right away; the server's executor enforces every gate.
+ */
+export const ASSIGN_TASK_TOOL = {
+  type: 'function',
+  function: {
+    name: 'create_task',
+    description: 'Create a task card for another agent in this world. Without everyMinutes the card is a manual task; with everyMinutes (15-1440) it repeats on the scheduler and is enabled. start: true (manual cards only) starts one run now while the automation switch is on and the emergency stop is off. The card is visible in Tasks.',
+    parameters: {
+      type: 'object',
+      properties: {
+        agent: { type: 'string', description: 'Exact name or id of another agent (not the Architect).' },
+        name: { type: 'string', description: 'Short task title, under 120 characters.' },
+        goal: { type: 'string', description: 'The whole job for that agent: what to do, what to read first, what not to do.' },
+        everyMinutes: { type: 'number', description: 'Repeat cadence in minutes, 15-1440, when work should repeat on its own. Omit for a manual card.' },
+        start: { type: 'boolean', description: 'Manual cards only: true starts one run now, while the automation switch is on and the emergency stop is off.' },
+      },
+      required: ['agent', 'name', 'goal'],
     },
   },
 };
@@ -937,15 +974,18 @@ function toolsFor(scope, skills = null, custom = []) {
 
 /**
  * The exact tool list one run is offered: the scope's static tools narrowed by
- * the granted skills, connector tools only with the Connections station, and
- * the Agent Lives journal tool only when a life prompt is passed (no station
- * needed). Exported so the life-run contract can be tested without a model.
+ * the granted skills, connector tools only with the Connections station, the
+ * Agent Lives journal tool only when a life prompt is passed (no station
+ * needed), and any role tools (the world Architect's create_task) regardless
+ * of stations. Exported so the life-run contract can be tested without a
+ * model.
  */
-export function toolsForRun(scope, skills = null, custom = [], extraTools = [], life = '') {
+export function toolsForRun(scope, skills = null, custom = [], extraTools = [], life = '', roleTools = []) {
   const granted = Array.isArray(skills) ? skills : ALL_SKILLS.slice();
   const connectorTools = hasSkill(granted, 'connectors') && Array.isArray(extraTools) ? extraTools : [];
   const lifeTools = String(life || '').trim() ? [JOURNAL_NOTE_TOOL] : [];
-  return [...toolsFor(scope, granted, custom), ...connectorTools, ...lifeTools];
+  const worldTools = Array.isArray(roleTools) ? roleTools.filter(Boolean) : [];
+  return [...toolsFor(scope, granted, custom), ...connectorTools, ...lifeTools, ...worldTools];
 }
 
 function addUsage(total, usage) {
@@ -1459,6 +1499,9 @@ export async function runAgent({
   customSkills = [],
   style = 'normal',
   life = '',
+  soul = '',
+  world = '',
+  roleTools = [],
 }) {
   const base = String(baseUrl || '').replace(/\/$/, '');
   if (!base) throw new Error('No model endpoint configured.');
@@ -1469,9 +1512,9 @@ export async function runAgent({
   // on, so no legacy or delegate path can inherit it silently.
   const granted = Array.isArray(skills) ? skills : ALL_SKILLS.slice();
   const catalog = [...SKILLS, ...custom];
-  const prompt = (vision) => buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session, learning, skills: granted, catalog, style, vision, life });
+  const prompt = (vision) => buildSystemPrompt({ scope, workspace, instructions, connectorSummary, memory, session, learning, skills: granted, catalog, style, vision, life, soul, world });
   const blindPrompt = prompt(false);
-  const tools = toolsForRun(scope, granted, custom, extraTools, life);
+  const tools = toolsForRun(scope, granted, custom, extraTools, life, roleTools);
   const shared = { baseUrl: base, model, goal, execute, record, run, maxSteps, blindPrompt, tools, effort };
   const withSight = (sees) => ({ ...shared, sees, systemPrompt: sees ? prompt(true) : blindPrompt });
 
