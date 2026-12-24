@@ -215,7 +215,8 @@ moments, never instructions, memory, session, task or run output. **Allow Agent 
 lets the local model propose project ideas from bounded, sanitized work-log summaries into a review
 queue; accepting an idea never starts a run. Life state is one file per office,
 `platform/data/life/<officeId>.json`: not in `/api/state`, not in agent backups, and it never changes
-a task, run, agent or work record.
+a task, run, agent or work record. The **Agent Lives** card under those panels is the separate
+acting layer (see [Agent Lives](#agent-lives)).
 
 A placed piece can also be marked as a **workstation**. Select it and press **make workstation** in
 the item bar to set a name, a type (desk, counter, machine, forge, shelf, arcade, plant or generic),
@@ -252,6 +253,49 @@ unreadable file gives no claim and the run still continues with one log line. Th
 neither the map nor the agent. The run detail shows the snapshot line, and the HUD uses the
 snapshot name for the label while taking the position from the current map item. Tests are in
 `platform/office-stations.test.mjs` and `platform/office-run-claim.test.mjs`.
+
+### Agent Lives
+
+**Agent Lives** is the opt-in acting layer for one agent, shown as the **Agent Lives** card in
+**Office → Watch**. It keeps one record per agent in `platform/data/lives/<agentId>.json`
+(`version: 1`): `enabled`, `paused`, `mode`, `bio`, up to 10 `goals` (`title`, `cadenceMinutes`
+60–1440, `enabled`, plus server-owned `lastRunAt`, `lastRunId` and `nextRunAt`), up to 40
+`memories` (240 characters each, 8000 in total), a server-owned `journal` (newest 200 lines, 280
+characters each), `allowedTools` (up to 24 names), `quietHours`, `budgets` (`dailyRuns` 1–48,
+`dailyTokens` 1000–500000, `dailyOutbound` 0–100), `usage` (UTC day, runs, tokens, outbound),
+`backoff` and run stamps. It is not in `platform.json`, `/api/state`, `/api/export/agents` or the
+platform export, and no other agent's prompt reads it. The dashboard reads and edits it
+through `GET /api/lives`, `GET|PUT|DELETE /api/agents/:id/life` and
+`POST /api/agents/:id/life/run`. A missing file is a default (disabled) record; an unreadable or
+unknown-version file is copied to `<id>.json.corrupt-<stamp>` and reported, never silently reset.
+
+Modes: `draft` (default; no automatic runs, **run now** starts one), `assist` (due goals start
+automatically, with the ordinary approvals) and `autonomous` (due goals start automatically; tool
+names in `allowedTools` skip ordinary *Ask me* and taint approvals for life runs, capped by
+`dailyOutbound`; `block` / *Never* permissions and the danger policy still refuse or ask, and
+`ask_user` is unchanged). A due goal creates a hidden one-shot task (`oneshot: true`,
+`enabled: false`, `everyMinutes: 0`) with the goal text from `lifePrompt()` and calls
+`startRun(task, 'life', leash, null, { life })`. The trigger is `life` and the run is a normal run
+in the activity log with the agent's own model, scope, skills and permissions; the leash is 15
+minutes and the remaining daily token budget. `run.life` carries `{agentId, goalId, goalTitle,
+manual}`; the hidden task is removed when the run ends and the life record is updated with the
+usage, goal stamps, backoff and journal lines.
+
+Automatic runs need the automation switch on, the emergency stop off, the life enabled and not
+paused, mode `assist` or `autonomous`, the agent idle (no active or queued run), outside
+`quietHours` (local time, an overnight window wraps), backoff clear and under both daily budgets;
+a 15-second tick checks. A `failed` or `capped` life run waits 15 minutes, then 1 hour, then 4
+hours; three in a row set `paused: true` with a journal line, and `cancelled` runs do not count.
+A manual **run now** (`POST /api/agents/:id/life/run`) is owner-present: the automation switch
+and the emergency stop do not block it, but every approval still applies. Deleting an agent
+removes its life file, and boot prune removes files for agents that no longer exist (not after a
+degraded-store recovery). The life prompt (≤ 6000 characters) adds the bio, enabled goal titles,
+memories and the last 12 journal lines, and asks the agent to call `journal_note` (`note` ≤ 280,
+optional `remember` ≤ 240) before it finishes. `journal_note` is added only to life runs' tool
+list — not to `TOOLS` or any skill station — and its executor writes to the life record only.
+Life runs need a tool-loop route (Local LLM, llama.cpp, Claude, OpenRouter or OpenAI-compatible);
+Codex and OpenCode agents run their own CLI and are refused. Agent Lives v1 has no email or
+mailbox connector, no public diary or persona and no multi-agent life task.
 
 ### Agent profiles
 
@@ -634,6 +678,9 @@ for saved keys before it reaches the run log.
 | GET/PATCH/DELETE | `/api/dock/chats/:id` | read one chat (`busy`, messages), rename with `{title}`, or delete it |
 | POST | `/api/dock/chats/:id/messages` | `{message}` — start a chat run; returns `{ok, chat, run_id, status}` at once, 409 while a run is active |
 | GET/POST/DELETE | `/api/agents/:id/chat` | read the agent's chat (`busy`, plus `run_id` and `run` while active) / send `{message}` to start a chat run (same prompt return and 409 rules) / clear it |
+| GET | `/api/lives` | every agent that has an Agent Lives record, in store order, each with `running` and `activeRunId` |
+| GET/PUT/DELETE | `/api/agents/:id/life` | read, replace the editable fields of, or clear one agent's Agent Lives record (404 unknown agent; 400 names the bad field) |
+| POST | `/api/agents/:id/life/run` | `{goalId?}` — start one manual life run now (409 when disabled, paused, no enabled goal or the agent is busy; 400 for an unknown `goalId`) |
 | GET | `/api/profiles` | read-only agent profile catalog (creates nothing) |
 | GET/POST | `/api/agents` | list / create |
 | PATCH/DELETE | `/api/agents/:id` | edit / remove (includes `skills`, `permissions`, `strictAfterWeb`, `avatar`, `maxSteps`, `style`, `category`) |
@@ -669,18 +716,20 @@ for saved keys before it reaches the run log.
 | POST | `/api/telegram/unpair` | `{chatId}` — forget one paired chat |
 | POST | `/api/telegram/test` | send a test message to the paired chats |
 
-Run triggers are `manual`, `schedule`, `chain`, `cli`, `telegram` and `chat`. Chat messages and
-plain messages from a paired phone create hidden one-shot tasks and start runs with trigger `chat`
-or `telegram`; `finishRun` removes those tasks, appends the reply to a chat run and sends the
-Telegram notice for a phone run. One-shot tasks (`oneshot: true`) are hidden from `/api/tasks` and
-`/api/state` and swept on boot. The emergency stop blocks every trigger except `manual` and `chat`,
+Run triggers are `manual`, `schedule`, `chain`, `cli`, `telegram`, `chat` and `life`. Chat messages
+and plain messages from a paired phone create hidden one-shot tasks and start runs with trigger
+`chat` or `telegram`; `finishRun` removes those tasks, appends the reply to a chat run and sends
+the Telegram notice for a phone run. Agent Lives runs use trigger `life` through the same hidden
+one-shot task path, and `finishRun` records their usage, backoff and journal in the agent's life
+record. One-shot tasks (`oneshot: true`) are hidden from `/api/tasks` and `/api/state` and swept
+on boot. The emergency stop blocks every trigger except `manual`, `chat` and a manual life run,
 which need the owner present; every permission, approval and budget gate still applies.
 
 Data lives in `platform/data/` (gitignored): `platform.json`, `secrets.json`,
 `connections.enc` (encrypted connector credentials), `maps/<officeId>.json` (one office map),
-`life/<officeId>.json` (Watch state), `ollama.log` (server output after a restart), and `runs/`
-for screenshots and delivered files. A source launch also writes `local-auth.json`, `cli.token`
-and `vm-client.token` there; the desktop shell writes `service-ports.json` with its chosen ports.
+`life/<officeId>.json` (Watch state), `lives/<agentId>.json` (Agent Lives records, one per agent),
+`ollama.log` (server output after a restart), and `runs/` for screenshots and delivered files. A
+source launch also writes `local-auth.json`, `cli.token` and `vm-client.token` there; the desktop shell writes `service-ports.json` with its chosen ports.
 Default workspaces live in `autohydra-vm/workspaces/` (also gitignored).
 
 Run files are cleaned up for you: on boot and hourly the platform deletes `runs/<id>/` folders for
@@ -706,6 +755,11 @@ node --test autohydra-vm/platform/*.test.mjs autohydra-vm/platform/test.mjs
   host shell work without Docker.
 - A Night Shift leash is a stop condition, not a cost guarantee: it stops between steps, so a
   model request already in flight still finishes.
+- Agent Lives is opt-in and capped, not free: each life run is a real run that spends the agent's
+  own model tokens and counts in its stats and XP. In `autonomous` mode a tool you list runs
+  without a prompt, within the daily outbound cap; *Never* permissions, safety-policy prompts and
+  the daily run and token caps still apply. There is no email or mailbox connector, public diary
+  or separate hosted model yet, and Codex/OpenCode agents are refused for life runs.
 - One run at a time is the default VRAM guard, not a hard limit: turn it off to overlap.
   Local text models cannot see screenshots; they verify through the shell instead. Images are
   recorded for you in the run log.
