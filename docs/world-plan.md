@@ -528,26 +528,67 @@ Built on `feat/world` (2026-12-24) from `feat/agent-lives` (`746db54`); `main` u
   `agent-lives-api`, `agent-lives-scheduler-api`, `security-hardening` → 97/97 pass, exit 0.
   `PLATFORM_AUTOSTART_DOCKER=0 node --test autohydra-vm/platform/test.mjs` → 93/93, exit 0.
 - Full offline suite `PLATFORM_AUTOSTART_DOCKER=0 node --test autohydra-vm/platform/*.test.mjs
-  autohydra-vm/platform/test.mjs` → **451/451 pass**, exit 0.
+  autohydra-vm/platform/test.mjs` → **451/451 pass**, exit 0 before the audit fixes below
+  (**453/453** after them, exits 0).
 - Headless Edge over CDP against a temp server + fake OpenAI-compatible model (UI agent in its
   worktree; re-run against the merged tree for the screenshots, `consoleErrors: []`): intro →
   creator (empty save blocked, filled, Awaken) → world, Architect, soul and life goal created →
   tour opens on the World → World hero drawn → Edit soul saves → inline aim saves → Run now
   completes a `life` run → reload lands on World without the intro; also skip, Escape,
   reopen reset, draft mode, + add a being/place/work, Talk, Goals.
-- R11 build/install: `npm run dist` exit 0 (new unsigned `AutoHydra-Setup-0.52.0.exe`,
-  171,508,347 bytes; portable `AutoHydra.exe`); app closed with `AutoHydra.exe --quit`; silent
-  install `/S` exit 0; shortcuts rewritten (exit 0); installed exe version 0.52.0.0; 59/59
-  installed `resources/platform` files hash-match source (`world.mjs`, `agent-backup.mjs`,
-  `server.mjs`, `operator.mjs`, `permissions.mjs`, `ui.html` checked by name);
-  `dist/win-unpacked/` removed; launched; `app.log` shows `services ready` and
-  `dashboard loaded`; platform on 8791 answers 401 without a token; app left running.
+- R11 build/install (done twice: before and after the audit fixes; the second build is the
+  installed one): `npm run dist` exit 0 (unsigned `AutoHydra-Setup-0.52.0.exe` 171,509,064
+  bytes, built 16:13 local; portable `AutoHydra.exe` 154,202,402 bytes); app closed with
+  `AutoHydra.exe --quit`; silent install `/S` exit 0; shortcuts rewritten (exit 0); installed
+  exe version 0.52.0.0; 59/59 installed `resources/platform` files hash-match source
+  (`world.mjs`, `agent-backup.mjs`, `server.mjs`, `operator.mjs`, `permissions.mjs`, `ui.html`
+  checked by name); `dist/win-unpacked/` removed; launched; `app.log` shows `services ready`
+  (21:14:57.188Z) and `dashboard loaded` (21:14:57.851Z); platform on 8791 answers 401 without
+  a token; app left running.
 - Installed-payload temp-store check (installed `resources/platform/server.mjs`, temp data and
   workspaces, spare port, fake model): `POST /api/world/architect` 201 → world, agent (soul,
   12 skills, `assign_tasks: ask`), seeded life (assist, enabled, bio, one goal from the aim at
   240 min) and studio `Installed World`; `GET /api/world` and `/api/state` carry no life data;
   `firstRun.done` true; a second create returns 409; one manual life run completed (`life`) with
   one journal line; no server errors.
+
+- **Audit and fixes** (one read-only audit pass after the first install; the build was then
+  rebuilt, reinstalled and rechecked, see the R11 line above):
+  - *Blocker fixed:* the intro (`#first-run`, a full-screen overlay) stayed on top of Models
+    and Runtime when the creator's no-model setup sent the owner there. `openArchitectCreator()`
+    now hides the intro (`creator.returnToIntro` remembers to show it again only when the
+    creator is cancelled with no model), so the owner can use the page and the 4 s poll brings
+    the creator back with a model.
+  - *Fixed:* the creator seeded `draft` with `enabled: false`, so **Run now** answered 409 and
+    the World card said OFF, against §5.5. Every mode now seeds `enabled: true`; `canAutoRun()`
+    still refuses `draft`, so nothing runs on its own. The draft hint says so.
+  - *Fixed:* the default `assist` Architect waits for an approval on `create_task` with only
+    "RUNNING NOW" shown. The World hero now shows `waiting for you` in the status pill and a
+    **Review request** button that opens Activity → Runs on that run (approval and Approve
+    visible).
+  - *Fixed:* typing in the aim froze the whole World view until saved. Leaving the World tab
+    (`setView`) or pressing any World control except **Save aim** clears `worldDirty`, so the
+    view returns to live state; unsaved aim text is dropped.
+  - *Fixed:* edit-mode save skipped validation and could save the agent before the world PATCH
+    failed; it now validates through `architectCreatorPayload()` before the first PATCH.
+  - *Fixed:* adopting a Codex/OpenCode agent through `PATCH /api/world` is refused (400, same
+    rule as the creator) and the empty-state picker hides delegate CLIs.
+  - *Minor:* `creatorLoadModels()` ignores a late load after the creator switched to edit mode;
+    the creator has `role="dialog"`/`aria-modal` and restores focus on close; the three task-card
+    creation sites share `makeTask()` and `cadenceMinutes()`; the unused
+    `SOUL_VALUES_TOTAL_CHARS` constant is removed.
+  - *Verified in headless Edge over CDP* against a temp store (providers stubbed empty, then a
+    compatible provider registered): intro → creator with no model (`#ac-nomodel` shown, save
+    disabled) → setup trip leaves the intro hidden, the page centre belongs to `#view-models`
+    and the nav works → poll brings the creator back with models → draft create (status
+    `DRAFT · 1 GOAL`, Run now enabled, life `enabled: true`, `mode: draft`, `allowedTools: []`) →
+    Run now → `create_task` raises an approval → hero `DRAFT · 1 GOAL · WAITING FOR YOU` +
+    **Review request** → Activity → Runs with `#approve` → leaving the tab drops an unsaved aim
+    and the view stays live → edit with 9 values refused (`Keep it to 8 values or fewer.`, soul
+    unchanged) → Escape closes the creator. Zero console errors, no server errors. Tests added:
+    `world-api.test.mjs` (delegate adopt refused; draft on, never auto-runs, manual run
+    completes) and `firstrun.test.mjs` (intro/creator screen ownership, waiting cue, dirty
+    reset, edit validation). After the fixes: focused 61/61 and the full suite **453/453**.
 
 **Not checked / gaps:**
 
@@ -557,8 +598,9 @@ Built on `feat/world` (2026-12-24) from `feat/agent-lives` (`746db54`); `main` u
 - No real local model ran the World flow; the creator → life run check used a fake
   OpenAI-compatible model. `create_task` is covered by `world-api.test.mjs` with a fake model,
   not by a live 35B run.
-- The creator's no-model setup path (free local model / API key, then return) was not exercised
-  end to end.
+- The creator's no-model trip (notice → Models/Runtime → poll back with a model) was exercised
+  in headless Edge with a compatible provider registered through the API; an actual local
+  model download or API-key entry inside that trip was not.
 - Other `docs/screenshots/*.png` (office, watch, agents, tasks, activity, models, chat, phone,
   projects) were not re-shot; they predate the World tab header and `watch.png` was already
   stale.
