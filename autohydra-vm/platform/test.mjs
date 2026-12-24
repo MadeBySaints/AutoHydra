@@ -5498,10 +5498,10 @@ test('the tour points at things that exist', () => {
   assert.ok(start > 0, 'TOUR_STEPS lives in ui.html');
   const block = ui.slice(start, ui.indexOf('let tourStep = -1;', start));
   const titles = [...block.matchAll(/title: '/g)].length;
-  assert.equal(titles, 14, 'fourteen stops: welcome, then one per feature area');
+  assert.equal(titles, 15, 'fifteen stops: welcome, the Architect, then one per feature area');
   const targets = [...block.matchAll(/target: '([^']+)'/g)].map((match) => match[1]);
   const views = [...block.matchAll(/view: '([^']+)'/g)].map((match) => match[1]);
-  assert.equal(targets.length, 13, 'every stop but the welcome points somewhere');
+  assert.equal(targets.length, 14, 'every stop but the welcome points somewhere');
   for (const target of targets) {
     for (const part of target.split(' ')) {
       if (!part.startsWith('#')) continue;

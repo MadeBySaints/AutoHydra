@@ -16,16 +16,17 @@ test('ui: every top-level event listener has an element to attach to', () => {
   assert.deepEqual(missing, []);
 });
 
-// Eleven tabs became six. Every page that used to have a tab (and the three office
-// modes) must still be a sub-view of one of them, with its content in place.
-test('ui: every old view is reachable from the six-tab nav', () => {
+// Eleven tabs became six, and World joined as the home. Every page that used to
+// have a tab (and the three office modes) must still be a sub-view of one of them,
+// with its content in place.
+test('ui: every view is reachable from the seven-tab nav, World first', () => {
   const html = fs.readFileSync(new URL('./ui.html', import.meta.url), 'utf8');
   const source = html.match(/^const NAV = (\{[\s\S]*?^\});/m);
   assert.ok(source, 'NAV lives in ui.html');
   const nav = new Function(`return ${source[1]}`)();
   const bar = html.match(/<nav class="tabbar" aria-label="Main views">([\s\S]*?)<\/nav>/)[1];
   assert.deepEqual([...bar.matchAll(/data-view="([^"]+)">([^<]+)</g)].map((m) => m[2]),
-    ['Office', 'Agents', 'Tasks', 'Activity', 'Models', 'Settings']);
+    ['World', 'Office', 'Agents', 'Tasks', 'Activity', 'Models', 'Settings']);
   assert.deepEqual([...bar.matchAll(/data-view="([^"]+)"/g)].map((m) => m[1]), Object.keys(nav));
 
   const section = (id) => {
@@ -35,6 +36,7 @@ test('ui: every old view is reachable from the six-tab nav', () => {
   };
   // old view -> [tab, sub-view, an element that must be on that page]
   const old = {
+    world: ['world', 'world', 'world-root'],
     office: ['office', 'hud', 'office-hud'],
     build: ['office', 'build', 'office-build'],
     setup: ['office', 'setup', 'office-setup'],
