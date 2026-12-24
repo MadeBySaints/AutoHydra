@@ -1,9 +1,9 @@
 # Agent Lives v1 — design and build contract
 
-Status: **built in source on `feat/agent-lives` (2026-12-23)**; not merged to `main`, not built
-into the installer, and not checked against a live model or a browser. This is the acting layer
-proposed in `docs/handoff.md` §8. Watch / Agent Life (`office-life*.mjs`) stays cosmetic and
-unchanged. Agent Lives gives one agent its own goals, memories, journal and scheduled runs, using
+Status: **built on `feat/agent-lives` (2026-12-23), installed as 0.52.0 on 2026-12-24**; not
+merged to `main`. Checked with a real local model and in the installed window on 2026-12-24
+(see the end of this file). This is the acting layer proposed in `docs/handoff.md` §8. Watch /
+Agent Life (`office-life*.mjs`) stays cosmetic and unchanged. Agent Lives gives one agent its own goals, memories, journal and scheduled runs, using
 the normal gated run pipeline.
 
 ## Product rules
@@ -299,6 +299,30 @@ fixed below.
     busy waits 15 minutes (`livesBlockedUntil`, in memory; an owner PUT clears it) before the tick
     tries that agent again. Deleting an agent ignores hidden one-shot tasks (`!t.oneshot`) in its
     task check.
-- Not checked: a real local model, a browser pass over the Watch card, the installed/packaged app
-  (no `npm run dist` or silent install was run for this branch), and the P3 email connector / P4
-  public diary, which are not built.
+- Not checked on 2026-12-23: a real local model, a browser pass over the Watch card, the
+  installed/packaged app (no `npm run dist` or silent install was run for that branch), and the
+  P3 email connector / P4 public diary, which are not built.
+
+## Install and live test (2026-12-24)
+
+- `npm run dist` exit 0; `AutoHydra-Setup-0.52.0.exe /S` exit 0 (AutoHydra was closed); shortcuts
+  rewritten; `AutoHydra.exe` version 0.52.0. Installed `resources/platform/ui.html`, `server.mjs`,
+  `agent-lives.mjs`, `operator.mjs` and `resources/mcp/server.mjs` hash-match source; `diff -rq`
+  shows only empty folders differ (pack `Textures` folders and a stray nested `autohydra-vm`
+  tree in source).
+- App launched from the installed copy: `app.log` shows `services ready` and `dashboard loaded`,
+  `service-ports.json` has vm 8790 / platform 8791, platform answers 401 without a token. The
+  Watch → Agent Lives card was opened in the installed window and shows the agent picker, mode,
+  bio, goals, memories, allowed tools, quiet hours, budgets, Save / Run now / Clear life and the
+  read-only journal.
+- Real local model runs on the installed payload with a temp store and llama.cpp (Qwen4-35B on
+  `127.0.0.1:8080/v1`):
+  - `assist`: the 15 s tick started the run by itself (`life.manual: false`); the model called
+    `write_file` (non-error step; its summary says it saved a journal file in its workspace) and
+    `journal_note`, finished `completed`, wrote the journal line plus the finish line and one
+    memory, used 8335 tokens. Work stats, XP, session entry and work token spend stayed at 0; the
+    hidden task was gone; `/api/state` and the agent record had no life data.
+  - `autonomous` manual run: the model called `write_file` (permission `ask`, allowlisted),
+    `read_file` and `journal_note`; `hello.txt` was written with `hello`; `usage.outbound` was 1.
+- Still not checked: hosted-provider life runs, multi-day budget rollover on a live server, and
+  the P3/P4 features, which are not built. `docs/screenshots/watch.png` still predates the card.
