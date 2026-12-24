@@ -1,8 +1,10 @@
 # Agent Lives v1 — design and build contract
 
-Status: **in build (2026-12-23)**. This is the acting layer proposed in `docs/handoff.md` §8.
-Watch / Agent Life (`office-life*.mjs`) stays cosmetic and unchanged. Agent Lives gives one agent
-its own goals, memories, journal and scheduled runs, using the normal gated run pipeline.
+Status: **built in source on `feat/agent-lives` (2026-12-23)**; not merged to `main`, not built
+into the installer, and not checked against a live model or a browser. This is the acting layer
+proposed in `docs/handoff.md` §8. Watch / Agent Life (`office-life*.mjs`) stays cosmetic and
+unchanged. Agent Lives gives one agent its own goals, memories, journal and scheduled runs, using
+the normal gated run pipeline.
 
 ## Product rules
 
@@ -240,3 +242,36 @@ Pure helpers exported from the same module:
 
 - No email connector (P3), no public diary/persona (P4), no hosted-provider life runs, no
   multi-agent life tasks, no changes to Watch conversations or `office-life*.mjs`.
+
+## Implementation notes (2026-12-23)
+
+Verified in source on `feat/agent-lives` with the offline suite:
+`PLATFORM_AUTOSTART_DOCKER=0 node --test autohydra-vm/platform/*.test.mjs autohydra-vm/platform/test.mjs`
+→ **420/420 pass** (about 112 s), plus `node --check` on every changed `.mjs`.
+
+- Files added: `agent-lives.mjs` (+ `agent-lives.test.mjs`, 20 tests), `operator-life.test.mjs`
+  (9 tests), `agent-lives-api.test.mjs` (1 API test with a fake OpenAI-compatible model),
+  `security-hardening.test.mjs` (5 tests), `secret-guard.mjs`; `operator.mjs` gained
+  `JOURNAL_NOTE_TOOL`, `toolsForRun()` and the `life` prompt block; `ui.html` gained
+  `#watch-lives-card` and reads `state.vm.url`; `server.mjs` gained the routes, the `life`
+  trigger, `livesTick()`, `journal_note`, the allowlist gate and `finishRun` recording;
+  `telegram.mjs`, `mcp/server.mjs`, `mcp-client.mjs`, `connectors.mjs` and `workspaces.mjs` got
+  the 2026-12-23 security fixes.
+- Decisions taken where the contract was open:
+  - Life runs are refused for `codex` and `opencode` agents (409): `Agent Lives needs a tool-loop
+    route (local, Claude, OpenRouter or OpenAI-compatible); this agent runs its own CLI.` All
+    other routes go through `runAgent()`.
+  - A manual **Run now** works in `draft` mode and while the emergency stop or automation switch
+    is off (owner present), but not while the life is disabled or paused, and it still respects
+    every approval and the one-run-per-agent rule. Automatic runs obey the switch, the stop,
+    quiet hours, backoff and both daily budgets.
+  - `dailyOutbound` counts each allowlisted call that skipped an Ask-me or taint prompt; it does
+    not count calls that were already `auto` by permission.
+  - A life run still settles a verdict like any other run and pays normal work XP through the
+    existing `finishRun()` path; Watch's cosmetic rule is unchanged.
+  - `/api/lives` returns every agent with a life file; `GET /api/agents/:id/life` returns
+    `{ exists, life, running, activeRunId }`. `/api/state.vm.url` carries the VM API base URL for
+    the dashboard's desktop links and screenshots.
+- Not checked: a real local model, a browser pass over the Watch card, the installed/packaged app
+  (no `npm run dist` or silent install was run for this branch), and the P3 email connector / P4
+  public diary, which are not built.
