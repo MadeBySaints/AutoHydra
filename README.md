@@ -179,8 +179,10 @@ under the header.
     motion, and the **Transcript** panel lists each chat with an agent filter and clear controls.
     **Allow Agent Life brainstorming** lets placed agents trade project ideas into a local
     backlog; accepting an idea does not start a run. Walking and chats are cosmetic and never
-    touch a task, run, agent or work record. Drag to pan, use the wheel or **−**/**+** to zoom,
-    and **fit** to recenter.
+    touch a task, run, agent or work record. The **Agent Lives** card below them is separate: it
+    is where you give a real agent its own goals and read its journal (see
+    [Agent Lives](#agent-lives)). Drag to pan, use the wheel or **−**/**+** to zoom, and **fit**
+    to recenter.
   - **Build** is the isometric map builder: one map per office, a backdrop, and a grid from 16 to
     64 cells (or a custom 8–96) filled with 3D models from the bundled Kenney GLB packs (Mini
     Shop, Mini Characters and the other isometric packs, plus legacy top-down sprite pieces). A
@@ -531,6 +533,39 @@ asks one follow-up question whose answer becomes a lesson and a plan. When you r
 three times (a thumbs down or sick face), or most of its finished runs failed, its card asks for a
 retraining and opens the editor for you.
 
+### Agent Lives
+
+**Office → Watch → Agent Lives** gives one agent a small life of its own: a bio, up to ten goals
+with a cadence (60–1440 minutes), up to 40 memories and a read-only journal. It is off by default
+and opt-in per agent. Pick the agent, tick **on for this agent**, add goals and press **save**.
+
+Three modes set how much the agent does on its own:
+
+- **draft** — nothing runs by itself; **run now** starts one life run for an enabled goal when you
+  press it.
+- **assist** — a due goal starts a life run by itself; approval prompts work as usual.
+- **autonomous** — a due goal starts a life run by itself, and tools you list under **Allowed tools
+  in autonomous mode** skip ordinary *Ask me* and after-web prompts for life runs. *Never*
+  permissions and the safety-policy prompts (payments, databases, secrets, system changes) still
+  refuse or ask, and each allowed call counts against the daily auto-approved calls cap.
+
+A life run is a normal run in the same queue, activity log, skills, permissions, model and scope as
+any other run: its trigger is `life`, its task is a hidden one-shot card, and it uses the agent's
+own tools. During the run the agent sees its bio, goals, memories and the last journal lines, and
+it can call `journal_note` to add one short line to its journal and optionally remember one durable
+fact; that tool exists only in life runs. A due goal starts automatically only while the
+automation switch is on, the emergency stop is off, the agent is idle, outside quiet hours and
+within the daily runs and token budgets. One agent runs one life run at a time. A failed or capped
+life run waits 15 minutes, then 1 hour, then 4 hours; three in a row pause that agent's life until
+you turn it back on.
+
+**run now** is owner-present like a manual run: the automation switch and the emergency stop do
+not block it, but every approval still applies. **clear life** removes the agent's goals, memories
+and journal; the agent, its tasks and its runs stay. Agent Lives needs a tool-loop route (Local
+LLM, llama.cpp, Claude, OpenRouter or OpenAI-compatible); **Codex** and **OpenCode** agents run
+their own CLI and are refused. A life run uses the agent's existing model and key. Agent Lives v1
+has no email or mailbox connector, no public diary or persona and no hosted model of its own.
+
 ### Chat dock and workspaces
 
 ![The chat dock open beside the Agents tab: Cardamom bun launch, where Biscuit read the checklist and replied, plus Winter menu and December numbers tabs](docs/screenshots/chat.png)
@@ -654,6 +689,7 @@ steps.
 | `…/data/preferences.md` | Generated from your ratings: each agent's level, counts and lessons (also given to the model with its work) |
 | `…/data/maps/<officeId>.json` | One office's map (never inside the store; not in agent backups) |
 | `…/data/life/<officeId>.json` | Watch state: summoned agents, placements, conversations and ideas (cosmetic, not in agent backups) |
+| `…/data/lives/<agentId>.json` | Agent Lives record per agent: goals, memories, journal, allowed tools, budgets and usage (never in the store, `/api/state`, agent backups or the platform export) |
 | `autohydra-vm/platform/data/runs/<id>` | Screenshots and OUTBOX files per run, swept automatically |
 | Docker `autohydra-vm-home` volume | The desktop's home directory; survives restarts |
 
@@ -671,7 +707,8 @@ steps.
   connector, a site opened in the VM or a networked shell command is fenced as untrusted content.
   Once a run has read any of it, the run asks you before it reads or writes host files outside its
   workspace, opens a new address that could carry data out, schedules a task or saves to its
-  memory.
+  memory. The one exception is an **autonomous** Agent Lives run for a tool you explicitly allow
+  in its list; *Never* permissions, the safety-policy prompts and the daily cap still apply.
 - **Docker is convenience isolation, not a security boundary.** The container shares your kernel,
   and Chromium runs with `--no-sandbox` because the container cannot support the setuid sandbox.
 - **Machine scope is real host access.** Approvals are a guard, not a sandbox — read a command before
