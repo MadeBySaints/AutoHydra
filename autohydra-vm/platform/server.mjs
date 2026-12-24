@@ -126,6 +126,16 @@ import { createOfficeLifeBrainstorm } from './office-life-brainstorm.mjs';
 import { createOfficeLifeScheduler } from './office-life-scheduler.mjs';
 import { choosePair } from './office-walk.mjs';
 import { MAX_TRANSCRIPT_LINES, runConversation, scriptedConversation } from './office-life-talk.mjs';
+import {
+  AGENT_LIFE_LIMITS,
+  canAutoRun,
+  createAgentLivesStore,
+  effectiveUsage,
+  goalById,
+  lifePrompt,
+  lifeToolAllowed,
+  nextDueGoal,
+} from './agent-lives.mjs';
 import { ASSET_ROUTE_PREFIX, assetSrcFromUrl, createAssetCatalogue, isCharacterPiece } from './office-assets.mjs';
 import {
   MANUAL_RUN_SCOPE_ORDER,
@@ -208,6 +218,7 @@ const OFFICE_ASSETS = path.join(here, 'office');
 // Maps are files beside the store, never fields in it: one per office.
 const MAPS_DIR = path.join(DATA, 'maps');
 const LIFE_DIR = path.join(DATA, 'life');
+const LIVES_DIR = path.join(DATA, 'lives');
 
 /** The machine facts a fit badge is measured against, for the dashboard. */
 function machineFit(hardware, contextLength) {
@@ -2967,6 +2978,13 @@ function permissionChecksFor(run, cfg, name, args, handler) {
         taintApplies: true,
         taintDetail: 'save a note to the agent\'s memory, which every later run reads',
       }];
+    case 'journal_note':
+      if (!String(args.note || '').trim()) return [];
+      return [{
+        action: 'memory_write',
+        taintApplies: true,
+        taintDetail: 'save a note to the agent\'s own life journal, which its later life runs read',
+      }];
     case 'schedule_task':
       return [{
         action: 'schedule_task',
@@ -3056,6 +3074,26 @@ async function gatePermission(run, cfg, name, args, handler, taintedBefore = Boo
         denied: true,
         error: `This agent's permission for "${permissionLabel(check.action)}" is set to Never, so ${name} is unavailable. Ask the user to change it under Agents → Permissions.`,
       };
+    }
+    // Agent Lives autonomy: in autonomous mode an owner-listed tool may run
+    // without the ordinary Ask-me or taint prompt. Never, the danger policy and
+    // ask_user are not touched; every such call spends one daily outbound unit.
+    if (decision.verdict === 'ask' && decision.reason !== 'danger'
+      && run.trigger === 'life' && run.life && run.life.agentId && run.life.agentId === cfg.agentId) {
+      try {
+        const life = livesStore.read(cfg.agentId).life;
+        if (lifeToolAllowed(life, name)) {
+          const spent = livesStore.useOutbound(cfg.agentId);
+          if (spent.ok) continue;
+          return {
+            ok: false,
+            denied: true,
+            error: 'Agent Lives daily outbound limit reached. Raise the limit under Watch → Agent Lives, or wait until tomorrow.',
+          };
+        }
+      } catch (error) {
+        log(`Agent Lives allowlist skipped for ${run.id}: ${error.message}`);
+      }
     }
     const detail = check.taintDetail || permissionLabel(check.action).toLowerCase();
     let request;
@@ -3297,6 +3335,23 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           agent.memory = trim([String(agent.memory || '').trim(), '- ' + line].filter(Boolean).join('\n'), 8000);
           store.save();
           return { ok: true, saved: true, memoryChars: agent.memory.length };
+        }
+
+        case 'journal_note': {
+          const note = String(args.note || '').trim();
+          if (!note) return { ok: false, error: '`note` is required.' };
+          if (!cfg.agentId) return { ok: false, error: 'This run has no agent, so there is no life journal to write to.' };
+          try {
+            const saved = livesStore.note(cfg.agentId, {
+              text: note,
+              remember: String(args.remember || ''),
+              goalId: run.life?.goalId || '',
+              runId: run.id,
+            });
+            return { ok: true, journal: saved.entry.text, remembered: saved.remembered };
+          } catch (error) {
+            return { ok: false, error: (error && error.message) || String(error) };
+          }
         }
 
         case 'deliver': {
@@ -3956,17 +4011,25 @@ function claimRunStation(run, cfg) {
 
 function startRun(task, trigger = 'manual', leash = null, chain = null, meta = null) {
   const auto = automationState();
-  // The owner is present for a manual run and for chat, so the emergency stop
-  // does not block those two; every normal gate (limits, permissions) still does.
-  if (auto.stopped && !['manual', 'chat'].includes(trigger)) {
+  // The owner is present for a manual run, for chat and for the Run now press
+  // on an agent's life, so the emergency stop does not block those; every
+  // normal gate (limits, permissions) still does.
+  const lifeManual = trigger === 'life' && Boolean(meta && meta.life && meta.life.manual === true);
+  if (auto.stopped && !['manual', 'chat'].includes(trigger) && !lifeManual) {
     throw Object.assign(
       new Error('Automation is stopped. Reset the emergency stop before anything scheduled, remote or scripted can run.'),
       { status: 409 },
     );
   }
-  // A chain is scheduled automation too: the same switch turns it off.
-  if (!auto.enabled && (trigger === 'schedule' || trigger === 'chain')) {
-    throw Object.assign(new Error('Scheduled tasks are paused. Resume them with the switch in the header.'), { status: 409 });
+  // A chain and an automatic Agent Lives run are scheduled automation too: the
+  // same switch turns them off.
+  if (!auto.enabled && (trigger === 'schedule' || trigger === 'chain' || (trigger === 'life' && !lifeManual))) {
+    throw Object.assign(
+      new Error(trigger === 'life'
+        ? 'Agent Lives runs are paused by the automation switch. Turn automation on, or press Run now under Watch → Agent Lives.'
+        : 'Scheduled tasks are paused. Resume them with the switch in the header.'),
+      { status: 409 },
+    );
   }
   const chainDepth = Math.max(0, Number(chain && chain.depth) || 0);
   const cfg = resolveConfig(task);
@@ -3999,6 +4062,14 @@ function startRun(task, trigger = 'manual', leash = null, chain = null, meta = n
     workspaceName: cfg.workspace?.name || '',
     trigger,
     chat: meta && meta.chat ? { ...meta.chat } : null,
+    life: trigger === 'life' && meta && meta.life
+      ? {
+        agentId: String(meta.life.agentId || ''),
+        goalId: String(meta.life.goalId || ''),
+        goalTitle: String(meta.life.goalTitle || '').slice(0, 120),
+        manual: meta.life.manual === true,
+      }
+      : null,
     chainDepth,
     chainFrom: (chain && chain.from) || null,
     status: 'queued',
@@ -4144,6 +4215,18 @@ function launchRun(run, task, cfg) {
         if (cfg.provider === 'openrouter' && !openRouterApiKey) {
           throw new Error('No OpenRouter key saved. Add one under Models → OpenRouter.');
         }
+        // An Agent Lives run carries the agent's own goals, memories and journal
+        // as a bounded prompt block; the operator adds journal_note alongside it.
+        let lifeBlock = '';
+        if (run.trigger === 'life' && run.life?.agentId) {
+          try {
+            const life = livesStore.read(run.life.agentId).life;
+            const goal = goalById(life, run.life.goalId);
+            if (goal) lifeBlock = lifePrompt(life, goal, { nowMs: Date.now() }).system;
+          } catch (error) {
+            log(`Agent Lives prompt skipped for ${run.id}: ${error.message}`);
+          }
+        }
         const result = await runAgent({
           provider: cfg.provider,
           baseUrl: cfg.baseUrl,
@@ -4167,6 +4250,7 @@ function launchRun(run, task, cfg) {
           contextTokens: cfg.contextTokens,
           extraTools: runtime.defs,
           connectorSummary,
+          life: lifeBlock,
         });
         run.output = redact(result.output);
         run.usage = result.usage;
@@ -4306,6 +4390,28 @@ function finishRun(run) {
   run.pendingQuestion = null;
   run.endedAt = now();
   updateAgentSession(run);
+  if (run.trigger === 'life' && run.life?.agentId) {
+    try {
+      const usage = run.usage || {};
+      const tokens = Math.max(0, Number(usage.total_tokens ?? usage.total)
+        || (Number(usage.prompt_tokens ?? usage.input_tokens ?? usage.input) || 0)
+          + (Number(usage.completion_tokens ?? usage.output_tokens ?? usage.output) || 0));
+      const summary = String(redact(String(run.output || run.error || '')))
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find(Boolean) || '';
+      livesStore.recordRun(run.life.agentId, {
+        runId: run.id,
+        goalId: run.life.goalId || '',
+        status: run.status,
+        tokens,
+        summary: summary.slice(0, 200),
+        at: run.endedAt,
+      });
+    } catch (error) {
+      log(`Agent Lives record failed for ${run.id}: ${error.message}`);
+    }
+  }
   activeRuns.delete(run.id);
   // A one-shot task exists only for the run `hydra -p` started; drop it so the
   // dashboard does not fill with CLI leftovers.
@@ -4784,6 +4890,12 @@ const officeLife = createOfficeLifeStore({
     return (piece?.pack === 'mini-characters' || Boolean(piece?.clips)) && Boolean(piece.model);
   },
 });
+// Agent Lives: one opt-in record per agent in data/lives/<agentId>.json. It is
+// never a field on the agent, never in platform.json and never in /api/state.
+const livesStore = createAgentLivesStore({
+  dir: LIVES_DIR,
+  agentExists: (id) => Boolean(agentById(id)),
+});
 const LIFE_BRAINSTORM_SYSTEM = [
   'You are an assistant for a private, read-only brainstorm among office agents.',
   'You have no tools. Never create or claim work, change a task, send a message, access a file, or reveal secrets.',
@@ -4884,6 +4996,57 @@ function lifeTalkBusyIds() {
     if (run?.agentId) busy.add(run.agentId);
   }
   return busy;
+}
+
+/** The live or queued `life` run for one agent, if any. */
+function activeLifeRun(agentId) {
+  for (const entry of activeRuns.values()) {
+    const run = entry && entry.run;
+    if (run && run.trigger === 'life' && run.agentId === agentId) return run;
+  }
+  for (const runId of queue) {
+    const run = runById(runId);
+    if (run && run.trigger === 'life' && run.agentId === agentId && run.status === 'queued') return run;
+  }
+  return null;
+}
+
+/**
+ * Start one Agent Lives run through the normal run pipeline: a hidden one-shot
+ * task and a real run with trigger `life`. Nothing here loosens a skill,
+ * permission or approval; `run.life` carries the goal and the manual flag.
+ */
+function startLifeRun(agent, life, goal, { manual = false } = {}) {
+  if (agent.provider === 'codex' || agent.provider === 'opencode') {
+    throw Object.assign(
+      new Error('Agent Lives needs a tool-loop route (local, Claude, OpenRouter or OpenAI-compatible); this agent runs its own CLI.'),
+      { status: 409 },
+    );
+  }
+  const prompt = lifePrompt(life, goal, { nowMs: Date.now() });
+  const budget = Number(life && life.budgets && life.budgets.dailyTokens) || AGENT_LIFE_LIMITS.DEFAULT_DAILY_TOKENS;
+  const used = effectiveUsage(life, new Date()).tokens;
+  const remaining = Math.max(0, budget - used);
+  const fields = validTask({ name: `Life: ${goal.title}`.slice(0, 120), goal: prompt.goal, agentId: agent.id });
+  const task = {
+    id: newId('task'),
+    ...fields,
+    oneshot: true,
+    enabled: false,
+    everyMinutes: 0,
+    createdAt: now(),
+    lastRunAt: null,
+  };
+  store.data.tasks.unshift(task);
+  try {
+    return startRun(task, 'life', { minutes: 15, tokens: remaining }, null, {
+      life: { agentId: agent.id, goalId: goal.id, goalTitle: goal.title, manual: manual === true },
+    });
+  } catch (error) {
+    store.data.tasks = store.data.tasks.filter((item) => item.id !== task.id);
+    store.save();
+    throw error;
+  }
 }
 
 function lifeAgentLatestActivity(agentId, fallback = '') {
@@ -5077,10 +5240,58 @@ async function officeLifeTalkTick() {
   return [];
 }
 
+/* ------------------------------ Agent Lives ------------------------------ */
+
+let livesSelecting = false;
+const livesUnreadableLogged = new Set();
+
+/**
+ * One scheduler pass over every agent's own life. A due goal starts a normal
+ * run through startLifeRun(); the automation switch, the emergency stop, quiet
+ * hours, budgets and backoff all gate it. Never starts a second run for an agent.
+ */
+async function livesTick() {
+  if (livesSelecting) return;
+  const auto = automationState();
+  if (auto.stopped) return;
+  livesSelecting = true;
+  try {
+    for (const agent of [...store.data.agents]) {
+      if (automationState().stopped) break;
+      if (lifeTalkBusyIds().has(agent.id)) continue;
+      let life;
+      try {
+        life = livesStore.read(agent.id).life;
+        livesUnreadableLogged.delete(agent.id);
+      } catch (error) {
+        if (!livesUnreadableLogged.has(agent.id)) {
+          livesUnreadableLogged.add(agent.id);
+          log(`Agent Lives could not read ${agent.name || agent.id}: ${error.message}`);
+        }
+        continue;
+      }
+      const moment = Date.now();
+      const gate = canAutoRun(life, moment, { autoEnabled: auto.enabled, stopped: auto.stopped });
+      if (!gate.ok) continue;
+      const goal = nextDueGoal(life, moment);
+      if (!goal) continue;
+      try {
+        const run = startLifeRun(agent, life, goal, { manual: false });
+        log(`Agent Lives ${run.status === 'queued' ? 'queued' : 'started'} for ${agent.name}: ${goal.title}`);
+      } catch (error) {
+        if (error.status !== 409) log(`Agent Lives run skipped for ${agent.name}: ${error.message}`);
+      }
+    }
+  } finally {
+    livesSelecting = false;
+  }
+}
+
 if (!process.env.PLATFORM_DISABLE_SCHEDULER) {
   const lifeTimer = setInterval(() => {
     void officeLifeScheduler.tick();
     void officeLifeTalkTick();
+    void livesTick().catch((error) => log(`Agent Lives tick failed: ${error.message}`));
   }, 15000);
   lifeTimer.unref?.();
 }
@@ -5091,6 +5302,8 @@ if (!storeRecovery) {
   if (pruned.removed.length) log(`removed ${pruned.removed.length} map file(s) for offices that no longer exist`);
   const removedLife = officeLife.prune();
   if (removedLife) log(`removed ${removedLife} Watch file(s) for offices that no longer exist`);
+  const removedLives = livesStore.prune(new Set(store.data.agents.map((agent) => agent.id)));
+  if (removedLives) log(`removed ${removedLives} Agent Lives file(s) for agents that no longer exist`);
 }
 
 /** The Office art this install actually has; empty until the atlas is rendered. */
@@ -7255,6 +7468,90 @@ async function handle(req, res) {
     return;
   }
 
+  // Agent Lives: one opt-in record per agent, separate from the agent record
+  // and never part of /api/state. Watch reads these routes.
+  if (req.method === 'GET' && pathname === '/api/lives') {
+    const rows = [];
+    for (const agent of store.data.agents) {
+      try {
+        const read = livesStore.read(agent.id);
+        if (!read.exists) continue;
+        const run = activeLifeRun(agent.id);
+        rows.push({ ...read.life, running: Boolean(run), activeRunId: run ? run.id : '' });
+      } catch (error) {
+        log(`Agent Lives could not read ${agent.name || agent.id}: ${error.message}`);
+      }
+    }
+    return sendJson(res, 200, { ok: true, lives: rows });
+  }
+
+  const agentLifeRunMatch = pathname.match(/^\/api\/agents\/([^/]+)\/life\/run$/);
+  if (agentLifeRunMatch) {
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+    const agent = agentById(agentLifeRunMatch[1]);
+    if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
+    try {
+      const body = await readJson(req, 16 * 1024);
+      const life = livesStore.read(agent.id).life;
+      if (!life.enabled) return sendJson(res, 409, { ok: false, error: 'Turn on Agent Lives for this agent first.' });
+      if (life.paused) return sendJson(res, 409, { ok: false, error: 'Agent Lives is paused for this agent.' });
+      let goal;
+      const wanted = String(body.goalId || '').trim();
+      if (wanted) {
+        goal = goalById(life, wanted);
+        if (!goal) return sendJson(res, 400, { ok: false, error: 'That goal does not exist.' });
+        if (goal.enabled === false) return sendJson(res, 409, { ok: false, error: 'That goal is off. Turn it on first.' });
+      } else {
+        goal = life.goals.find((row) => row && row.enabled !== false && String(row.title || '').trim()) || null;
+      }
+      if (!goal) return sendJson(res, 409, { ok: false, error: 'Add an enabled goal first.' });
+      if (lifeTalkBusyIds().has(agent.id)) {
+        return sendJson(res, 409, { ok: false, error: 'This agent already has a run in progress. Wait for it to end.' });
+      }
+      const run = startLifeRun(agent, life, goal, { manual: true });
+      const active = activeLifeRun(agent.id);
+      return sendJson(res, 200, {
+        ok: true,
+        run,
+        life: livesStore.read(agent.id).life,
+        running: Boolean(active),
+        activeRunId: active ? active.id : '',
+      });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
+  const agentLifeMatch = pathname.match(/^\/api\/agents\/([^/]+)\/life$/);
+  if (agentLifeMatch) {
+    const agent = agentById(agentLifeMatch[1]);
+    if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
+    try {
+      if (req.method === 'GET') {
+        const run = activeLifeRun(agent.id);
+        return sendJson(res, 200, {
+          ok: true,
+          ...livesStore.read(agent.id),
+          running: Boolean(run),
+          activeRunId: run ? run.id : '',
+        });
+      }
+      if (req.method === 'PUT') {
+        const body = await readJson(req, 64 * 1024);
+        const saved = livesStore.save(agent.id, body);
+        const run = activeLifeRun(agent.id);
+        return sendJson(res, 200, { ok: true, ...saved, running: Boolean(run), activeRunId: run ? run.id : '' });
+      }
+      if (req.method === 'DELETE') {
+        livesStore.remove(agent.id);
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
+
   const agentMatch = pathname.match(/^\/api\/agents\/([^/]+)$/);
   if (agentMatch) {
     const agent = agentById(agentMatch[1]);
@@ -7288,6 +7585,7 @@ async function handle(req, res) {
       }
       store.data.chats = (store.data.chats || []).filter((entry) => entry.agentId !== agent.id);
       store.data.dockChats = store.data.dockChats.filter((entry) => entry.agentId !== agent.id);
+      try { livesStore.remove(agent.id); } catch (error) { log(`Agent Lives cleanup failed for ${agent.id}: ${error.message}`); }
       store.save();
       return sendJson(res, 200, { ok: true });
     }
