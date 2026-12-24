@@ -54,28 +54,115 @@ test('first run: model choice wants tools, prefers a saved key, then the smalles
   assert.deepEqual([keyed[0].provider, keyed[0].model], ['anthropic', 'claude-b']);
 });
 
-test('first run: failures are explained in plain words with the button that helps', () => {
-  const problem = uiFunction('firstRunProblem');
-  const failed = (error) => problem({ status: 'failed', error });
-  assert.equal(problem({ status: 'completed', verdict: { result: 'done' }, steps: [] }), null);
-  assert.equal(problem({ status: 'completed', verdict: { result: 'partly' }, steps: [] }), null);
-  const vmStep = { type: 'tool', tool: 'open_url', result: { ok: false, error: 'fetch failed' } };
-  assert.equal(problem({ status: 'completed', verdict: { result: 'couldnt' }, steps: [vmStep] }).action, 'docker');
-  assert.equal(problem({ status: 'completed', verdict: { result: 'done' }, steps: [vmStep] }), null);
-  assert.equal(failed('Cannot reach the model endpoint at http://127.0.0.1:11434: fetch failed').action, 'model');
-  assert.equal(failed('The model endpoint rejected the API key (401/403).').action, 'key');
-  assert.match(failed('Model request failed (400). qwen does not support tools').text, /can't use tools/);
-  assert.match(failed('Model request failed (500). model requires more system memory').text, /too big/);
-  assert.match(failed('Stopped after 12 tool steps without finishing.').text, /smaller/);
-  assert.match(problem({ status: 'cancelled' }).text, /Stopped/);
-  assert.match(failed('who knows').text, /Something went wrong/);
+test('architect creator: the payload builder builds the one save call', () => {
+  const payload = uiFunction('architectCreatorPayload');
+  const base = {
+    worldName: '',
+    agentName: ' Architect ',
+    aim: ' Write and publish my novel ',
+    purpose: ' Keep the world moving. ',
+    values: 'Truth first, Small steps\nFinish what matters',
+    voice: ' Calm ',
+    boundaries: 'Never spend money.',
+    choice: { provider: 'llamacpp', model: 'qwen' },
+    mode: 'assist',
+  };
+  const ok = payload(base);
+  assert.equal(ok.ok, true, ok.error);
+  assert.deepEqual(ok.body, {
+    world: { name: 'My world', aim: 'Write and publish my novel' },
+    agent: {
+      name: 'Architect',
+      soul: {
+        purpose: 'Keep the world moving.',
+        values: ['Truth first', 'Small steps', 'Finish what matters'],
+        voice: 'Calm',
+        boundaries: 'Never spend money.',
+      },
+      provider: 'llamacpp',
+      model: 'qwen',
+      scope: 'workspace',
+    },
+    autonomy: { mode: 'assist' },
+  });
+  assert.equal(payload({ ...base, worldName: 'Crownsworn' }).body.world.name, 'Crownsworn');
+  assert.equal(payload({ ...base, mode: undefined }).body.autonomy.mode, 'assist', 'default independence is assist');
+  for (const mode of ['draft', 'assist', 'autonomous']) {
+    assert.equal(payload({ ...base, mode }).body.autonomy.mode, mode, mode);
+  }
+  assert.deepEqual(payload({ ...base, values: '' }).body.agent.soul.values, []);
+  assert.deepEqual(payload({ ...base, values: ['one', '', 'two'] }).body.agent.soul.values, ['one', 'two']);
 });
 
-test('first run: the starter helper is never machine scope and has no shell', () => {
-  const block = html.match(/^const FIRST_RUN_AGENT = \{[\s\S]*?^\};/m)[0];
-  const agent = Function(`${block}\nreturn FIRST_RUN_AGENT;`)();
-  assert.equal(agent.scope, 'workspace');
-  assert.deepEqual(agent.skills, ['files', 'web', 'ask', 'deliver']);
+test('architect creator: bad input names the field instead of saving', () => {
+  const payload = uiFunction('architectCreatorPayload');
+  const base = {
+    worldName: 'W', agentName: 'A', aim: 'Build it', purpose: 'Help', values: '', voice: '', boundaries: '',
+    choice: { provider: 'local', model: 'm' }, mode: 'assist',
+  };
+  const err = (patch) => payload({ ...base, ...patch });
+  assert.match(err({ aim: '' }).error, /world to become/i);
+  assert.match(err({ purpose: '   ' }).error, /purpose/i);
+  assert.match(err({ agentName: '' }).error, /name/i);
+  assert.match(err({ choice: null }).error, /model/i);
+  assert.match(err({ choice: { provider: 'local', model: '' } }).error, /model/i);
+  for (const patch of [
+    { mode: 'wild' },
+    { values: '1\n2\n3\n4\n5\n6\n7\n8\n9' },
+    { values: 'x'.repeat(61) },
+    { aim: 'x'.repeat(601) },
+    { purpose: 'x'.repeat(401) },
+    { voice: 'x'.repeat(201) },
+    { boundaries: 'x'.repeat(401) },
+    { worldName: 'x'.repeat(81) },
+    { agentName: 'x'.repeat(81) },
+  ]) {
+    assert.equal(err(patch).ok, false, JSON.stringify(patch).slice(0, 60));
+  }
+  assert.equal(payload(null).ok, false);
+});
+
+test('first run: the intro tells the user to create the Architect', () => {
+  const start = html.indexOf('<section class="fr" id="first-run"');
+  assert.ok(start > 0, 'the first-run intro exists');
+  const intro = html.slice(start, html.indexOf('</section>', start));
+  assert.match(intro, /You are building a world\./);
+  assert.match(intro, /id="fr-create"[^>]*>Create the Architect</);
+  assert.match(intro, /id="fr-skip"[^>]*>I'll do this later</);
+  assert.doesNotMatch(intro, /What would you like done|fr-goal|fr-form|fr-run/);
+  assert.doesNotMatch(html, /FIRST_RUN_AGENT|FIRST_RUN_EXAMPLES|firstRunSubmit|firstRunProblem|firstRunRenderRun/);
+  assert.match(html, /\$\('fr-create'\)\.addEventListener\('click', \(\) => openArchitectCreator\(\{ mode: 'create' \}\)\)/);
+});
+
+test('first run: the Architect Creator has the fields and the World tab is home', () => {
+  const start = html.indexOf('id="architect-creator"');
+  assert.ok(start > 0, 'the Architect Creator exists');
+  const creator = html.slice(start, html.indexOf('</section>', start));
+  for (const id of ['ac-world', 'ac-name', 'ac-aim', 'ac-purpose', 'ac-values', 'ac-voice', 'ac-boundaries', 'ac-model', 'ac-autonomy', 'ac-save', 'ac-back', 'ac-close', 'ac-error']) {
+    assert.ok(creator.includes(`id="${id}"`), `creator has #${id}`);
+  }
+  assert.match(creator, /option value="draft">Only when I ask/);
+  assert.match(creator, /option value="assist">Work with my approval/);
+  assert.match(creator, /option value="autonomous">Decide and act on its own/);
+  assert.match(creator, /Awaken the Architect/);
+  assert.match(html, /<main id="view-world" hidden/);
+  assert.match(html, /id="world-root"/);
+  const nav = html.match(/^const NAV = (\{[\s\S]*?^\});/m)[1];
+  assert.match(nav, /^  world: \[\['world', 'World'\]\],/m, 'World is the first nav entry');
+  assert.match(html, /setView\('world'\);\nrefreshState\(\);/, 'the app opens on the World tab');
+  assert.doesNotMatch(html, /setView\('office'\);\nrefreshState\(\);/, 'Office is no longer the landing view');
+});
+
+test('first run: the guide leads through the World and the Architect', () => {
+  const start = html.indexOf('const TOUR_STEPS = [');
+  assert.ok(start > 0, 'TOUR_STEPS lives in ui.html');
+  const block = html.slice(start, html.indexOf('let tourStep = -1;', start));
+  assert.equal([...block.matchAll(/title: '/g)].length, 15, 'fifteen stops: welcome, the Architect, then one per feature area');
+  assert.equal([...block.matchAll(/target: '/g)].length, 14, 'every stop but the welcome points somewhere');
+  assert.match(block, /title: 'Welcome to your world'/);
+  assert.match(block, /title: '1 · Your Architect',\n    view: 'world',\n    target: '#world-architect'/);
+  const states = [...block.matchAll(/title: '(\d+) · /g)].map((m) => Number(m[1]));
+  assert.deepEqual(states, Array.from({ length: 14 }, (_, i) => i + 1), 'the numbered stops run 1 to 14 in order');
 });
 
 test('first run: the tour waits for it and the copy file is gone', () => {
