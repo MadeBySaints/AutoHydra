@@ -1,7 +1,7 @@
 # The World pivot — the Architect, the soul and the World
 
-Status: **planned and built in source on `feat/world` (2026-12-24)**, branched from
-`feat/agent-lives` (`746db54`); `main` is untouched at `c06218c`; version stays **0.52.0**.
+Status: **planned, built in source on `feat/world` and installed as 0.52.0 (2026-12-24)**, branched
+from `feat/agent-lives` (`746db54`); `main` is untouched at `c06218c`; version stays **0.52.0**.
 The build record at the end says what was verified and what was not.
 
 ## The request (saved verbatim, 2026-12-24)
@@ -485,4 +485,77 @@ Acceptance checks (the exact list the final report answers):
 
 ## 14. Build record
 
-Filled in after the swarm merges and the checks run.
+Built on `feat/world` (2026-12-24) from `feat/agent-lives` (`746db54`); `main` untouched at
+`c06218c`. Version stays 0.52.0. Nothing pushed.
+
+**Board (BoardHydra AutoHydra board `0d09b4a77b9c2a0fc7f932d4`):** plan `bh-f407433e`, core
+`bh-61878d06`, server `bh-d5880fe0`, UI `bh-3775295a`, docs `bh-82ee5580`, build `bh-4ee91f51`
+(Done). Backlog Idea cards left open: Architect-written goals `bh-cb8f8d9c`, multiple worlds
+`bh-b013ccb8`, world map `bh-0bba30a6`.
+
+- **Core** (`feat/world-core`, merged at `4d77fb9`): `world.mjs` (+ `world.test.mjs`, 18 tests):
+  `WORLD_LIMITS`, `DEFAULT_WORLD_NAME`, `ARCHITECT_DEFAULT_SKILLS`, `defaultWorld`,
+  `normalizeWorld`, `validWorld`, `normalizeSoul`, `validSoul`, `soulText`, `goalFromAim`,
+  `architectBlock`.
+- **Server** (`feat/world-server`, merged at `f2ac80e`): `GET|PATCH /api/world`,
+  `POST /api/world/architect` (one save: studio, agent, soul, life seed, rollback, 409 when an
+  Architect exists, autonomy mapping), `soul` on agents and in the agent backup, soul and world
+  prompt blocks, `create_task` (`ASSIGN_TASK_TOOL`) with the `assign_tasks` permission, trigger
+  `architect`, workspace record helper. New `world-api.test.mjs` (4 tests: record/PATCH/adopt/
+  state boundary/soul/backup/delete; creator validation and seed; autonomy mapping; architect
+  prompt, `create_task` tool, limits, start gating and permissions); `permissions.test.mjs`,
+  `operator-life.test.mjs` updated.
+- **UI** (`feat/world-ui`, merged at `c6b8ba8`): intro (`You are building a world.` → **Create
+  the Architect**), `#architect-creator` overlay (create + edit, `architectCreatorPayload`,
+  no-model setup return), World tab as the first tab and landing (`#view-world`: empty state
+  with create/adopt, `#world-architect` hero with the drawn figure and soul, aim card, four
+  derived piece tiles), 15-stop / 14-target tour starting with the World and the Architect,
+  `assign_tasks` in the permission fallback, old first-task runner removed.
+  `firstrun.test.mjs`, `ui-ids.test.mjs` and `test.mjs` (tour counts) updated.
+- **Docs** (`feat/world-docs`, merged at `86d9bb7`; follow-up `a3e362c`): README.md and
+  `autohydra-vm/README.md`; `docs/screenshots/first-run.png` re-shot and
+  `docs/screenshots/world.png` added (1440×900, captured from a temp store with headless Edge,
+  no owner data).
+
+**Checks (2026-12-24):**
+
+- Focused suites from the merged tree: `firstrun`, `ui-ids`, `ui-runtime`, `ui-chain`,
+  `simplify`, `perf`, `world`, `world-api`, `permissions`, `operator-life`,
+  `agent-lives-api`, `agent-lives-scheduler-api`, `security-hardening` → 97/97 pass, exit 0.
+  `PLATFORM_AUTOSTART_DOCKER=0 node --test autohydra-vm/platform/test.mjs` → 93/93, exit 0.
+- Full offline suite `PLATFORM_AUTOSTART_DOCKER=0 node --test autohydra-vm/platform/*.test.mjs
+  autohydra-vm/platform/test.mjs` → **451/451 pass**, exit 0.
+- Headless Edge over CDP against a temp server + fake OpenAI-compatible model (UI agent in its
+  worktree; re-run against the merged tree for the screenshots, `consoleErrors: []`): intro →
+  creator (empty save blocked, filled, Awaken) → world, Architect, soul and life goal created →
+  tour opens on the World → World hero drawn → Edit soul saves → inline aim saves → Run now
+  completes a `life` run → reload lands on World without the intro; also skip, Escape,
+  reopen reset, draft mode, + add a being/place/work, Talk, Goals.
+- R11 build/install: `npm run dist` exit 0 (new unsigned `AutoHydra-Setup-0.52.0.exe`,
+  171,508,347 bytes; portable `AutoHydra.exe`); app closed with `AutoHydra.exe --quit`; silent
+  install `/S` exit 0; shortcuts rewritten (exit 0); installed exe version 0.52.0.0; 59/59
+  installed `resources/platform` files hash-match source (`world.mjs`, `agent-backup.mjs`,
+  `server.mjs`, `operator.mjs`, `permissions.mjs`, `ui.html` checked by name);
+  `dist/win-unpacked/` removed; launched; `app.log` shows `services ready` and
+  `dashboard loaded`; platform on 8791 answers 401 without a token; app left running.
+- Installed-payload temp-store check (installed `resources/platform/server.mjs`, temp data and
+  workspaces, spare port, fake model): `POST /api/world/architect` 201 → world, agent (soul,
+  12 skills, `assign_tasks: ask`), seeded life (assist, enabled, bio, one goal from the aim at
+  240 min) and studio `Installed World`; `GET /api/world` and `/api/state` carry no life data;
+  `firstRun.done` true; a second create returns 409; one manual life run completed (`life`) with
+  one journal line; no server errors.
+
+**Not checked / gaps:**
+
+- The installed app window was not clicked through or screenshot by a person; the UI was
+  exercised in headless Edge against a temp store on the source tree, and the installed
+  `ui.html` is hash-identical to that source.
+- No real local model ran the World flow; the creator → life run check used a fake
+  OpenAI-compatible model. `create_task` is covered by `world-api.test.mjs` with a fake model,
+  not by a live 35B run.
+- The creator's no-model setup path (free local model / API key, then return) was not exercised
+  end to end.
+- Other `docs/screenshots/*.png` (office, watch, agents, tasks, activity, models, chat, phone,
+  projects) were not re-shot; they predate the World tab header and `watch.png` was already
+  stale.
+- Hosted providers and multi-day budget rollover were not exercised.
