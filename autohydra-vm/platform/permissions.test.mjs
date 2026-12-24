@@ -544,6 +544,34 @@ test('permissions: connected read tools ask when set and auto skips the danger-f
   const readBlocked = await r.run({ scope: 'machine', permissions: { connectors_read: 'block' } }, 'blocked read', DENY_ALL);
   assert.deepEqual(readBlocked.approvals, []);
   assert.match(r.seen.join('\n'), /Use connectors \(read\)[^]*set to Never/);
+
+  // strictAfterWeb treats a connector call like any other outbound action: after
+  // outside content, an auto connector read asks first and stays unrun on deny.
+  const callsBefore = r.customCalls.length;
+  r.setSteps([
+    ['fetch_url', { url: `${r.site}/recipe` }],
+    ['custom_permapi2_read', { path: '/data' }],
+  ]);
+  const taintedRead = await r.run({
+    scope: 'machine', permissions: { fetch_web: 'auto', connectors_read: 'auto' },
+  }, `Summarize ${r.site}/recipe`, DENY_ALL);
+  assert.equal(taintedRead.run.status, 'completed', taintedRead.run.error);
+  assert.deepEqual(taintedRead.approvals.map((a) => [a.kind, a.tool]), [['untrusted_content', 'custom_permapi2_read']]);
+  assert.equal(taintedRead.approvals[0].canAlwaysAllow, false);
+  assert.match(taintedRead.approvals[0].riskLabel, /has read content from the web/);
+  assert.equal(r.customCalls.length, callsBefore, 'the tainted connector call did not run when denied');
+
+  // With the taint toggle off, the same auto connector read runs without a prompt.
+  r.setSteps([
+    ['fetch_url', { url: `${r.site}/recipe` }],
+    ['custom_permapi2_read', { path: '/data' }],
+  ]);
+  const looseRead = await r.run({
+    scope: 'machine', permissions: { fetch_web: 'auto', connectors_read: 'auto' }, strictAfterWeb: false,
+  }, `Summarize ${r.site}/recipe`, DENY_ALL);
+  assert.equal(looseRead.run.status, 'completed', looseRead.run.error);
+  assert.deepEqual(looseRead.approvals, []);
+  assert.ok(r.customCalls.length > callsBefore, 'the connector read ran with the taint toggle off');
 });
 
 test('permissions: danger-flagged actions still ask even when set to auto', async (t) => {

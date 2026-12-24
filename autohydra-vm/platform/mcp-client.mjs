@@ -10,6 +10,28 @@ import { spawn } from 'node:child_process';
 const STDERR_CAP = 8192;
 const MAX_LINE = 8 * 1024 * 1024;
 
+// Only these OS variables go to a child MCP server. Everything else in this
+// process (API keys, platform tokens, vault settings) stays home; a server
+// that needs its own variable gets it from the connection's configured env.
+const SAFE_ENV = new Set([
+  'PATH', 'PATHEXT', 'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'HOME', 'USERPROFILE',
+  'HOMEDRIVE', 'HOMEPATH', 'TEMP', 'TMP', 'TMPDIR', 'SHELL', 'TERM', 'LANG', 'LC_ALL', 'LC_CTYPE',
+  'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMDATA',
+  'NUMBER_OF_PROCESSORS', 'OS', 'USERNAME',
+]);
+
+/** The environment one MCP child gets: safe OS variables plus its own configured env. */
+export function safeChildEnv(extra = {}) {
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && SAFE_ENV.has(key.toUpperCase())) env[key] = value;
+  }
+  for (const [key, value] of Object.entries(extra || {})) {
+    if (key && value !== undefined && value !== null) env[String(key)] = String(value);
+  }
+  return env;
+}
+
 export class McpClient {
   constructor({ command, args = [], env = {}, cwd, label = 'mcp' }) {
     this.command = String(command || '').trim();
@@ -45,7 +67,7 @@ export class McpClient {
 
     const child = spawn(command, args, {
       cwd: this.cwd,
-      env: { ...process.env, ...this.env },
+      env: safeChildEnv(this.env),
       windowsHide: true,
       shell,
       stdio: ['pipe', 'pipe', 'pipe'],

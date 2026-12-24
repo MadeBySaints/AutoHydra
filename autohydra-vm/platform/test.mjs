@@ -2099,8 +2099,17 @@ test('telegram: pairs a chat, runs a task, settles an approval and answers a bri
   });
   assert.equal(enabled.json.running, true, JSON.stringify(enabled.json));
 
-  // First /start pairs the chat, and only that chat is heard.
+  // A plain /start never pairs; a one-time code from Office → phone does, and only that chat is heard.
   push('/start');
+  await heard(/Pairing needs a code/);
+  assert.deepEqual((await fetchJson(`${base}/api/telegram`)).json.chatIds, [], 'an unpaired /start is ignored');
+  const pairing = await fetchJson(`${base}/api/telegram/pair`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(pairing.status, 200, JSON.stringify(pairing.json));
+  push(`/start pair_${pairing.json.code}`);
   await heard(/Paired with this chat/);
   const paired = (await fetchJson(`${base}/api/telegram`)).json;
   assert.deepEqual(paired.chatIds, ['555001']);

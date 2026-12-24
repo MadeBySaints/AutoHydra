@@ -58,7 +58,7 @@ async function closeServer(server) {
   await new Promise((resolve) => server.close(resolve));
 }
 
-test('phone: pairing codes expire and work once; legacy /start still pairs a fresh bot', async (t) => {
+test('phone: pairing codes expire and work once; a plain /start never pairs a fresh bot', async (t) => {
   const sent = [];
   const fake = await listen(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -133,7 +133,7 @@ test('phone: pairing codes expire and work once; legacy /start still pairs a fre
   assert.deepEqual(store.data.settings.telegram.chatIds, ['1001']);
   assert.match(sent.at(-1).text, /invalid or expired/i);
 
-  // Legacy first /start on a bot with no code and no paired chat still pairs.
+  // A plain /start on a bot with no code and no paired chat never pairs.
   const freshStore = {
     data: { settings: { telegram: { enabled: true, chatIds: [] } }, agents: [] },
     secrets: { telegramToken: '123456:unit-token' },
@@ -143,7 +143,8 @@ test('phone: pairing codes expire and work once; legacy /start still pairs a fre
   const fresh = make(freshStore);
   t.after(() => fresh.stop());
   await fresh.handleUpdate({ update_id: 5, message: { chat: { id: 2001 }, text: '/start' } });
-  assert.deepEqual(freshStore.data.settings.telegram.chatIds, ['2001']);
+  assert.deepEqual(freshStore.data.settings.telegram.chatIds, [], 'an unpaired /start is ignored');
+  assert.match(sent.at(-1).text, /Pairing needs a code/);
 });
 
 test('phone: a failed getMe check does not enable or start polling', async (t) => {
@@ -638,9 +639,9 @@ test('phone: pair from Office, pick an agent, text a task, approve it and unpair
   await sleep(600);
   assert.equal(sent.filter((entry) => entry.chatId === '700001').length, countForOld, 'an unpaired chat is ignored');
 
-  // With no chats and no code active, the legacy first /start pairs again.
+  // With no chats and no code active, a plain /start still does not pair.
   await call('/api/telegram/unpair', { body: { chatId: '700002' } });
-  const legacy = await sendAndHear(700003, '/start', /Paired with this chat/);
-  assert.match(legacy.text, /Paired with this chat/);
-  assert.deepEqual((await phone()).chatIds, ['700003']);
+  const unpairedStart = await sendAndHear(700003, '/start', /Pairing needs a code/);
+  assert.match(unpairedStart.text, /Pairing needs a code/);
+  assert.deepEqual((await phone()).chatIds, []);
 });

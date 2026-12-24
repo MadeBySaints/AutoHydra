@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 // Ships beside this folder in the packaged app too (desktop extraResources).
 import { SHOT, toScreen } from '../platform/screen.mjs';
 import { permissionLabel } from '../platform/permissions.mjs';
+import { isInsideReal } from '../platform/secret-guard.mjs';
 
 function dataDirs() {
   return [
@@ -277,7 +278,9 @@ const ROOTS = String(process.env.MCP_FILES_ROOTS || '')
 
 function inRoots(target) {
   const wanted = path.resolve(String(target || ''));
-  const root = ROOTS.find((base) => wanted === base || wanted.startsWith(base + path.sep));
+  // Compare real paths, so a symlink, junction or ".." inside a root cannot
+  // step outside it to the user's files.
+  const root = ROOTS.find((base) => isInsideReal(base, wanted));
   if (!root) {
     throw new Error(`That path is outside this run's folders (${ROOTS.join(', ') || 'none set'}).`);
   }

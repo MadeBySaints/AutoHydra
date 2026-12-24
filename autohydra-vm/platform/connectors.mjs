@@ -29,6 +29,23 @@ const OAUTH_STATE_TTL = 10 * 60 * 1000;
 /* ------------------------------ small helpers ----------------------------- */
 
 const now = () => new Date().toISOString();
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+/**
+ * A base URL that will carry a credential must be https, or plain http only
+ * on this machine (loopback). Returns the parsed URL.
+ */
+export function secureCredentialBase(value, what = 'This service') {
+  let url;
+  try {
+    url = new URL(String(value || ''));
+  } catch {
+    throw new Error(`${what} needs a full http(s) URL.`);
+  }
+  if (url.protocol === 'https:') return url;
+  if (url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) return url;
+  throw new Error(`${what} must use https://. Plain http:// is allowed only for 127.0.0.1, localhost or ::1.`);
+}
 
 async function request(url, options = {}) {
   return fetch(url, {
@@ -59,7 +76,9 @@ async function readCapped(res, max = MAX_TEXT) {
 }
 
 async function requestJson(url, options = {}, what = 'Request') {
-  const res = await request(url, options);
+  // These requests carry credentials, so a redirect is refused: a 3xx to
+  // another host could replay the Authorization header there.
+  const res = await request(url, { redirect: 'error', ...options });
   const text = await readCapped(res, 2 * 1024 * 1024);
   let json = null;
   try {
@@ -533,6 +552,7 @@ function githubRepoPath(args) {
 
 function githubJson(ctx, pathname, query = {}, options = {}) {
   const base = String(ctx.config.apiBase || 'https://api.github.com').replace(/\/$/, '');
+  secureCredentialBase(base, 'GitHub API base');
   const url = new URL(`${base}${pathname}`);
   for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== '') url.searchParams.set(key, String(value));
   return requestJson(url.toString(), {
@@ -550,6 +570,7 @@ function githubJson(ctx, pathname, query = {}, options = {}) {
 async function linearGraphql(ctx, query, variables = {}) {
   const res = await request('https://api.linear.app/graphql', {
     method: 'POST',
+    redirect: 'error',
     headers: { 'content-type': 'application/json', authorization: String(ctx.secret.apiKey || '') },
     body: JSON.stringify({ query, variables }),
   });
@@ -570,6 +591,7 @@ async function linearGraphql(ctx, query, variables = {}) {
 function jiraJson(ctx, pathname, query = {}) {
   const base = String(ctx.config.baseUrl || '').replace(/\/$/, '');
   if (!/^https?:\/\//i.test(base)) throw new Error('Jira needs a site URL such as https://your-site.atlassian.net.');
+  secureCredentialBase(base, 'Jira site URL');
   const url = new URL(`${base}${pathname}`);
   for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== '') url.searchParams.set(key, String(value));
   const auth = Buffer.from(`${ctx.config.email}:${ctx.secret.apiToken}`, 'utf8').toString('base64');
@@ -581,6 +603,7 @@ function jiraJson(ctx, pathname, query = {}) {
 function boardhydraUrl(ctx, pathname, query = {}) {
   const base = String(ctx.config.baseUrl || 'https://boardhydra.com').replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(base)) throw new Error('BoardHydra needs a base URL such as https://boardhydra.com.');
+  secureCredentialBase(base, 'BoardHydra base URL');
   const url = new URL(`${base}/api/v1${pathname}`);
   for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== '') url.searchParams.set(key, String(value));
   return url.toString();
@@ -666,6 +689,7 @@ function boardhydraIds(items, values, what) {
 
 async function boardhydraText(ctx, pathname, query = {}) {
   const res = await request(boardhydraUrl(ctx, pathname, query), {
+    redirect: 'error',
     headers: { accept: 'text/markdown, text/plain', authorization: `Bearer ${ctx.secret.apiKey}` },
   });
   const text = await readCapped(res, 200000);
@@ -1816,6 +1840,7 @@ const DRIVERS = {
             form.append('file', new Blob([buffer]), path.basename(resolved));
             const res = await request(boardhydraUrl(ctx, `/cards/${encodeURIComponent(id)}/attachments`), {
               method: 'POST',
+              redirect: 'error',
               headers: { accept: 'application/json', authorization: `Bearer ${ctx.secret.apiKey}` },
               body: form,
             });
@@ -2245,7 +2270,7 @@ const DRIVERS = {
             const url = isGoogle
               ? `https://www.googleapis.com/drive/v3/files/${id}/export?mimeType=${meta.mimeType.includes('spreadsheet') ? 'text/csv' : 'text/plain'}`
               : `https://www.googleapis.com/drive/v3/files/${id}?alt=media`;
-            const res = await request(url, { headers: { authorization: `Bearer ${token}` } });
+            const res = await request(url, { redirect: 'error', headers: { authorization: `Bearer ${token}` } });
             if (!res.ok) throw new Error(`Drive could not download that file (${res.status}).`);
             const type = res.headers.get('content-type') || '';
             if (!isGoogle && !/^text\/|json|xml|csv|javascript/i.test(type)) {
