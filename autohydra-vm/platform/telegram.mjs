@@ -292,12 +292,6 @@ export function createTelegramManager({ store, log = () => {}, actions = {}, api
     }
 
     if (!config.chatIds.includes(chatId)) {
-      if (/^\/start\b/i.test(text) && !config.chatIds.length && !activePairing()) {
-        config.chatIds = [chatId];
-        store.save();
-        await send(chatId, `Paired with this chat (${chatId}).\n\n${HELP}`);
-        return;
-      }
       if (/^\/start\b/i.test(text)) {
         await send(chatId, activePairing()
           ? 'Pairing needs the code from AutoHydra. Open Office → phone, scan the QR code or open the link.'

@@ -24,6 +24,7 @@ const execFileAsync = promisify(execFile);
 import { refuseForeign } from './request-guard.mjs';
 import { COOKIE_NAME, TOKEN_HEADER, cookieToken, headerToken, loadLaunchSecrets, newToken, refuse, sameToken, writeSecretFile } from './local-auth.mjs';
 import { createStore } from './store.mjs';
+import { isSecretPath } from './secret-guard.mjs';
 import { createProfiler } from './profiler.mjs';
 import { DEFAULT_MAX_STEPS, MIN_STEPS, MAX_STEPS } from './limits.mjs';
 import { normalizeStats, statsAfterRun, workXp, retrainSuggestion } from './agent-stats.mjs';
@@ -1434,9 +1435,11 @@ const tools = createToolsManager({
 });
 
 function secretValues() {
+  const launch = launchSecrets.get() || {};
   return [
     process.env.ANTHROPIC_API_KEY,
     process.env.OPENROUTER_API_KEY,
+    ...Object.values(launch),
     ...Object.values(store.secrets || {}),
     ...connectors.secretValues(),
     ...vault.secretValues(),
@@ -1484,9 +1487,19 @@ function isVirtualPath(value) {
 }
 
 function assertNotSecrets(hostPath) {
-  if (WS.samePath(hostPath, store.secretsFile)) {
-    throw Object.assign(new Error('Reading the platform secrets file is blocked.'), { status: 400 });
+  if (isSecretPath(hostPath, { dataDir: DATA, extraFiles: [store.secretsFile] })) {
+    throw Object.assign(
+      new Error('That path is blocked: it is inside AutoHydra\'s private data or is a credentials file.'),
+      { status: 400 },
+    );
   }
+}
+
+/** Resolve a /workspace or /context path, then apply the same secret guard. */
+function assertNotSecretsVirtual(workspace, target) {
+  if (!workspace || !isVirtualPath(target)) return;
+  const resolved = WS.resolveToolPath(workspace, target);
+  if (resolved.hostPath) assertNotSecrets(resolved.hostPath);
 }
 
 /* --------------------------- agents / workspaces -------------------------- */
@@ -2660,6 +2673,7 @@ async function readImageSource(cfg, source) {
     assertNotSecrets(target);
   }
   const resolved = WS.resolveToolPath(cfg.workspace, target, { allowAbsolute: cfg.scope === 'machine' });
+  if (resolved.hostPath) assertNotSecrets(resolved.hostPath);
   const stat = await fs.promises.stat(resolved.hostPath);
   if (!stat.isFile()) throw new Error('That is not a file.');
   if (stat.size > VISION_MAX_BYTES) throw new Error(`The image is too large (${stat.size} bytes).`);
@@ -2774,11 +2788,17 @@ function permissionChecksFor(run, cfg, name, args, handler) {
   const hostTarget = (value) => cfg.scope === 'machine' && value && !isVirtualPath(value);
   if (handler) {
     const danger = classifyAction({ tool: name, args, label: handler.connection?.name || '' });
+    const connection = handler.connection?.name || '';
     return [{
       action: handler.requiresApproval ? 'connectors_write' : 'connectors_read',
       danger,
       kind: danger ? 'risky_connector_tool' : 'connector_tool',
-      extra: { connection: handler.connection?.name || '' },
+      extra: { connection },
+      // A connector tool reaches a live service. After the run has read
+      // outside content, the taint rule must gate it like any other outbound
+      // action instead of trusting a plain "auto" permission.
+      taintApplies: true,
+      taintDetail: `use the ${connection ? `"${connection}" ` : ''}connector tool ${name}`,
       denyKind: 'connector',
     }];
   }
@@ -3017,7 +3037,7 @@ const DENY_PREFIX = {
  * skill gate: a permission can never grant a tool from a station that is off.
  * Returns null when the call may run, or the tool result that refuses it.
  */
-async function gatePermission(run, cfg, name, args, handler) {
+async function gatePermission(run, cfg, name, args, handler, taintedBefore = Boolean(run.tainted)) {
   const permissions = cfg.permissions || DEFAULT_PERMISSIONS;
   const checks = permissionChecksFor(run, cfg, name, args, handler);
   for (const check of checks) {
@@ -3025,7 +3045,7 @@ async function gatePermission(run, cfg, name, args, handler) {
       action: check.action,
       permissions,
       strictAfterWeb: cfg.strictAfterWeb,
-      tainted: Boolean(run.tainted),
+      tainted: Boolean(taintedBefore),
       taintApplies: Boolean(check.taintApplies),
       danger: Boolean(check.danger),
     });
@@ -3111,16 +3131,18 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
       };
     }
     // Permissions sit right beside the skill gate: block refuses, ask prompts,
-    // auto runs, and the danger policy can only add an ask. A connector call is
-    // marked tainted before its approval prompt (as 0.50 did), so "approve all
-    // for this run" covers its later connector calls. Other tools are marked
+    // auto runs, and the danger policy can only add an ask. A connector call
+    // marks the run tainted straight away (as 0.50 did), so every later call
+    // sees it, but this call's own check uses the taint state from before it:
+    // the first connector read is not self-tainted. Other tools are marked
     // after this call, so the page or command that taints a run is judged clean.
     const marksTaint = !run.tainted && bringsOutsideContent(name, args, { connector: Boolean(handler) });
+    const taintedBefore = Boolean(run.tainted);
     if (handler && marksTaint) {
       run.tainted = true;
       store.saveSoon();
     }
-    const refused = await gatePermission(run, cfg, name, args, handler);
+    const refused = await gatePermission(run, cfg, name, args, handler, taintedBefore);
     if (refused) return refused;
     if (!handler && marksTaint) {
       run.tainted = true;
@@ -3170,6 +3192,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           if (!target) return { ok: false, error: '`path` is required.' };
           if (isVirtualPath(target)) {
             if (!cfg.workspace) return { ok: false, error: 'This agent has no workspace.' };
+            assertNotSecretsVirtual(cfg.workspace, target);
             return cleanResult(await WS.listDir(cfg.workspace, target));
           }
           if (cfg.scope !== 'machine') return { ok: false, error: 'Absolute paths require a machine-scope agent.' };
@@ -3182,6 +3205,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           if (!target) return { ok: false, error: '`path` is required.' };
           if (isVirtualPath(target)) {
             if (!cfg.workspace) return { ok: false, error: 'This agent has no workspace.' };
+            assertNotSecretsVirtual(cfg.workspace, target);
             return cleanResult(await WS.readTextFile(cfg.workspace, target));
           }
           if (cfg.scope !== 'machine') return { ok: false, error: 'Absolute paths require a machine-scope agent.' };
@@ -3195,6 +3219,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           const content = String(args.content ?? '');
           if (isVirtualPath(target)) {
             if (!cfg.workspace) return { ok: false, error: 'This agent has no workspace.' };
+            assertNotSecretsVirtual(cfg.workspace, target);
             return cleanResult(await WS.writeTextFile(cfg.workspace, target, content));
           }
           if (cfg.scope !== 'machine') return { ok: false, error: 'Absolute paths require a machine-scope agent.' };
@@ -3212,6 +3237,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           if (!find) return { ok: false, error: '`find` is required.' };
           if (isVirtualPath(target)) {
             if (!cfg.workspace) return { ok: false, error: 'This agent has no workspace.' };
+            assertNotSecretsVirtual(cfg.workspace, target);
             return cleanResult(await WS.replaceInFile(cfg.workspace, target, find, replace, all));
           }
           if (cfg.scope !== 'machine') return { ok: false, error: 'Absolute paths require a machine-scope agent.' };
@@ -3282,6 +3308,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           }
           if (!virtual) assertNotSecrets(target);
           const resolved = WS.resolveToolPath(cfg.workspace, target, { allowAbsolute: cfg.scope === 'machine' });
+          if (resolved.hostPath) assertNotSecrets(resolved.hostPath);
           const stat = await fs.promises.stat(resolved.hostPath);
           if (!stat.isFile()) return { ok: false, error: 'That is not a file.' };
           if (stat.size > DELIVER_MAX_BYTES) {
@@ -3519,6 +3546,7 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           if (!cfg.workspace) return { ok: false, error: 'This agent has no workspace, so there is no notepad.' };
           const target = String(args.path || '/workspace/notes.md').trim();
           if (!isVirtualPath(target)) return { ok: false, error: 'Notes stay in the workspace: use /workspace/notes.md.' };
+          assertNotSecretsVirtual(cfg.workspace, target);
           let old = '';
           try {
             old = String((await WS.readTextFile(cfg.workspace, target)).content || '');
@@ -3558,6 +3586,8 @@ function makeExecutor(run, runDir, cfg, handlers = new Map()) {
           let current;
           let before;
           try {
+            assertNotSecretsVirtual(cfg.workspace, target);
+            assertNotSecretsVirtual(cfg.workspace, reference);
             current = await WS.readTextFile(cfg.workspace, target);
             before = await WS.readTextFile(cfg.workspace, reference);
           } catch (error) {
@@ -5233,6 +5263,9 @@ async function handle(req, res) {
     } catch (e) {
       vmHealth = { ok: false, container_running: false, error: e.message };
     }
+    // The dashboard builds its machine links and screenshots from this URL,
+    // because the desktop shell may pick another VM port than 8790.
+    vmHealth.url = VM_API;
     const payload = {
       ok: true,
       activeRunId: activeRuns.size ? activeRuns.values().next().value.run.id : null,
