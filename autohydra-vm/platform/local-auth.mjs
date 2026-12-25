@@ -71,8 +71,27 @@ export async function loadLaunchSecrets(dataDir, { rotate = false } = {}) {
       throw new Error('the launch secrets could not be read');
     }
     if (!given.ui || !given.vm) throw new Error('the launch secrets are incomplete');
-    // The pipe stays open for as long as the app lives. Do not outlive it.
-    process.stdin.on('end', () => process.exit(0));
+    // The pipe stays open for as long as the app lives. Do not outlive it: when the
+    // pipe closes the service exits, after any cleanup it registered with onClose.
+    const closing = [];
+    let ending = false;
+    const finish = () => {
+      if (ending) return;
+      ending = true;
+      if (!closing.length) {
+        process.exit(0);
+        return;
+      }
+      // Cleanup (stopping the VM) may be async, but a stuck call must not keep us alive.
+      const timer = setTimeout(() => process.exit(0), 20000);
+      Promise.allSettled(closing.map((handler) => Promise.resolve().then(handler)))
+        .finally(() => {
+          clearTimeout(timer);
+          process.exit(0);
+        });
+    };
+    process.stdin.on('end', finish);
+    process.stdin.on('close', finish);
     process.stdin.resume();
     // Later lines on the same private pipe are messages from the app.
     const onMessage = (handler) => lines.on('line', (line) => {
@@ -84,7 +103,11 @@ export async function loadLaunchSecrets(dataDir, { rotate = false } = {}) {
       }
       if (message && typeof message === 'object') handler(message);
     });
-    return { managed: true, vaultKey: String(given.vaultKey || ''), get: () => given, onMessage };
+    /** Run cleanup before exiting when the app's pipe closes (the app quit or was killed). */
+    const onClose = (handler) => {
+      if (typeof handler === 'function') closing.push(handler);
+    };
+    return { managed: true, vaultKey: String(given.vaultKey || ''), get: () => given, onMessage, onClose };
   }
 
   const pinned = process.env.AUTOHYDRA_AUTH_FILE;
@@ -103,6 +126,7 @@ export async function loadLaunchSecrets(dataDir, { rotate = false } = {}) {
   return {
     managed: false,
     vaultKey: '',
+    onClose() {},
     // Read per request: the platform may have rotated the file since we started.
     get() {
       try {

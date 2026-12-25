@@ -715,6 +715,11 @@ hidden or for a scheduled run) a run failed. Clicking a notification opens the r
 only run while AutoHydra is running. From a terminal, `AutoHydra.exe --quit` quits a running copy
 even if it is hidden in the tray.
 
+Quitting AutoHydra stops the desktop VM container (`autohydra-vm`) on every path: tray **Quit
+AutoHydra**, `AutoHydra.exe --quit`, or closing the window when it is set to **Shut down**. If the
+app is ended without a clean quit — End task, `taskkill`, or a crash — a small hidden watchdog
+stops the container as soon as the app process is gone. The next launch starts the container again.
+
 ### Connectors
 
 **Settings → Connectors** adds access to GitHub, Linear, Jira/Confluence, Notion, BoardHydra, Gmail,

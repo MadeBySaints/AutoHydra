@@ -76,6 +76,14 @@ quit a running copy with `AutoHydra.exe --quit` (pass the same `--user-data-dir`
 with one); the command returns at once, so wait for the running process to exit. With nothing
 running it does nothing.
 
+Quitting also stops the `autohydra-vm` container (`docker stop -t 5 autohydra-vm`), so a closed app
+never leaves the VM running; the next launch starts it again. If the app ends without a clean quit
+(End task, `taskkill`, a crash), a hidden Windows watchdog (`platform/vm-watchdog.mjs` +
+`vm-watchdog.ps1`) outlives the app and stops the container as soon as the app process is gone.
+Its log is `vm-watchdog.log` in the data folder. Launches that do not manage the VM
+(`PLATFORM_AUTOSTART_DOCKER=0`, `PLATFORM_NO_VM=1`, tests) never stop the container and never arm
+the watchdog.
+
 ## Start
 
 Docker Desktop must be running.
@@ -106,7 +114,10 @@ The noVNC bell is muted.
   (available after the viewer page has started it once)
 
 Stop the container with `docker stop autohydra-vm`; start it again with `docker start autohydra-vm`
-(the API process is separate). The desktop's home directory lives in the `autohydra-vm-home`
+(the API process is separate). Stopping the platform started by `start.sh` (Ctrl+C, closing its
+window) also stops the container; a hard kill on Windows is caught by the watchdog, and SIGINT /
+SIGTERM / SIGHUP do the same on other systems. `--no-vm` never touches the container. The
+desktop's home directory lives in the `autohydra-vm-home`
 volume, so files survive restarts. `docker rm -f autohydra-vm` replaces the container;
 `docker volume rm autohydra-vm-home` wipes the disk.
 

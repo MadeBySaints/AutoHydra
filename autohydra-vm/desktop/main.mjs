@@ -4,7 +4,17 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { closeAction, flushPlatform, normalizeSettings, notificationsFor, pickFreePort } from './shell-logic.mjs';
+import {
+  closeAction,
+  findDockerCliSync,
+  flushPlatform,
+  normalizeSettings,
+  notificationsFor,
+  pickFreePort,
+  pruneVmWatchdogMarkers,
+  stopVmOnQuit,
+  vmWatchdogMarker,
+} from './shell-logic.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD = path.join(here, 'preload.cjs');
@@ -21,6 +31,8 @@ const WORKSPACES_DIR = app.isPackaged
   : path.join(DEV_ROOT, 'autohydra-vm', 'workspaces');
 const LOG_DIR = app.isPackaged ? path.join(app.getPath('userData'), 'logs') : path.join(here, 'logs');
 const APP_LOG = path.join(LOG_DIR, 'app.log');
+// This app manages the VM unless a test or --no-vm launch turns Docker off.
+const VM_MANAGED = process.env.PLATFORM_AUTOSTART_DOCKER !== '0' && process.env.PLATFORM_NO_VM !== '1';
 // Chosen at every launch: the preferred port when free, otherwise the next free
 // loopback port. The chosen ports live for this launch only and are written to
 // `service-ports.json` so the CLI and MCP server can find them.
@@ -241,12 +253,26 @@ function installTokenHeader() {
   });
 }
 
-function stopServices(flushTimeoutMs = 1500) {
+function stopServices(flushTimeoutMs = 1500, vmTimeoutMs = 15000) {
   clearPortsFile();
   // A forced kill skips the platform's exit handler, so its pending saves go first.
   const platform = services.get('platform');
   if (platform?.ready && !platform.exited && children.includes(platform.child)) {
     if (!flushPlatform(platform.child, DATA_DIR, flushTimeoutMs)) log('platform did not confirm its saves; stopping it anyway');
+  }
+  // Quitting must not leave the desktop VM running. Stop it before the children go,
+  // and record the clean stop so the kill watchdog exits without running docker.
+  if (VM_MANAGED) {
+    const vm = stopVmOnQuit({ docker: findDockerCliSync(), timeoutMs: vmTimeoutMs });
+    if (vm.ok) {
+      try {
+        fs.writeFileSync(vmWatchdogMarker(DATA_DIR, process.pid), 'stopped');
+      } catch (error) {
+        log(`could not write the VM stop marker: ${error.message}`);
+      }
+    }
+    if (vm.stopped) log('stopped the VM');
+    else if (!vm.ok) log(`could not stop the VM on quit: ${vm.reason}`);
   }
   for (const child of children.splice(0)) {
     if (!child.pid || child.exitCode !== null) continue;
@@ -626,7 +652,7 @@ async function createMainWindow() {
     log('windows session ending');
     quitting = true;
     forceUnload = true;
-    stopServices(400);
+    stopServices(300, 1500);
     app.quit();
   });
   attachWindow(window);
@@ -637,6 +663,7 @@ async function createMainWindow() {
 }
 
 async function run() {
+  pruneVmWatchdogMarkers(DATA_DIR);
   Menu.setApplicationMenu(buildMenu());
   installTokenHeader();
   const window = await createMainWindow();

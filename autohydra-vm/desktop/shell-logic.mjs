@@ -1,6 +1,7 @@
 // Decisions of the desktop shell that need no Electron: what closing the window
 // does, and which runs deserve a Windows notification. Tested from
 // ../platform/desktop-shell.test.mjs.
+import { spawnSync } from 'node:child_process';
 import nodeFs from 'node:fs';
 import nodePath from 'node:path';
 import net from 'node:net';
@@ -47,6 +48,118 @@ export async function pickFreePort(preferred, { host = '127.0.0.1', attempts = 5
   const ephemeral = await ephemeralPort(host);
   if (ephemeral) return ephemeral;
   throw new Error(`No free loopback port near ${start}.`);
+}
+
+export const VM_CONTAINER = 'autohydra-vm';
+export const DOCKER_CLI_PATHS = [
+  'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe',
+  'C:\\ProgramData\\DockerDesktop\\cli-bin\\docker.exe',
+];
+
+/** The docker CLI without an async lookup: quit handlers must be synchronous. */
+export function findDockerCliSync({
+  env = process.env,
+  platform = process.platform,
+  exists = nodeFs.existsSync,
+  run = spawnSync,
+} = {}) {
+  const configured = String(env.DOCKER_EXE || '').trim();
+  if (configured && exists(configured)) return configured;
+  const known = DOCKER_CLI_PATHS.find((file) => exists(file));
+  if (known) return known;
+  try {
+    const found = run(platform === 'win32' ? 'where.exe' : 'which', ['docker'], { timeout: 3000, windowsHide: true, encoding: 'utf8' });
+    const line = String(found.stdout || '')
+      .split(/\r?\n/)
+      .map((value) => value.trim())
+      .find((value) => value && exists(value));
+    if (line) return line;
+    if (found.status === 0 && platform !== 'win32') return 'docker';
+  } catch {
+    /* not on PATH */
+  }
+  return '';
+}
+
+/** Marker written by a clean quit; mirrored in platform/vm-watchdog.mjs. */
+export function vmWatchdogMarker(dataDir, watchPid) {
+  return nodePath.join(dataDir, `vm-watchdog.${Number(watchPid) || 0}.stop`);
+}
+
+/** A marker older than this belongs to a launch that ended long ago. */
+export const VM_MARKER_MAX_AGE_MS = 60 * 60 * 1000;
+
+/**
+ * Remove marker files from much earlier launches. A fresh marker is kept: the
+ * previous launch's watchdog may not have read it yet.
+ */
+export function pruneVmWatchdogMarkers(dataDir, { now = Date.now(), maxAgeMs = VM_MARKER_MAX_AGE_MS } = {}) {
+  try {
+    for (const name of nodeFs.readdirSync(dataDir)) {
+      if (!/^vm-watchdog\.\d+\.stop$/.test(name)) continue;
+      const file = nodePath.join(dataDir, name);
+      try {
+        if (now - nodeFs.statSync(file).mtimeMs > maxAgeMs) nodeFs.rmSync(file, { force: true });
+      } catch {
+        /* gone or busy */
+      }
+    }
+  } catch {
+    /* no data folder yet */
+  }
+}
+
+/** True when docker says the daemon is unreachable or the container does not exist. */
+export function dockerNothingToStop(text) {
+  return /no such (?:container|object)|cannot connect to the docker daemon|is the docker daemon running|docker daemon is not running|error during connect/i.test(String(text || ''));
+}
+
+/**
+ * Stop the desktop container synchronously while the app quits, so no quit path
+ * leaves the VM running. Returns { ok, stopped, reason }; never throws. `ok` also
+ * means there was nothing to stop (Docker not running, container not running):
+ * only a failed or timed-out inspect/stop is not ok, so the watchdog retries.
+ */
+export function stopVmOnQuit({
+  container = VM_CONTAINER,
+  docker = findDockerCliSync(),
+  timeoutMs = 15000,
+  inspectTimeoutMs = 5000,
+  run = spawnSync,
+  env = process.env,
+} = {}) {
+  if (!docker) return { ok: true, stopped: false, reason: 'Docker is not installed' };
+  const clean = { ...env };
+  delete clean.ELECTRON_RUN_AS_NODE;
+  const call = (args, timeout) => run(docker, args, {
+    timeout,
+    windowsHide: true,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: clean,
+  });
+  try {
+    const state = call(['inspect', '-f', '{{.State.Running}}', container], Math.min(inspectTimeoutMs, timeoutMs));
+    if (state.error) {
+      if (state.error.code === 'ENOENT') return { ok: true, stopped: false, reason: 'Docker is not installed' };
+      return { ok: false, stopped: false, reason: `docker inspect failed: ${state.error.message}` };
+    }
+    if (state.status !== 0) {
+      const detail = String(state.stderr || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (dockerNothingToStop(detail)) return { ok: true, stopped: false, reason: 'the VM is not available' };
+      return { ok: false, stopped: false, reason: `docker inspect failed: ${detail || `exit ${state.status}`}` };
+    }
+    if (String(state.stdout || '').trim() !== 'true') return { ok: true, stopped: false, reason: 'the VM is not running' };
+    const stop = call(['stop', '-t', '5', container], timeoutMs);
+    if (!stop.error && stop.status === 0) return { ok: true, stopped: true };
+    const reason = String(stop.stderr || stop.error?.message || `docker stop exited ${stop.status}`)
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 200);
+    return { ok: false, stopped: false, reason };
+  } catch (error) {
+    return { ok: false, stopped: false, reason: error.message };
+  }
 }
 
 export function normalizeSettings(value) {

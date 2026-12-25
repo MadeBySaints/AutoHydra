@@ -11,7 +11,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sameToken } from './local-auth.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -176,6 +176,42 @@ test('local auth: an app-launched platform keeps its secrets off disk, ignores c
   s.child.stdin.end();
   const code = await Promise.race([s.exited.then(() => 'exited'), sleep(15000).then(() => 'still running')]);
   assert.equal(code, 'exited');
+});
+
+test('local auth: an app-launched service runs its close cleanup before exiting on stdin end', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autohydra-auth-close-'));
+  const marker = path.join(dir, 'stopped.txt');
+  const moduleUrl = pathToFileURL(path.join(here, 'local-auth.mjs')).href;
+  const script = [
+    `import { loadLaunchSecrets } from ${JSON.stringify(moduleUrl)};`,
+    `import fs from 'node:fs';`,
+    `const launch = await loadLaunchSecrets(${JSON.stringify(dir)});`,
+    `launch.onClose(async () => {`,
+    `  await new Promise((resolve) => setTimeout(resolve, 300));`,
+    `  fs.writeFileSync(${JSON.stringify(marker)}, 'stopped');`,
+    `});`,
+    `process.stdout.write('ready\\n');`,
+  ].join('\n');
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...process.env, AUTOHYDRA_SECRETS_STDIN: '1' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  t.after(async () => {
+    try { child.kill(); } catch { /* already gone */ }
+    await exited;
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => (output += chunk));
+  child.stderr.on('data', (chunk) => (output += chunk));
+  child.stdin.write(`${JSON.stringify({ ui: 'u'.repeat(43), vm: 'v'.repeat(43) })}\n`);
+  for (let i = 0; !output.includes('ready') && i < 100; i += 1) await sleep(50);
+  assert.ok(output.includes('ready'), output);
+  child.stdin.end();
+  const code = await Promise.race([exited, sleep(6000).then(() => 'still running')]);
+  assert.notEqual(code, 'still running', 'the service exits after its cleanup');
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'stopped');
 });
 
 test('local auth: VM control API roles and run grants', async (t) => {

@@ -117,7 +117,8 @@ import {
 } from './custom-skills.mjs';
 import { createPrefabLibrary } from './prefab-library.mjs';
 import { applyPrefab, listPrefabs, prefabById, validPrefab, slugifyPrefabId } from './prefabs.mjs';
-import { createDockerManager, createToolsManager } from './runtime.mjs';
+import { createDockerManager, createToolsManager, findDockerCli } from './runtime.mjs';
+import { startVmWatchdog, vmWatchdogMarker } from './vm-watchdog.mjs';
 import { parseStarNetBackup } from './starnet-import.mjs';
 import { classifyAction, riskLabel } from './guard.mjs';
 import { CHARACTER_CATALOG, normalizeCharacter, validCharacter } from './characters.mjs';
@@ -1455,6 +1456,50 @@ const docker = createDockerManager({
   log,
   autostart: process.env.PLATFORM_AUTOSTART_DOCKER !== '0' && process.env.PLATFORM_NO_VM !== '1',
 });
+
+// Quitting must stop the desktop VM, however the app ends. A clean exit stops it
+// here (stdin closed, signal) and in the desktop shell; a hard kill of the app is
+// caught by the hidden Windows watchdog this launch arms.
+let vmWatchdogArmed = false;
+// Captured now: on POSIX process.ppid becomes 1 when the app parent dies.
+const VM_WATCH_PID = launchSecrets.managed ? process.ppid : process.pid;
+
+async function ensureVmWatchdog() {
+  if (vmWatchdogArmed || process.env.PLATFORM_AUTOSTART_DOCKER === '0' || process.env.PLATFORM_NO_VM === '1') return false;
+  try {
+    const dockerCli = await findDockerCli();
+    if (!dockerCli) return false;
+    const watchName = path.basename(process.execPath, path.extname(process.execPath));
+    vmWatchdogArmed = startVmWatchdog({ watchPid: VM_WATCH_PID, watchName, dockerCli, dataDir: DATA, log });
+    if (vmWatchdogArmed) log(`VM watchdog armed for pid ${VM_WATCH_PID}`);
+    return vmWatchdogArmed;
+  } catch (error) {
+    log(`could not arm the VM watchdog: ${error.message}`);
+    return false;
+  }
+}
+
+let vmStopPromise = null;
+/** Stop the desktop VM on the way out; never throws. */
+function stopVmOnExit() {
+  if (!vmStopPromise) {
+    vmStopPromise = docker.stop().then((result) => {
+      if (result?.ok && !result.skipped) {
+        // Tell the kill watchdog this was a clean stop, so it does not run docker again.
+        try {
+          writeSecretFile(vmWatchdogMarker(DATA, VM_WATCH_PID), 'stopped');
+        } catch (error) {
+          log(`could not write the VM stop marker: ${error.message}`);
+        }
+      }
+      return result;
+    }).catch((error) => {
+      log(`could not stop the VM on exit: ${error.message}`);
+      return { ok: false, error: error.message };
+    });
+  }
+  return vmStopPromise;
+}
 
 // FreeLLMAPI, Codex CLI and Claude are installed and updated with winget from
 // the dashboard; nothing is installed until the user presses the button.
@@ -6296,6 +6341,7 @@ async function handle(req, res) {
 
   if (req.method === 'POST' && pathname === '/api/runtime/docker/launch') {
     try {
+      void ensureVmWatchdog();
       sendJson(res, 202, { ok: true, docker: await docker.launch() });
     } catch (error) {
       sendJson(res, error.status || 500, { ok: false, error: error.message });
@@ -6323,6 +6369,7 @@ async function handle(req, res) {
 
   if (req.method === 'POST' && pathname === '/api/runtime/docker/restart') {
     try {
+      void ensureVmWatchdog();
       sendJson(res, 202, { ok: true, docker: await docker.restart() });
     } catch (error) {
       sendJson(res, error.status || 500, { ok: false, error: error.message });
@@ -8545,15 +8592,25 @@ launchSecrets.onMessage?.((message) => {
     log(`could not acknowledge a flush request: ${error.message}`);
   }
 });
+// When the app's pipe closes (it quit or was killed), stop the desktop VM before exiting.
+launchSecrets.onClose?.(() => stopVmOnExit());
 
-for (const signal of ['SIGINT', 'SIGTERM']) {
+let leaving = false;
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
-    try {
-      connectors.close();
-    } catch {
-      /* ignore */
-    }
-    process.exit(0);
+    if (leaving) return;
+    leaving = true;
+    // A stuck Docker call must not hold the exit forever: the watchdog covers the rest.
+    const guard = setTimeout(() => process.exit(0), 18000);
+    void stopVmOnExit().finally(() => {
+      clearTimeout(guard);
+      try {
+        connectors.close();
+      } catch {
+        /* ignore */
+      }
+      process.exit(0);
+    });
   });
 }
 
@@ -8572,6 +8629,7 @@ http
     log(`control plane on http://127.0.0.1:${PORT} (vm ${VM_API})`);
     log(`data ${DATA}`);
     log(`workspaces ${DEFAULT_WORKSPACES}`);
+    void ensureVmWatchdog();
     docker.autoStart();
     telegram.autoStart();
     if (store.data.settings.profiler.enabled) {

@@ -127,7 +127,7 @@ async function opencodeServer() {
 
 // Docker Desktop's installer does not add itself to PATH on every machine, so
 // the known locations are checked before falling back to `where docker`.
-const CLI_PATHS = [
+export const DOCKER_CLI_PATHS = [
   'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe',
   'C:\\ProgramData\\DockerDesktop\\cli-bin\\docker.exe',
 ];
@@ -149,7 +149,7 @@ const exists = (file) => {
 export async function findDockerCli() {
   const configured = String(process.env.DOCKER_EXE || '').trim();
   if (configured && exists(configured)) return configured;
-  const known = CLI_PATHS.find(exists);
+  const known = DOCKER_CLI_PATHS.find(exists);
   if (known) return known;
   try {
     const finder = process.platform === 'win32' ? 'where.exe' : 'which';
@@ -318,6 +318,54 @@ export function dockerRunArgs({
     '-v', `${volume}:/home/autohydra`,
     image,
   ];
+}
+
+/** Flags that stop the desktop container on exit: a 5 second grace, then Docker ends it. */
+export function dockerStopArgs(container = CONTAINER) {
+  return ['stop', '-t', '5', container];
+}
+
+/** True when docker says the daemon is unreachable or the container does not exist. */
+export function dockerNothingToStop(text) {
+  return /no such (?:container|object)|cannot connect to the docker daemon|is the docker daemon running|docker daemon is not running|error during connect/i.test(String(text || ''));
+}
+
+/**
+ * Stop the desktop container and wait for it to end. Shared by the platform's
+ * exit paths; never throws. A stopped or missing container counts as done.
+ */
+export async function stopDesktopContainer({
+  findCli = findDockerCli,
+  run = runCommand,
+  timeout = 15000,
+  log = () => {},
+} = {}) {
+  try {
+    const cli = await findCli();
+    if (!cli) return { ok: true, stopped: false, reason: 'Docker is not installed' };
+    const daemon = await run(cli, ['info', '--format', '{{.ServerVersion}}'], 8000);
+    if (daemon.code !== 0) return { ok: true, stopped: false, reason: 'Docker Desktop is not running' };
+    const state = await run(cli, ['inspect', '-f', '{{.State.Running}}', CONTAINER], 10000);
+    if (state.code !== 0) {
+      const detail = lastLine(String(state.stderr || ''));
+      if (dockerNothingToStop(detail)) return { ok: true, stopped: false, reason: `the ${CONTAINER} container does not exist` };
+      const error = detail || `docker inspect exited ${state.code}`;
+      log(`could not check the ${CONTAINER} VM: ${error}`);
+      return { ok: false, stopped: false, error };
+    }
+    if (String(state.stdout || '').trim() !== 'true') return { ok: true, stopped: false, reason: `the ${CONTAINER} container is not running` };
+    const stopped = await run(cli, dockerStopArgs(), timeout);
+    if (stopped.code !== 0) {
+      const error = lastLine(String(stopped.stderr || '')) || `docker stop exited ${stopped.code}`;
+      log(`could not stop the ${CONTAINER} VM: ${error}`);
+      return { ok: false, stopped: false, error };
+    }
+    log(`stopped the ${CONTAINER} VM`);
+    return { ok: true, stopped: true };
+  } catch (error) {
+    log(`could not stop the ${CONTAINER} VM: ${error.message}`);
+    return { ok: false, stopped: false, error: error.message };
+  }
 }
 
 export function runCommand(file, args, timeout = 30000, { windowsVerbatimArguments = false } = {}) {
@@ -838,6 +886,8 @@ export async function probeGuest() {
 export function createDockerManager({ root, dataDir, log = () => {}, autostart = true } = {}) {
   const logFile = path.join(dataDir, 'docker.log');
   let job = null;
+  let exiting = false;
+  let stopping = null;
   // Same shape as the tools manager's, so the card draws one bar for any winget
   // job: Docker's install and update used to show only a static "installing…".
   let progress = null;
@@ -974,7 +1024,17 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
     throw new Error('Docker Desktop did not become ready within 3 minutes. Open it once by hand so it can finish its WSL 2 setup, then press Launch Docker.');
   }
 
+  /** After an exit was requested, stop whatever a late start or restart just brought up. */
+  async function stopAfterExit(cli, what) {
+    if (!exiting) return;
+    const got = await runCommand(cli, dockerStopArgs(), 15000);
+    appendLog(got.code === 0
+      ? `container ${CONTAINER} stopped after exit (${what})`
+      : `could not stop ${CONTAINER} after exit (${what}): ${lastLine(got.stderr)}`);
+  }
+
   async function startContainer(cli) {
+    if (exiting) return;
     if ((await containerStatus(cli)).running) return;
 
     if ((await containerStatus(cli)).exists) {
@@ -984,6 +1044,7 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
         throw new Error(`Could not start the ${CONTAINER} container: ${lastLine(started.stderr)}`);
       }
       appendLog(`container ${CONTAINER} started`);
+      await stopAfterExit(cli, 'start');
       return;
     }
 
@@ -997,6 +1058,7 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
       }
       appendLog(`image ${IMAGE} built from ${root}`);
     }
+    if (exiting) return;
 
     setPhase('starting-container', `Creating the ${CONTAINER} container…`);
     const created = await runCommand(cli, dockerRunArgs(), 120000);
@@ -1004,22 +1066,26 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
       throw new Error(`Could not create the ${CONTAINER} container: ${lastLine(created.stderr)}`);
     }
     appendLog(`container ${CONTAINER} created`);
+    await stopAfterExit(cli, 'run');
   }
 
   async function bringUp() {
+    if (exiting) return;
     const cli = await findDockerCli();
     if (!cli) {
       setPhase('needs-install', 'Docker is not installed.');
       return;
     }
     await startDaemon(cli);
+    if (exiting) return;
     await startContainer(cli);
+    if (exiting) return;
     setPhase('ready', 'Docker and the desktop container are running.');
   }
 
   /** Start Docker Desktop if needed, then start or create the container. */
   function launch() {
-    if (job) return status({ fresh: true });
+    if (exiting || job) return status({ fresh: true });
     setPhase('checking', 'Checking Docker…');
     job = bringUp()
       .catch((error) => {
@@ -1124,7 +1190,7 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
    * Only called from the dashboard button.
    */
   function restart() {
-    if (job) return status({ fresh: true });
+    if (exiting || job) return status({ fresh: true });
     job = (async () => {
       try {
         const cli = await findDockerCli();
@@ -1145,6 +1211,8 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
         }
         cached.at = 0;
         appendLog(`container ${CONTAINER} restarted`);
+        await stopAfterExit(cli, 'restart');
+        if (exiting) return;
         // The container is up again; the desktop inside it still has to start.
         setPhase('ready', 'The desktop VM restarted. The desktop takes a few seconds to come back.');
       } catch (error) {
@@ -1157,16 +1225,50 @@ export function createDockerManager({ root, dataDir, log = () => {}, autostart =
     return status({ fresh: true });
   }
 
+  /**
+   * Stop the desktop container when AutoHydra exits. A no-op when this launch
+   * does not manage the VM (tests and --no-vm set autostart off). Never throws.
+   */
+  function stop({ timeout = 15000 } = {}) {
+    exiting = true;
+    if (!autostart) return Promise.resolve({ ok: true, stopped: false, skipped: true, reason: 'this launch does not manage the VM' });
+    if (!stopping) {
+      stopping = (async () => {
+        // A container start or restart in flight finishes first, so the stop
+        // below sees what it brought up. Other jobs (a first-run image build,
+        // Docker Desktop starting) get only a short wait; their exiting guards
+        // stop them from creating or starting the container afterwards.
+        if (job) {
+          const containerOp = state.phase === 'starting-container' || state.phase === 'restarting';
+          await Promise.race([job.catch(() => {}), sleep(containerOp ? 20000 : 3000)]);
+        }
+        return stopDesktopContainer({
+          timeout,
+          log: (line) => {
+            appendLog(line);
+            log(line);
+          },
+        });
+      })().then((result) => {
+        cached.at = 0;
+        return result;
+      }).finally(() => {
+        stopping = null;
+      });
+    }
+    return stopping;
+  }
+
   /** Called once on platform boot; never installs anything without the user. */
   function autoStart() {
     if (!autostart) return;
     const timer = setTimeout(() => {
-      void launch();
+      if (!exiting) void launch();
     }, 1500);
     if (typeof timer.unref === 'function') timer.unref();
   }
 
-  return { status, launch, install, update, autoStart, logFile };
+  return { status, launch, install, update, restart, stop, autoStart, logFile };
 }
 
 /* ------------------------------ other tools ------------------------------ */
